@@ -124,7 +124,7 @@ public class ElasticJobConfig {
 用户不应该使用 `jakarta.annotation.Resource` 等部分违反 Spring Boot 最佳实践的注解来注入定义的一次性任务的 Spring Bean。
 
 `OneOffJobBootstrap` bean 的名称通过属性 jobBootstrapBeanName 配置，注入时需要指定依赖的 bean 名称。
-具体配置请参考[配置文档](/cn/user-manual/elasticjob/configuration/spring-boot-starter)。
+具体配置请参考[配置文档](/cn/user-manual/configuration/spring-boot-starter)。
 
 ```yaml
 elasticjob:
@@ -211,7 +211,7 @@ elasticjob:
 
 ### 邮件通知策略
 
-请参考 [这里](/cn/user-manual/elasticjob/configuration/built-in-strategy/error-handler/#邮件通知策略) 了解更多。
+请参考 [这里](/cn/user-manual/configuration/built-in-strategy/error-handler/#邮件通知策略) 了解更多。
 
 Maven POM:
 ```xml
@@ -245,7 +245,7 @@ elasticjob:
 
 ### 企业微信通知策略
 
-请参考 [这里](/cn/user-manual/elasticjob/configuration/built-in-strategy/error-handler/#企业微信通知策略) 了解更多。
+请参考 [这里](/cn/user-manual/configuration/built-in-strategy/error-handler/#企业微信通知策略) 了解更多。
 
 Maven POM:
 ```xml
@@ -272,7 +272,7 @@ elasticjob:
 
 ### 钉钉通知策略
 
-请参考 [这里](/cn/user-manual/elasticjob/configuration/built-in-strategy/error-handler/#钉钉通知策略) 了解更多。
+请参考 [这里](/cn/user-manual/configuration/built-in-strategy/error-handler/#钉钉通知策略) 了解更多。
 
 Maven POM:
 ```xml

@@ -122,7 +122,7 @@ Using ElasticJob may meet some distributed problem which is not easy to observe.
 
 Because of developer can not debug in production environment, ElasticJob provide `dump` command to export job runtime information for debugging.
 
-Please refer to [Operation Manual](/en/user-manual/elasticjob/operation/dump) for more details.
+Please refer to [Operation Manual](/en/user-manual/operation/dump) for more details.
 
 The example below is how to configure spring namespace for open listener port to dump.
 
@@ -239,7 +239,7 @@ public class JobDemo {
 
 ### Email Notification Strategy
 
-Please refer to [here](/en/user-manual/elasticjob/configuration/built-in-strategy/error-handler/#email-notification-strategy) for more details.
+Please refer to [here](/en/user-manual/configuration/built-in-strategy/error-handler/#email-notification-strategy) for more details.
 
 Maven POM:
 ```xml
@@ -293,7 +293,7 @@ public class JobDemo {
 
 ### Wechat Enterprise Notification Strategy
 
-Please refer to [here](/en/user-manual/elasticjob/configuration/built-in-strategy/error-handler/#wechat-enterprise-notification-strategy) for more details.
+Please refer to [here](/en/user-manual/configuration/built-in-strategy/error-handler/#wechat-enterprise-notification-strategy) for more details.
 
 Maven POM:
 ```xml
@@ -342,7 +342,7 @@ public class JobDemo {
 
 ### Dingtalk Notification Strategy
 
-Please refer to [here](/en/user-manual/elasticjob/configuration/built-in-strategy/error-handler/#dingtalk-notification-strategy) for more details.
+Please refer to [here](/en/user-manual/configuration/built-in-strategy/error-handler/#dingtalk-notification-strategy) for more details.
 
 Maven POM:
 

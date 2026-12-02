@@ -57,7 +57,7 @@ Answer:
 
 Distributed problems are very difficult to debug and reproduce. For this reason, `ElasticJob` provides the `dump` command.
 
-If you suspect a problem in some scenarios, you can refer to the [dump](/en/user-manual/elasticjob/operation/dump/) document to submit the job runtime information to the community.
+If you suspect a problem in some scenarios, you can refer to the [dump](/en/user-manual/operation/dump/) document to submit the job runtime information to the community.
 `ElasticJob` has filtered sensitive information such as `IP`, and the dump file can be safely transmitted on the Internet.
 
 ## 7. Why can't the Console page display normally?

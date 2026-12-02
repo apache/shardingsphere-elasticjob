@@ -96,19 +96,19 @@ Less than `1` means no repair is performed.
 
 **jobShardingStrategyType:**
 
-For details, see[Job Sharding Strategy](/en/user-manual/elasticjob/configuration/built-in-strategy/sharding)。
+For details, see[Job Sharding Strategy](/en/user-manual/configuration/built-in-strategy/sharding)。
 
 **jobExecutorThreadPoolSizeProviderType:**
 
-For details, see[Thread Pool Strategy](/en/user-manual/elasticjob/configuration/built-in-strategy/thread-pool)。
+For details, see[Thread Pool Strategy](/en/user-manual/configuration/built-in-strategy/thread-pool)。
 
 **jobErrorHandlerType:**
 
-For details, see[Error Handler Strategy](/en/user-manual/elasticjob/configuration/built-in-strategy/error-handler)。
+For details, see[Error Handler Strategy](/en/user-manual/configuration/built-in-strategy/error-handler)。
 
 **props:**
 
-For details, see[Job Properties](/en/user-manual/elasticjob/configuration/props)。
+For details, see[Job Properties](/en/user-manual/configuration/props)。
 
 **disabled:**
 

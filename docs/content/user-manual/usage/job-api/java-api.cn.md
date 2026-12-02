@@ -122,7 +122,7 @@ public class JobDemo {
 
 由于无法在生产环境调试，通过 dump 命令可以把作业内部相关信息导出，方便开发者调试分析；
 
-导出命令的使用请参见[运维指南](/cn/user-manual/elasticjob/operation/dump)。
+导出命令的使用请参见[运维指南](/cn/user-manual/operation/dump)。
 
 以下示例用于展示如何通过 SnapshotService 开启用于导出命令的监听端口。
 
@@ -240,7 +240,7 @@ public class JobDemo {
 
 ### 邮件通知策略
 
-请参考 [这里](/cn/user-manual/elasticjob/configuration/built-in-strategy/error-handler/#邮件通知策略) 了解更多。
+请参考 [这里](/cn/user-manual/configuration/built-in-strategy/error-handler/#邮件通知策略) 了解更多。
 
 Maven POM:
 ```xml
@@ -294,7 +294,7 @@ public class JobDemo {
 
 ### 企业微信通知策略
 
-请参考 [这里](/cn/user-manual/elasticjob/configuration/built-in-strategy/error-handler/#企业微信通知策略) 了解更多。
+请参考 [这里](/cn/user-manual/configuration/built-in-strategy/error-handler/#企业微信通知策略) 了解更多。
 
 Maven POM:
 ```xml
@@ -344,7 +344,7 @@ public class JobDemo {
 
 ### 钉钉通知策略
 
-请参考 [这里](/cn/user-manual/elasticjob/configuration/built-in-strategy/error-handler/#钉钉通知策略) 了解更多。
+请参考 [这里](/cn/user-manual/configuration/built-in-strategy/error-handler/#钉钉通知策略) 了解更多。
 
 Maven POM:
 ```xml

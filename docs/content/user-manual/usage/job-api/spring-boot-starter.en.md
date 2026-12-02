@@ -126,7 +126,7 @@ Trigger the job by invoking `execute()` method manually.
 Users should not use annotations such as `jakarta.annotation.Resource` which partially violate Spring Boot best practices to inject Spring beans that define one-time tasks.
 
 The bean name of `OneOffJobBootstrap` is specified by property "jobBootstrapBeanName",
-Please refer to [Spring Boot Starter Configuration](/en/user-manual/elasticjob/configuration/spring-boot-starter).
+Please refer to [Spring Boot Starter Configuration](/en/user-manual/configuration/spring-boot-starter).
 
 ```yaml
 elasticjob:
@@ -211,7 +211,7 @@ elasticjob:
 
 ### Email Notification Strategy
 
-Please refer to [here](/en/user-manual/elasticjob/configuration/built-in-strategy/error-handler/#email-notification-strategy) for more details.
+Please refer to [here](/en/user-manual/configuration/built-in-strategy/error-handler/#email-notification-strategy) for more details.
 
 Maven POM:
 ```xml
@@ -245,7 +245,7 @@ elasticjob:
 
 ### Wechat Enterprise Notification Strategy
 
-Please refer to [here](/en/user-manual/elasticjob/configuration/built-in-strategy/error-handler/#wechat-enterprise-notification-strategy) for more details.
+Please refer to [here](/en/user-manual/configuration/built-in-strategy/error-handler/#wechat-enterprise-notification-strategy) for more details.
 
 Maven POM:
 ```xml
@@ -271,7 +271,7 @@ elasticjob:
 
 ### Dingtalk Notification Strategy
 
-Please refer to [here](/en/user-manual/elasticjob/configuration/built-in-strategy/error-handler/#dingtalk-notification-strategy) for more details.
+Please refer to [here](/en/user-manual/configuration/built-in-strategy/error-handler/#dingtalk-notification-strategy) for more details.
 
 Maven POM:
 ```xml
