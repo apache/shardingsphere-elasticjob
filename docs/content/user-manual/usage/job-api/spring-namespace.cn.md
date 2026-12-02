@@ -103,7 +103,7 @@ public final class SpringMain {
 
 由于无法在生产环境调试，通过 dump 命令可以把作业内部相关信息导出，方便开发者调试分析；
 
-导出命令的使用请参见[运维指南](/cn/user-manual/elasticjob/operation/dump)。
+导出命令的使用请参见[运维指南](/cn/user-manual/operation/dump)。
 
 以下示例用于展示如何通过 Spring 命名空间开启用于导出命令的监听端口。
 

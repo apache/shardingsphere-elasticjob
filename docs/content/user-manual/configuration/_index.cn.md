@@ -97,19 +97,19 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 
 **jobShardingStrategyType:**
 
-详情请参见[内置分片策略列表](/cn/user-manual/elasticjob/configuration/built-in-strategy/sharding)。
+详情请参见[内置分片策略列表](/cn/user-manual/configuration/built-in-strategy/sharding)。
 
 **jobExecutorThreadPoolSizeProviderType:**
 
-详情请参见[内置线程池策略列表](/cn/user-manual/elasticjob/configuration/built-in-strategy/thread-pool)。
+详情请参见[内置线程池策略列表](/cn/user-manual/configuration/built-in-strategy/thread-pool)。
 
 **jobErrorHandlerType:**
 
-详情请参见[内置错误处理策略列表](/cn/user-manual/elasticjob/configuration/built-in-strategy/error-handler)。
+详情请参见[内置错误处理策略列表](/cn/user-manual/configuration/built-in-strategy/error-handler)。
 
 **props:**
 
-详情请参见[作业属性配置列表](/cn/user-manual/elasticjob/configuration/props)。
+详情请参见[作业属性配置列表](/cn/user-manual/configuration/props)。
 
 **disabled:**
 
