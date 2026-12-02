@@ -12,8 +12,8 @@ For security reason, the information dumped had already mask sensitive informati
 
 ## Open Listener Port
 
-To open listener port using Java, refer to [Java API job information export configuration](/en/user-manual/configuration/java-api).
-To open listener port using Spring Boot Starter, refer to [Spring Boot Starter job information export configuration](/en/user-manual/configuration/java-api).
+To open listener port using Java, refer to [Java API job information export configuration](/en/user-manual/usage/job-api/java-api/#job-dump).
+To open listener port using Spring Boot Starter, refer to [Spring Boot Starter job information export configuration](/en/user-manual/configuration/spring-boot-starter/#dump-job-info-configuration).
 To open listener port using Spring Namespace, refer to [Spring namespace job information export configuration](/en/user-manual/configuration/spring-namespace).
 
 ## Execute Dump
