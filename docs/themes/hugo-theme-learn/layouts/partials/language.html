@@ -31,7 +31,62 @@
             </a>
             </li>
           {{end}} 
-          
+
+              {{ $released := split (partial "released-versions.html" .) "," }}
+              <li>
+                  <a class="padding">
+                      <i class="fa fa-fw fa-code-fork"></i>
+                      <div class="select-style">
+                          <select id="select-version" autocomplete="off">
+                              <option value="current">current</option>
+                              <option value="latest">latest ({{ index $released 0 }})</option>
+                              {{ range $released }}
+                              <option value="{{ . }}">{{ . }}</option>
+                              {{ end }}
+                              <optgroup label="Legacy (2.x, Chinese only)">
+                                  <option value="legacy-lite">Elastic-Job-Lite 2.x</option>
+                                  <option value="legacy-cloud">Elastic-Job-Cloud 2.x</option>
+                              </optgroup>
+                          </select>
+                          <svg t="1645437162166" class="icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" p-id="2449" width="32" height="32"><path d="M483.072 714.496l30.165333 30.208 415.957334-415.829333a42.837333 42.837333 0 0 0 0-60.288 42.538667 42.538667 0 0 0-60.330667-0.042667l-355.541333 355.413333-355.242667-355.413333a42.496 42.496 0 0 0-60.288 0 42.837333 42.837333 0 0 0-0.085333 60.330667l383.701333 383.872 1.706667 1.749333z" fill="#3D3D3D" p-id="2450"></path></svg>
+                      </div>
+                  </a>
+                  <script>
+                      (function () {
+                          var select = document.getElementById('select-version');
+                          if (!select) { return; }
+                          var released = [{{ range $i, $v := $released }}{{ if $i }}, {{ end }}'{{ $v }}'{{ end }}];
+                          var parts = location.pathname.split('/');
+                          var at = parts.indexOf('elasticjob');
+                          var base = at >= 0 ? parts.slice(0, at + 1).join('/') : '/elasticjob';
+                          var here = at >= 0 && parts[at + 1] ? parts[at + 1] : 'current';
+                          var lang = at >= 0 && parts[at + 2] ? parts[at + 2] : '{{ .Lang }}';
+                          var rest = at >= 0 ? parts.slice(at + 3).join('/') : '';
+                          function show() {
+                              var found = false;
+                              for (var i = 0; i < select.options.length; i++) {
+                                  if (select.options[i].value === here) { select.options[i].selected = true; found = true; }
+                              }
+                              if (!found) {
+                                  var opt = document.createElement('option');
+                                  opt.value = here;
+                                  opt.text = here;
+                                  select.insertBefore(opt, select.options[2]);
+                                  opt.selected = true;
+                              }
+                          }
+                          show();
+                          window.addEventListener('pageshow', show);
+                          select.addEventListener('change', function () {
+                              var v = select.value;
+                              if (v === 'legacy-lite') { location.href = location.origin + base + '/legacy/lite-2.x/00-overview/'; return; }
+                              if (v === 'legacy-cloud') { location.href = location.origin + base + '/legacy/cloud-2.x/00-overview/'; return; }
+                              if (v === 'latest') { v = released[0]; }
+                              location.href = location.origin + base + '/' + v + '/' + lang + '/' + rest;
+                          });
+                      })();
+                  </script>
+              </li>
           {{ if $showvisitedlinks}}
             <li><a class="padding" href="#" data-clear-history-toggle=""><i class="fa fa-fw fa-history"></i> {{T "Clear-History"}}</a></li>         
           {{ end }}
