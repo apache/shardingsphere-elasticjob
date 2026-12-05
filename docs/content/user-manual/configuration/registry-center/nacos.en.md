@@ -1,5 +1,6 @@
 +++
 title = "Nacos Configuration"
+since = "3.0.6"
 weight = 3
 +++
 

@@ -1,0 +1,7 @@
+{{- $since := .Params.since -}}
+{{- if $since -}}
+{{- $released := split (partial "released-versions.html" .) "," -}}
+{{- if and (eq (path.Base .Site.BaseURL) "current") (not (in $released $since)) -}}
+<div class="notices warning"><p>{{ if eq .Lang "cn" }}此页面描述的功能尚未正式发布，将在 {{ $since }} 版本中提供。{{ else }}This page describes a feature that has not been released yet. It will be available in {{ $since }}.{{ end }}</p></div>
+{{- end -}}
+{{- end -}}
