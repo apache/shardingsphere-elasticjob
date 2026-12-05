@@ -62,6 +62,8 @@
                           var here = at >= 0 && parts[at + 1] ? parts[at + 1] : 'current';
                           var lang = at >= 0 && parts[at + 2] ? parts[at + 2] : '{{ .Lang }}';
                           var rest = at >= 0 ? parts.slice(at + 3).join('/') : '';
+                          // a release page is never rebuilt, so only current knows which release is the latest
+                          if (here !== 'current') { select.remove(1); }
                           function show() {
                               var found = false;
                               for (var i = 0; i < select.options.length; i++) {
@@ -71,7 +73,7 @@
                                   var opt = document.createElement('option');
                                   opt.value = here;
                                   opt.text = here;
-                                  select.insertBefore(opt, select.options[2]);
+                                  select.insertBefore(opt, select.options[1]);
                                   opt.selected = true;
                               }
                           }
@@ -82,7 +84,9 @@
                               if (v === 'legacy-lite') { location.href = location.origin + base + '/legacy/lite-2.x/00-overview/'; return; }
                               if (v === 'legacy-cloud') { location.href = location.origin + base + '/legacy/cloud-2.x/00-overview/'; return; }
                               if (v === 'latest') { v = released[0]; }
-                              location.href = location.origin + base + '/' + v + '/' + lang + '/' + rest;
+                              // 3.0.0 to 3.0.4 keep the user manual under user-manual/elasticjob-lite/
+                              var page = /^3\.0\.[0-4]$/.test(v) ? rest.replace(/^user-manual\/(?=.)/, 'user-manual/elasticjob-lite/') : rest;
+                              location.href = location.origin + base + '/' + v + '/' + lang + '/' + page;
                           });
                       })();
                   </script>
