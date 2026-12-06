@@ -43,6 +43,11 @@ header .select-style select{
     color:#000;
 }
 
+header .select-style option,
+header .select-style optgroup{
+    color:#000;
+}
+
 #body img,
 #body .video-container {
     margin: auto;
