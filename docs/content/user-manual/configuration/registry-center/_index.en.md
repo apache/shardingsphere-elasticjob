@@ -1,5 +1,6 @@
 +++
 title = "Registry Center Configuration"
+since = "3.0.6"
 weight = 1
 chapter = true
 +++
