@@ -1,5 +1,6 @@
 +++
 title = "注册中心配置"
+since = "3.0.6"
 weight = 1
 chapter = true
 +++

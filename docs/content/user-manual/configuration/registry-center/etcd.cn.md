@@ -1,5 +1,6 @@
 +++
 title = "etcd 配置"
+since = "3.0.6"
 weight = 2
 +++
 
