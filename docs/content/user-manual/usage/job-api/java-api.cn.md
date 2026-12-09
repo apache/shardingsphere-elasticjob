@@ -116,6 +116,44 @@ public class JobDemo {
 }
 ```
 
+## 作业关闭
+
+调用作业启动器的 `shutdown()` 可以关闭当前进程中的作业。
+它会停止调度器，中断正在执行的作业，并从注册中心移除当前进程的作业实例，如果该实例是主节点，同时移除主节点。
+作业配置仍保留在注册中心，作业的其他实例不受影响。
+对已经关闭的作业启动器再次调用 `shutdown()` 不会产生任何效果。
+
+请先关闭作业启动器，再关闭注册中心，因为作业启动器在关闭过程中需要使用注册中心。
+
+```java
+public class JobDemo {
+    
+    public static void main(String[] args) {
+        CoordinatorRegistryCenter regCenter = createRegistryCenter();
+        ScheduleJobBootstrap jobBootstrap = new ScheduleJobBootstrap(regCenter, new MyJob(), createJobConfiguration());
+        jobBootstrap.schedule();
+        // 应用停止时，先关闭作业，再关闭注册中心
+        jobBootstrap.shutdown();
+        regCenter.close();
+    }
+    
+    private static CoordinatorRegistryCenter createRegistryCenter() {
+        // 创建注册中心
+        ...
+    }
+    
+    private static JobConfiguration createJobConfiguration() {
+        // 创建作业配置
+        ...
+    }
+}
+```
+
+JVM 的关闭钩子是并发执行的。如果由应用自己的关闭钩子来停止作业，请在同一个钩子中依次关闭作业启动器和注册中心。
+ElasticJob 还会为每个作业注册一个 JVM 关闭钩子，在 JVM 退出时停止该作业。作业被关闭后，这个钩子会被移除。
+
+如果作业由 Spring 管理，Spring 容器关闭时会自动关闭作业，请参见[使用 Spring 命名空间](/cn/user-manual/usage/job-api/spring-namespace/#作业关闭)。
+
 ## 配置作业导出端口
 
 使用 ElasticJob 过程中可能会碰到一些分布式问题，导致作业运行不稳定。

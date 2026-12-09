@@ -99,6 +99,28 @@ public final class SpringMain {
 }
 ```
 
+## Job Shutdown
+
+When the Spring application context is closed, Spring shuts down the job bootstraps created by `<elasticjob:job />`, `<elasticjob:job-scanner />` and `@ElasticJobScan`, and then closes the registry center.
+Both schedule jobs and one-off jobs are shut down.
+The job bootstraps depend on the registry center bean, so Spring always destroys them first. No extra code is needed.
+
+```java
+public final class SpringMain {
+    public static void main(final String[] args) {
+        ClassPathXmlApplicationContext context = new ClassPathXmlApplicationContext("classpath:META-INF/application-context.xml");
+        // Closing the context shuts down the jobs, and then closes the registry center
+        context.close();
+    }
+}
+```
+
+An application context is closed by `close()`. To close it when the JVM exits, call `registerShutdownHook()` on it.
+
+A job bootstrap declared by a `@Bean` method is shut down in the same way, because Spring infers `shutdown()` as the destroy method of the bean.
+You can also call `shutdown()` of a job bootstrap yourself at any time. It has no effect when the context shuts down the job again.
+Please refer to [Use Java API](/en/user-manual/usage/job-api/java-api/#job-shutdown) for what shutting down a job does.
+
 ## Job Dump
 
 Using ElasticJob may meet some distributed problem which is not easy to observe.

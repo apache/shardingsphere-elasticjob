@@ -116,6 +116,44 @@ public class JobDemo {
 }
 ```
 
+## Job shutdown
+
+Call `shutdown()` of the job bootstrap to stop the job in the current process.
+It stops the scheduler, interrupts the executions that are running, and removes the instance of the current process from the registry center, together with the leader node if the instance is the leader.
+The job configuration stays in the registry center and the other instances of the job keep running.
+Shutting down a job bootstrap that has been shut down has no effect.
+
+Shut down the job bootstraps before closing the registry center, because a job bootstrap uses the registry center while it shuts down.
+
+```java
+public class JobDemo {
+    
+    public static void main(String[] args) {
+        CoordinatorRegistryCenter regCenter = createRegistryCenter();
+        ScheduleJobBootstrap jobBootstrap = new ScheduleJobBootstrap(regCenter, new MyJob(), createJobConfiguration());
+        jobBootstrap.schedule();
+        // When the application stops, shut down the job first, and then close the registry center
+        jobBootstrap.shutdown();
+        regCenter.close();
+    }
+    
+    private static CoordinatorRegistryCenter createRegistryCenter() {
+        // create registry center
+        ...
+    }
+    
+    private static JobConfiguration createJobConfiguration() {
+        // Create job configuration
+        ...
+    }
+}
+```
+
+JVM shutdown hooks run concurrently. If the application stops the jobs in its own shutdown hook, shut down the job bootstraps and close the registry center one after the other in that hook.
+ElasticJob also registers a JVM shutdown hook for each job, which stops the job when the JVM exits. The hook is removed when the job is shut down.
+
+If the jobs are managed by Spring, the container shuts them down when it is closed, please refer to [Use Spring Namespace](/en/user-manual/usage/job-api/spring-namespace/#job-shutdown).
+
 ## Job Dump
 
 Using ElasticJob may meet some distributed problem which is not easy to observe.
