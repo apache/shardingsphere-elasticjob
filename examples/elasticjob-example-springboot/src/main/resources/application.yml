@@ -10,12 +10,12 @@ elasticjob:
     namespace: elasticjob-springboot
   jobs:
     simpleJob:
-      elasticJobClass: org.apache.shardingsphere.elasticjob.kernel.example.job.SpringBootSimpleJob
+      elasticJobClass: org.apache.shardingsphere.elasticjob.example.job.SpringBootSimpleJob
       cron: 0/5 * * * * ?
       shardingTotalCount: 3
       shardingItemParameters: 0=Beijing,1=Shanghai,2=Guangzhou
     dataflowJob:
-      elasticJobClass: org.apache.shardingsphere.elasticjob.kernel.example.job.SpringBootDataflowJob
+      elasticJobClass: org.apache.shardingsphere.elasticjob.example.job.SpringBootDataflowJob
       cron: 0/5 * * * * ?
       shardingTotalCount: 3
       shardingItemParameters: 0=Beijing,1=Shanghai,2=Guangzhou
@@ -32,7 +32,7 @@ elasticjob:
       props:
         script.command.line: "echo Manual SCRIPT Job: "
     occurErrorNoticeDingtalkJob:
-      elasticJobClass: org.apache.shardingsphere.elasticjob.kernel.example.job.SpringBootOccurErrorNoticeDingtalkJob
+      elasticJobClass: org.apache.shardingsphere.elasticjob.example.job.SpringBootOccurErrorNoticeDingtalkJob
       overwrite: true
       shardingTotalCount: 3
       shardingItemParameters: 0=Beijing,1=Shanghai,2=Guangzhou
@@ -43,10 +43,10 @@ elasticjob:
           webhook: you_webhook
           keyword: you_keyword
           secret: you_secret
-          connectTimeout: 3000
-          readTimeout: 5000
+          connectTimeoutMilliseconds: 3000
+          readTimeoutMilliseconds: 5000
     occurErrorNoticeWechatJob:
-      elasticJobClass: org.apache.shardingsphere.elasticjob.kernel.kernel.job.SpringBootOccurErrorNoticeWechatJob
+      elasticJobClass: org.apache.shardingsphere.elasticjob.example.job.SpringBootOccurErrorNoticeWechatJob
       overwrite: true
       shardingTotalCount: 3
       shardingItemParameters: 0=Beijing,1=Shanghai,2=Guangzhou
@@ -55,10 +55,10 @@ elasticjob:
       props:
         wechat:
           webhook: you_webhook
-          connectTimeout: 3000
-          readTimeout: 5000
+          connectTimeoutMilliseconds: 3000
+          readTimeoutMilliseconds: 5000
     occurErrorNoticeEmailJob:
-      elasticJobClass: org.apache.shardingsphere.elasticjob.kernel.kernel.job.SpringBootOccurErrorNoticeEmailJob
+      elasticJobClass: org.apache.shardingsphere.elasticjob.example.job.SpringBootOccurErrorNoticeEmailJob
       overwrite: true
       shardingTotalCount: 3
       shardingItemParameters: 0=Beijing,1=Shanghai,2=Guangzhou

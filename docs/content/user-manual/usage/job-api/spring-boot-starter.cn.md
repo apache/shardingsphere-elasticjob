@@ -54,7 +54,7 @@ elasticjob:
     namespace: elasticjob-springboot
   jobs:
     dataflowJob:
-      elasticJobClass: org.apache.shardingsphere.elasticjob.dataflow.job.DataflowJob
+      elasticJobClass: org.apache.shardingsphere.elasticjob.example.job.SpringBootDataflowJob
       cron: 0/5 * * * * ?
       shardingTotalCount: 3
       shardingItemParameters: 0=Beijing,1=Shanghai,2=Guangzhou
@@ -197,8 +197,9 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: LOG 
+    myJob:
+      ...
+      jobErrorHandlerType: LOG
 ```
 
 ### 抛出异常策略
@@ -207,8 +208,9 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: THROW 
+    myJob:
+      ...
+      jobErrorHandlerType: THROW
 ```
 
 
@@ -218,8 +220,9 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: IGNORE 
+    myJob:
+      ...
+      jobErrorHandlerType: IGNORE
 ```
 
 ### 邮件通知策略
@@ -239,21 +242,22 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: EMAIL 
-    props:
-      email:
-        host: host
-        port: 465
-        username: username
-        password: password
-        useSsl: true
-        subject: ElasticJob error message
-        from: from@xxx.xx
-        to: to1@xxx.xx,to2@xxx.xx
-        cc: cc@xxx.xx
-        bcc: bcc@xxx.xx
-        debug: false
+    myJob:
+      ...
+      jobErrorHandlerType: EMAIL
+      props:
+        email:
+          host: host
+          port: 465
+          username: username
+          password: password
+          useSsl: true
+          subject: ElasticJob error message
+          from: from@xxx.xx
+          to: to1@xxx.xx,to2@xxx.xx
+          cc: cc@xxx.xx
+          bcc: bcc@xxx.xx
+          debug: false
 ```
 
 ### 企业微信通知策略
@@ -273,13 +277,14 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: WECHAT 
-    props:
-      wechat:
-        webhook: you_webhook
-        connectTimeout: 3000
-        readTimeout: 5000
+    myJob:
+      ...
+      jobErrorHandlerType: WECHAT
+      props:
+        wechat:
+          webhook: you_webhook
+          connectTimeoutMilliseconds: 3000
+          readTimeoutMilliseconds: 5000
 ```
 
 
@@ -300,13 +305,14 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: DINGTALK 
-    props:
-      dingtalk:
-        webhook: you_webhook
-        keyword: you_keyword
-        secret: you_secret
-        connectTimeout: 3000
-        readTimeout: 5000
+    myJob:
+      ...
+      jobErrorHandlerType: DINGTALK
+      props:
+        dingtalk:
+          webhook: you_webhook
+          keyword: you_keyword
+          secret: you_secret
+          connectTimeoutMilliseconds: 3000
+          readTimeoutMilliseconds: 5000
 ```
