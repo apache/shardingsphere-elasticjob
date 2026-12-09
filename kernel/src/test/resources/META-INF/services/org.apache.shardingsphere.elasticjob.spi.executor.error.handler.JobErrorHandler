@@ -17,3 +17,4 @@
 
 org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.fixture.FooJobErrorHandlerFixture
 org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.fixture.BarJobErrorHandlerFixture
+org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.fixture.DefaultJobErrorHandlerFixture

@@ -17,7 +17,11 @@
 
 package org.apache.shardingsphere.elasticjob.bootstrap.type;
 
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.error.handler.normal.LogJobErrorHandler;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduler;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
@@ -25,12 +29,14 @@ import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCente
 import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
 import org.apache.shardingsphere.elasticjob.test.util.EmbedTestingServer;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.apache.shardingsphere.infra.spi.exception.ServiceProviderNotFoundException;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
+import org.slf4j.LoggerFactory;
 
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -77,6 +83,37 @@ class OneOffJobBootstrapTest {
         blockUtilFinish(oneOffJobBootstrap, counter);
         assertThat(counter.get(), is(SHARDING_TOTAL_COUNT));
         ((JobScheduler) ReflectionUtils.getFieldValue(oneOffJobBootstrap, "jobScheduler")).shutdown();
+    }
+    
+    @Test
+    void assertExecuteWithMultipleJobErrorHandlers() {
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(LogJobErrorHandler.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        OneOffJobBootstrap oneOffJobBootstrap = new OneOffJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
+            throw new IllegalStateException("job failed");
+        }, JobConfiguration.newBuilder("test_one_off_job_multiple_error_handlers", 1).jobErrorHandlerType("THROW,LOG").build());
+        try {
+            oneOffJobBootstrap.execute();
+            Awaitility.await().atMost(1L, TimeUnit.MINUTES).ignoreExceptions().until(() -> !appender.list.isEmpty());
+            assertThat(appender.list.get(0).getFormattedMessage(), is("Job 'test_one_off_job_multiple_error_handlers' exception occur in job processing"));
+        } finally {
+            logger.detachAppender(appender);
+            oneOffJobBootstrap.shutdown();
+        }
+    }
+    
+    @Test
+    void assertConfigFailedWithDuplicatedJobErrorHandlerTypes() {
+        assertThrows(JobConfigurationException.class, () -> new OneOffJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder("test_one_off_job_duplicated_error_handlers", SHARDING_TOTAL_COUNT).jobErrorHandlerType("LOG,THROW,log").build()));
+    }
+    
+    @Test
+    void assertConfigFailedWithUnknownJobErrorHandlerType() {
+        assertThrows(ServiceProviderNotFoundException.class, () -> new OneOffJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder("test_one_off_job_unknown_error_handler", SHARDING_TOTAL_COUNT).jobErrorHandlerType("LOG,NOT_EXISTED").build()));
     }
     
     @Test

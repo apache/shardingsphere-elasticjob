@@ -25,9 +25,13 @@ import org.apache.shardingsphere.elasticjob.api.JobExtraConfiguration;
 import org.apache.shardingsphere.elasticjob.bootstrap.JobBootstrap;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.OneOffJobBootstrap;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
+import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
+import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.CompositeJobErrorHandler;
+import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErrorHandlerReloader;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduler;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
+import org.apache.shardingsphere.elasticjob.spi.executor.error.handler.JobErrorHandler;
 import org.apache.shardingsphere.elasticjob.spring.boot.job.fixture.job.impl.CustomTestJob;
 import org.apache.shardingsphere.elasticjob.spring.boot.reg.RegistryCenterProperties;
 import org.apache.shardingsphere.elasticjob.spring.boot.tracing.TracingProperties;
@@ -59,6 +63,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -171,6 +176,7 @@ class ElasticJobSpringBootTest {
         assertThat(printTestJobProperties.getElasticJobType(), is("PRINT"));
         assertThat(printTestJobProperties.getJobBootstrapBeanName(), is("printTestJobBean"));
         assertThat(printTestJobProperties.getShardingTotalCount(), is(3));
+        assertThat(printTestJobProperties.getJobErrorHandlerType(), is("LOG,IGNORE"));
         assertTrue(printTestJobProperties.getJobListenerTypes().isEmpty());
         assertThat(printTestJobProperties.getProps().size(), is(1));
         assertThat(printTestJobProperties.getProps().getProperty("print.content"), is("test print job"));
@@ -197,6 +203,20 @@ class ElasticJobSpringBootTest {
         OneOffJobBootstrap printTestJobBootstrap = applicationContext.getBean("printTestJobBean", OneOffJobBootstrap.class);
         extraConfigs = ((JobScheduler) ReflectionUtils.getFieldValue(printTestJobBootstrap, "jobScheduler")).getJobConfig().getExtraConfigurations();
         assertThat(extraConfigs.size(), is(1));
+    }
+    
+    @Test
+    void assertMultipleJobErrorHandlers() {
+        assertNotNull(applicationContext);
+        OneOffJobBootstrap printTestJobBootstrap = applicationContext.getBean("printTestJobBean", OneOffJobBootstrap.class);
+        JobScheduler jobScheduler = (JobScheduler) ReflectionUtils.getFieldValue(printTestJobBootstrap, "jobScheduler");
+        assertThat(jobScheduler.getJobConfig().getJobErrorHandlerType(), is("LOG,IGNORE"));
+        ElasticJobExecutor jobExecutor = (ElasticJobExecutor) ReflectionUtils.getFieldValue(jobScheduler, "jobExecutor");
+        JobErrorHandlerReloader jobErrorHandlerReloader = (JobErrorHandlerReloader) ReflectionUtils.getFieldValue(jobExecutor, "jobErrorHandlerReloader");
+        JobErrorHandler actual = jobErrorHandlerReloader.getJobErrorHandler();
+        assertInstanceOf(CompositeJobErrorHandler.class, actual);
+        assertThat(actual.getType(), is("LOG,IGNORE"));
+        assertDoesNotThrow(() -> actual.handleException("printTestJob", new IllegalStateException("job failed")));
     }
     
     @Test
