@@ -81,7 +81,9 @@ Job configuration information, stored in YAML format.
 ### instances node
 
 Job running instance information, the child node is the primary key of the current job running instance.
-The primary key of the job running instance is composed of the IP address and PID of the job running server.
+The primary key of the job running instance is composed of the IP address of the job running server and an instance suffix, separated by `@-@`, such as `172.17.0.2@-@1-3f2a9c1e`.
+The instance suffix is composed of the PID and an 8-digit hexadecimal random number generated once after each JVM process starts, and all jobs in the same JVM share the same instance suffix.
+Therefore, even if Docker containers on different hosts have the same IP address and PID, their primary keys of the job running instance are still different.
 The primary keys of the job running instance are all ephemeral nodes, which are registered when the job instance is online and automatically cleaned up when the job instance is offline. The registry monitors the changes of these nodes to coordinate the sharding and high availability of distributed jobs.
 You can write TRIGGER in the job running instance node to indicate that the instance will be executed once immediately.
 
@@ -89,13 +91,13 @@ You can write TRIGGER in the job running instance node to indicate that the inst
 
 Job sharding information. The child node is the sharding item sequence number, starting from zero and ending with the total number of shards minus one.
 The child node of the sharding item sequence number stores detailed information. The child node under each shard is used to control and record the running status of the shard.
-Node details description：
+Node details description:
 
 | Child node name | Ephemeral node | Description                                                                                                                        |
 |-----------------|:---------------|:-----------------------------------------------------------------------------------------------------------------------------------|
 | instance        | NO             | The primary key of the job running instance that executes the shard                                                                |
-| running         | YES            | The running state of the shard item.<br/>Only valid when monitorExecution is configured                                            |
-| failover        | YES            | If the shard item is assigned to another job server by failover, this node value records the job server IP that executes the shard |
+| running         | YES/NO         | The running state of the shard item, the node value is the primary key of the job running instance that is executing the shard.<br/>Only valid when monitorExecution is configured.<br/>It is a persistent node when failover is enabled, so that the running shard items can still be found after a job instance crashes and failover can be performed; otherwise it is an ephemeral node |
+| failover        | YES            | If the shard item is assigned to another job server by failover, this node value records the primary key of the job running instance that executes the shard |
 | misfire         | NO             | Whether to restart the missed task                                                                                                 |
 | disabled        | NO             | Whether to disable this shard                                                                                                      |
 
@@ -115,7 +117,7 @@ The leader node is an internally used node. If you are not interested in the pri
 
 | Child node name           | Ephemeral node | Description                                                                                                                                                                                                                                                                                                                                            |
 |---------------------------|:---------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| election\instance         | YES            | The IP address of the master node server.<br />Once the node is deleted, a re-election will be triggered.<br />All operations related to the master node will be blocked during the re-election process.                                                                                                                                               |
+| election\instance         | YES            | The primary key of the job running instance of the master node.<br />Once the node is deleted, a re-election will be triggered.<br />All operations related to the master node will be blocked during the re-election process.                                                                                                                         |
 | election\latch            | NO             | Distributed locks elected by the master node<br />Used for distributed locks of curator                                                                                                                                                                                                                                                                |
 | sharding\necessary        | NO             | The flag for re-sharding. If the total number of shards changes, or the job server node goes online or offline or enabled/disabled, as well as the master node election, the re-sharded flag will be triggered. The master node is re-sharded without being interrupted in the middle<br />The sharding will not be triggered when the job is executed |
 | sharding\processing       | YES            | The node held by the master node during sharding.<br />If there is this node, all job execution will be blocked until the sharding ends.<br />The ephemeral node will be deleted when the master node sharding is over or the master node crashes                                                                                                      |

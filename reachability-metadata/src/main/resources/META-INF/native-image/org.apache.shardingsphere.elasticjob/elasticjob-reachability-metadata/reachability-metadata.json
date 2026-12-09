@@ -32,6 +32,24 @@
     },
     {
       "condition": {
+        "typeReached": "org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance"
+      },
+      "type": "org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance",
+      "methods": [
+        {
+          "name": "getLabels",
+          "parameterTypes": []
+        },
+        {
+          "name": "setLabels",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        }
+      ]
+    },
+    {
+      "condition": {
         "typeReached": "org.apache.shardingsphere.elasticjob.spring.core.scanner.ClassPathJobScanner"
       },
       "type": "org.apache.shardingsphere.elasticjob.spring.core.scanner.ElasticJobScan",
