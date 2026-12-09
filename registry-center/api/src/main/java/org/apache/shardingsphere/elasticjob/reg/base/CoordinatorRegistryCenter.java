@@ -30,7 +30,7 @@ import java.util.concurrent.Executor;
 public interface CoordinatorRegistryCenter extends RegistryCenter {
     
     /**
-     * Get value from registry center directly.
+     * Get value from registry center directly, without reading the cache added by {@link #addCacheData(String)}.
      * 
      * @param key key
      * @return value
@@ -90,14 +90,6 @@ public interface CoordinatorRegistryCenter extends RegistryCenter {
      * @param cachePath cache path
      */
     void evictCacheData(String cachePath);
-    
-    /**
-     * Get raw cache object of registry center.
-     * 
-     * @param cachePath cache path
-     * @return raw cache object of registry center
-     */
-    Object getRawCache(String cachePath);
     
     /**
      * Execute in leader.

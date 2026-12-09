@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.internal.configuration.plugins.Plugins;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Arrays;
@@ -253,8 +254,8 @@ class NacosRegistryCenterTest {
         when(configService.getConfig(eq(dataId), eq(GROUP), anyLong())).thenReturn("cached");
         registryCenter.addCacheData("/job");
         assertThat(registryCenter.get(KEY), is("cached"));
-        Map<?, ?> rawCache = (Map<?, ?>) registryCenter.getRawCache("/job");
-        assertThat(rawCache.get(KEY), is("cached"));
+        Map<?, ?> cache = (Map<?, ?>) Plugins.getMemberAccessor().get(NacosRegistryCenter.class.getDeclaredField("cache"), registryCenter);
+        assertThat(cache.get(KEY), is("cached"));
         ArgumentCaptor<Listener> listenerCaptor = ArgumentCaptor.forClass(Listener.class);
         verify(configService).addListener(eq(dataId), eq(GROUP), listenerCaptor.capture());
         listenerCaptor.getValue().receiveConfigInfo("updated");
@@ -337,11 +338,6 @@ class NacosRegistryCenterTest {
         verify(configService, times(1)).addListener(eq(childDataId), eq(GROUP), any(Listener.class));
         assertThat(registryCenter.get(KEY), is("v1"));
         registryCenter.evictCacheData("/job");
-    }
-    
-    @Test
-    void assertGetRawClient() {
-        assertThat(registryCenter.getRawClient(), is(configService));
     }
     
     @Test
