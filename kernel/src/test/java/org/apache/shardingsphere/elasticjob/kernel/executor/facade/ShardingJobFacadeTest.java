@@ -28,6 +28,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingSer
 import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.ElasticJobListenerCaller;
 import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.TestElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.event.JobTracingEventBus;
+import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.BeforeEach;
@@ -149,7 +150,7 @@ class ShardingJobFacadeTest {
         ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap());
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).monitorExecution(true).build());
         when(failoverService.getLocalFailoverItems()).thenReturn(Collections.singletonList(1));
-        when(executionContextService.getJobShardingContext(Collections.singletonList(1))).thenReturn(shardingContexts);
+        when(executionContextService.getJobShardingContext(Collections.singletonList(1), ExecutionType.FAILOVER)).thenReturn(shardingContexts);
         assertThat(shardingJobFacade.getShardingContexts(), is(shardingContexts));
         verify(shardingService, times(0)).shardingIfNecessary();
     }

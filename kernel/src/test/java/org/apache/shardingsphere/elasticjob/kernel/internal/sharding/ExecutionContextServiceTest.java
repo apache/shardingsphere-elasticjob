@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 
 import com.google.common.collect.Lists;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
@@ -88,6 +89,15 @@ class ExecutionContextServiceTest {
         map.put(0, "A");
         ShardingContexts expected = new ShardingContexts("fake_task_id", "test_job", 3, "", map);
         assertShardingContext(executionContextService.getJobShardingContext(Lists.newArrayList(0, 1)), expected);
+    }
+    
+    @Test
+    void assertGetShardingContextForFailover() {
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3)
+                .cron("0/1 * * * * ?").shardingItemParameters("0=A,1=B,2=C").setProperty("streaming.process", Boolean.TRUE.toString()).monitorExecution(false).build());
+        final ShardingContexts actual = executionContextService.getJobShardingContext(Lists.newArrayList(1), ExecutionType.FAILOVER);
+        assertThat(actual.getTaskId().split("@-@")[2], is(ExecutionType.FAILOVER.name()));
+        assertThat(actual.getShardingItemParameters(), is(Collections.singletonMap(1, "B")));
     }
     
     private void assertShardingContext(final ShardingContexts actual, final ShardingContexts expected) {
