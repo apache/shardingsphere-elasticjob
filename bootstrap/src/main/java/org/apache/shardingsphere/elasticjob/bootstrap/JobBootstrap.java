@@ -26,4 +26,15 @@ public interface JobBootstrap {
      * Shutdown job.
      */
     void shutdown();
+    
+    /**
+     * Remove job.
+     *
+     * <p>
+     * Shutdown the job of this instance like {@link #shutdown()}, and then remove all the data of the job from the registry center, including its configuration.
+     * The other instances of the job shut down by themselves after a delay.
+     * An instance which is slow to shut down may write the data of the job again, so a few nodes of the job may be left in the registry center.
+     * </p>
+     */
+    void remove();
 }

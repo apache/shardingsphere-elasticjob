@@ -106,6 +106,17 @@ class MemoryRegistryCenterTest {
     }
     
     @Test
+    void assertRemoveSubtreeKeepsKeysWithSamePrefix() {
+        registryCenter.persist("/job/config", "value");
+        registryCenter.persist("/job/servers/192.168.0.1", "a");
+        registryCenter.persist("/job2/config", "value2");
+        registryCenter.remove("/job");
+        assertThat(registryCenter.isExisted("/job/config"), is(false));
+        assertThat(registryCenter.isExisted("/job/servers/192.168.0.1"), is(false));
+        assertThat(registryCenter.isExisted("/job2/config"), is(true));
+    }
+    
+    @Test
     void assertPersistEphemeralAndClose() {
         registryCenter.persistEphemeral("/job/instance", "ephemeral");
         assertThat(registryCenter.get("/job/instance"), is("ephemeral"));

@@ -22,10 +22,13 @@ import org.apache.curator.CuratorZookeeperClient;
 import org.apache.curator.retry.ExponentialBackoffRetry;
 import org.apache.curator.test.TestingServer;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.internal.reconcile.ReconcileService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,10 +38,19 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
+
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Slf4j
 class ScheduleJobBootstrapTest {
@@ -106,5 +118,120 @@ class ScheduleJobBootstrapTest {
         Awaitility.await().atMost(30L, TimeUnit.SECONDS).ignoreExceptions().until(running::get);
         bootstrap.shutdown();
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).ignoreExceptions().until(captured::get);
+    }
+    
+    @Test
+    void assertRemove() {
+        String jobName = "testRemoveScheduleJob";
+        AtomicInteger executedCount = new AtomicInteger();
+        ScheduleJobBootstrap bootstrap = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> executedCount.incrementAndGet(),
+                JobConfiguration.newBuilder(jobName, 1).cron("0/5 * * * * ?").build());
+        bootstrap.schedule();
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> executedCount.get() > 0);
+        assertTrue(regCenter.isExisted("/" + jobName));
+        bootstrap.remove();
+        int executedCountWhenRemoved = executedCount.get();
+        assertTrue(JobRegistry.getInstance().isShutdown(jobName));
+        assertFalse(regCenter.isExisted("/" + jobName));
+        Awaitility.await().during(3L, TimeUnit.SECONDS).atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> {
+            assertFalse(regCenter.isExisted("/" + jobName));
+            assertThat(executedCount.get(), is(executedCountWhenRemoved));
+        });
+        assertDoesNotThrow(bootstrap::remove);
+    }
+    
+    @Test
+    void assertRemoveSameAsShutdownAndRemovingJobByOtherClient() {
+        ZookeeperRegistryCenter otherRegCenter = new ZookeeperRegistryCenter(new ZookeeperConfiguration(testingServer.getConnectString(), "elasticjob-test"));
+        otherRegCenter.init();
+        try {
+            ScheduleJobBootstrap removedJob = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
+            }, JobConfiguration.newBuilder("testRemoveJob", 1).cron("0 0 0 1 1 ? 2099").build());
+            ScheduleJobBootstrap shutdownJob = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
+            }, JobConfiguration.newBuilder("testRemoveJob2", 1).cron("0 0 0 1 1 ? 2099").build());
+            removedJob.schedule();
+            shutdownJob.schedule();
+            removedJob.remove();
+            shutdownJob.shutdown();
+            otherRegCenter.remove("/testRemoveJob2");
+            assertFalse(otherRegCenter.isExisted("/testRemoveJob"));
+            assertFalse(otherRegCenter.isExisted("/testRemoveJob2"));
+            assertTrue(otherRegCenter.getChildrenKeys("/").isEmpty());
+        } finally {
+            otherRegCenter.close();
+        }
+    }
+    
+    @Test
+    void assertRemoveKeepsOtherJobs() {
+        ScheduleJobBootstrap removedJob = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder("testRemoveJob", 1).cron("0 0 0 1 1 ? 2099").build());
+        ScheduleJobBootstrap otherJob = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder("testRemoveJobOther", 1).cron("0 0 0 1 1 ? 2099").build());
+        removedJob.schedule();
+        otherJob.schedule();
+        try {
+            removedJob.remove();
+            assertFalse(regCenter.isExisted("/testRemoveJob"));
+            assertTrue(regCenter.isExisted("/testRemoveJobOther/config"));
+            assertFalse(JobRegistry.getInstance().isShutdown("testRemoveJobOther"));
+        } finally {
+            otherJob.shutdown();
+        }
+    }
+    
+    @Test
+    void assertRemoveWaitsForRunningItemsOfOtherInstances() throws Exception {
+        String jobName = "testRemoveWaitForRunningItems";
+        ScheduleJobBootstrap bootstrap = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder(jobName, 1).cron("0 0 0 1 1 ? 2099").maxWaitMillis(30000L).build());
+        bootstrap.schedule();
+        regCenter.persistEphemeral("/" + jobName + "/sharding/0/running", "otherInstance");
+        CompletableFuture<Void> removing = CompletableFuture.runAsync(bootstrap::remove);
+        Thread.sleep(1000L);
+        assertFalse(removing.isDone());
+        assertTrue(regCenter.isExisted("/" + jobName));
+        regCenter.remove("/" + jobName + "/sharding/0/running");
+        removing.get(10L, TimeUnit.SECONDS);
+        assertFalse(regCenter.isExisted("/" + jobName));
+    }
+    
+    @Test
+    void assertRemoveGivesUpWaitingForRunningItemsAfterMaxWaitMillis() {
+        String jobName = "testRemoveGiveUpWaiting";
+        ScheduleJobBootstrap bootstrap = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder(jobName, 1).cron("0 0 0 1 1 ? 2099").maxWaitMillis(1000L).build());
+        bootstrap.schedule();
+        regCenter.persistEphemeral("/" + jobName + "/sharding/0/running", "otherInstance");
+        long startNanos = System.nanoTime();
+        bootstrap.remove();
+        assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos) >= 1000L);
+        assertFalse(regCenter.isExisted("/" + jobName));
+        assertTrue(JobRegistry.getInstance().isShutdown(jobName));
+    }
+    
+    @Test
+    void assertReleaseResourcesWhenInstanceRemovedByOthers() {
+        String jobName = "testReleaseResourcesWhenInstanceRemoved";
+        ScheduleJobBootstrap bootstrap = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder(jobName, 1).cron("0 0 0 1 1 ? 2099").build());
+        bootstrap.schedule();
+        Object setUpFacade = ReflectionUtils.getFieldValue(ReflectionUtils.getFieldValue(bootstrap, "jobScheduler"), "setUpFacade");
+        ReconcileService reconcileService = (ReconcileService) ReflectionUtils.getFieldValue(setUpFacade, "reconcileService");
+        Object jobExecutor = ReflectionUtils.getFieldValue(ReflectionUtils.getFieldValue(bootstrap, "jobScheduler"), "jobExecutor");
+        ExecutorService executorService = (ExecutorService) ReflectionUtils.getFieldValue(ReflectionUtils.getFieldValue(jobExecutor, "executorServiceReloader"), "executorService");
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(reconcileService::isRunning);
+        ZookeeperRegistryCenter otherRegCenter = new ZookeeperRegistryCenter(new ZookeeperConfiguration(testingServer.getConnectString(), "elasticjob-test"));
+        otherRegCenter.init();
+        try {
+            otherRegCenter.remove("/" + jobName + "/instances");
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> {
+                assertTrue(JobRegistry.getInstance().isShutdown(jobName));
+                assertFalse(reconcileService.isRunning());
+                assertTrue(executorService.isShutdown());
+            });
+        } finally {
+            otherRegCenter.close();
+        }
     }
 }

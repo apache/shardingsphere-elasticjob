@@ -160,6 +160,24 @@ class NacosRegistryCenterTest {
     }
     
     @Test
+    void assertRemoveSubtreeKeepsKeysWithSamePrefix() throws Exception {
+        String dataId = NacosRegistryCenter.toDataId("/job");
+        Set<String> groupKeys = new HashSet<>(Arrays.asList(
+                GroupKey.getKey(NacosRegistryCenter.toDataId("/job/config"), GROUP),
+                GroupKey.getKey(NacosRegistryCenter.toDataId("/job/servers/192.168.0.1"), GROUP),
+                GroupKey.getKey(NacosRegistryCenter.toDataId("/job2/config"), GROUP)));
+        when(configService.fuzzyWatchWithGroupKeys(eq(dataId + ".*"), eq(GROUP), any(FuzzyWatchEventWatcher.class)))
+                .thenReturn(CompletableFuture.completedFuture(groupKeys));
+        doNothing().when(configService).cancelFuzzyWatch(anyString(), anyString(), any(FuzzyWatchEventWatcher.class));
+        when(configService.removeConfig(anyString(), eq(GROUP))).thenReturn(true);
+        registryCenter.remove("/job");
+        verify(configService).removeConfig(eq(NacosRegistryCenter.toDataId("/job/config")), eq(GROUP));
+        verify(configService).removeConfig(eq(NacosRegistryCenter.toDataId("/job/servers/192.168.0.1")), eq(GROUP));
+        verify(configService).removeConfig(eq(dataId), eq(GROUP));
+        verify(configService, never()).removeConfig(eq(NacosRegistryCenter.toDataId("/job2/config")), eq(GROUP));
+    }
+    
+    @Test
     void assertPersistEphemeralAndClose() throws Exception {
         when(configService.removeConfig(anyString(), eq(GROUP))).thenReturn(true);
         when(configService.fuzzyWatchWithGroupKeys(anyString(), eq(GROUP), any(FuzzyWatchEventWatcher.class)))

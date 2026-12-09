@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
 import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.api.ElasticJob;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.SingleShardingJobFacade;
@@ -27,6 +28,8 @@ import org.apache.shardingsphere.elasticjob.spi.executor.error.handler.JobErrorH
 import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
+import org.apache.shardingsphere.elasticjob.kernel.infra.util.BlockUtils;
+import org.apache.shardingsphere.elasticjob.kernel.infra.util.BoundedWaitGuard;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.ShardingJobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.JobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
@@ -36,6 +39,8 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.config.Configuration
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.setup.JobClassNameProviderFactory;
 import org.apache.shardingsphere.elasticjob.kernel.internal.setup.SetUpFacade;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
@@ -44,6 +49,7 @@ import org.quartz.JobDetail;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
 import org.quartz.impl.StdSchedulerFactory;
+import org.quartz.listeners.SchedulerListenerSupport;
 import org.quartz.simpl.SimpleThreadPool;
 
 import java.util.Collection;
@@ -54,6 +60,7 @@ import java.util.stream.Collectors;
 /**
  * Job scheduler.
  */
+@Slf4j
 public final class JobScheduler {
     
     private static final String JOB_EXECUTOR_DATA_MAP_KEY = "jobExecutor";
@@ -75,7 +82,7 @@ public final class JobScheduler {
     @Getter
     private final JobScheduleController jobScheduleController;
     
-    private boolean shutdownStarted;
+    private volatile boolean shutdownStarted;
     
     public JobScheduler(final CoordinatorRegistryCenter regCenter, final ElasticJob elasticJob, final JobConfiguration jobConfig) {
         Preconditions.checkArgument(null != elasticJob, "Elastic job cannot be null.");
@@ -168,6 +175,13 @@ public final class JobScheduler {
             result = factory.getScheduler();
             result.getListenerManager().addTriggerListener(schedulerFacade.newJobTriggerListener());
             result.getListenerManager().addSchedulerListener(new LastFireShutdownListener(getJobConfig().getJobName(), this::isShutdownAfterLastFire, this::shutdown));
+            result.getListenerManager().addSchedulerListener(new SchedulerListenerSupport() {
+                
+                @Override
+                public void schedulerShutdown() {
+                    releaseResourcesOfRemoteShutdown();
+                }
+            });
         } catch (final SchedulerException ex) {
             throw new JobSystemException(ex);
         }
@@ -226,5 +240,60 @@ public final class JobScheduler {
         setUpFacade.tearDown();
         schedulerFacade.shutdownInstance();
         jobExecutor.shutdown();
+    }
+    
+    /**
+     * Release the resources of the job when its scheduler is shut down without {@link #shutdown()}.
+     *
+     * <p>
+     * An instance which is removed from the registry center by the others, for example by removing the job, only stops its scheduler.
+     * Without this method its listeners, its reconcile service, its executor service and its error handler would never be released.
+     * </p>
+     */
+    private void releaseResourcesOfRemoteShutdown() {
+        // This runs while the lock of the schedule controller is held, which shutdown() acquires while holding the lock of this object,
+        // so it must not lock this object.
+        if (shutdownStarted) {
+            return;
+        }
+        setUpFacade.tearDown();
+        jobExecutor.shutdown();
+    }
+    
+    /**
+     * Remove job.
+     *
+     * <p>
+     * Shutdown the job of this instance, and then remove all the data of the job from the registry center, including the configuration.
+     * The instances are removed first, so the other instances of the job shut down by themselves.
+     * It waits for the running items to finish at most {@code maxWaitMillis} of the job configuration before it removes the data.
+     * An instance which is slow to shut down may still write the data of the job after it is removed.
+     * </p>
+     */
+    public void remove() {
+        shutdown();
+        regCenter.remove(new JobNodePath(jobConfig.getJobName()).getInstancesNodePath());
+        waitForRunningItemsFinished();
+        regCenter.remove("/" + jobConfig.getJobName());
+    }
+    
+    private void waitForRunningItemsFinished() {
+        ExecutionService executionService = new ExecutionService(regCenter, jobConfig.getJobName());
+        BoundedWaitGuard waitGuard = BoundedWaitGuard.start(jobConfig.getMaxWaitMillis());
+        while (hasRunningItems(executionService)) {
+            if (waitGuard.shouldGiveUp()) {
+                log.warn("Stop waiting for the running items of job '{}' to finish, remove it anyway. The max wait is {} ms.", jobConfig.getJobName(), jobConfig.getMaxWaitMillis());
+                return;
+            }
+            BlockUtils.waitingShortTime();
+        }
+    }
+    
+    private boolean hasRunningItems(final ExecutionService executionService) {
+        try {
+            return executionService.hasRunningItems();
+        } catch (final JobConfigurationException ignored) {
+            return false;
+        }
     }
 }
