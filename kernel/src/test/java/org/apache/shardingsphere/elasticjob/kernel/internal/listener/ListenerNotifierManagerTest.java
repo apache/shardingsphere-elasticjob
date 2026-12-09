@@ -21,10 +21,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @ExtendWith(MockitoExtension.class)
 class ListenerNotifierManagerTest {
@@ -41,5 +47,30 @@ class ListenerNotifierManagerTest {
         String jobName = "test_job";
         ListenerNotifierManager.getInstance().registerJobNotifyExecutor(jobName);
         ListenerNotifierManager.getInstance().removeJobNotifyExecutor(jobName);
+    }
+    
+    @Test
+    void assertRunDelayedTaskByJobNotifyScheduler() throws InterruptedException {
+        String jobName = "test_job_for_notify_scheduler";
+        ListenerNotifierManager.getInstance().registerJobNotifyExecutor(jobName);
+        ScheduledExecutorService notifyScheduler = ListenerNotifierManager.getInstance().getJobNotifyScheduler(jobName);
+        assertThat(notifyScheduler, notNullValue(ScheduledExecutorService.class));
+        CountDownLatch latch = new CountDownLatch(1);
+        notifyScheduler.schedule(latch::countDown, 10L, TimeUnit.MILLISECONDS);
+        assertTrue(latch.await(5L, TimeUnit.SECONDS));
+        ListenerNotifierManager.getInstance().removeJobNotifyExecutor(jobName);
+    }
+    
+    @Test
+    void assertRemoveJobNotifyExecutorDiscardsDelayedTasks() throws InterruptedException {
+        String jobName = "test_job_for_discarding_delayed_tasks";
+        ListenerNotifierManager.getInstance().registerJobNotifyExecutor(jobName);
+        ScheduledExecutorService notifyScheduler = ListenerNotifierManager.getInstance().getJobNotifyScheduler(jobName);
+        ScheduledFuture<?> delayedTask = notifyScheduler.schedule(() -> {
+        }, 1L, TimeUnit.HOURS);
+        ListenerNotifierManager.getInstance().removeJobNotifyExecutor(jobName);
+        assertNull(ListenerNotifierManager.getInstance().getJobNotifyScheduler(jobName));
+        assertTrue(delayedTask.isCancelled());
+        assertTrue(notifyScheduler.awaitTermination(5L, TimeUnit.SECONDS));
     }
 }

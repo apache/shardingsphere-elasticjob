@@ -25,17 +25,24 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 
 /**
- * Manage listener's notify executor,
- * each job has its own listener notify executor.
+ * Manage listener's notify executor and notify scheduler,
+ * each job has its own listener notify executor and notify scheduler.
  */
 public final class ListenerNotifierManager {
+    
+    private static final long NOTIFY_SCHEDULER_KEEP_ALIVE_SECONDS = 60L;
     
     private static volatile ListenerNotifierManager instance;
     
     private final Map<String, ExecutorService> listenerNotifyExecutors = new ConcurrentHashMap<>();
+    
+    private final Map<String, ScheduledExecutorService> listenerNotifySchedulers = new ConcurrentHashMap<>();
     
     private ListenerNotifierManager() {
     }
@@ -56,7 +63,7 @@ public final class ListenerNotifierManager {
     }
     
     /**
-     * Register a listener notify executor for the job specified.
+     * Register a listener notify executor and a listener notify scheduler for the job specified.
      * @param jobName The job's name.
      */
     public void registerJobNotifyExecutor(final String jobName) {
@@ -65,10 +72,19 @@ public final class ListenerNotifierManager {
                 if (!listenerNotifyExecutors.containsKey(jobName)) {
                     ThreadFactory threadFactory = ThreadUtils.newGenericThreadFactory("ListenerNotify-" + jobName);
                     ExecutorService notifyExecutor = Executors.newSingleThreadExecutor(threadFactory);
+                    listenerNotifySchedulers.put(jobName, createNotifyScheduler(jobName));
                     listenerNotifyExecutors.put(jobName, notifyExecutor);
                 }
             }
         }
+    }
+    
+    private ScheduledExecutorService createNotifyScheduler(final String jobName) {
+        ScheduledThreadPoolExecutor result = new ScheduledThreadPoolExecutor(1, ThreadUtils.newGenericThreadFactory("ListenerNotifyScheduler-" + jobName));
+        result.setKeepAliveTime(NOTIFY_SCHEDULER_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS);
+        result.allowCoreThreadTimeOut(true);
+        result.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        return result;
     }
     
     /**
@@ -81,10 +97,22 @@ public final class ListenerNotifierManager {
     }
     
     /**
-     * Remove and shutdown the listener notify executor from listenerNotifyExecutors.
+     * Get the listener notify scheduler for the specified job, which runs delayed tasks of the job's listeners.
+     * Its thread is released after being idle for a while.
+     * @param jobName The job's name.
+     * @return The job listener's notify scheduler.
+     */
+    public ScheduledExecutorService getJobNotifyScheduler(final String jobName) {
+        return listenerNotifySchedulers.get(jobName);
+    }
+    
+    /**
+     * Remove and shutdown the listener notify executor and the listener notify scheduler of the job specified.
+     * Delayed tasks which have not run yet are discarded.
      * @param jobName The job's name.
      */
     public void removeJobNotifyExecutor(final String jobName) {
         Optional.ofNullable(listenerNotifyExecutors.remove(jobName)).ifPresent(ExecutorService::shutdown);
+        Optional.ofNullable(listenerNotifySchedulers.remove(jobName)).ifPresent(ExecutorService::shutdown);
     }
 }

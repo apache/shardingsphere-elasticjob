@@ -82,6 +82,11 @@ Method signature：`void shutdown(String jobName, String serverIp)`
   * jobName — Job name
   * serverIp — IP address of the job server
 
+The job instance does not stop at once. The API removes the instance node of the job from the registry center, and the job instance stops scheduling only after it has confirmed the removal about 3 seconds later.
+The registry center also removes the instance node when the session of the job instance expires, for example after a long network outage, and the job instance must keep running in that case.
+So the job instance stops only if the instance node is still missing after the confirmation and its connection to the registry center was not interrupted in the meantime.
+Otherwise it registers itself again once the connection is restored, and the shutdown has to be requested again.
+
 ### Remove job
 
 Method signature：`void remove(String jobName, String serverIp)`

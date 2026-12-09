@@ -30,12 +30,22 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -56,6 +66,9 @@ class ShutdownListenerManagerTest {
     @Mock
     private SchedulerFacade schedulerFacade;
     
+    @Mock
+    private ScheduledExecutorService confirmationScheduler;
+    
     private ShutdownListenerManager shutdownListenerManager;
     
     @BeforeEach
@@ -64,6 +77,7 @@ class ShutdownListenerManagerTest {
         shutdownListenerManager = new ShutdownListenerManager(null, "test_job");
         ReflectionUtils.setFieldValue(shutdownListenerManager, "instanceService", instanceService);
         ReflectionUtils.setFieldValue(shutdownListenerManager, "schedulerFacade", schedulerFacade);
+        ReflectionUtils.setFieldValue(shutdownListenerManager, "confirmationScheduler", confirmationScheduler);
         ReflectionUtils.setSuperclassFieldValue(shutdownListenerManager, "jobNodeStorage", jobNodeStorage);
     }
     
@@ -80,49 +94,147 @@ class ShutdownListenerManagerTest {
     
     @Test
     void assertIsShutdownAlready() {
-        shutdownListenerManager.new InstanceShutdownStatusJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@0", ""));
+        removeLocalInstance();
+        verifyNoInteractions(confirmationScheduler);
         verify(schedulerFacade, times(0)).shutdownInstance();
     }
     
     @Test
     void assertIsNotLocalInstancePath() {
-        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
-        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        registerJob();
         shutdownListenerManager.new InstanceShutdownStatusJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.2@-@0", ""));
+        verifyNoInteractions(confirmationScheduler);
         verify(schedulerFacade, times(0)).shutdownInstance();
     }
     
     @Test
     void assertUpdateLocalInstancePath() {
-        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
-        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        registerJob();
         shutdownListenerManager.new InstanceShutdownStatusJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/instances/127.0.0.1@-@0", ""));
+        verifyNoInteractions(confirmationScheduler);
         verify(schedulerFacade, times(0)).shutdownInstance();
     }
     
     @Test
     void assertRemoveLocalInstancePathForPausedJob() {
-        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
-        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        registerJob();
         when(jobScheduleController.isPaused()).thenReturn(true);
-        shutdownListenerManager.new InstanceShutdownStatusJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@0", ""));
+        removeLocalInstance();
+        verifyNoInteractions(confirmationScheduler);
         verify(schedulerFacade, times(0)).shutdownInstance();
     }
     
     @Test
-    void assertRemoveLocalInstancePathForReconnectedRegistryCenter() {
-        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
-        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
-        when(instanceService.isLocalJobInstanceExisted()).thenReturn(true);
-        shutdownListenerManager.new InstanceShutdownStatusJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@0", ""));
+    void assertRemoveLocalInstancePathWhenRegistryCenterUnavailable() {
+        registerJob();
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        removeLocalInstance();
+        verifyNoInteractions(confirmationScheduler);
         verify(schedulerFacade, times(0)).shutdownInstance();
     }
     
     @Test
     void assertRemoveLocalInstancePath() {
+        registerJob();
+        removeLocalInstance();
+        verify(schedulerFacade, times(0)).shutdownInstance();
+        getShutdownConfirmation().run();
+        verify(schedulerFacade).shutdownInstance();
+    }
+    
+    @Test
+    void assertRemoveLocalInstancePathAfterRegistryCenterReconnected() {
+        registerJob();
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+        removeLocalInstance();
+        getShutdownConfirmation().run();
+        verify(schedulerFacade).shutdownInstance();
+    }
+    
+    @Test
+    void assertRemoveLocalInstancePathThenRegistryCenterUnavailable() {
+        registerJob();
+        removeLocalInstance();
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        getShutdownConfirmation().run();
+        verify(instanceService, times(0)).isLocalJobInstanceExisted();
+        verify(schedulerFacade, times(0)).shutdownInstance();
+    }
+    
+    @Test
+    void assertRemoveLocalInstancePathThenRegistryCenterReconnected() {
+        registerJob();
+        removeLocalInstance();
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+        getShutdownConfirmation().run();
+        verify(instanceService, times(0)).isLocalJobInstanceExisted();
+        verify(schedulerFacade, times(0)).shutdownInstance();
+    }
+    
+    @Test
+    void assertRemoveLocalInstancePathThenRecreated() {
+        registerJob();
+        when(instanceService.isLocalJobInstanceExisted()).thenReturn(true);
+        removeLocalInstance();
+        getShutdownConfirmation().run();
+        verify(schedulerFacade, times(0)).shutdownInstance();
+    }
+    
+    @Test
+    void assertRemoveLocalInstancePathThenRegistryCenterUnavailableWhileConfirming() {
+        registerJob();
+        when(instanceService.isLocalJobInstanceExisted()).thenAnswer(invocation -> {
+            JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+            return false;
+        });
+        removeLocalInstance();
+        getShutdownConfirmation().run();
+        verify(instanceService).isLocalJobInstanceExisted();
+        verify(schedulerFacade, times(0)).shutdownInstance();
+    }
+    
+    @Test
+    void assertRemoveLocalInstancePathThenJobShutdown() {
+        registerJob();
+        removeLocalInstance();
+        JobRegistry.getInstance().shutdown("test_job");
+        getShutdownConfirmation().run();
+        verify(instanceService, times(0)).isLocalJobInstanceExisted();
+        verify(schedulerFacade, times(0)).shutdownInstance();
+    }
+    
+    @Test
+    void assertRemoveLocalInstancePathWhenShutdownConfirmationRejected() {
+        registerJob();
+        when(confirmationScheduler.schedule(any(Runnable.class), anyLong(), any(TimeUnit.class))).thenThrow(RejectedExecutionException.class);
+        assertDoesNotThrow(this::removeLocalInstance);
+        verify(schedulerFacade, times(0)).shutdownInstance();
+    }
+    
+    @Test
+    void assertRemoveLocalInstancePathWhenShutdownConfirmationFailed() {
+        registerJob();
+        when(instanceService.isLocalJobInstanceExisted()).thenThrow(IllegalStateException.class);
+        removeLocalInstance();
+        Runnable shutdownConfirmation = getShutdownConfirmation();
+        assertDoesNotThrow(shutdownConfirmation::run);
+        verify(schedulerFacade, times(0)).shutdownInstance();
+    }
+    
+    private void registerJob() {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+    }
+    
+    private void removeLocalInstance() {
         shutdownListenerManager.new InstanceShutdownStatusJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@0", ""));
-        verify(schedulerFacade).shutdownInstance();
+    }
+    
+    private Runnable getShutdownConfirmation() {
+        ArgumentCaptor<Runnable> result = ArgumentCaptor.forClass(Runnable.class);
+        verify(confirmationScheduler).schedule(result.capture(), eq(ShutdownListenerManager.SHUTDOWN_CONFIRMATION_DELAY_MILLISECONDS), eq(TimeUnit.MILLISECONDS));
+        return result.getValue();
     }
 }

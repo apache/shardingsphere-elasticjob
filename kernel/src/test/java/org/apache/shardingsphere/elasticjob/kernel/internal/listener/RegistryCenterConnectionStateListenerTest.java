@@ -34,7 +34,11 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Arrays;
+import java.util.OptionalLong;
 
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -78,6 +82,7 @@ class RegistryCenterConnectionStateListenerTest {
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         regCenterConnectionStateListener.onStateChanged(null, State.UNAVAILABLE);
         verify(jobScheduleController).pauseJob();
+        assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
         JobRegistry.getInstance().shutdown("test_job");
     }
     
@@ -86,6 +91,7 @@ class RegistryCenterConnectionStateListenerTest {
         regCenterConnectionStateListener.onStateChanged(null, State.UNAVAILABLE);
         verify(jobScheduleController, times(0)).pauseJob();
         verify(jobScheduleController, times(0)).resumeJob();
+        assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job"), is(OptionalLong.of(0L)));
     }
     
     @Test
@@ -98,6 +104,7 @@ class RegistryCenterConnectionStateListenerTest {
         verify(serverService).persistOnline(true);
         verify(executionService).clearRunningInfo(Arrays.asList(0, 1));
         verify(jobScheduleController).resumeJob();
+        assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job"), is(OptionalLong.of(1L)));
         JobRegistry.getInstance().shutdown("test_job");
     }
     
