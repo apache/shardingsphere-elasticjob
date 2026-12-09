@@ -42,6 +42,7 @@ class ClassPathJobScannerTest {
         BeanDefinition scheduleJobBootstrap = registry.getBeanDefinition("scheduledScannerJob");
         assertThat(scheduleJobBootstrap.getBeanClassName(), is(ScheduleJobBootstrap.class.getName()));
         assertThat(scheduleJobBootstrap.getInitMethodName(), is("schedule"));
+        assertThat(scheduleJobBootstrap.getDestroyMethodName(), is("shutdown"));
         ConstructorArgumentValues args = scheduleJobBootstrap.getConstructorArgumentValues();
         assertThat(args.getArgumentCount(), is(2));
     }
@@ -54,6 +55,7 @@ class ClassPathJobScannerTest {
         BeanDefinition oneOffJobBootstrap = registry.getBeanDefinition("oneOffScannerJob");
         assertThat(oneOffJobBootstrap.getBeanClassName(), is(OneOffJobBootstrap.class.getName()));
         assertNull(oneOffJobBootstrap.getInitMethodName());
+        assertThat(oneOffJobBootstrap.getDestroyMethodName(), is("shutdown"));
         ConstructorArgumentValues args = oneOffJobBootstrap.getConstructorArgumentValues();
         assertThat(args.getArgumentCount(), is(2));
     }
@@ -67,6 +69,7 @@ class ClassPathJobScannerTest {
         assertNotNull(customJobBootstrap);
         assertThat(customJobBootstrap.getBeanClassName(), is(ScheduleJobBootstrap.class.getName()));
         assertThat(customJobBootstrap.getInitMethodName(), is("schedule"));
+        assertThat(customJobBootstrap.getDestroyMethodName(), is("shutdown"));
         assertThat(customJobBootstrap.getConstructorArgumentValues().getArgumentCount(), is(2));
     }
     
@@ -92,6 +95,7 @@ class ClassPathJobScannerTest {
         BeanDefinition scheduleJobBootstrap = registry.getBeanDefinition("scheduledScannerJob");
         assertThat(scheduleJobBootstrap.getBeanClassName(), is(ScheduleJobBootstrap.class.getName()));
         assertThat(scheduleJobBootstrap.getInitMethodName(), is("schedule"));
+        assertThat(scheduleJobBootstrap.getDestroyMethodName(), is("shutdown"));
         assertThat(scheduleJobBootstrap.getConstructorArgumentValues().getArgumentCount(), is(2));
     }
 }

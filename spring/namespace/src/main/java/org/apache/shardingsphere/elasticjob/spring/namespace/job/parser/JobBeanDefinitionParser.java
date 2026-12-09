@@ -39,6 +39,11 @@ import java.util.Map;
 
 /**
  * Job bean definition parser.
+ *
+ * <p>
+ * The job bootstrap is shut down when the application context is closed. Spring does not infer the destroy method of a bean definition built here,
+ * so it is set explicitly. The bootstrap references the registry center, therefore Spring destroys the bootstrap before it closes the registry center.
+ * </p>
  */
 public final class JobBeanDefinitionParser extends AbstractBeanDefinitionParser {
     
@@ -51,6 +56,7 @@ public final class JobBeanDefinitionParser extends AbstractBeanDefinitionParser 
             factory = BeanDefinitionBuilder.rootBeanDefinition(ScheduleJobBootstrap.class);
             factory.setInitMethodName("schedule");
         }
+        factory.setDestroyMethodName("shutdown");
         factory.addConstructorArgReference(element.getAttribute(JobBeanDefinitionTag.REGISTRY_CENTER_REF_ATTRIBUTE));
         String jobType = element.getAttribute(JobBeanDefinitionTag.JOB_TYPE_ATTRIBUTE);
         if (!Strings.isNullOrEmpty(jobType)) {

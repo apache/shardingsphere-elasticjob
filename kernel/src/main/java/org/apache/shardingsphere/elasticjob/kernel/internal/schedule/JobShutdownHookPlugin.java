@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
@@ -40,6 +41,9 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
     @Setter
     private boolean cleanShutdown = true;
     
+    @Getter(AccessLevel.NONE)
+    private Thread shutdownHook;
+    
     @Override
     public void initialize(final String name, final Scheduler scheduler, final ClassLoadHelper classLoadHelper) throws SchedulerException {
         jobName = scheduler.getSchedulerName();
@@ -58,8 +62,17 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
         
     }
     
+    /**
+     * Remove the JVM shutdown hook, and then remove the leader and the instance from the registry center.
+     *
+     * <p>
+     * The JVM shutdown hook is only needed while the scheduler is running. Removing it when the scheduler is shut down by other means than the hook
+     * keeps the hooks of the jobs, which are created and shut down repeatedly, from piling up.
+     * </p>
+     */
     @Override
     public void shutdown() {
+        removeShutdownHook();
         CoordinatorRegistryCenter regCenter = JobRegistry.getInstance().getRegCenter(jobName);
         if (null == regCenter) {
             return;
@@ -73,7 +86,7 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
     
     private void registerShutdownHook() {
         log.info("Registering Quartz shutdown hook. {}", jobName);
-        Thread t = new Thread("Quartz Shutdown-Hook " + jobName) {
+        shutdownHook = new Thread("Quartz Shutdown-Hook " + jobName) {
             
             @Override
             public void run() {
@@ -84,6 +97,17 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
                 }
             }
         };
-        Runtime.getRuntime().addShutdownHook(t);
+        Runtime.getRuntime().addShutdownHook(shutdownHook);
+    }
+    
+    private void removeShutdownHook() {
+        if (null == shutdownHook) {
+            return;
+        }
+        try {
+            Runtime.getRuntime().removeShutdownHook(shutdownHook);
+        } catch (final IllegalStateException ex) {
+            log.debug("The JVM is shutting down, keep Quartz shutdown hook. {}", jobName);
+        }
     }
 }

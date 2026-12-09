@@ -74,6 +74,8 @@ public final class JobScheduler {
     @Getter
     private final JobScheduleController jobScheduleController;
     
+    private boolean shutdownStarted;
+    
     public JobScheduler(final CoordinatorRegistryCenter regCenter, final ElasticJob elasticJob, final JobConfiguration jobConfig) {
         Preconditions.checkArgument(null != elasticJob, "Elastic job cannot be null.");
         this.regCenter = regCenter;
@@ -197,8 +199,18 @@ public final class JobScheduler {
     
     /**
      * Shutdown job.
+     *
+     * <p>
+     * A job is shut down only once, so that it is safe for both the application and the container to shut it down.
+     * Calling this method again does nothing, even if the first call has thrown an exception,
+     * because repeating a shutdown which failed on an unavailable registry center only blocks for as long again.
+     * </p>
      */
-    public void shutdown() {
+    public synchronized void shutdown() {
+        if (shutdownStarted) {
+            return;
+        }
+        shutdownStarted = true;
         // Stop the schedule controller before tearing down the registry center.
         jobScheduleController.shutdown(false);
         setUpFacade.tearDown();

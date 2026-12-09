@@ -18,6 +18,8 @@
 package org.apache.shardingsphere.elasticjob.reg.zookeeper;
 
 import org.apache.curator.framework.CuratorFramework;
+import org.apache.curator.framework.api.BackgroundVersionable;
+import org.apache.curator.framework.api.DeleteBuilder;
 import org.apache.curator.framework.api.ExistsBuilder;
 import org.apache.curator.framework.api.GetChildrenBuilder;
 import org.apache.curator.framework.api.GetDataBuilder;
@@ -28,9 +30,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.stubbing.OngoingStubbing;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -50,6 +54,12 @@ class ZookeeperRegistryCenterClosedRaceTest {
     
     @Mock
     private ExistsBuilder existsBuilder;
+    
+    @Mock
+    private DeleteBuilder deleteBuilder;
+    
+    @Mock
+    private BackgroundVersionable deleteChildrenBuilder;
     
     @Test
     void assertGetDirectlyReturnsNullWhenClosedAfterCheck() throws Exception {
@@ -76,12 +86,51 @@ class ZookeeperRegistryCenterClosedRaceTest {
     }
     
     @Test
+    void assertGetNumChildrenReturnsZeroWhenClosedAfterCheck() throws Exception {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STARTED, CuratorFrameworkState.STOPPED);
+        when(client.checkExists()).thenReturn(existsBuilder);
+        when(existsBuilder.forPath("/test")).thenThrow(new IllegalStateException("Client is not started or has been closed"));
+        assertThat(newRegCenter().getNumChildren("/test"), is(0));
+    }
+    
+    @Test
+    void assertRemoveReturnsWhenClosedAfterCheck() throws Exception {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STARTED, CuratorFrameworkState.STOPPED);
+        mockDelete().thenThrow(new IllegalStateException("Client is not started or has been closed"));
+        ZookeeperRegistryCenter regCenter = newRegCenter();
+        assertDoesNotThrow(() -> regCenter.remove("/test"));
+    }
+    
+    @Test
     void assertGetDirectlyStillThrowsWhenNotClosed() throws Exception {
         when(client.getState()).thenReturn(CuratorFrameworkState.STARTED);
         when(client.getData()).thenReturn(getDataBuilder);
         when(getDataBuilder.forPath("/test")).thenThrow(new RuntimeException("boom"));
         ZookeeperRegistryCenter regCenter = newRegCenter();
         assertThrows(RegException.class, () -> regCenter.getDirectly("/test"));
+    }
+    
+    @Test
+    void assertGetNumChildrenStillThrowsWhenNotClosed() throws Exception {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STARTED);
+        when(client.checkExists()).thenReturn(existsBuilder);
+        when(existsBuilder.forPath("/test")).thenThrow(new RuntimeException("boom"));
+        ZookeeperRegistryCenter regCenter = newRegCenter();
+        assertThrows(RegException.class, () -> regCenter.getNumChildren("/test"));
+    }
+    
+    @Test
+    void assertRemoveStillThrowsWhenNotClosed() throws Exception {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STARTED);
+        mockDelete().thenThrow(new RuntimeException("boom"));
+        ZookeeperRegistryCenter regCenter = newRegCenter();
+        assertThrows(RegException.class, () -> regCenter.remove("/test"));
+    }
+    
+    private OngoingStubbing<Void> mockDelete() throws Exception {
+        when(client.delete()).thenReturn(deleteBuilder);
+        when(deleteBuilder.deletingChildrenIfNeeded()).thenReturn(deleteChildrenBuilder);
+        return when(deleteChildrenBuilder.forPath("/test"));
     }
     
     private ZookeeperRegistryCenter newRegCenter() {

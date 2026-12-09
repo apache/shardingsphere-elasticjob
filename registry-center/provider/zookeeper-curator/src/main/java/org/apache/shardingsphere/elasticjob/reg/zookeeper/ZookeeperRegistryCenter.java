@@ -238,6 +238,9 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
+            if (isClientClosed()) {
+                return 0;
+            }
             RegExceptionHandler.handleException(ex);
         }
         return 0;
@@ -327,11 +330,17 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     
     @Override
     public void remove(final String key) {
+        if (isClientClosed()) {
+            return;
+        }
         try {
             client.delete().deletingChildrenIfNeeded().forPath(key);
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
+            if (isClientClosed()) {
+                return;
+            }
             RegExceptionHandler.handleException(ex);
         }
     }

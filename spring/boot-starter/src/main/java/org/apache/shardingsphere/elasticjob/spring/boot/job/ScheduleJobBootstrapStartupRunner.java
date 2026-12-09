@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.spring.boot.job;
 
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.shardingsphere.elasticjob.bootstrap.JobBootstrap;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
@@ -36,9 +37,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * ElasticJob startup runner.
  *
- * <p>Stops all scheduled job bootstraps when the application context closes.
- * Stopping in the lifecycle phase runs before the registry center beans are destroyed,
- * so no scheduled trigger fires against an already closed registry center.</p>
+ * <p>Shuts down all job bootstraps, both scheduled and one-off, when the application context closes.
+ * Shutting down in the lifecycle phase runs before the registry center beans are destroyed,
+ * so no scheduled trigger fires against an already closed registry center.
+ * The job bootstraps created from the {@code elasticjob.jobs} properties are registered as singletons,
+ * so Spring never calls a destroy method on them and this runner is the only one that shuts them down.</p>
  *
  * <p>A regular {@code stop()} only pauses the triggers so that a subsequent
  * {@code start()} can resume them. Permanent cleanup happens on actual context
@@ -101,7 +104,7 @@ public class ScheduleJobBootstrapStartupRunner implements CommandLineRunner, Sma
             return;
         }
         running = false;
-        getJobBootstraps().forEach(this::shutdownQuietly);
+        applicationContext.getBeansOfType(JobBootstrap.class).values().forEach(this::shutdownQuietly);
     }
     
     private Collection<ScheduleJobBootstrap> getJobBootstraps() {
@@ -124,11 +127,11 @@ public class ScheduleJobBootstrapStartupRunner implements CommandLineRunner, Sma
         }
     }
     
-    private void shutdownQuietly(final ScheduleJobBootstrap jobBootstrap) {
+    private void shutdownQuietly(final JobBootstrap jobBootstrap) {
         try {
             jobBootstrap.shutdown();
         } catch (final JobSystemException | RegException ex) {
-            log.warn("Failed to shut down scheduled job bootstrap.", ex);
+            log.warn("Failed to shut down job bootstrap.", ex);
         }
     }
     

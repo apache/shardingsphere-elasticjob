@@ -114,6 +114,22 @@ class ScheduleJobBootstrapGracefulShutdownTest {
         assertTrue(JobRegistry.getInstance().isShutdown(jobName));
     }
     
+    @Test
+    void assertOneOffJobsShutDownOnContextClose() {
+        String jobName = "oneOffGracefulShutdownJob";
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(ElasticJobAutoConfiguration.class))
+                .withUserConfiguration(TestJobConfiguration.class)
+                .withPropertyValues(
+                        "elasticjob.reg-center.serverLists=" + testingServer.getConnectString(),
+                        "elasticjob.reg-center.namespace=one-off-graceful-shutdown-test",
+                        "elasticjob.jobs.oneOffGracefulShutdownJob.elasticJobClass=org.apache.shardingsphere.elasticjob.spring.boot.job.ScheduleJobBootstrapGracefulShutdownTest$CountingJob",
+                        "elasticjob.jobs.oneOffGracefulShutdownJob.jobBootstrapBeanName=oneOffGracefulShutdownJobBootstrap",
+                        "elasticjob.jobs.oneOffGracefulShutdownJob.shardingTotalCount=1")
+                .run(context -> assertFalse(JobRegistry.getInstance().isShutdown(jobName)));
+        assertTrue(JobRegistry.getInstance().isShutdown(jobName));
+    }
+    
     @Configuration
     static class TestJobConfiguration {
         
