@@ -137,3 +137,27 @@ execute接口将输出：
 ```
 execute from source : ejob, shardingContext : {"jobName":"scriptElasticDemoJob","shardingTotalCount":3,"jobParameter":"","shardingItem":0,"shardingParameter":"Beijing"}
 ```
+
+## 执行超时
+
+配置了属性 `executionTimeoutMillis` 后，分片项超过超时时间仍在执行时，执行该分片项的线程会被中断。
+Java 无法强制停止线程，因此作业需要响应中断，否则作业会继续运行并占用其线程。
+详情请参见[配置手册](/cn/user-manual/configuration)。
+
+`Thread.sleep()`、`Object.wait()`、`BlockingQueue.take()` 等阻塞操作会在线程被中断时抛出 `InterruptedException`，应让它向上抛出作业。
+不会阻塞的循环应检查线程的中断标志。
+
+```java
+public class MyElasticJob implements SimpleJob {
+    
+    @Override
+    public void execute(ShardingContext context) {
+        for (Foo each : loadData(context)) {
+            if (Thread.currentThread().isInterrupted()) {
+                return;
+            }
+            process(each);
+        }
+    }
+}
+```

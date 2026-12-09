@@ -69,6 +69,7 @@ Include IP and port, multiple addresses are separated by commas.
 | staticSharding                    | boolean    | false          | Keep the sharding result once the job has been sharded                              |
 | maxWaitMillis                     | long       | 60000          | Maximum time in milliseconds that the sharding and leader election wait loops block before giving up |
 | shutdownAfterLastFire             | boolean    | false          | Shut down the job on the local instance after its CRON expression has fired for the last time |
+| executionTimeoutMillis            | long       | 0 (no timeout) | Execution timeout in milliseconds of each sharding item, a sharding item still running after it is interrupted and reported as failed |
 
 ### Core Configuration Description
 
@@ -163,6 +164,44 @@ If the value is `true`, the job is shut down on the local instance once its CRON
 - A job that has been shut down can no longer be triggered, neither manually nor by failover. In particular, failover cannot recover the sharding items of an instance that crashed during the last fire once the other instances have shut down. To run the job again, start it again.
 - The value is read when the CRON expression has no more fire times, so a change made in the registry center while the job is running is also honored.
 - It is ignored by one-off jobs and by jobs without a CRON expression. If the CRON expression has no fire time at all when the job starts, the job fails to start regardless of this value.
+
+**executionTimeoutMillis:**
+
+The execution timeout in milliseconds of each sharding item. Defaults to `0`, which means no timeout. A negative value is rejected.
+
+The timeout is counted for each sharding item separately, from the moment the sharding item starts to execute. The time spent waiting for a free thread of the job executor thread pool is not counted.
+When a sharding item is still running after the timeout, ElasticJob:
+
+1. interrupts the thread executing the sharding item;
+2. records the sharding item as failed, with the timeout as the failure cause, in the event tracing, and reports the job execution with the `TASK_ERROR` status;
+3. calls the job error handler with a `JobExecutionTimeoutException` (in package `org.apache.shardingsphere.elasticjob.kernel.infra.exception`), which holds the sharding item and the timeout, and whose stack trace is the one of the thread executing the sharding item when the timeout elapsed, so that it shows where the job was stuck;
+4. stops waiting for the sharding item, so the job execution finishes without waiting for it, which includes clearing the running status of the sharding items.
+
+When the timeout is enabled, all sharding items, even if the job has only one sharding item, are executed by the job executor thread pool instead of the scheduling thread. Without a timeout, a job with only one sharding item is still executed by the scheduling thread.
+
+*The timeout is cooperative.* Java cannot stop a thread forcibly. The interruption sets the interrupted flag of the thread and wakes it up if it is blocked in `Thread.sleep()`, `Object.wait()`, `BlockingQueue.take()` or another interruptible operation, which then throws `InterruptedException`.
+The job has to respond to it, by letting `InterruptedException` propagate or by checking `Thread.currentThread().isInterrupted()` in long-running loops, otherwise it keeps running until it returns by itself.
+The result of a sharding item returning after its timeout is discarded: no execution event is posted for it and it is not reported again.
+
+| Job type | When the timeout elapses |
+|:---------|:-------------------------|
+| Simple job | Interrupts the thread running `execute`. The business code has to respond to the interruption. |
+| Dataflow job | Interrupts the thread running `fetchData` or `processData`, the business code has to respond to the interruption. A streaming job also stops fetching data once its thread is interrupted, even if the last fetch returned data. |
+| Script job | Interrupts the thread running the script, which makes the script executor destroy the script process. Child processes started by the script are not destroyed and may keep running. |
+| HTTP job | The blocking read of the HTTP request cannot be interrupted. The sharding item is reported as timed out, but its thread keeps waiting for the response until `http.connect.timeout.milliseconds` or `http.read.timeout.milliseconds` elapses, so set them according to the execution timeout. |
+
+A job that does not respond to the interruption:
+
+- keeps running in the background, and keeps occupying a thread of the job executor thread pool until it returns;
+- is not tracked any more, the running status of its sharding item is cleared like for any other failed sharding item. The sharding item is executed again at the next trigger, which overlaps with the previous run if that one is still running, so the job should be idempotent;
+- delays the following sharding items if it takes all the threads of the pool, such as the single thread of the `SINGLE_THREAD` thread pool. They wait in the queue of the pool, the timeout does not count their waiting time, and the job execution waits for them. Use a thread pool with more threads, and make the job respond to the interruption.
+
+Relationship with other features:
+
+- `jobErrorHandlerType`: a timeout is handled by the job error handler like any other failure, see [Error Handler Strategy](/en/user-manual/configuration/built-in-strategy/error-handler). The job error handler is called after all the sharding items of the execution have finished or timed out.
+- `misfire`: a timeout ends the job execution sooner, so a misfired execution starts sooner. The timeout applies to a misfired execution too.
+- `failover`: failover only takes over the sharding items of crashed job servers. A sharding item that timed out is a failed sharding item of the execution, it is not failed over to another job server, and is executed again at the next trigger.
+- Registry center: the attribute is stored in the job configuration only if it is set. Older versions fail to read the configuration of a job with the timeout, so upgrade all the job servers and the console before configuring it.
 
 ## Job Listener Configuration
 
