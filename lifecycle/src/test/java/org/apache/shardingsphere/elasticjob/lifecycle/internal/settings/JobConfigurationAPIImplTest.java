@@ -38,7 +38,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -125,6 +127,60 @@ class JobConfigurationAPIImplTest {
         ArgumentCaptor<String> actual = ArgumentCaptor.forClass(String.class);
         verify(regCenter).update(eq("/test_job/config"), actual.capture());
         assertThat(actual.getValue(), not(containsString("shutdownAfterLastFire")));
+    }
+    
+    @Test
+    void assertGetFixedRateJobConfig() {
+        when(regCenter.getDirectly("/test_job/config")).thenReturn(LifecycleYamlConstants.getSimpleFixedRateJobYaml("test_job", "desc"));
+        JobConfigurationPOJO actual = jobConfigAPI.getJobConfiguration("test_job");
+        assertNull(actual.getCron());
+        assertThat(actual.getFixedRateMillis(), is(500L));
+        assertThat(actual.getShardingTotalCount(), is(3));
+        verify(regCenter).getDirectly("/test_job/config");
+    }
+    
+    @Test
+    void assertGetJobConfigWithoutFixedRate() {
+        when(regCenter.getDirectly("/test_job/config")).thenReturn(LifecycleYamlConstants.getDataflowJobYaml());
+        assertNull(jobConfigAPI.getJobConfiguration("test_job").getFixedRateMillis());
+    }
+    
+    @Test
+    void assertUpdateJobConfigWithFixedRate() {
+        JobConfigurationPOJO jobConfig = new JobConfigurationPOJO();
+        jobConfig.setJobName("test_job");
+        jobConfig.setFixedRateMillis(500L);
+        jobConfig.setShardingTotalCount(3);
+        jobConfig.setJobParameter("param");
+        jobConfig.setMonitorExecution(true);
+        jobConfig.setFailover(false);
+        jobConfig.setMisfire(true);
+        jobConfig.setMaxTimeDiffSeconds(-1);
+        jobConfig.setReconcileIntervalMinutes(10);
+        jobConfig.setDescription("");
+        jobConfigAPI.updateJobConfiguration(jobConfig);
+        verify(regCenter).update("/test_job/config", LifecycleYamlConstants.getFixedRateJobYaml());
+    }
+    
+    @Test
+    void assertUpdateJobConfigWithCronAndFixedRate() {
+        JobConfigurationPOJO jobConfig = new JobConfigurationPOJO();
+        jobConfig.setJobName("test_job");
+        jobConfig.setCron("0/1 * * * * ?");
+        jobConfig.setFixedRateMillis(500L);
+        jobConfig.setShardingTotalCount(3);
+        assertThrows(IllegalArgumentException.class, () -> jobConfigAPI.updateJobConfiguration(jobConfig));
+        verify(regCenter, never()).update(anyString(), anyString());
+    }
+    
+    @Test
+    void assertUpdateJobConfigWithNegativeFixedRate() {
+        JobConfigurationPOJO jobConfig = new JobConfigurationPOJO();
+        jobConfig.setJobName("test_job");
+        jobConfig.setFixedRateMillis(-1L);
+        jobConfig.setShardingTotalCount(3);
+        assertThrows(IllegalArgumentException.class, () -> jobConfigAPI.updateJobConfiguration(jobConfig));
+        verify(regCenter, never()).update(anyString(), anyString());
     }
     
     @Test
