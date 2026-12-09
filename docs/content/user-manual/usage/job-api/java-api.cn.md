@@ -481,3 +481,31 @@ public class JobDemo {
     }
 }
 ```
+
+### 多个错误处理策略
+
+可以通过逗号分隔同时配置多个策略，它们按配置的顺序依次执行；某个策略抛出异常（例如 `THROW`）不会影响后面的策略继续执行。请参考 [这里](/cn/user-manual/configuration/built-in-strategy/error-handler/#多个错误处理策略) 了解更多。
+
+```java
+public class JobDemo {
+    
+    public static void main(String[] args) {
+        //  定时调度作业
+        new ScheduleJobBootstrap(createRegistryCenter(), new MyJob(), createScheduleJobConfiguration()).schedule();
+    }
+    
+    private static JobConfiguration createScheduleJobConfiguration() {
+        // 创建定时作业配置， 先发送邮件和钉钉通知，最后抛出异常
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("myScheduleJob", 3).cron("0/5 * * * * ?").jobErrorHandlerType("EMAIL,DINGTALK,THROW").build();
+        // 多个策略的属性配置在一起，与上文的邮件通知策略和钉钉通知策略相同
+        setEmailProperties(jobConfig);
+        setDingtalkProperties(jobConfig);
+        return jobConfig;
+    }
+
+    private static CoordinatorRegistryCenter createRegistryCenter() {
+        // 配置注册中心
+        ...
+    }
+}
+```

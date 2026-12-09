@@ -59,7 +59,7 @@ Include IP and port, multiple addresses are separated by commas.
 | reconcileIntervalMinutes          | int        | 10             | Service scheduling interval in minutes for repairing job server inconsistent state  |
 | jobShardingStrategyType           | String     | AVG_ALLOCATION | Job sharding strategy type                                                          |
 | jobExecutorThreadPoolSizeProviderType | String | CPU            | Job thread pool handler type                                                        |
-| jobErrorHandlerType               | String     |                | Job error handler type                                                              |
+| jobErrorHandlerType               | String     |                | Job error handler type, multiple types are separated by commas                      |
 | jobListenerTypes                  | `Collection<String>` | empty (no listener) | Job listener types                                                     |
 | description                       | String     |                | Job description                                                                     |
 | props                             | Properties |                | Job properties                                                                      |
@@ -117,6 +117,8 @@ For details, see [Job Sharding Strategy](/en/user-manual/configuration/built-in-
 For details, see [Thread Pool Strategy](/en/user-manual/configuration/built-in-strategy/thread-pool).
 
 **jobErrorHandlerType:**
+
+Multiple types can be separated by commas, such as `EMAIL,DINGTALK,THROW`. They are invoked one by one in the declared order, and all of them are invoked even if some of them throw an exception.
 
 For details, see [Error Handler Strategy](/en/user-manual/configuration/built-in-strategy/error-handler).
 

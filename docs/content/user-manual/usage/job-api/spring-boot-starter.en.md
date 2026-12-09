@@ -321,3 +321,26 @@ elasticjob:
           connectTimeoutMilliseconds: 3000
           readTimeoutMilliseconds: 5000
 ```
+
+### Multiple Error Handler Strategies
+
+Multiple strategies can be configured for one job by separating the types with commas. They are invoked one by one in the declared order, and a strategy that throws an exception, such as `THROW`, does not prevent the following strategies from being invoked. Please refer to [here](/en/user-manual/configuration/built-in-strategy/error-handler/#multiple-error-handler-strategies) for more details.
+
+```yaml
+elasticjob:
+  regCenter:
+    ...
+  jobs:
+    ...
+    jobErrorHandlerType: EMAIL,DINGTALK,THROW
+    props:
+      email:
+        host: host
+        port: 465
+        username: username
+        password: password
+        from: from@xxx.xx
+        to: to1@xxx.xx,to2@xxx.xx
+      dingtalk:
+        webhook: you_webhook
+```

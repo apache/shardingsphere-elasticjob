@@ -193,6 +193,8 @@ public final class SpringMain {
 | 企业微信通知策略   | 发送企业微信消息通知，但不中断作业执行 |        |        | 是          |
 | 钉钉通知策略     | 发送钉钉消息通知，但不中断作业执行   |        |        | 是          |
 
+可以通过逗号分隔为同一个作业配置多个策略，例如 `EMAIL,DINGTALK,THROW`，它们按配置的顺序依次执行，某个策略抛出异常不会影响后面的策略继续执行。请参考 [这里](/cn/user-manual/configuration/built-in-strategy/error-handler/#多个错误处理策略) 了解更多。
+
 以下示例用于展示如何通过 Spring 命名空间配置错误处理策略。
 
 
@@ -249,6 +251,19 @@ public final class SpringMain {
             <prop key="dingtalk.secret">${secret}</prop>
             <prop key="dingtalk.connectTimeoutMilliseconds">${connectTimeoutMilliseconds}</prop>
             <prop key="dingtalk.readTimeoutMilliseconds">${readTimeoutMilliseconds}</prop>
+        </props>
+    </elasticjob:job>
+    
+    <!-- 多个错误处理策略，先发送邮件和钉钉通知，最后抛出异常 -->
+    <elasticjob:job  ... job-error-handler-type="EMAIL,DINGTALK,THROW">
+        <props>
+            <prop key="email.host">${host}</prop>
+            <prop key="email.port">${port}</prop>
+            <prop key="email.username">${username}</prop>
+            <prop key="email.password">${password}</prop>
+            <prop key="email.from">${from}</prop>
+            <prop key="email.to">${to}</prop>
+            <prop key="dingtalk.webhook">${webhook}</prop>
         </props>
     </elasticjob:job>
 </beans>
