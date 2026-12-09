@@ -10,7 +10,7 @@ chapter = true
 public class JobMain {
     
     public static void main(String[] args) {
-        new ScheduleJobBootstrap(createRegistryCenter(), createJobConfiguration()).schedule();
+        new ScheduleJobBootstrap(createRegistryCenter(), new MyJob(), createJobConfiguration()).schedule();
     }
     
     private static CoordinatorRegistryCenter createRegistryCenter() {
@@ -20,8 +20,7 @@ public class JobMain {
     }
     
     private static JobConfiguration createJobConfiguration() {
-        JobConfiguration jobConfiguration = JobConfiguration.newBuilder("test", 2)
-                                .jobListenerTypes("simpleJobListener", "distributeOnceJobListener").build();
+        return JobConfiguration.newBuilder("test", 2).cron("0/5 * * * * ?").jobListenerTypes("simpleJobListener").build();
     }
 }
 ```
@@ -32,7 +31,7 @@ public class JobMain {
 public class JobMain {
     
     public static void main(String[] args) {
-        new ScheduleJobBootstrap(createRegistryCenter(), createJobConfiguration()).schedule();
+        new ScheduleJobBootstrap(createRegistryCenter(), new MyJob(), createJobConfiguration()).schedule();
     }
     
     private static CoordinatorRegistryCenter createRegistryCenter() {
@@ -42,8 +41,7 @@ public class JobMain {
     }
     
     private static JobConfiguration createJobConfiguration() {
-        JobConfiguration jobConfiguration = JobConfiguration.newBuilder("test", 2)
-                        .jobListenerTypes("simpleJobListener", "distributeOnceJobListener").build();
+        return JobConfiguration.newBuilder("test", 2).cron("0/5 * * * * ?").jobListenerTypes("distributeOnceJobListener").build();
     }
 }
 ```
