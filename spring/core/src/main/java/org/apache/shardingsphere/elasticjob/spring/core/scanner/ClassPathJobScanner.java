@@ -22,6 +22,7 @@ import org.apache.shardingsphere.elasticjob.annotation.ElasticJobConfiguration;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.OneOffJobBootstrap;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.spring.core.listener.ElasticJobListenerCandidatesFactoryBean;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.BeanDefinitionHolder;
 import org.springframework.beans.factory.config.RuntimeBeanReference;
@@ -46,6 +47,8 @@ import java.util.Set;
  * Only bean references are registered in the bean definition so that Spring AOT native images can generate code for them.
  * Job configuration is generated at runtime from {@link ElasticJobConfiguration} of the job bean by {@link AnnotationJobConfigurationFactoryBean}
  * (with superclass fallback for CGLIB proxies), and customized by the {@link JobConfigurationCustomizer} beans of the container.
+ * The job listeners whose types are in {@code jobListenerTypes} of the annotation can be the {@code ElasticJobListener} beans of the container,
+ * which are passed to the bootstrap by {@link ElasticJobListenerCandidatesFactoryBean}.
  * Registration is idempotent: a bootstrap whose {@code jobName} is already taken (e.g. equal to the scanned job bean name,
  * or already registered by AOT generated code at native runtime) is skipped. Therefore the {@code jobName} must differ
  * from the scanned job bean name.
@@ -159,6 +162,7 @@ public class ClassPathJobScanner extends ClassPathBeanDefinitionScanner {
         }
         factory.addConstructorArgReference(Objects.requireNonNull(jobBeanName));
         factory.addConstructorArgValue(createJobConfigurationBeanDefinition(jobBeanName));
+        factory.addConstructorArgValue(createListenerCandidatesBeanDefinition());
         BeanDefinitionRegistry registry = getRegistry();
         if (!registry.containsBeanDefinition(jobAnnotation.jobName())) {
             registry.registerBeanDefinition(jobAnnotation.jobName(), factory.getBeanDefinition());
@@ -177,6 +181,18 @@ public class ClassPathJobScanner extends ClassPathBeanDefinitionScanner {
      */
     private BeanDefinition createJobConfigurationBeanDefinition(final String jobBeanName) {
         return BeanDefinitionBuilder.genericBeanDefinition(AnnotationJobConfigurationFactoryBean.class).addPropertyValue("jobBeanName", jobBeanName).getBeanDefinition();
+    }
+    
+    /**
+     * Create the bean definition of listener candidates.
+     *
+     * <p>The candidates are the {@code ElasticJobListener} beans of the container, which are found by {@link ElasticJobListenerCandidatesFactoryBean} when the bootstrap is created.
+     * A job uses a bean only if its type is in {@code jobListenerTypes} of the annotation.</p>
+     *
+     * @return bean definition of listener candidates
+     */
+    private BeanDefinition createListenerCandidatesBeanDefinition() {
+        return BeanDefinitionBuilder.genericBeanDefinition(ElasticJobListenerCandidatesFactoryBean.class).getBeanDefinition();
     }
     
     private static ElasticJobConfiguration findAnnotation(final Class<?> jobClass) {

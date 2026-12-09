@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.spring.namespace.job.parser;
 import com.google.common.base.Strings;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.OneOffJobBootstrap;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
+import org.apache.shardingsphere.elasticjob.spring.core.listener.ElasticJobListenerCandidatesFactoryBean;
 import org.apache.shardingsphere.elasticjob.spring.namespace.job.tag.JobBeanDefinitionTag;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.RuntimeBeanReference;
@@ -29,7 +30,7 @@ import org.springframework.beans.factory.support.BeanDefinitionBuilder;
 import org.springframework.beans.factory.support.ManagedList;
 import org.springframework.beans.factory.xml.AbstractBeanDefinitionParser;
 import org.springframework.beans.factory.xml.ParserContext;
-import org.springframework.util.ObjectUtils;
+import org.springframework.util.StringUtils;
 import org.springframework.util.xml.DomUtils;
 import org.w3c.dom.Element;
 
@@ -65,7 +66,20 @@ public final class JobBeanDefinitionParser extends AbstractBeanDefinitionParser 
             factory.addConstructorArgReference(element.getAttribute(JobBeanDefinitionTag.JOB_REF_ATTRIBUTE));
         }
         factory.addConstructorArgValue(createJobConfigurationBeanDefinition(element, parserContext));
+        factory.addConstructorArgValue(createListenerCandidatesBeanDefinition());
         return factory.getBeanDefinition();
+    }
+    
+    /**
+     * Create the bean definition of listener candidates.
+     *
+     * <p>The candidates are the {@code ElasticJobListener} beans of the container, which are found by {@link ElasticJobListenerCandidatesFactoryBean} when the bootstrap is created.
+     * A job uses a bean only if its type is in {@code job-listener-types}.</p>
+     *
+     * @return bean definition of listener candidates
+     */
+    private BeanDefinition createListenerCandidatesBeanDefinition() {
+        return BeanDefinitionBuilder.genericBeanDefinition(ElasticJobListenerCandidatesFactoryBean.class).getBeanDefinition();
     }
     
     /**
@@ -121,8 +135,7 @@ public final class JobBeanDefinitionParser extends AbstractBeanDefinitionParser 
     }
     
     private String[] parseJobListenerTypes(final Element element) {
-        String jobListenerTypes = element.getAttribute(JobBeanDefinitionTag.JOB_LISTENER_TYPES_ATTRIBUTE);
-        return ObjectUtils.isEmpty(jobListenerTypes.trim()) ? new String[0] : jobListenerTypes.split(",");
+        return StringUtils.tokenizeToStringArray(element.getAttribute(JobBeanDefinitionTag.JOB_LISTENER_TYPES_ATTRIBUTE), ",");
     }
     
     private String[] parsePropertyKeyValues(final Element propsElement, final ParserContext parserContext) {
