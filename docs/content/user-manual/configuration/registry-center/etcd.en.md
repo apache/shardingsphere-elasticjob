@@ -25,6 +25,7 @@ etcd is a distributed key-value store system. ElasticJob supports using etcd3 as
 | serverLists                   | String    |               | etcd server IP list                                      |
 | namespace                     | String    |               | etcd namespace                                           |
 | connectionTimeoutMilliseconds | long      | 5000          | Connection timeout in milliseconds                       |
+| sessionTimeoutMilliseconds    | long      | 30000         | Session timeout in milliseconds, see below               |
 | username                      | String    |               | Authentication username                                  |
 | password                      | String    |               | Authentication password                                  |
 | ssl                           | boolean   | false         | Whether to use HTTPS                                     |
@@ -40,6 +41,15 @@ Include IP and port, multiple addresses are separated by commas, protocol prefix
 
 etcd namespace for isolating different job clusters. It is recommended to use meaningful names, such as: `elasticjob`
 
+**sessionTimeoutMilliseconds:**
+
+The registry center holds a lease of this TTL, called the session lease, and keeps it alive until the registry center is closed.
+Ephemeral nodes, such as the instance nodes and the leader node of a job, are attached to the session lease,
+so they live as long as the session, like the ephemeral nodes of a ZooKeeper session.
+A shorter timeout detects a crashed instance sooner, a longer timeout tolerates a longer network interruption.
+The TTL of an etcd lease is in whole seconds, so the value is rounded up to seconds, and etcd raises a TTL shorter than its minimum, which is 2 seconds by default.
+The Spring Boot Starter property `session-timeout-milliseconds` is shared with ZooKeeper, where `0` means the default of the registry center.
+
 **username and password:**
 
 etcd authentication information. If etcd has authentication enabled, you need to configure both username and password.
@@ -47,6 +57,18 @@ etcd authentication information. If etcd has authentication enabled, you need to
 **authority:**
 
 HTTP/2 authority header, used for some special network environment configurations.
+
+### Session
+
+- `init()` grants the session lease, and fails if etcd cannot be reached within `connectionTimeoutMilliseconds`.
+- The session lease is renewed in the background. An interruption shorter than the session timeout does not affect the ephemeral nodes.
+- `close()` revokes the session lease, so the ephemeral nodes disappear immediately instead of after the session timeout.
+- If the process dies, etcd removes the ephemeral nodes of the session after the session timeout.
+- If the registry center cannot reach etcd for longer than the session timeout, the session lease expires and etcd removes the ephemeral nodes of the session.
+  The registry center notifies its connection state listeners of `UNAVAILABLE`, then grants a new session lease, retrying until etcd is reachable, and notifies `RECONNECTED`.
+  ElasticJob pauses the jobs of the instance on `UNAVAILABLE`, and registers the instance again and resumes the jobs on `RECONNECTED`.
+- A leader latch, which is used by the leader election, the failover and the distributed-once job listeners, is held by a lease of its own with the same TTL.
+  The lease is renewed while the latch is held, so the latch is not released while a task takes longer than the session timeout.
 
 ## Usage Examples
 
@@ -62,6 +84,7 @@ public class EtcdRegistryCenterExample {
     public static void main(String[] args) {
         EtcdConfiguration etcdConfig = new EtcdConfiguration("http://host1:2379,http://host2:2379", "elasticjob");
         etcdConfig.setConnectionTimeoutMilliseconds(5000);
+        etcdConfig.setSessionTimeoutMilliseconds(30000);
         etcdConfig.setUsername("root");
         etcdConfig.setPassword("password");
         
@@ -84,6 +107,7 @@ elasticjob:
     server-lists: http://host1:2379,http://host2:2379
     namespace: elasticjob
     connection-timeout-milliseconds: 5000
+    session-timeout-milliseconds: 30000
     username: root
     password: password
     ssl: true
@@ -97,6 +121,7 @@ elasticjob:
     server-lists="http://host1:2379,http://host2:2379" 
     namespace="elasticjob"
     connection-timeout-milliseconds="5000"
+    session-timeout-milliseconds="30000"
     username="root"
     password="password"
     ssl="true"
