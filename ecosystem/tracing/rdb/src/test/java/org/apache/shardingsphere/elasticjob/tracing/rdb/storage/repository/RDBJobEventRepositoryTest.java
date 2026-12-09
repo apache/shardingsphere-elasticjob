@@ -39,6 +39,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -131,6 +132,41 @@ class RDBJobEventRepositoryTest {
                 "test_job", taskId, "192.168.100.100", ExecutionType.READY, MetaInfo.formatShardingItems(shardingItems), State.TASK_STAGING, "Job 'test_job' execute begin.");
         jobStatusTraceEvent.setOriginalTaskId(taskId);
         assertTrue(repository.addJobStatusTraceEvent(jobStatusTraceEvent));
+    }
+    
+    @Test
+    void assertAddJobStatusTraceEventWithTaskIdAsDefaultOriginalTaskId() throws SQLException {
+        assertTrue(repository.addJobStatusTraceEvent(
+                new JobStatusTraceEvent("test_job", "default_original_task_id_test", "fake_slave_id", ExecutionType.READY, "0", State.TASK_STAGING, "message is empty.")));
+        assertTrue(repository.addJobStatusTraceEvent(
+                new JobStatusTraceEvent("test_job", "default_original_task_id_test", "fake_slave_id", ExecutionType.READY, "0", State.TASK_RUNNING, "message is empty.")));
+        assertThat(findOriginalTaskIds("default_original_task_id_test"), is(Collections.nCopies(2, "default_original_task_id_test")));
+    }
+    
+    @Test
+    void assertAddJobStatusTraceEventWithOriginalTaskId() throws SQLException {
+        JobStatusTraceEvent stagingEvent = new JobStatusTraceEvent("test_job", "original_task_id_test", "fake_slave_id", ExecutionType.READY, "0", State.TASK_STAGING, "message is empty.");
+        stagingEvent.setOriginalTaskId("fake_original_task_id");
+        assertTrue(repository.addJobStatusTraceEvent(stagingEvent));
+        JobStatusTraceEvent runningEvent = new JobStatusTraceEvent("test_job", "original_task_id_test", "fake_slave_id", ExecutionType.READY, "0", State.TASK_RUNNING, "message is empty.");
+        runningEvent.setOriginalTaskId("fake_original_task_id");
+        assertTrue(repository.addJobStatusTraceEvent(runningEvent));
+        assertThat(findOriginalTaskIds("original_task_id_test"), is(Collections.nCopies(2, "fake_original_task_id")));
+    }
+    
+    private List<String> findOriginalTaskIds(final String taskId) throws SQLException {
+        List<String> result = new LinkedList<>();
+        try (
+                Connection connection = dataSource.getConnection();
+                PreparedStatement preparedStatement = connection.prepareStatement("SELECT original_task_id FROM JOB_STATUS_TRACE_LOG WHERE task_id = ?")) {
+            preparedStatement.setString(1, taskId);
+            try (ResultSet resultSet = preparedStatement.executeQuery()) {
+                while (resultSet.next()) {
+                    result.add(resultSet.getString(1));
+                }
+            }
+        }
+        return result;
     }
     
     @Test

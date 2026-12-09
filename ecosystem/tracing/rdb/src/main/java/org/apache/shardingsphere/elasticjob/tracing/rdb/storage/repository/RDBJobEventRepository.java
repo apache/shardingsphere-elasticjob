@@ -23,7 +23,6 @@ import com.google.common.cache.CacheBuilder;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
-import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.exception.TracingStorageUnavailableException;
 import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.sql.RDBStorageSQLMapper;
 import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.sql.SQLPropertiesFactory;
@@ -330,21 +329,17 @@ public final class RDBJobEventRepository {
      * @return add success or not
      */
     public boolean addJobStatusTraceEvent(final JobStatusTraceEvent event) {
-        String originalTaskId = event.getOriginalTaskId();
-        if (State.TASK_STAGING != event.getState()) {
-            originalTaskId = getOriginalTaskId(event.getTaskId());
-        }
         boolean result = false;
         try (
                 Connection connection = dataSource.getConnection();
                 PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getInsertForJobStatusTraceLog())) {
             preparedStatement.setString(1, UUID.randomUUID().toString());
             preparedStatement.setString(2, event.getJobName());
-            preparedStatement.setString(3, originalTaskId);
+            preparedStatement.setString(3, getOriginalTaskId(event));
             preparedStatement.setString(4, event.getTaskId());
             preparedStatement.setString(5, event.getSlaveId());
             preparedStatement.setString(6, event.getExecutionType().name());
-            preparedStatement.setString(7, event.getShardingItems());
+            preparedStatement.setString(7, getShardingItems(event));
             preparedStatement.setString(8, event.getState().toString());
             preparedStatement.setString(9, truncateString(event.getMessage()));
             preparedStatement.setTimestamp(10, new Timestamp(event.getCreationTime().getTime()));
@@ -357,22 +352,14 @@ public final class RDBJobEventRepository {
         return result;
     }
     
-    private String getOriginalTaskId(final String taskId) {
-        String result = "";
-        try (
-                Connection connection = dataSource.getConnection();
-                PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getSelectOriginalTaskIdForJobStatusTraceLog())) {
-            preparedStatement.setString(1, taskId);
-            try (ResultSet resultSet = preparedStatement.executeQuery()) {
-                if (resultSet.next()) {
-                    return resultSet.getString("original_task_id");
-                }
-            }
-        } catch (final SQLException ex) {
-            // TODO log failure directly to output log, consider to be configurable in the future
-            log.error(ex.getMessage());
-        }
-        return result;
+    private String getOriginalTaskId(final JobStatusTraceEvent event) {
+        // The original task of a task without a previous one is itself. Never persist an empty string, because Oracle regards it as NULL, which a NOT NULL column rejects.
+        return Strings.isNullOrEmpty(event.getOriginalTaskId()) ? event.getTaskId() : event.getOriginalTaskId();
+    }
+    
+    private String getShardingItems(final JobStatusTraceEvent event) {
+        // An instance without any sharding item has an empty string here, which Oracle regards as NULL as well.
+        return Strings.isNullOrEmpty(event.getShardingItems()) ? "[]" : event.getShardingItems();
     }
     
     private String truncateString(final String str) {

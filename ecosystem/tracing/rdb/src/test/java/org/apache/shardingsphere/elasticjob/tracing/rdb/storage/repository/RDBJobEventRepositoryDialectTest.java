@@ -1,0 +1,206 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.shardingsphere.elasticjob.tracing.rdb.storage.repository;
+
+import com.zaxxer.hikari.HikariDataSource;
+import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent.ExecutionSource;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import javax.sql.DataSource;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Run the SQL of the Oracle and DB2 dialects on H2 in its compatibility modes.
+ *
+ * <p>H2 reports its own product name in any compatibility mode, so it is replaced by the one of the database to be simulated.</p>
+ */
+class RDBJobEventRepositoryDialectTest {
+    
+    private static final String ORACLE_TABLE_WITH_NOT_NULL_ORIGINAL_TASK_ID = "CREATE TABLE JOB_STATUS_TRACE_LOG (id VARCHAR(40) NOT NULL, job_name VARCHAR(100) NOT NULL, "
+            + "original_task_id VARCHAR(255) NOT NULL, task_id VARCHAR(255) NOT NULL, slave_id VARCHAR(50) NOT NULL, execution_type VARCHAR(20) NOT NULL, "
+            + "sharding_item VARCHAR(100) NOT NULL, state VARCHAR(20) NOT NULL, message VARCHAR(4000) NULL, creation_time TIMESTAMP NULL, PRIMARY KEY (id))";
+    
+    private final List<String> preparedSQLs = new ArrayList<>();
+    
+    private HikariDataSource hikariDataSource;
+    
+    private DataSource dataSource;
+    
+    @AfterEach
+    void tearDown() {
+        hikariDataSource.close();
+    }
+    
+    @Test
+    void assertOracleCreateTablesAndIndexes() throws SQLException {
+        setUpDataSource("jdbc:h2:mem:oracle_create;MODE=Oracle", "Oracle");
+        RDBJobEventRepository.getInstance(dataSource);
+        assertTrue(existsIndex("JOB_STATUS_TRACE_LOG", "TASK_ID_STATE_INDEX"));
+        assertTrue(isNullableColumn("JOB_STATUS_TRACE_LOG", "ORIGINAL_TASK_ID"));
+    }
+    
+    @Test
+    void assertOracleAddJobExecutionEvent() throws SQLException {
+        setUpDataSource("jdbc:h2:mem:oracle_execution;MODE=Oracle", "Oracle");
+        RDBJobEventRepository repository = RDBJobEventRepository.getInstance(dataSource);
+        JobExecutionEvent startEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", ExecutionSource.NORMAL_TRIGGER, 0);
+        assertTrue(repository.addJobExecutionEvent(startEvent));
+        assertTrue(repository.addJobExecutionEvent(startEvent.executionSuccess()));
+    }
+    
+    @Test
+    void assertOracleAddJobStatusTraceEvent() throws SQLException {
+        setUpDataSource("jdbc:h2:mem:oracle_status;MODE=Oracle", "Oracle");
+        assertAddJobStatusTraceEvent(RDBJobEventRepository.getInstance(dataSource));
+    }
+    
+    @Test
+    void assertOracleAddJobStatusTraceEventWithoutShardingItems() throws SQLException {
+        setUpDataSource("jdbc:h2:mem:oracle_no_sharding_items;MODE=Oracle", "Oracle");
+        RDBJobEventRepository repository = RDBJobEventRepository.getInstance(dataSource);
+        assertTrue(repository.addJobStatusTraceEvent(new JobStatusTraceEvent("test_job", "fake_task_id", "fake_slave_id", ExecutionType.READY, "", State.TASK_FINISHED, "message is empty.")));
+    }
+    
+    @Test
+    void assertOracleAddJobStatusTraceEventToTableWithNotNullOriginalTaskId() throws SQLException {
+        setUpDataSource("jdbc:h2:mem:oracle_existing_table;MODE=Oracle", "Oracle");
+        try (Connection connection = hikariDataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute(ORACLE_TABLE_WITH_NOT_NULL_ORIGINAL_TASK_ID);
+        }
+        assertAddJobStatusTraceEvent(RDBJobEventRepository.getInstance(dataSource));
+    }
+    
+    @Test
+    void assertDB2CreateTablesAndIndexes() throws SQLException {
+        setUpDataSource("jdbc:h2:mem:db2_create;MODE=DB2", "DB2");
+        RDBJobEventRepository.getInstance(dataSource);
+        assertTrue(existsIndex("JOB_STATUS_TRACE_LOG", "TASK_ID_STATE_INDEX"));
+    }
+    
+    @Test
+    void assertDB2AddJobExecutionEvent() throws SQLException {
+        setUpDataSource("jdbc:h2:mem:db2_execution;MODE=DB2", "DB2");
+        RDBJobEventRepository repository = RDBJobEventRepository.getInstance(dataSource);
+        JobExecutionEvent startEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", ExecutionSource.NORMAL_TRIGGER, 0);
+        assertTrue(repository.addJobExecutionEvent(startEvent));
+        assertTrue(repository.addJobExecutionEvent(startEvent.executionSuccess()));
+    }
+    
+    @Test
+    void assertDB2AddJobStatusTraceEvent() throws SQLException {
+        setUpDataSource("jdbc:h2:mem:db2_status;MODE=DB2", "DB2");
+        assertAddJobStatusTraceEvent(RDBJobEventRepository.getInstance(dataSource));
+    }
+    
+    private void assertAddJobStatusTraceEvent(final RDBJobEventRepository repository) throws SQLException {
+        assertTrue(repository.addJobStatusTraceEvent(createJobStatusTraceEvent(State.TASK_STAGING)));
+        assertTrue(repository.addJobStatusTraceEvent(createJobStatusTraceEvent(State.TASK_RUNNING)));
+        assertTrue(repository.addJobStatusTraceEvent(createJobStatusTraceEvent(State.TASK_FINISHED)));
+        assertThat(queryOriginalTaskIds(), is(Collections.nCopies(3, "fake_task_id")));
+        assertThat(preparedSQLs.stream().filter(each -> each.toUpperCase().startsWith("SELECT")).count(), is(0L));
+    }
+    
+    private JobStatusTraceEvent createJobStatusTraceEvent(final State state) {
+        return new JobStatusTraceEvent("test_job", "fake_task_id", "fake_slave_id", ExecutionType.READY, "[0]", state, "message is empty.");
+    }
+    
+    private List<String> queryOriginalTaskIds() throws SQLException {
+        List<String> result = new ArrayList<>();
+        try (
+                Connection connection = hikariDataSource.getConnection();
+                PreparedStatement preparedStatement = connection.prepareStatement("SELECT original_task_id FROM JOB_STATUS_TRACE_LOG WHERE task_id = ?")) {
+            preparedStatement.setString(1, "fake_task_id");
+            try (ResultSet resultSet = preparedStatement.executeQuery()) {
+                while (resultSet.next()) {
+                    result.add(resultSet.getString(1));
+                }
+            }
+        }
+        return result;
+    }
+    
+    private boolean existsIndex(final String tableName, final String indexName) throws SQLException {
+        try (Connection connection = hikariDataSource.getConnection(); ResultSet resultSet = connection.getMetaData().getIndexInfo(connection.getCatalog(), null, tableName, false, false)) {
+            while (resultSet.next()) {
+                if (indexName.equals(resultSet.getString("INDEX_NAME"))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    
+    private boolean isNullableColumn(final String tableName, final String columnName) throws SQLException {
+        try (Connection connection = hikariDataSource.getConnection(); ResultSet resultSet = connection.getMetaData().getColumns(connection.getCatalog(), null, tableName, columnName)) {
+            assertTrue(resultSet.next());
+            return DatabaseMetaData.columnNullable == resultSet.getInt("NULLABLE");
+        }
+    }
+    
+    private void setUpDataSource(final String jdbcUrl, final String databaseProductName) {
+        hikariDataSource = new HikariDataSource();
+        hikariDataSource.setDriverClassName(org.h2.Driver.class.getName());
+        hikariDataSource.setJdbcUrl(jdbcUrl);
+        hikariDataSource.setUsername("sa");
+        hikariDataSource.setPassword("");
+        dataSource = createProxy(DataSource.class, hikariDataSource, databaseProductName);
+    }
+    
+    private <T> T createProxy(final Class<T> type, final T target, final String databaseProductName) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (proxy, method, args) -> {
+            if (DatabaseMetaData.class == type && "getDatabaseProductName".equals(method.getName())) {
+                return databaseProductName;
+            }
+            if (Connection.class == type && "prepareStatement".equals(method.getName())) {
+                preparedSQLs.add((String) args[0]);
+            }
+            Object result;
+            try {
+                result = method.invoke(target, args);
+            } catch (final InvocationTargetException ex) {
+                throw ex.getCause();
+            }
+            if (result instanceof Connection) {
+                return createProxy(Connection.class, (Connection) result, databaseProductName);
+            }
+            if (result instanceof DatabaseMetaData) {
+                return createProxy(DatabaseMetaData.class, (DatabaseMetaData) result, databaseProductName);
+            }
+            return result;
+        }));
+    }
+}
