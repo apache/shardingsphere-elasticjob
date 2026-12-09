@@ -22,11 +22,13 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.shardingsphere.elasticjob.kernel.infra.util.BlockUtils;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
@@ -85,7 +87,7 @@ public final class ServerService {
     
     private boolean hasOnlineInstances(final String ip) {
         for (String each : jobNodeStorage.getJobNodeChildrenKeys(InstanceNode.ROOT)) {
-            if (each.startsWith(ip)) {
+            if (JobInstance.parseServerIp(each).filter(ip::equals).isPresent()) {
                 return true;
             }
         }
@@ -118,7 +120,7 @@ public final class ServerService {
         if (instances == null || instances.isEmpty()) {
             return affectNums.get();
         }
-        Collection<String> instanceIps = instances.stream().map(instance -> instance.split("@-@")[0]).collect(Collectors.toSet());
+        Collection<String> instanceIps = instances.stream().map(JobInstance::parseServerIp).filter(Optional::isPresent).map(Optional::get).collect(Collectors.toSet());
         if (instanceIps.isEmpty()) {
             return affectNums.get();
         }

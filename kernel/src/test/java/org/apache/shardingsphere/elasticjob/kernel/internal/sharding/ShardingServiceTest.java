@@ -274,6 +274,12 @@ class ShardingServiceTest {
     }
     
     @Test
+    void assertGetCrashedShardingItemsWithJobInstanceIdWithoutDelimiter() {
+        assertThat(shardingService.getCrashedShardingItems("127.0.0.1"), is(Collections.<Integer>emptyList()));
+        verify(serverService, times(0)).isEnableServer(any());
+    }
+    
+    @Test
     void assertGetCrashedShardingItemsWithEnabledServer() {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);

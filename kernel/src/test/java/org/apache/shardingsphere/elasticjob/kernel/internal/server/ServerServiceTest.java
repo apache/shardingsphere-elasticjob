@@ -32,6 +32,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.Arrays;
 import java.util.Collections;
 
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.times;
@@ -125,6 +127,36 @@ class ServerServiceTest {
     }
     
     @Test
+    void assertIsNotAvailableServerWhenOnlyInstanceOfServerWithSameIpPrefixIsOnline() {
+        when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Collections.singletonList("127.0.0.10@-@0"));
+        when(jobNodeStorage.getJobNodeData("servers/127.0.0.1")).thenReturn(ServerStatus.ENABLED.name());
+        assertFalse(serverService.isAvailableServer("127.0.0.1"));
+    }
+    
+    @Test
+    void assertIsAvailableServerWhenInstanceOfServerWithSameIpPrefixIsAlsoOnline() {
+        when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Arrays.asList("127.0.0.10@-@0", "127.0.0.1@-@0"));
+        when(jobNodeStorage.getJobNodeData("servers/127.0.0.1")).thenReturn(ServerStatus.ENABLED.name());
+        assertTrue(serverService.isAvailableServer("127.0.0.1"));
+    }
+    
+    @Test
+    void assertIsNotAvailableServerWhenInstanceKeyHasNoDelimiter() {
+        when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Collections.singletonList("127.0.0.1"));
+        when(jobNodeStorage.getJobNodeData("servers/127.0.0.1")).thenReturn(ServerStatus.ENABLED.name());
+        assertFalse(serverService.isAvailableServer("127.0.0.1"));
+    }
+    
+    @Test
+    void assertHasNotAvailableServersWhenOnlyInstanceOfDisabledServerWithSameIpPrefixIsOnline() {
+        when(jobNodeStorage.getJobNodeChildrenKeys("servers")).thenReturn(Arrays.asList("127.0.0.1", "127.0.0.10"));
+        when(jobNodeStorage.getJobNodeData("servers/127.0.0.1")).thenReturn(ServerStatus.ENABLED.name());
+        when(jobNodeStorage.getJobNodeData("servers/127.0.0.10")).thenReturn(ServerStatus.DISABLED.name());
+        when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Collections.singletonList("127.0.0.10@-@0"));
+        assertFalse(serverService.hasAvailableServers());
+    }
+    
+    @Test
     void assertIsNotEnableServer() {
         when(jobNodeStorage.getJobNodeData("servers/127.0.0.1")).thenReturn("", ServerStatus.DISABLED.name());
         assertFalse(serverService.isEnableServer("127.0.0.1"));
@@ -139,5 +171,15 @@ class ServerServiceTest {
     @Test
     void assertServerNodeAbsent() {
         assertFalse(serverService.isEnableServer("127.0.0.1"));
+    }
+    
+    @Test
+    void assertRemoveOfflineServers() {
+        when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Arrays.asList("127.0.0.10@-@0", "invalid_instance"));
+        when(jobNodeStorage.getJobNodeChildrenKeys("servers")).thenReturn(Arrays.asList("127.0.0.1", "127.0.0.10"));
+        when(jobNodeStorage.getJobNodeData("servers/127.0.0.1")).thenReturn(ServerStatus.ENABLED.name());
+        assertThat(serverService.removeOfflineServers(), is(1));
+        verify(jobNodeStorage).removeJobNodeIfExisted("servers/127.0.0.1");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted("servers/127.0.0.10");
     }
 }
