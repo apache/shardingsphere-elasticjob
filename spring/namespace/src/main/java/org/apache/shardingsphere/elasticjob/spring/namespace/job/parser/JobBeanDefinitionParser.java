@@ -50,11 +50,11 @@ public final class JobBeanDefinitionParser extends AbstractBeanDefinitionParser 
     @Override
     protected AbstractBeanDefinition parseInternal(final Element element, final ParserContext parserContext) {
         BeanDefinitionBuilder factory;
-        if (Strings.isNullOrEmpty(element.getAttribute(JobBeanDefinitionTag.CRON_ATTRIBUTE))) {
-            factory = BeanDefinitionBuilder.rootBeanDefinition(OneOffJobBootstrap.class);
-        } else {
+        if (isSchedule(element)) {
             factory = BeanDefinitionBuilder.rootBeanDefinition(ScheduleJobBootstrap.class);
             factory.setInitMethodName("schedule");
+        } else {
+            factory = BeanDefinitionBuilder.rootBeanDefinition(OneOffJobBootstrap.class);
         }
         factory.setDestroyMethodName("shutdown");
         factory.addConstructorArgReference(element.getAttribute(JobBeanDefinitionTag.REGISTRY_CENTER_REF_ATTRIBUTE));
@@ -66,6 +66,31 @@ public final class JobBeanDefinitionParser extends AbstractBeanDefinitionParser 
         }
         factory.addConstructorArgValue(createJobConfigurationBeanDefinition(element, parserContext));
         return factory.getBeanDefinition();
+    }
+    
+    private boolean isSchedule(final Element element) {
+        return !Strings.isNullOrEmpty(element.getAttribute(JobBeanDefinitionTag.CRON_ATTRIBUTE)) || isFixedRateSet(element.getAttribute(JobBeanDefinitionTag.FIXED_RATE_MILLIS_ATTRIBUTE));
+    }
+    
+    /**
+     * Judge whether the fixed rate is set.
+     * 
+     * <p>
+     * The attribute may be a placeholder, which is resolved after parsing. A placeholder is regarded as set, like the placeholder of cron.
+     * </p>
+     * 
+     * @param fixedRateMillis value of the fixed rate attribute
+     * @return true if the fixed rate is set
+     */
+    private boolean isFixedRateSet(final String fixedRateMillis) {
+        if (Strings.isNullOrEmpty(fixedRateMillis)) {
+            return false;
+        }
+        try {
+            return Long.parseLong(fixedRateMillis.trim()) > 0;
+        } catch (final NumberFormatException ignored) {
+            return true;
+        }
     }
     
     /**
@@ -86,6 +111,7 @@ public final class JobBeanDefinitionParser extends AbstractBeanDefinitionParser 
         result.addPropertyValue("jobName", element.getAttribute(ID_ATTRIBUTE));
         result.addPropertyValue("cron", element.getAttribute(JobBeanDefinitionTag.CRON_ATTRIBUTE));
         result.addPropertyValue("timeZone", element.getAttribute(JobBeanDefinitionTag.TIME_ZONE_ATTRIBUTE));
+        result.addPropertyValue("fixedRateMillis", element.getAttribute(JobBeanDefinitionTag.FIXED_RATE_MILLIS_ATTRIBUTE));
         result.addPropertyValue("shardingTotalCount", element.getAttribute(JobBeanDefinitionTag.SHARDING_TOTAL_COUNT_ATTRIBUTE));
         result.addPropertyValue("shardingItemParameters", element.getAttribute(JobBeanDefinitionTag.SHARDING_ITEM_PARAMETERS_ATTRIBUTE));
         result.addPropertyValue("jobParameter", element.getAttribute(JobBeanDefinitionTag.JOB_PARAMETER_ATTRIBUTE));

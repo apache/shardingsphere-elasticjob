@@ -85,7 +85,7 @@ public class ElasticJobBootstrapConfiguration implements SmartInitializingSingle
         JobConfiguration jobConfig = jobConfigurationProperties.toJobConfiguration(jobName);
         tracingCustomizer.customize(jobConfig);
         ElasticJob elasticJob = applicationContext.getBean(jobConfigurationProperties.getElasticJobClass());
-        if (Strings.isNullOrEmpty(jobConfig.getCron())) {
+        if (!jobConfig.isSchedule()) {
             Preconditions.checkArgument(!Strings.isNullOrEmpty(jobBootstrapBeanName), "The property [jobBootstrapBeanName] is required for One-off job.");
             singletonBeanRegistry.registerSingleton(jobBootstrapBeanName, new OneOffJobBootstrap(registryCenter, elasticJob, jobConfig));
         } else {
@@ -98,7 +98,7 @@ public class ElasticJobBootstrapConfiguration implements SmartInitializingSingle
                                   final TracingJobConfigurationCustomizer tracingCustomizer, final ElasticJobConfigurationProperties jobConfigurationProperties) {
         JobConfiguration jobConfig = jobConfigurationProperties.toJobConfiguration(jobName);
         tracingCustomizer.customize(jobConfig);
-        if (Strings.isNullOrEmpty(jobConfig.getCron())) {
+        if (!jobConfig.isSchedule()) {
             Preconditions.checkArgument(!Strings.isNullOrEmpty(jobBootstrapBeanName), "The property [jobBootstrapBeanName] is required for One-off job.");
             singletonBeanRegistry.registerSingleton(jobBootstrapBeanName, new OneOffJobBootstrap(registryCenter, jobConfigurationProperties.getElasticJobType(), jobConfig));
         } else {

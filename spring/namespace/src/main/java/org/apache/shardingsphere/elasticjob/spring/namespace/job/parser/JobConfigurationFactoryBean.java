@@ -40,6 +40,8 @@ public final class JobConfigurationFactoryBean implements FactoryBean<JobConfigu
     
     private String timeZone;
     
+    private long fixedRateMillis;
+    
     private int shardingTotalCount;
     
     private String shardingItemParameters;
@@ -89,6 +91,7 @@ public final class JobConfigurationFactoryBean implements FactoryBean<JobConfigu
         JobConfiguration.Builder result = JobConfiguration.newBuilder(jobName, shardingTotalCount)
                 .cron(cron)
                 .timeZone(timeZone)
+                .fixedRateMillis(fixedRateMillis)
                 .shardingItemParameters(shardingItemParameters)
                 .jobParameter(jobParameter)
                 .monitorExecution(monitorExecution)
