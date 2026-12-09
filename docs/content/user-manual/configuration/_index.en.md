@@ -50,6 +50,7 @@ Include IP and port, multiple addresses are separated by commas.
 | shardingTotalCount                | int        |                | Sharding total count                                                                |
 | cron                              | String     |                | CRON expression, control the job trigger time                                       |
 | timeZone                          | String     |                | time zone of CRON                                                                   |
+| fixedRateMillis                   | long       | 0 (not set)    | Fixed rate in milliseconds, an alternative to CRON expression, mutually exclusive with cron |
 | shardingItemParameters            | String     |                | Sharding item parameters                                                            |
 | jobParameter                      | String     |                | Job parameter                                                                       |
 | monitorExecution                  | boolean    | true           | Monitor job execution status                                                        |
@@ -72,6 +73,26 @@ Include IP and port, multiple addresses are separated by commas.
 | executionTimeoutMillis            | long       | 0 (no timeout) | Execution timeout in milliseconds of each sharding item, a sharding item still running after it is interrupted and reported as failed |
 
 ### Core Configuration Description
+
+**fixedRateMillis:**
+
+Fixed rate in milliseconds, an alternative to `cron` to control the job trigger time.
+It covers the intervals that a CRON expression cannot express, such as 90 seconds, 70 seconds or 500 milliseconds. `0` means it is not set.
+
+- `fixedRateMillis` and `cron` are mutually exclusive. A job configuration which sets both of them is rejected. A job which sets neither of them is a one-off job.
+- The job is triggered at every integer multiple of `fixedRateMillis` counted from the epoch (`1970-01-01T00:00:00Z`).
+  For example, `90000` triggers the job at the moments when the epoch milliseconds are divisible by 90000.
+- All job instances are triggered at the same moments, no matter when they start or when the configuration is changed.
+  So the clocks of the servers must be synchronized, the same as for `cron`.
+- The moments are not related to the time of day in a time zone, so `timeZone` does not take effect. Use `cron` to trigger a job at a time of day, for example `0 0 2 * * ?`.
+- If the previous execution is still running at a trigger time, the trigger is missed and skipped. The next trigger is the next integer multiple of `fixedRateMillis` after the previous execution completes.
+  If `misfire` is `true`, the missed triggers are made up by one extra execution after that next execution.
+- For an interval shorter than 1 second, the registry center round-trips of each execution are a significant overhead. It is recommended to set `monitorExecution` and `misfire` to `false`,
+  and to keep the execution time shorter than the interval. Otherwise, the job keeps missing triggers.
+- Fixed delay, which counts the interval from the completion of the previous execution, is not supported. The completion time is different on each job instance, so the instances would be triggered at different moments.
+
+Note that the CRON expression `30 1/3 * * * ?` does not trigger a job every 90 seconds. It triggers a job at second 30 of every third minute, which is every 180 seconds.
+Use `fixedRateMillis` with `90000` for the interval of 90 seconds.
 
 **shardingItemParameters:**
 

@@ -51,6 +51,7 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 | shardingTotalCount                | int        |                | 作业分片总数               |
 | cron                              | String     |                | CRON 表达式，用于控制作业触发时间  |
 | timeZone                          | String     |                | CRON 的时区设置           |
+| fixedRateMillis                   | long       | 0（未设置）       | 固定频率毫秒数，可替代 CRON 表达式控制作业触发时间，与 cron 互斥 |
 | shardingItemParameters            | String     |                | 个性化分片参数              |
 | jobParameter                      | String     |                | 作业自定义参数              |
 | monitorExecution                  | boolean    | true           | 监控作业运行时状态            |
@@ -73,6 +74,23 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 | executionTimeoutMillis            | long       | 0（不超时）        | 每个分片项的执行超时时间（毫秒），分片项超时后将被中断并上报为失败 |
 
 ### 核心配置项说明
+
+**fixedRateMillis:**
+
+固定频率毫秒数，可替代 `cron` 控制作业触发时间，适用于 CRON 表达式无法表达的间隔，例如 90 秒、70 秒或 500 毫秒。`0` 表示未设置。
+
+- `fixedRateMillis` 与 `cron` 互斥，同时设置两者的作业配置会被拒绝。两者都不设置的作业为一次性作业。
+- 作业在自 epoch（`1970-01-01T00:00:00Z`）起的每个 `fixedRateMillis` 整数倍时刻触发。
+  例如 `90000` 表示在 epoch 毫秒数能被 90000 整除的时刻触发。
+- 所有作业实例都在相同的时刻触发，与实例何时启动、何时修改配置无关。因此与 `cron` 一样，需要保证各服务器的时钟同步。
+- 触发时刻与某个时区的钟点无关，所以 `timeZone` 对其不生效。需要在每天的某个时刻触发，请使用 `cron`，例如 `0 0 2 * * ?`。
+- 如果触发时刻到来时上一次执行仍在运行，该次触发被错过并被跳过。下一次触发为上一次执行结束后的下一个 `fixedRateMillis` 整数倍时刻。
+  如果 `misfire` 为 `true`，被错过的触发会在这次后续执行之后补跑一次。
+- 间隔小于 1 秒时，每次执行与注册中心的交互开销不可忽略。建议将 `monitorExecution` 和 `misfire` 设置为 `false`，并保证单次执行耗时小于间隔，否则作业会持续错过触发。
+- 不支持固定延迟（fixed delay，即从上一次执行结束后开始计算间隔）。各作业实例的结束时间不同，会导致实例在不同的时刻触发。
+
+注意，CRON 表达式 `30 1/3 * * * ?` 并不是每 90 秒触发一次，它在每隔 3 分钟的第 30 秒触发，即每 180 秒一次。
+需要 90 秒的间隔请将 `fixedRateMillis` 配置为 `90000`。
 
 **shardingItemParameters:**
 

@@ -67,6 +67,7 @@ Configuration:
 | elasticJobClass / elasticJobType  | Yes      |
 | cron                              | No       |
 | timeZone                          | No       |
+| fixed-rate-millis                 | No       |
 | jobBootstrapBeanName              | No       |
 | sharding-total-count              | Yes      |
 | sharding-item-parameters          | No       |
@@ -96,6 +97,18 @@ If cron was configured, the job will be created as a ScheduleJobBootstrap.
 The Starter will start scheduling when application is ready.
 Otherwise, the job will be created as a OneOffJobBootstrap with a name specified by "jobBootstrapBeanName".
 It requires manual injection and execution.
+
+A job configured with `fixed-rate-millis` instead of `cron` is also created as a ScheduleJobBootstrap, it is not a one-off job.
+`fixed-rate-millis` and `cron` are mutually exclusive, see [fixedRateMillis](/en/user-manual/configuration) for its behavior.
+
+```yaml
+elasticjob:
+  jobs:
+    fixedRateJob:
+      elasticJobClass: org.apache.shardingsphere.elasticjob.kernel.example.job.SpringBootSimpleJob
+      fixedRateMillis: 90000
+      shardingTotalCount: 3
+```
 
 **props:**
 

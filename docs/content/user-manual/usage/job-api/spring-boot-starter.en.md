@@ -80,6 +80,18 @@ elasticjob.jobs.dataflowJob.props.streaming.process=true
 Do not write it as `elasticjob.jobs.dataflowJob.streaming-process=true`.
 That key is not a property of the Starter, so it is ignored without any error and the job runs without streaming.
 
+To trigger a job at a fixed rate in milliseconds instead of a CRON expression, configure `fixedRateMillis` instead of `cron`.
+They are mutually exclusive, see [fixedRateMillis](/en/user-manual/configuration) for its behavior.
+
+```yaml
+elasticjob:
+  jobs:
+    fixedRateJob:
+      elasticJobClass: org.apache.shardingsphere.elasticjob.kernel.example.job.SpringBootSimpleJob
+      fixedRateMillis: 90000
+      shardingTotalCount: 3
+```
+
 ### Configure jobs with annotation
 
 As an alternative to `elasticjob.jobs` properties, declare job configuration with `@ElasticJobConfiguration`
@@ -116,6 +128,7 @@ Notes:
   If the job bean is already registered via ordinary component scanning, the scanner reuses it and still registers its bootstrap.
 - The bootstrap bean name defaults to the `jobName`, which must differ from the scanned job bean name. A non-empty `cron` creates a `ScheduleJobBootstrap`
   which is scheduled automatically on startup; an empty `cron` creates a `OneOffJobBootstrap` which must be triggered manually.
+- A non-zero `fixedRateMillis` creates a `ScheduleJobBootstrap` as well. `cron` and `fixedRateMillis` are mutually exclusive.
 - `registryCenter` optionally specifies the `CoordinatorRegistryCenter` bean name. When empty, the single
   `CoordinatorRegistryCenter` bean in the context is injected by type.
 - Job configuration is resolved at runtime from the annotation (with superclass fallback for CGLIB proxies). Only bean references are registered so bean definitions stay Spring AOT friendly, and the annotation types are covered by GraalVM reachability metadata for native images.

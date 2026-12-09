@@ -91,6 +91,32 @@ public class JobDemo {
 }
 ```
 
+### 固定频率调度
+
+使用 `fixedRateMillis` 代替 `cron`，可按固定的毫秒频率触发作业，适用于 CRON 表达式无法表达的间隔。
+作业在自 epoch 起的每个固定频率整数倍时刻触发，因此所有作业实例都在相同的时刻触发。
+`fixedRateMillis` 也是 `@ElasticJobConfiguration` 的属性。`ScheduleJobBootstrap` 要求设置 `cron` 或 `fixedRateMillis` 之一，`OneOffJobBootstrap` 要求两者都不设置。
+错过触发（misfire）以及短间隔的建议等细节，请参见 [fixedRateMillis](/cn/user-manual/configuration)。
+
+```java
+public class JobDemo {
+    
+    public static void main(String[] args) {
+        // 每 90 秒触发一次作业
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("myJob", 3).fixedRateMillis(90_000L).build();
+        new ScheduleJobBootstrap(createRegistryCenter(), new MyJob(), jobConfig).schedule();
+        // 每 500 毫秒触发一次作业，并使用短间隔的建议配置
+        JobConfiguration shortIntervalJobConfig = JobConfiguration.newBuilder("myShortIntervalJob", 3).fixedRateMillis(500L).monitorExecution(false).misfire(false).build();
+        new ScheduleJobBootstrap(createRegistryCenter(), new MyShortIntervalJob(), shortIntervalJobConfig).schedule();
+    }
+    
+    private static CoordinatorRegistryCenter createRegistryCenter() {
+        // 创建注册中心
+        ...
+    }
+}
+```
+
 ### 一次性调度
 
 ```java

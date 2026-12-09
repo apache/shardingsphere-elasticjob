@@ -58,6 +58,7 @@ Configuration:
 | tracing-ref                       | No       |
 | cron                              | Yes      |
 | timeZone                          | No       |
+| fixed-rate-millis                 | No       |
 | sharding-total-count              | Yes      |
 | sharding-item-parameters          | No       |
 | job-parameter                     | No       |
@@ -80,6 +81,10 @@ Configuration:
 | shutdown-after-last-fire          | No       |
 | execution-timeout-millis          | No       |
 
+`fixed-rate-millis` is in milliseconds, an alternative to `cron`. The default value is `0`, which means it is not set.
+It is mutually exclusive with `cron`. A job with `fixed-rate-millis` and without `cron` is scheduled automatically,
+see [fixedRateMillis](/en/user-manual/configuration) for its behavior.
+
 ## Job Scanner Configuration
 
 \<elasticjob:job-scanner />
@@ -88,6 +93,7 @@ After declaring job configuration with `@ElasticJobConfiguration`, use the job s
 schedule or one-off jobs by base package automatically.
 A non-empty `cron` creates a `ScheduleJobBootstrap` which is scheduled automatically;
 an empty `cron` creates a `OneOffJobBootstrap` which must be triggered manually.
+A non-zero `fixedRateMillis` creates a `ScheduleJobBootstrap` as well. An annotation which sets both `cron` and `fixedRateMillis` is rejected.
 
 Configuration:
 
