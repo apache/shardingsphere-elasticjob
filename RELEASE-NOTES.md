@@ -4,6 +4,22 @@
 
 1. Spring Boot Starter: Rename `ZookeeperProperties` to `RegistryCenterProperties`, the registry center type is selected by the new `elasticjob.reg-center.type` property - [#2554](https://github.com/apache/shardingsphere-elasticjob/pull/2554)
 1. Kernel: Adds the `maxWaitMillis` option, which bounds how long the sharding and leader election wait loops block, to `JobConfiguration` and to the YAML, Spring Boot, Spring Namespace and annotation configurations - [#2546](https://github.com/apache/shardingsphere-elasticjob/pull/2546)
+1. Registry Center: Removes `getRawClient` and `getRawCache` from the registry center API, `elasticjob-kernel` depends on `elasticjob-registry-center-api` instead of the ZooKeeper registry center, and a project that uses the kernel, an executor or tracing without `elasticjob-bootstrap` has to add a registry center provider itself - [#2596](https://github.com/apache/shardingsphere-elasticjob/pull/2596)
+1. Bootstrap: Adds the abstract method `JobBootstrap#remove`, which shuts a job down and removes its data from the registry center - [#2600](https://github.com/apache/shardingsphere-elasticjob/pull/2600)
+1. Kernel: The default job instance ID is `IP@-@PID-<random suffix>`, so that the containers of different hosts that have the same IP and process ID no longer get the same ID - [#2585](https://github.com/apache/shardingsphere-elasticjob/pull/2585)
+1. Spring Boot Starter: The defaults of `monitorExecution`, `misfire` and `reconcileIntervalMinutes` of `elasticjob.jobs.<name>` are `true`, `true` and `10` like those of `JobConfiguration`, they were `false`, `false` and `0` - [#2591](https://github.com/apache/shardingsphere-elasticjob/pull/2591)
+1. Tracing: `original_task_id` of `JOB_STATUS_TRACE_LOG` holds the task ID and is no longer an empty string - [#2599](https://github.com/apache/shardingsphere-elasticjob/pull/2599)
+
+### New Features
+
+1. Kernel: Adds `fixedRateMillis`, an alternative to `cron` to trigger a job at a fixed rate - [#2598](https://github.com/apache/shardingsphere-elasticjob/pull/2598)
+1. Kernel: Adds `executionTimeoutMillis` to interrupt the execution of a sharding item that runs too long - [#2590](https://github.com/apache/shardingsphere-elasticjob/pull/2590)
+1. Kernel: Adds `shutdownAfterLastFire` to shut down a job whose CRON expression has no more fire times - [#2602](https://github.com/apache/shardingsphere-elasticjob/pull/2602)
+1. Kernel: `jobErrorHandlerType` accepts several types separated by commas - [#2594](https://github.com/apache/shardingsphere-elasticjob/pull/2594)
+1. Kernel: Adds the system property `elasticjob.instance.ip` and `elasticjob.instance.labels`, and the environment variables `ELASTICJOB_INSTANCE_IP` and `ELASTICJOB_INSTANCE_LABELS` - [#2585](https://github.com/apache/shardingsphere-elasticjob/pull/2585)
+1. Kernel: Supports IPv6 addresses of job servers, `elasticjob.preferred.network.ipv6` prefers them on a dual stack host - [#2604](https://github.com/apache/shardingsphere-elasticjob/pull/2604)
+1. Spring: Adds `JobConfigurationCustomizer`, and applies the global tracing configuration to the jobs defined by `@ElasticJobConfiguration` - [#2595](https://github.com/apache/shardingsphere-elasticjob/pull/2595)
+1. Spring: The `ElasticJobListener` beans of the Spring container can be used as job listeners - [#2603](https://github.com/apache/shardingsphere-elasticjob/pull/2603)
 
 ### Enhancements
 
@@ -15,6 +31,9 @@
 1. Spring: Spring Boot Starter and Spring Namespace support etcd, Nacos and in-memory registry centers - [#2548](https://github.com/apache/shardingsphere-elasticjob/pull/2548)
 1. Spring: Spring Boot Starter supports Spring Boot 2.7, 3.5 and 4.0, and Spring Namespace supports Spring Framework 5.3, 6.2 and 7.0 - [#2506](https://github.com/apache/shardingsphere-elasticjob/issues/2506)
 1. Annotation: Complete Annotation Job support - [#1445](https://github.com/apache/shardingsphere-elasticjob/issues/1445)
+1. Registry Center: Adds `sessionTimeoutMilliseconds` to `EtcdConfiguration`, and the ephemeral nodes of the etcd registry center live as long as its session - [#2601](https://github.com/apache/shardingsphere-elasticjob/pull/2601)
+1. Tracing: Compacts the sharding items in the task ID, so that an instance with many sharding items can write its status events - [#2579](https://github.com/apache/shardingsphere-elasticjob/pull/2579)
+1. Doc: Fixes the Spring Boot Starter pages, and the outdated and broken parts of the user manual and the FAQ - [#2577](https://github.com/apache/shardingsphere-elasticjob/pull/2577) [#2578](https://github.com/apache/shardingsphere-elasticjob/pull/2578)
 
 ### Bug Fixes
 
@@ -32,6 +51,18 @@
 1. Registry Center: Skips revoking already expired leases when closing `EtcdRegistryCenter` - [#2560](https://github.com/apache/shardingsphere-elasticjob/pull/2560)
 1. Spring: Shuts down scheduled job bootstraps gracefully when the Spring application context closes - [#2548](https://github.com/apache/shardingsphere-elasticjob/pull/2548)
 1. Spring: Fixes the issue that `@ElasticJobScan` skips bootstrap registration when the job bean is already registered by component scanning - [#2559](https://github.com/apache/shardingsphere-elasticjob/pull/2559)
+1. Kernel: Fixes the issue that the distributed once listener waits without a bound or misses the notification - [#2580](https://github.com/apache/shardingsphere-elasticjob/pull/2580)
+1. Kernel: Matches the online job instances by the exact server IP, `127.0.0.1` no longer matches `127.0.0.10` - [#2582](https://github.com/apache/shardingsphere-elasticjob/pull/2582)
+1. Kernel: Fixes the issue that the instance that owns a sharding item is read from a stale cache of the registry center - [#2583](https://github.com/apache/shardingsphere-elasticjob/pull/2583)
+1. Kernel: Fixes the issue that the executions of failover items are recorded as normal executions in the task ID and the tracing - [#2584](https://github.com/apache/shardingsphere-elasticjob/pull/2584)
+1. Kernel: Fixes the issue that a job instance shuts itself down when its instance node is removed by an expired session, the removal is confirmed before the job is shut down - [#2587](https://github.com/apache/shardingsphere-elasticjob/pull/2587)
+1. Kernel: Fixes the issue that a burst of manual triggers makes the scheduler thread loop on misfires - [#2589](https://github.com/apache/shardingsphere-elasticjob/pull/2589)
+1. Kernel: Restores the server node of a job server when the registry center is connected again - [#2592](https://github.com/apache/shardingsphere-elasticjob/pull/2592)
+1. Registry Center: Fixes the issue that the etcd registry center keeps the ephemeral nodes for 30 seconds only - [#2601](https://github.com/apache/shardingsphere-elasticjob/pull/2601)
+1. Registry Center: Fixes the issue that `EtcdRegistryCenter#remove` also removes the keys with the same prefix, such as `/job2` for `/job` - [#2593](https://github.com/apache/shardingsphere-elasticjob/pull/2593)
+1. Spring: Shuts down the jobs defined by the Spring namespace and the scanner, and the one-off jobs of the Spring Boot Starter, when the application context closes - [#2597](https://github.com/apache/shardingsphere-elasticjob/pull/2597)
+1. Tracing: Fixes the issue that the start and the completion event of a job execution are written in the wrong order - [#2588](https://github.com/apache/shardingsphere-elasticjob/pull/2588)
+1. Tracing: Makes the RDB tracing work on Oracle and DB2 - [#2599](https://github.com/apache/shardingsphere-elasticjob/pull/2599)
 
 ## 3.0.5
 
