@@ -45,10 +45,7 @@ class DingtalkJobErrorHandlerPropertiesValidatorTest {
     
     @Test
     void assertValidateWithWebhookIsNull() {
-        try {
-            TypedSPILoader.getService(JobErrorHandlerPropertiesValidator.class, "DINGTALK").validate(new Properties());
-        } catch (final IllegalArgumentException ex) {
-            assertThat(ex.getMessage(), is(String.format("The property `%s` is required.", DingtalkPropertiesConstants.WEBHOOK)));
-        }
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> TypedSPILoader.getService(JobErrorHandlerPropertiesValidator.class, "DINGTALK").validate(new Properties()));
+        assertThat(ex.getMessage(), is(String.format("The property `%s` is required.", DingtalkPropertiesConstants.WEBHOOK)));
     }
 }

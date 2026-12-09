@@ -49,10 +49,7 @@ class EmailJobErrorHandlerPropertiesValidatorTest {
     
     @Test
     void assertValidateWithHostIsNull() {
-        try {
-            TypedSPILoader.getService(JobErrorHandlerPropertiesValidator.class, "EMAIL").validate(new Properties());
-        } catch (final IllegalArgumentException ex) {
-            assertThat(ex.getMessage(), is(String.format("The property `%s` is required.", EmailPropertiesConstants.HOST)));
-        }
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> TypedSPILoader.getService(JobErrorHandlerPropertiesValidator.class, "EMAIL").validate(new Properties()));
+        assertThat(ex.getMessage(), is(String.format("The property `%s` is required.", EmailPropertiesConstants.HOST)));
     }
 }
