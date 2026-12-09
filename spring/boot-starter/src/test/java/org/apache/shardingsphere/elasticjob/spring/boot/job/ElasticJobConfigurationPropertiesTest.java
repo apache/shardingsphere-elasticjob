@@ -78,4 +78,35 @@ class ElasticJobConfigurationPropertiesTest {
         assertThat(actual.getProps().size(), is(properties.getProps().size()));
         assertThat(actual.getProps().getProperty("test"), is(properties.getProps().getProperty("test")));
     }
+    
+    @Test
+    void assertToJobConfigurationWithDefaultValues() {
+        ElasticJobConfigurationProperties properties = new ElasticJobConfigurationProperties();
+        properties.setShardingTotalCount(3);
+        JobConfiguration actual = properties.toJobConfiguration("testJob");
+        JobConfiguration expected = JobConfiguration.newBuilder("testJob", 3).build();
+        assertThat(actual.getJobName(), is(expected.getJobName()));
+        assertThat(actual.getShardingTotalCount(), is(expected.getShardingTotalCount()));
+        assertThat(actual.getCron(), is(expected.getCron()));
+        assertThat(actual.getTimeZone(), is(expected.getTimeZone()));
+        assertThat(actual.getShardingItemParameters(), is(expected.getShardingItemParameters()));
+        assertThat(actual.getJobParameter(), is(expected.getJobParameter()));
+        assertThat(actual.isMonitorExecution(), is(expected.isMonitorExecution()));
+        assertThat(actual.isFailover(), is(expected.isFailover()));
+        assertThat(actual.isMisfire(), is(expected.isMisfire()));
+        assertThat(actual.getMaxTimeDiffSeconds(), is(expected.getMaxTimeDiffSeconds()));
+        assertThat(actual.getReconcileIntervalMinutes(), is(expected.getReconcileIntervalMinutes()));
+        assertThat(actual.getJobShardingStrategyType(), is(expected.getJobShardingStrategyType()));
+        assertThat(actual.getJobExecutorThreadPoolSizeProviderType(), is(expected.getJobExecutorThreadPoolSizeProviderType()));
+        assertThat(actual.getJobErrorHandlerType(), is(expected.getJobErrorHandlerType()));
+        assertThat(actual.getJobListenerTypes(), is(expected.getJobListenerTypes()));
+        assertThat(actual.getExtraConfigurations(), is(expected.getExtraConfigurations()));
+        assertThat(actual.getDescription(), is(expected.getDescription()));
+        assertThat(actual.getProps(), is(expected.getProps()));
+        assertThat(actual.isDisabled(), is(expected.isDisabled()));
+        assertThat(actual.isOverwrite(), is(expected.isOverwrite()));
+        assertThat(actual.getLabel(), is(expected.getLabel()));
+        assertThat(actual.isStaticSharding(), is(expected.isStaticSharding()));
+        assertThat(actual.getMaxWaitMillis(), is(expected.getMaxWaitMillis()));
+    }
 }
