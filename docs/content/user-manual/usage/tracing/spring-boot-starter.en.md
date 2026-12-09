@@ -35,6 +35,17 @@ elasticjob:
     type: RDB
 ```
 
+## Annotation Jobs
+
+Jobs defined by `@ElasticJobConfiguration` and registered by `@ElasticJobScan` record trace events in the same way as the jobs configured under `elasticjob.jobs`.
+`includeJobNames` and `excludeJobNames` match the `jobName` of the annotation.
+If the annotation already specifies a tracing configuration by `extraConfigurations`, the Starter keeps it and does not add the `TracingConfiguration` of the container.
+
+The tracing configuration is saved in the registry center as part of the job configuration.
+When `overwrite` of the annotation is `false`, which is the default, and the registry center already has the configuration of the job,
+the job keeps using the saved configuration. Enabling tracing, or changing `includeJobNames` and `excludeJobNames`, has no effect on it
+until the job is started once with `overwrite = true`.
+
 ## Job Start
 
 TracingConfiguration will be registered into the IoC container imperceptibly after setting tracing type to RDB.

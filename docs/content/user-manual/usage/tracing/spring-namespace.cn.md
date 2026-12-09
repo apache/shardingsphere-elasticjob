@@ -49,6 +49,12 @@ chapter = true
 </beans>
 ```
 
+## 注解作业
+
+`<elasticjob:job-scanner />` 没有 `tracing-ref` 属性。
+如果要让使用 `@ElasticJobConfiguration` 声明的作业记录事件追踪，需要声明一个为它们添加事件追踪配置的 `JobConfigurationCustomizer` Bean，
+详见[使用 Spring 命名空间](/cn/user-manual/usage/job-api/spring-namespace/#使用注解扫描配置作业)。
+
 ## 作业启动
 
 将配置 Spring 命名空间的 xml 通过 Spring 启动，作业将自动加载。

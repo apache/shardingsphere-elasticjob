@@ -71,6 +71,38 @@ public class AnnotationSimpleJob implements SimpleJob {
 - 注解中的 `registryCenter` 可指定注册中心 Bean 名称，为空时按类型注入唯一的 `CoordinatorRegistryCenter`。
 - 作业配置在运行时从注解解析（CGLIB 代理走超类回退）。Bean 定义中仅注册 Bean 引用以保持 Spring AOT 友好，注解类型由 GraalVM 可达性元数据覆盖，原生镜像下仍可工作。
 
+`<elasticjob:job-scanner />` 没有 `<elasticjob:job />` 的 `tracing-ref` 之类的属性。
+如果要为被扫描到的作业添加需要 Spring Bean 的额外配置（例如事件追踪配置），可以在 Spring 容器中声明 `JobConfigurationCustomizer` Bean，
+它们会按 `@Order` 的顺序作用于每个被扫描到的作业。
+
+```java
+public final class RdbTracingJobConfigurationCustomizer implements JobConfigurationCustomizer {
+    
+    private final TracingConfiguration<?> tracingConfig;
+    
+    public RdbTracingJobConfigurationCustomizer(final TracingConfiguration<?> tracingConfig) {
+        this.tracingConfig = tracingConfig;
+    }
+    
+    @Override
+    public void customize(final JobConfiguration jobConfig) {
+        jobConfig.getExtraConfigurations().add(tracingConfig);
+    }
+}
+```
+
+```xml
+<elasticjob:rdb-tracing id="elasticJobTrace" data-source-ref="tracingDataSource" />
+<bean class="org.example.RdbTracingJobConfigurationCustomizer">
+    <constructor-arg ref="elasticJobTrace" />
+</bean>
+<elasticjob:job-scanner id="jobScanner" base-package="org.example.job" />
+```
+
+额外配置会作为作业配置的一部分保存到注册中心。
+注解的 `overwrite` 为 `false`（默认值）且注册中心中已有该作业的配置时，作业会继续使用注册中心中保存的配置，
+因此后来添加的 Customizer 对它不起作用，需要将 `overwrite` 设为 `true` 并启动一次作业。
+
 ## 作业启动
 
 ### 定时调度
