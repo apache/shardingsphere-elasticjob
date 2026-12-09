@@ -90,7 +90,7 @@ Item: 1 | Time: 14:18:00 | Thread: 388 | DATAFLOW FETCH
 Item: 1 | Time: 14:18:00 | Thread: 388 | DATAFLOW PROCESS
 Item: 0 | Time: 14:18:00 | Thread: 386 | DATAFLOW PROCESS
 Item: 2 | Time: 14:18:00 | Thread: 391 | DATAFLOW PROCESS
-SCRIPT Job: {"jobName":"scriptJob","taskId":"scriptJob@-@0,1,2@-@READY@-@192.168.3.233@-@28250","shardingTotalCount":3,"jobParameter":"","shardingItem":1}
-SCRIPT Job: {"jobName":"scriptJob","taskId":"scriptJob@-@0,1,2@-@READY@-@192.168.3.233@-@28250","shardingTotalCount":3,"jobParameter":"","shardingItem":2}
-SCRIPT Job: {"jobName":"scriptJob","taskId":"scriptJob@-@0,1,2@-@READY@-@192.168.3.233@-@28250","shardingTotalCount":3,"jobParameter":"","shardingItem":0}
+SCRIPT Job: {"jobName":"scriptJob","taskId":"scriptJob@-@0-2@-@READY@-@192.168.3.233@-@28250","shardingTotalCount":3,"jobParameter":"","shardingItem":1}
+SCRIPT Job: {"jobName":"scriptJob","taskId":"scriptJob@-@0-2@-@READY@-@192.168.3.233@-@28250","shardingTotalCount":3,"jobParameter":"","shardingItem":2}
+SCRIPT Job: {"jobName":"scriptJob","taskId":"scriptJob@-@0-2@-@READY@-@192.168.3.233@-@28250","shardingTotalCount":3,"jobParameter":"","shardingItem":0}
 ```

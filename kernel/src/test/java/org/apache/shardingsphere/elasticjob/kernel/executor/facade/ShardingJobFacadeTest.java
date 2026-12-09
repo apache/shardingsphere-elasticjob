@@ -28,11 +28,15 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingSer
 import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.ElasticJobListenerCaller;
 import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.TestElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.event.JobTracingEventBus;
+import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -223,5 +227,30 @@ class ShardingJobFacadeTest {
     void assertPostJobExecutionEvent() {
         shardingJobFacade.postJobExecutionEvent(null);
         verify(jobTracingEventBus).post(null);
+    }
+    
+    @Test
+    void assertPostJobStatusTraceEvent() {
+        shardingJobFacade.postJobStatusTraceEvent("test_job@-@0-2,5@-@READY@-@127.0.0.1@-@1", State.TASK_RUNNING, "");
+        JobStatusTraceEvent actual = getPostedJobStatusTraceEvent();
+        assertThat(actual.getJobName(), is("test_job"));
+        assertThat(actual.getTaskId(), is("test_job@-@0-2,5@-@READY@-@127.0.0.1@-@1"));
+        assertThat(actual.getSlaveId(), is("127.0.0.1"));
+        assertThat(actual.getExecutionType(), is(ExecutionType.READY));
+        assertThat(actual.getShardingItems(), is("0-2,5"));
+        assertThat(actual.getState(), is(State.TASK_RUNNING));
+        assertThat(actual.getMessage(), is(""));
+    }
+    
+    @Test
+    void assertPostJobStatusTraceEventWithoutShardingItems() {
+        shardingJobFacade.postJobStatusTraceEvent("test_job@-@@-@READY@-@127.0.0.1@-@1", State.TASK_FINISHED, "Sharding item for job 'test_job' is empty.");
+        assertThat(getPostedJobStatusTraceEvent().getShardingItems(), is(""));
+    }
+    
+    private JobStatusTraceEvent getPostedJobStatusTraceEvent() {
+        ArgumentCaptor<JobStatusTraceEvent> captor = ArgumentCaptor.forClass(JobStatusTraceEvent.class);
+        verify(jobTracingEventBus).post(captor.capture());
+        return captor.getValue();
     }
 }

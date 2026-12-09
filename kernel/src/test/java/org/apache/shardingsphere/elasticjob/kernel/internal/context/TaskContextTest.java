@@ -23,12 +23,17 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.context.fixture.Task
 import org.hamcrest.CoreMatchers;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.startsWith;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TaskContextTest {
@@ -50,9 +55,36 @@ class TaskContextTest {
     }
     
     @Test
+    void assertNewWithConsecutiveShardingItems() {
+        TaskContext actual = new TaskContext("test_job", Arrays.asList(0, 1, 2, 3), ExecutionType.READY, "slave-S0");
+        assertThat(actual.getId(), startsWith("test_job@-@0-3@-@READY@-@slave-S0@-@"));
+        assertThat(actual.getMetaInfo().getShardingItems(), is(Arrays.asList(0, 1, 2, 3)));
+    }
+    
+    @Test
     void assertGetMetaInfo() {
         TaskContext actual = new TaskContext("test_job", Collections.singletonList(0), ExecutionType.READY, "slave-S0");
         assertThat(actual.getMetaInfo().toString(), is("test_job@-@0"));
+    }
+    
+    @Test
+    void assertMetaInfoToStringWithConsecutiveShardingItems() {
+        assertThat(new MetaInfo("test_job", Arrays.asList(0, 1, 2, 3, 5, 7, 8, 9)).toString(), is("test_job@-@0-3,5,7-9"));
+    }
+    
+    @Test
+    void assertMetaInfoToStringWithTwoConsecutiveShardingItems() {
+        assertThat(new MetaInfo("test_job", Arrays.asList(0, 1, 3, 4)).toString(), is("test_job@-@0,1,3,4"));
+    }
+    
+    @Test
+    void assertMetaInfoToStringWithUnorderedAndDuplicatedShardingItems() {
+        assertThat(new MetaInfo("test_job", Arrays.asList(9, 2, 0, 1, 2, 7, 8, 5, 9)).toString(), is("test_job@-@0-2,5,7-9"));
+    }
+    
+    @Test
+    void assertMetaInfoToStringWithoutShardingItems() {
+        assertThat(new MetaInfo("test_job", Collections.emptyList()).toString(), is("test_job@-@"));
     }
     
     @Test
@@ -91,6 +123,35 @@ class TaskContextTest {
         MetaInfo actual = MetaInfo.from("test_job@-@@-@READY@-@unassigned-slave@-@0");
         assertThat(actual.getJobName(), is("test_job"));
         assertTrue(actual.getShardingItems().isEmpty());
+    }
+    
+    @Test
+    void assertMetaInfoFromWithShardingItemsRanges() {
+        MetaInfo actual = MetaInfo.from("test_job@-@0-3,5,7-9");
+        assertThat(actual.getJobName(), is("test_job"));
+        assertThat(actual.getShardingItems(), is(Arrays.asList(0, 1, 2, 3, 5, 7, 8, 9)));
+    }
+    
+    @Test
+    void assertMetaInfoFromWithLegacyShardingItems() {
+        MetaInfo actual = MetaInfo.from("test_job@-@0,1,2,3,5,7,8,9@-@READY@-@127.0.0.1@-@1");
+        assertThat(actual.getJobName(), is("test_job"));
+        assertThat(actual.getShardingItems(), is(Arrays.asList(0, 1, 2, 3, 5, 7, 8, 9)));
+    }
+    
+    @Test
+    void assertMetaInfoFromWithInvalidShardingItemsRange() {
+        assertThrows(IllegalStateException.class, () -> MetaInfo.from("test_job@-@3-1"));
+    }
+    
+    @Test
+    void assertTaskContextFromWithLargeNumberOfConsecutiveShardingItems() {
+        List<Integer> shardingItems = IntStream.range(0, 1000).boxed().collect(Collectors.toList());
+        String taskId = String.join("@-@", new MetaInfo("test_job", shardingItems).toString(), "READY", "127.0.0.1@-@1");
+        assertThat(taskId, is("test_job@-@0-999@-@READY@-@127.0.0.1@-@1"));
+        TaskContext actual = TaskContext.from(taskId);
+        assertThat(actual.getMetaInfo().getShardingItems(), is(shardingItems));
+        assertThat(actual.getSlaveId(), is("127.0.0.1"));
     }
     
     @Test
