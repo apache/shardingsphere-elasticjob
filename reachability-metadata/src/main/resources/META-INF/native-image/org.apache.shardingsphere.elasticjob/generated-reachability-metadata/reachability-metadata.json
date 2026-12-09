@@ -363,6 +363,10 @@
           "parameterTypes": []
         },
         {
+          "name": "getFixedRateMillis",
+          "parameterTypes": []
+        },
+        {
           "name": "getJobErrorHandlerType",
           "parameterTypes": []
         },
@@ -478,6 +482,12 @@
           "name": "setFailover",
           "parameterTypes": [
             "boolean"
+          ]
+        },
+        {
+          "name": "setFixedRateMillis",
+          "parameterTypes": [
+            "java.lang.Long"
           ]
         },
         {
@@ -604,6 +614,12 @@
           "name": "setFailover",
           "parameterTypes": [
             "boolean"
+          ]
+        },
+        {
+          "name": "setFixedRateMillis",
+          "parameterTypes": [
+            "java.lang.Long"
           ]
         },
         {
@@ -752,6 +768,12 @@
           "name": "setFailover",
           "parameterTypes": [
             "boolean"
+          ]
+        },
+        {
+          "name": "setFixedRateMillis",
+          "parameterTypes": [
+            "java.lang.Long"
           ]
         },
         {
@@ -979,6 +1001,12 @@
           ]
         },
         {
+          "name": "setFixedRateMillis",
+          "parameterTypes": [
+            "java.lang.Long"
+          ]
+        },
+        {
           "name": "setJobName",
           "parameterTypes": [
             "java.lang.String"
@@ -1104,6 +1132,12 @@
           "name": "setFailover",
           "parameterTypes": [
             "boolean"
+          ]
+        },
+        {
+          "name": "setFixedRateMillis",
+          "parameterTypes": [
+            "java.lang.Long"
           ]
         },
         {
@@ -1247,6 +1281,10 @@
           "parameterTypes": []
         },
         {
+          "name": "getFixedRateMillis",
+          "parameterTypes": []
+        },
+        {
           "name": "getJobErrorHandlerType",
           "parameterTypes": []
         },
@@ -1362,6 +1400,12 @@
           "name": "setFailover",
           "parameterTypes": [
             "boolean"
+          ]
+        },
+        {
+          "name": "setFixedRateMillis",
+          "parameterTypes": [
+            "java.lang.Long"
           ]
         },
         {
@@ -1482,6 +1526,12 @@
           "name": "setFailover",
           "parameterTypes": [
             "boolean"
+          ]
+        },
+        {
+          "name": "setFixedRateMillis",
+          "parameterTypes": [
+            "java.lang.Long"
           ]
         },
         {

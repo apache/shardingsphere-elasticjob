@@ -43,6 +43,15 @@ public final class JobConfigurationPOJO {
     
     private String timeZone;
     
+    /**
+     * Fixed rate in milliseconds, null means not set.
+     * 
+     * <p>
+     * It is nullable on purpose. A null value is omitted from YAML, so the configuration of a job without fixed rate stays readable for the clients which do not know this field.
+     * </p>
+     */
+    private Long fixedRateMillis;
+    
     private int shardingTotalCount;
     
     private String shardingItemParameters;
@@ -108,7 +117,8 @@ public final class JobConfigurationPOJO {
      */
     public JobConfiguration toJobConfiguration() {
         JobConfiguration result = JobConfiguration.newBuilder(jobName, shardingTotalCount)
-                .cron(cron).timeZone(timeZone).shardingItemParameters(shardingItemParameters).jobParameter(jobParameter)
+                .cron(cron).timeZone(timeZone).fixedRateMillis(null == fixedRateMillis ? 0L : fixedRateMillis)
+                .shardingItemParameters(shardingItemParameters).jobParameter(jobParameter)
                 .monitorExecution(monitorExecution).failover(failover).misfire(misfire)
                 .maxTimeDiffSeconds(maxTimeDiffSeconds).reconcileIntervalMinutes(reconcileIntervalMinutes)
                 .jobShardingStrategyType(jobShardingStrategyType).jobExecutorThreadPoolSizeProviderType(jobExecutorThreadPoolSizeProviderType)
@@ -144,6 +154,7 @@ public final class JobConfigurationPOJO {
         result.setJobName(jobConfig.getJobName());
         result.setCron(jobConfig.getCron());
         result.setTimeZone(jobConfig.getTimeZone());
+        result.setFixedRateMillis(0L == jobConfig.getFixedRateMillis() ? null : jobConfig.getFixedRateMillis());
         result.setShardingTotalCount(jobConfig.getShardingTotalCount());
         result.setShardingItemParameters(jobConfig.getShardingItemParameters());
         result.setJobParameter(jobConfig.getJobParameter());
