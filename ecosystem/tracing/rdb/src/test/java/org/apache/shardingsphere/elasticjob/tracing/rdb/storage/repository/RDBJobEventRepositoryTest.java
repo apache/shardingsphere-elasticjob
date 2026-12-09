@@ -27,6 +27,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -38,6 +41,13 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class RDBJobEventRepositoryTest {
     
@@ -115,6 +125,37 @@ class RDBJobEventRepositoryTest {
         assertTrue(repository.addJobExecutionEvent(failureEvent));
         assertThat(failureEvent.getFailureCause(), is("java.lang.RuntimeException: failure"));
         assertFalse(repository.addJobExecutionEvent(startEvent));
+    }
+    
+    @Test
+    void assertAddJobExecutionEventWhenInsertFailsOnPostgreSQL() throws SQLException {
+        PreparedStatement preparedStatement = mock(PreparedStatement.class);
+        when(preparedStatement.execute()).thenThrow(new SQLException("ERROR: value too long for type character varying(255)", "22001", 0));
+        JobExecutionEvent successEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0).executionSuccess();
+        assertFalse(RDBJobEventRepository.getInstance(mockPostgreSQLDataSource(preparedStatement)).addJobExecutionEvent(successEvent));
+        verify(preparedStatement).executeUpdate();
+        verify(preparedStatement).execute();
+    }
+    
+    private DataSource mockPostgreSQLDataSource(final PreparedStatement preparedStatement) throws SQLException {
+        Connection connection = mock(Connection.class, RETURNS_DEEP_STUBS);
+        when(connection.getMetaData().getDatabaseProductName()).thenReturn("PostgreSQL");
+        when(connection.getMetaData().getTables(any(), any(), any(), any()).next()).thenReturn(true);
+        when(connection.prepareStatement(anyString())).thenReturn(preparedStatement);
+        DataSource result = mock(DataSource.class);
+        when(result.getConnection()).thenReturn(connection);
+        return result;
+    }
+    
+    @Test
+    void assertAddJobExecutionEventWhenInsertConflictsOnPostgreSQL() throws SQLException {
+        PreparedStatement preparedStatement = mock(PreparedStatement.class);
+        when(preparedStatement.executeUpdate()).thenReturn(0, 1);
+        when(preparedStatement.execute()).thenThrow(new SQLException("ERROR: duplicate key value violates unique constraint \"job_execution_log_pkey\"", "23505", 0));
+        JobExecutionEvent successEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0).executionSuccess();
+        assertTrue(RDBJobEventRepository.getInstance(mockPostgreSQLDataSource(preparedStatement)).addJobExecutionEvent(successEvent));
+        verify(preparedStatement, times(2)).executeUpdate();
+        verify(preparedStatement).execute();
     }
     
     @Test

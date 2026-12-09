@@ -311,7 +311,7 @@ public final class RDBJobEventRepository {
     }
     
     private boolean isDuplicateRecord(final SQLException ex) {
-        return null != tracingStorageDatabaseType && tracingStorageDatabaseType.getDuplicateRecordErrorCode() == ex.getErrorCode();
+        return null != tracingStorageDatabaseType && tracingStorageDatabaseType.isDuplicateRecord(ex);
     }
     
     /**

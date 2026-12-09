@@ -20,6 +20,8 @@ package org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type;
 import org.apache.shardingsphere.infra.spi.annotation.SingletonSPI;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPI;
 
+import java.sql.SQLException;
+
 /**
  * Tracing storage database type.
  */
@@ -41,6 +43,21 @@ public interface TracingStorageDatabaseType extends TypedSPI {
      * @return duplicate record error code
      */
     int getDuplicateRecordErrorCode();
+    
+    /**
+     * Judge whether the SQL exception is caused by a duplicate record.
+     *
+     * <p>
+     * The default implementation compares the vendor error code of the SQL exception with {@link #getDuplicateRecordErrorCode()}.
+     * Override it if duplicate records can not be identified by a single vendor error code, such as when the JDBC driver does not report vendor error codes.
+     * </p>
+     *
+     * @param ex SQL exception
+     * @return is duplicate record or not
+     */
+    default boolean isDuplicateRecord(final SQLException ex) {
+        return getDuplicateRecordErrorCode() == ex.getErrorCode();
+    }
     
     @Override
     String getType();
