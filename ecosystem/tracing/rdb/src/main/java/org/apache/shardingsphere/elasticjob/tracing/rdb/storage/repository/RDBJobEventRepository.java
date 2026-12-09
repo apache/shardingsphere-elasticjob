@@ -37,6 +37,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.util.Collection;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -108,8 +109,15 @@ public final class RDBJobEventRepository {
     private TracingStorageDatabaseType getTracingStorageDatabaseType(final DataSource dataSource) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
             String databaseProductName = connection.getMetaData().getDatabaseProductName();
-            for (TracingStorageDatabaseType each : ShardingSphereServiceLoader.getServiceInstances(TracingStorageDatabaseType.class)) {
+            Collection<TracingStorageDatabaseType> databaseTypes = ShardingSphereServiceLoader.getServiceInstances(TracingStorageDatabaseType.class);
+            // A type registered for the exact product name takes precedence over a type matching a family of product names.
+            for (TracingStorageDatabaseType each : databaseTypes) {
                 if (each.getDatabaseProductName().equals(databaseProductName)) {
+                    return each;
+                }
+            }
+            for (TracingStorageDatabaseType each : databaseTypes) {
+                if (each.matches(databaseProductName)) {
                     return each;
                 }
             }

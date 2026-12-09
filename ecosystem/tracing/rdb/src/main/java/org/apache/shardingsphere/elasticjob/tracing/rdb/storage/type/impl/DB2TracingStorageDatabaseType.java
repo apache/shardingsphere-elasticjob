@@ -30,6 +30,12 @@ public final class DB2TracingStorageDatabaseType implements TracingStorageDataba
     }
     
     @Override
+    public boolean matches(final String databaseProductName) {
+        // The product name of Db2 on Linux, UNIX and Windows is `DB2/` followed by the platform, such as `DB2/LINUXX8664`
+        return null != databaseProductName && databaseProductName.regionMatches(true, 0, getDatabaseProductName(), 0, getDatabaseProductName().length());
+    }
+    
+    @Override
     public int getDuplicateRecordErrorCode() {
         return -803;
     }

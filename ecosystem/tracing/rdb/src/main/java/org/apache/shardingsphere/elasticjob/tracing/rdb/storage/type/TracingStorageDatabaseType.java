@@ -38,6 +38,16 @@ public interface TracingStorageDatabaseType extends TypedSPI {
     }
     
     /**
+     * Judge whether the database product name reported by JDBC driver belongs to this type.
+     *
+     * @param databaseProductName database product name reported by JDBC driver
+     * @return belongs to this type or not
+     */
+    default boolean matches(final String databaseProductName) {
+        return getDatabaseProductName().equals(databaseProductName);
+    }
+    
+    /**
      * Get duplicate record error code.
      * 
      * @return duplicate record error code

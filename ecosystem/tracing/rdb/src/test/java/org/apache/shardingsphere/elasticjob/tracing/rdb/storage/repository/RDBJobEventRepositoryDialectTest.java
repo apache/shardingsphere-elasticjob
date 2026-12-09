@@ -23,8 +23,13 @@ import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent.ExecutionSource;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.TracingStorageDatabaseType;
+import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.impl.DB2TracingStorageDatabaseType;
+import org.apache.shardingsphere.infra.spi.ShardingSphereServiceLoader;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 import javax.sql.DataSource;
 import java.lang.reflect.InvocationTargetException;
@@ -36,12 +41,17 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
+import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
 /**
  * Run the SQL of the Oracle and DB2 dialects on H2 in its compatibility modes.
@@ -102,6 +112,26 @@ class RDBJobEventRepositoryDialectTest {
             statement.execute(ORACLE_TABLE_WITH_NOT_NULL_ORIGINAL_TASK_ID);
         }
         assertAddJobStatusTraceEvent(RDBJobEventRepository.getInstance(dataSource));
+    }
+    
+    @Test
+    void assertDB2OnLinuxUseDB2Dialect() throws SQLException {
+        setUpDataSource("jdbc:h2:mem:db2_linux;MODE=DB2", "DB2/LINUXX8664");
+        RDBJobEventRepository repository = RDBJobEventRepository.getInstance(dataSource);
+        assertThat(ReflectionUtils.getFieldValue(repository, "tracingStorageDatabaseType"), instanceOf(DB2TracingStorageDatabaseType.class));
+    }
+    
+    @Test
+    void assertTypeOfExactProductNameTakesPrecedenceOverDB2Family() throws SQLException {
+        TracingStorageDatabaseType exactType = mock(TracingStorageDatabaseType.class);
+        when(exactType.getDatabaseProductName()).thenReturn("DB2/LINUXX8664");
+        when(exactType.getType()).thenReturn("DB2");
+        setUpDataSource("jdbc:h2:mem:db2_exact;MODE=DB2", "DB2/LINUXX8664");
+        try (MockedStatic<ShardingSphereServiceLoader> serviceLoader = mockStatic(ShardingSphereServiceLoader.class)) {
+            serviceLoader.when(() -> ShardingSphereServiceLoader.getServiceInstances(TracingStorageDatabaseType.class))
+                    .thenReturn(Arrays.asList(new DB2TracingStorageDatabaseType(), exactType));
+            assertThat(ReflectionUtils.getFieldValue(RDBJobEventRepository.getInstance(dataSource), "tracingStorageDatabaseType"), is(exactType));
+        }
     }
     
     @Test
