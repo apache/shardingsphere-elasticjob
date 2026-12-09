@@ -33,6 +33,7 @@ class EtcdConfigurationTest {
         assertThat(etcdConfig.getServerLists(), is("http://localhost:" + randomPort));
         assertThat(etcdConfig.getNamespace(), is("myNamespace"));
         assertThat(etcdConfig.getConnectionTimeoutMilliseconds(), is(5000L));
+        assertThat(etcdConfig.getSessionTimeoutMilliseconds(), is(30000L));
         assertThat(etcdConfig.getUsername(), is(nullValue()));
         assertThat(etcdConfig.getPassword(), is(nullValue()));
         assertThat(etcdConfig.getAuthority(), is(nullValue()));
@@ -43,6 +44,13 @@ class EtcdConfigurationTest {
         EtcdConfiguration etcdConfig = new EtcdConfiguration("http://localhost:" + InstanceSpec.getRandomPort(), "myNamespace");
         etcdConfig.setConnectionTimeoutMilliseconds(10000L);
         assertThat(etcdConfig.getConnectionTimeoutMilliseconds(), is(10000L));
+    }
+    
+    @Test
+    void assertSetSessionTimeoutMilliseconds() {
+        EtcdConfiguration etcdConfig = new EtcdConfiguration("http://localhost:" + InstanceSpec.getRandomPort(), "myNamespace");
+        etcdConfig.setSessionTimeoutMilliseconds(60000L);
+        assertThat(etcdConfig.getSessionTimeoutMilliseconds(), is(60000L));
     }
     
     @Test

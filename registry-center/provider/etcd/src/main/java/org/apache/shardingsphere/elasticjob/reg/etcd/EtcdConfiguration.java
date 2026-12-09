@@ -52,6 +52,17 @@ public final class EtcdConfiguration {
     private long connectionTimeoutMilliseconds = 5000;
     
     /**
+     * Session timeout milliseconds.
+     *
+     * <p>
+     * The registry center holds a lease of this TTL which is kept alive until the registry center is closed,
+     * and ephemeral nodes are attached to the lease, so they are removed when the registry center is closed or cannot reach etcd for longer than this timeout.
+     * The TTL of an etcd lease is in whole seconds, so the timeout is rounded up to seconds.
+     * </p>
+     */
+    private long sessionTimeoutMilliseconds = 30000;
+    
+    /**
      * Username for authentication.
      */
     private String username;
