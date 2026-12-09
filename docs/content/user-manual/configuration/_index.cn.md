@@ -21,6 +21,8 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 |-------------|------|
 | [ZooKeeper](/cn/user-manual/configuration/registry-center/zookeeper) | Apache ZooKeeper，分布式协调服务 |
 | [etcd](/cn/user-manual/configuration/registry-center/etcd) | etcd3，分布式键值存储 |
+| [Nacos](/cn/user-manual/configuration/registry-center/nacos) | Nacos 3.x，动态服务发现与配置管理 |
+| [Memory](/cn/user-manual/configuration/registry-center/memory) | 内置进程内实现，仅用于单元测试与本地开发 |
 
 ### 通用配置属性
 
@@ -57,12 +59,14 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 | maxTimeDiffSeconds                | int        | -1（不检查）        | 最大允许的本机与注册中心的时间误差秒数  |
 | reconcileIntervalMinutes          | int        | 10             | 修复作业服务器不一致状态服务调度间隔分钟 |
 | jobShardingStrategyType           | String     | AVG_ALLOCATION | 作业分片策略类型             |
-| jobExecutorThreadPoolSizeProvider | String     | CPU            | 作业线程池处理策略            |
+| jobExecutorThreadPoolSizeProviderType | String | CPU            | 作业线程池处理策略            |
 | jobErrorHandlerType               | String     |                | 作业错误处理策略             |
 | description                       | String     |                | 作业描述信息               |
 | props                             | Properties |                | 作业属性配置信息             |
 | disabled                          | boolean    | false          | 作业是否禁止启动             |
 | overwrite                         | boolean    | false          | 本地配置是否可覆盖注册中心配置      |
+| label                             | String     |                | 作业标签，目前不影响调度          |
+| staticSharding                    | boolean    | false          | 首次分片后是否固定分片结果         |
 | maxWaitMillis                     | long       | 60000          | 分片、主节点选举等协调等待循环放弃等待前的最长阻塞时间（毫秒） |
 
 ### 核心配置项说明
@@ -83,6 +87,14 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 每次作业执行时间和间隔时间均非常短的情况，建议不监控作业运行时状态以提升效率。
 因为是瞬时状态，所以无必要监控。请用户自行增加数据堆积监控。并且不能保证数据重复选取，应在作业中实现幂等性。
 每次作业执行时间和间隔时间均较长的情况，建议监控作业运行时状态，可保证数据不会重复选取。
+
+`monitorExecution` 为 `false` 时，作业不会在注册中心为分片项写入 `running` 节点，因此：
+
+- 失效转移不再生效。作业实例崩溃时，需要转移的分片项是通过 `running` 节点找出的，此时没有可转移的分片项。开启 `failover` 时请保持 `monitorExecution` 开启。
+- 作业实例不再跳过仍在其他实例上运行的分片项（例如重新分片之后），同一个分片项可能在两个实例上同时运行。重新分片时也不再等待正在运行的分片项结束。
+
+单个作业实例上的错过任务重新执行不依赖 `running` 节点。
+如果因为同一实例上一次执行尚未结束而错过了触发，分片项仍会被标记为错过执行，开启 `misfire` 时会在本次执行结束后重新执行。
 
 **maxTimeDiffSeconds:**
 
@@ -118,6 +130,19 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 **overwrite:**
 
 如果可覆盖，每次启动作业都以本地配置为准。
+
+**label:**
+
+作业标签，随作业配置保存到注册中心，目前不影响作业的调度和分片。
+
+**staticSharding:**
+
+设为 `true` 时，作业完成首次分片后固定分片结果。
+此后作业实例上线、下线以及 reconcile 都不再触发重新分片，
+因此之后启动的实例不会分到分片项，已下线实例的分片项也不会转给其他实例。
+如果实例下线时正在执行自己的分片项，失效转移可以在其他实例上把这些分片项再执行一次，前提是同时开启 `failover` 和 `monitorExecution`。
+之后这些分片项不再执行，直到作业实例 ID（由 IP 地址和进程号组成）相同的实例重新上线，或者作业重新分片。
+修改 `shardingTotalCount` 仍会触发重新分片。
 
 **maxWaitMillis:**
 
