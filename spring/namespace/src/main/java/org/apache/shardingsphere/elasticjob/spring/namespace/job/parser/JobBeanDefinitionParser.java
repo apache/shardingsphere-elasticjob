@@ -116,6 +116,7 @@ public final class JobBeanDefinitionParser extends AbstractBeanDefinitionParser 
         result.addPropertyValue("staticSharding", element.getAttribute(JobBeanDefinitionTag.STATIC_SHARDING_ATTRIBUTE));
         result.addPropertyValue("maxWaitMillis", element.getAttribute(JobBeanDefinitionTag.MAX_WAIT_MILLIS_ATTRIBUTE));
         result.addPropertyValue("shutdownAfterLastFire", element.getAttribute(JobBeanDefinitionTag.SHUTDOWN_AFTER_LAST_FIRE_ATTRIBUTE));
+        result.addPropertyValue("executionTimeoutMillis", element.getAttribute(JobBeanDefinitionTag.EXECUTION_TIMEOUT_MILLIS_ATTRIBUTE));
         return result.getBeanDefinition();
     }
     

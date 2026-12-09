@@ -83,6 +83,8 @@ public final class ElasticJobConfigurationProperties {
     
     private boolean shutdownAfterLastFire;
     
+    private long executionTimeoutMillis;
+    
     /**
      * Convert to job configuration.
      *
@@ -96,7 +98,7 @@ public final class ElasticJobConfigurationProperties {
                 .maxTimeDiffSeconds(maxTimeDiffSeconds).reconcileIntervalMinutes(reconcileIntervalMinutes)
                 .jobShardingStrategyType(jobShardingStrategyType).jobExecutorThreadPoolSizeProviderType(jobExecutorThreadPoolSizeProviderType).jobErrorHandlerType(jobErrorHandlerType)
                 .jobListenerTypes(jobListenerTypes.toArray(new String[0])).description(description).disabled(disabled).overwrite(overwrite).label(label).staticSharding(staticSharding)
-                .maxWaitMillis(maxWaitMillis).shutdownAfterLastFire(shutdownAfterLastFire).build();
+                .maxWaitMillis(maxWaitMillis).shutdownAfterLastFire(shutdownAfterLastFire).executionTimeoutMillis(executionTimeoutMillis).build();
         props.stringPropertyNames().forEach(each -> result.getProps().setProperty(each, props.getProperty(each)));
         return result;
     }

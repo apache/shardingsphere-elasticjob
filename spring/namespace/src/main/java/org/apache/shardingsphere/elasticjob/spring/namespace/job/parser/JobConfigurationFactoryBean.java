@@ -82,6 +82,8 @@ public final class JobConfigurationFactoryBean implements FactoryBean<JobConfigu
     
     private boolean shutdownAfterLastFire;
     
+    private long executionTimeoutMillis;
+    
     @Override
     public JobConfiguration getObject() {
         JobConfiguration.Builder result = JobConfiguration.newBuilder(jobName, shardingTotalCount)
@@ -104,7 +106,8 @@ public final class JobConfigurationFactoryBean implements FactoryBean<JobConfigu
                 .label(label)
                 .staticSharding(staticSharding)
                 .maxWaitMillis(maxWaitMillis)
-                .shutdownAfterLastFire(shutdownAfterLastFire);
+                .shutdownAfterLastFire(shutdownAfterLastFire)
+                .executionTimeoutMillis(executionTimeoutMillis);
         extraConfigurations.forEach(result::addExtraConfigurations);
         for (int i = 0; i < propertyKeyValues.length; i += 2) {
             result.setProperty(propertyKeyValues[i], propertyKeyValues[i + 1]);

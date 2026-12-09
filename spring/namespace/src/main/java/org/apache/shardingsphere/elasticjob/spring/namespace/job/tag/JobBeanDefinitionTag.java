@@ -77,4 +77,6 @@ public final class JobBeanDefinitionTag {
     public static final String MAX_WAIT_MILLIS_ATTRIBUTE = "max-wait-millis";
     
     public static final String SHUTDOWN_AFTER_LAST_FIRE_ATTRIBUTE = "shutdown-after-last-fire";
+    
+    public static final String EXECUTION_TIMEOUT_MILLIS_ATTRIBUTE = "execution-timeout-millis";
 }

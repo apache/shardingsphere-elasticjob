@@ -94,6 +94,14 @@ public final class JobConfigurationPOJO {
     private Boolean shutdownAfterLastFire;
     
     /**
+     * Execution timeout milliseconds, {@code null} when no timeout is set.
+     *
+     * <p>Nullable so that a job without timeout leaves it out of the YAML stored in the registry center,
+     * which keeps the configuration readable by versions that do not know this field.</p>
+     */
+    private Long executionTimeoutMillis;
+    
+    /**
      * Convert to job configuration.
      *
      * @return job configuration
@@ -106,7 +114,8 @@ public final class JobConfigurationPOJO {
                 .jobShardingStrategyType(jobShardingStrategyType).jobExecutorThreadPoolSizeProviderType(jobExecutorThreadPoolSizeProviderType)
                 .jobErrorHandlerType(jobErrorHandlerType).jobListenerTypes(jobListenerTypes.toArray(new String[]{})).description(description)
                 .disabled(disabled).overwrite(overwrite).label(label).staticSharding(staticSharding).maxWaitMillis(maxWaitMillis)
-                .shutdownAfterLastFire(Boolean.TRUE.equals(shutdownAfterLastFire)).build();
+                .shutdownAfterLastFire(Boolean.TRUE.equals(shutdownAfterLastFire))
+                .executionTimeoutMillis(null == executionTimeoutMillis ? 0L : executionTimeoutMillis).build();
         jobExtraConfigurations.stream().map(YamlConfiguration::toConfiguration).forEach(result.getExtraConfigurations()::add);
         for (Object each : props.keySet()) {
             result.getProps().setProperty(each.toString(), props.get(each.toString()).toString());
@@ -148,6 +157,7 @@ public final class JobConfigurationPOJO {
         result.setStaticSharding(jobConfig.isStaticSharding());
         result.setMaxWaitMillis(jobConfig.getMaxWaitMillis());
         result.setShutdownAfterLastFire(jobConfig.isShutdownAfterLastFire() ? Boolean.TRUE : null);
+        result.setExecutionTimeoutMillis(0L == jobConfig.getExecutionTimeoutMillis() ? null : jobConfig.getExecutionTimeoutMillis());
         return result;
     }
 }
