@@ -23,7 +23,7 @@ Job Sharding Strategy, used to sharding job to distributed tasks.
 The `jobInstances` argument of `JobShardingStrategy#sharding` contains all job instances which participate in sharding.
 A custom sharding strategy can identify job instances via `JobInstance` and assign sharding items to specified job instances, for example, by data center or unit:
 
-- `JobInstance#getServerIp()`: the IP address of the job server where the job instance runs. It can be specified by the system property `elasticjob.instance.ip` or the environment variable `ELASTICJOB_INSTANCE_IP`.
+- `JobInstance#getServerIp()`: the IP address of the job server where the job instance runs. It is an IPv4 address, or an IPv6 address in the canonical compressed form such as `2001:db8::1`. It can be specified by the system property `elasticjob.instance.ip` or the environment variable `ELASTICJOB_INSTANCE_IP`.
 - `JobInstance#getLabels()`: the labels of the job instance, separated by comma, or `null` if no label is configured. They can be configured by the system property `elasticjob.instance.labels` or the environment variable `ELASTICJOB_INSTANCE_LABELS`.
 
 See the [Deploy Guide](/en/user-manual/operation/deploy-guide) for details of these settings. The labels are read when the job instance starts, so the job instance needs to be restarted after the labels are changed.

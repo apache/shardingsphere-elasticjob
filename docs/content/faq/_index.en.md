@@ -77,6 +77,7 @@ Shard to be adjusted indicates the state when the job has started but has not ye
 Answer:
 
 ElasticJob will obtain the local IP when performing task scheduling, and it may be slow to obtain the IP for the first time. Try to set `-Djava.net.preferIPv4Stack=true`.
+Do not set it on a host that has no IPv4 address, because the JVM cannot see IPv6 addresses with this option.
 
 
 ## 10. In Windows env, run ShardingSphere-ElasticJob-UI, could not find or load main class org.apache.shardingsphere.elasticjob.lite.ui.Bootstrap. Why?
@@ -102,6 +103,8 @@ For example
 1. specify the interface eno1: `-Delasticjob.preferred.network.interface=eno1`.
 1. specify network addresses, 192.168.0.100: `-Delasticjob.preferred.network.ip=192.168.0.100`.
 1. specify network addresses for regular expressions, 192.168.*: `-Delasticjob.preferred.network.ip=192.168.*`.
+1. specify IPv6 addresses by prefix, 2001:db8: `-Delasticjob.preferred.network.ip=2001:db8:`.
+1. use the IPv6 address first on a host which has both IPv4 and IPv6 addresses: `-Delasticjob.preferred.network.ipv6=true`.
 
 ## 12. During the zk authorization upgrade process, there was a false death of the instance during the rolling deployment process, and even if the historical version was rolled back, there was still false death.
 
@@ -193,3 +196,12 @@ Use finite values, and make the completed timeout longer than the longest run of
 If not all sharding items complete within the timeout, for example because a job instance went down, the wait ends with an exception that is passed to the job error handler,
 and `doAfterJobExecutedAtLastCompleted` is not called for that run.
 See [Distributed Listener Configuration](/en/user-manual/configuration/#distributed-listener-configuration) for details.
+
+## 14. Does ElasticJob support IPv6?
+
+Answer:
+
+Yes. ElasticJob uses an IPv4 address of the job server first, and uses an IPv6 address if the job server has no available IPv4 address.
+To use the IPv6 address first, set `-Delasticjob.preferred.network.ipv6=true`. To specify the IP address of the job server directly, set `-Delasticjob.instance.ip=2001:db8::1`.
+
+For details, see the section "IPv6" of the [Deploy Guide](/en/user-manual/operation/deploy-guide).

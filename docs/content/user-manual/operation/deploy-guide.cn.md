@@ -9,7 +9,7 @@ chapter = true
 1. 启动 ElasticJob 指定注册中心的 ZooKeeper。
 1. 运行包含 ElasticJob 和业务代码的 jar 文件。不限于 jar 或 war 的启动方式。
 1. 当作业服务器配置多网卡时，可通过设置系统变量 `elasticjob.preferred.network.interface` 指定网卡地址或
- `elasticjob.preferred.network.ip` 指定IP。 ElasticJob 默认获取网卡列表中第一个非回环可用 IPV4 地址。
+ `elasticjob.preferred.network.ip` 指定IP。 ElasticJob 默认获取网卡列表中第一个非回环可用 IPv4 地址，没有可用的 IPv4 地址时使用 IPv6 地址，详见下文的“IPv6”。
    如果需要直接指定作业服务器 IP，请参考下文的“作业服务器 IP 和作业实例标签”。
 
 ## 作业服务器 IP 和作业实例标签
@@ -19,13 +19,36 @@ ElasticJob 通过以下系统属性或环境变量确定作业服务器的 IP �
 | 系统属性                                  | 环境变量                       | 描述                                                                                                          |
 | ---------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `elasticjob.preferred.network.interface` | 无                             | 作业服务器配置多网卡时，指定使用的网卡                                                                              |
-| `elasticjob.preferred.network.ip`        | 无                             | 作业服务器配置多网卡时，指定使用的 IP，支持 IP 前缀或正则表达式                                                       |
-| `elasticjob.instance.ip`                 | `ELASTICJOB_INSTANCE_IP`      | 直接指定作业服务器 IP，必须是 IPv4 地址，不要求是本机网卡上的地址。设置后优先于上面两个系统属性。取值不合法时作业启动失败      |
+| `elasticjob.preferred.network.ip`        | 无                             | 作业服务器配置多网卡时，指定使用的 IP，支持 IP 前缀或正则表达式。IPv6 地址按规范写法匹配，例如 `2001:db8::1`                   |
+| `elasticjob.preferred.network.ipv6`      | 无                             | 是否优先使用 IPv6 地址。默认值为 `false`，即优先使用 IPv4 地址，没有可用的 IPv4 地址时才使用 IPv6 地址，详见下文的“IPv6” |
+| `elasticjob.instance.ip`                 | `ELASTICJOB_INSTANCE_IP`      | 直接指定作业服务器 IP，必须是 IPv4 地址或 IPv6 地址，不要求是本机网卡上的地址。IPv6 地址会被转换为规范写法。设置后优先于上面三个系统属性。取值不合法时作业启动失败 |
 | `elasticjob.instance.labels`             | `ELASTICJOB_INSTANCE_LABELS`  | 作业实例标签，多个标签以逗号分隔，忽略标签两端的空白和空标签。自定义的[作业分片策略](/cn/dev-manual/sharding)可通过 `JobInstance#getLabels()` 获取 |
 
 `elasticjob.instance.ip` 和 `elasticjob.instance.labels` 同时设置了系统属性和环境变量时，以系统属性为准；值为空白时视为未设置。
 作业服务器 IP 同时用于作业运行实例主键、`servers` 节点以及作业执行追踪记录。
 标签在作业实例启动时读取，修改后需要重启作业实例才能生效。
+
+## IPv6
+
+ElasticJob 支持使用 IPv6 地址的作业服务器。作业服务器 IP 以文本形式用于 `servers` 节点和作业运行实例主键，因此 IPv6 地址会以 `2001:db8::1`、`2001:db8::1@-@1-3f2a9c1e` 这样的形式出现。
+
+从网卡获取作业服务器 IP 时：
+
+1. 默认优先使用可用的 IPv4 地址，与之前的版本一致；没有可用的 IPv4 地址时，改用可用的 IPv6 地址。因此只有 IPv6 地址的作业服务器无需任何设置即可启动。
+1. 系统属性 `elasticjob.preferred.network.ipv6` 为 `true` 时，优先使用可用的 IPv6 地址，没有可用的 IPv6 地址时才使用 IPv4 地址。双栈主机希望以 IPv6 地址注册时可以设置它。
+1. IPv6 的回环地址、链路本地地址（`fe80::/10`）和组播地址不会被选用。唯一本地地址（`fc00::/7`，在容器和 Kubernetes 中很常见）和全局单播地址可以使用。IPv4 链路本地地址（`169.254.0.0/16`）只在没有其他可用地址时使用。
+1. IPv6 地址使用 RFC 5952 规定的规范压缩写法，字母小写，不含 zone ID（`%eth0` 这样 `%` 之后的部分）。无论操作系统如何显示，同一个地址始终对应同一个文本。
+
+两种情况下，`elasticjob.preferred.network.interface` 都用于限定网卡。`elasticjob.preferred.network.ip` 与规范写法的文本匹配，同时作用于 IPv4 和 IPv6 地址。请使用 `2001:db8:` 这样的前缀或 `2001:db8:.*` 这样的正则表达式，而不是 `2001:0db8:`。`192.168.` 这样的前缀不会选中 IPv6 地址。
+
+`elasticjob.instance.ip` 可以是 IPv4 地址或 IPv6 地址。IPv6 地址会被转换为规范写法，例如 `2001:DB8:0:0:0:0:0:1` 会被当作 `2001:db8::1`。主机名、带 zone ID 的地址和带方括号的地址会被拒绝。
+
+另外请注意：
+
+- 使用 IPv6 地址调用 `JobOperateAPI` 或 `JobStatisticsAPI` 时，请使用规范写法，即 `servers` 节点中显示的、`ServerStatisticsAPI` 返回的文本。
+- `-Djava.net.preferIPv4Stack=true` 会使 JVM 看不到 IPv6 地址，请不要在没有 IPv4 地址的主机上使用。
+- 双栈主机在作业启动时 IPv4 地址尚未就绪的话，因为此时没有可用的 IPv4 地址，会使用 IPv6 地址注册，作业的 `servers` 节点也就和之后用 IPv4 重启时不同。可能出现这种情况时，请指定 `elasticjob.instance.ip` 或 `elasticjob.preferred.network.ip`。
+- 启用了 IPv6 隐私扩展（临时地址）的主机可能有多个全局地址，临时地址还会随时间变化。请通过 `elasticjob.preferred.network.ip` 或 `elasticjob.instance.ip` 指定稳定的地址。
 
 ## Docker bridge 网络
 

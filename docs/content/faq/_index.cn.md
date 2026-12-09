@@ -76,6 +76,7 @@ ElasticJob 已将 IP 地址等敏感信息过滤，导出的信息可在公网�
 
 回答：
 ElasticJob 执行任务会获取本机IP，首次可能存在获取IP较慢的情况。尝试设置 `-Djava.net.preferIPv4Stack=true`.
+没有 IPv4 地址的主机请不要设置该选项，设置后 JVM 看不到 IPv6 地址。
 
 
 ## 10. Windows环境下，运行ShardingSphere-ElasticJob-UI，找不到或无法加载主类 org.apache.shardingsphere.elasticjob.lite.ui.Bootstrap，如何解决？
@@ -103,6 +104,8 @@ tar zxvf apache-shardingsphere-elasticjob-${RELEASE.VERSION}-lite-ui-bin.tar.gz
 1. 指定网卡 eno1：`-Delasticjob.preferred.network.interface=eno1`。
 1. 指定IP地址 192.168.0.100：`-Delasticjob.preferred.network.ip=192.168.0.100`。
 1. 泛指IP地址(正则表达式) 192.168.*：`-Delasticjob.preferred.network.ip=192.168.*`。
+1. 按前缀指定 IPv6 地址 2001:db8:：`-Delasticjob.preferred.network.ip=2001:db8:`。
+1. 主机同时有 IPv4 和 IPv6 地址时优先使用 IPv6 地址：`-Delasticjob.preferred.network.ipv6=true`。
 
 ## 12. zk授权升级,在滚动部署过程中出现实例假死,回退到历史版本也依然存在假死。
 
@@ -195,3 +198,12 @@ com.example.MyResultAggregationListener
 请使用有限值，并让完成超时长于单个分片项的最长执行时间。
 如果所有分片项没有在超时前完成（例如某个作业实例宕机），等待会以异常结束并交由作业错误处理策略处理，本轮不会调用 `doAfterJobExecutedAtLastCompleted`。
 详情请参见[分布式监听器配置项](/cn/user-manual/configuration/#分布式监听器配置项)。
+
+## 14. ElasticJob 是否支持 IPv6？
+
+回答：
+
+支持。ElasticJob 默认优先使用作业服务器的 IPv4 地址，作业服务器没有可用的 IPv4 地址时使用 IPv6 地址。
+需要优先使用 IPv6 地址时，可以设置 `-Delasticjob.preferred.network.ipv6=true`；需要直接指定作业服务器 IP 时，可以设置 `-Delasticjob.instance.ip=2001:db8::1`。
+
+详细说明请参考[部署指南](/cn/user-manual/operation/deploy-guide)中的“IPv6”一节。
