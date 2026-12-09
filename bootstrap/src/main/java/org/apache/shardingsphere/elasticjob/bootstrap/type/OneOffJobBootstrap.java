@@ -26,6 +26,9 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.annotation.JobAnnota
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduler;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
+
+import java.util.Collection;
 
 /**
  * One off job bootstrap.
@@ -42,9 +45,48 @@ public class OneOffJobBootstrap implements JobBootstrap {
         instanceService = new InstanceService(regCenter, jobConfig.getJobName());
     }
     
+    /**
+     * Construct a one off job bootstrap with job listener instances.
+     *
+     * <p>
+     * A job listener type of the job configuration is resolved to the instance in {@code listenerCandidates} that matches it, which can have its dependencies injected,
+     * and to the listener loaded by SPI if no instance matches. A distribute once listener instance can only serve one job.
+     * </p>
+     *
+     * @param regCenter registry center
+     * @param elasticJob elastic job
+     * @param jobConfig job configuration
+     * @param listenerCandidates job listener instances, which are preferred to the listeners loaded by SPI
+     */
+    public OneOffJobBootstrap(final CoordinatorRegistryCenter regCenter, final ElasticJob elasticJob, final JobConfiguration jobConfig,
+                              final Collection<? extends ElasticJobListener> listenerCandidates) {
+        Preconditions.checkArgument(Strings.isNullOrEmpty(jobConfig.getCron()), "Cron should be empty.");
+        jobScheduler = new JobScheduler(regCenter, elasticJob, jobConfig, listenerCandidates);
+        instanceService = new InstanceService(regCenter, jobConfig.getJobName());
+    }
+    
     public OneOffJobBootstrap(final CoordinatorRegistryCenter regCenter, final String elasticJobType, final JobConfiguration jobConfig) {
         Preconditions.checkArgument(Strings.isNullOrEmpty(jobConfig.getCron()), "Cron should be empty.");
         jobScheduler = new JobScheduler(regCenter, elasticJobType, jobConfig);
+        instanceService = new InstanceService(regCenter, jobConfig.getJobName());
+    }
+    
+    /**
+     * Construct a one off job bootstrap of a job type with job listener instances.
+     *
+     * <p>
+     * The job listener instances work in the same way as {@link #OneOffJobBootstrap(CoordinatorRegistryCenter, ElasticJob, JobConfiguration, Collection)}.
+     * </p>
+     *
+     * @param regCenter registry center
+     * @param elasticJobType elastic job type
+     * @param jobConfig job configuration
+     * @param listenerCandidates job listener instances, which are preferred to the listeners loaded by SPI
+     */
+    public OneOffJobBootstrap(final CoordinatorRegistryCenter regCenter, final String elasticJobType, final JobConfiguration jobConfig,
+                              final Collection<? extends ElasticJobListener> listenerCandidates) {
+        Preconditions.checkArgument(Strings.isNullOrEmpty(jobConfig.getCron()), "Cron should be empty.");
+        jobScheduler = new JobScheduler(regCenter, elasticJobType, jobConfig, listenerCandidates);
         instanceService = new InstanceService(regCenter, jobConfig.getJobName());
     }
     

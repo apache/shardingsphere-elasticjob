@@ -35,7 +35,6 @@ import org.apache.shardingsphere.elasticjob.kernel.executor.facade.ShardingJobFa
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.JobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
-import org.apache.shardingsphere.elasticjob.kernel.listener.AbstractDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.ShutdownListenerManager;
@@ -49,7 +48,6 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStora
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
-import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import org.quartz.CronTrigger;
 import org.quartz.JobBuilder;
 import org.quartz.JobDetail;
@@ -60,13 +58,13 @@ import org.quartz.listeners.SchedulerListenerSupport;
 import org.quartz.simpl.SimpleThreadPool;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 
 /**
  * Job scheduler.
@@ -87,6 +85,8 @@ public final class JobScheduler {
     
     @Getter
     private final JobConfiguration jobConfig;
+    
+    private final Collection<ElasticJobListener> jobListeners;
     
     private final SetUpFacade setUpFacade;
     
@@ -111,11 +111,36 @@ public final class JobScheduler {
     private boolean removed;
     
     public JobScheduler(final CoordinatorRegistryCenter regCenter, final ElasticJob elasticJob, final JobConfiguration jobConfig) {
+        this(regCenter, elasticJob, jobConfig, Collections.emptyList());
+    }
+    
+    /**
+     * Construct a job scheduler with listener candidates.
+     *
+     * <p>
+     * A job listener type of the effective job configuration is resolved to the listener candidate that matches it, and to the listener loaded by SPI if no candidate matches.
+     * The candidates are not part of the job configuration, so only the types are saved in the registry center.
+     * If the job configuration in the registry center is used, the types are the ones saved in the registry center.
+     * </p>
+     *
+     * <p>
+     * A distribute once listener keeps the state of one job, so a candidate of this kind can be used by one job only.
+     * </p>
+     *
+     * @param regCenter registry center
+     * @param elasticJob elastic job
+     * @param jobConfig job configuration
+     * @param listenerCandidates listener candidates, which are preferred to the listeners loaded by SPI
+     * @throws JobConfigurationException if a job listener type matches more than one candidate, or a distribute once listener is bound to another job
+     */
+    public JobScheduler(final CoordinatorRegistryCenter regCenter, final ElasticJob elasticJob, final JobConfiguration jobConfig, final Collection<? extends ElasticJobListener> listenerCandidates) {
         Preconditions.checkArgument(null != elasticJob, "Elastic job cannot be null.");
+        Preconditions.checkNotNull(listenerCandidates, "Listener candidates cannot be null.");
         this.regCenter = regCenter;
         String jobClassName = JobClassNameProviderFactory.getProvider().getJobClassName(elasticJob);
         this.jobConfig = setUpJobConfiguration(regCenter, jobClassName, jobConfig);
-        Collection<ElasticJobListener> jobListeners = getElasticJobListeners(this.jobConfig);
+        jobListeners = ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates);
+        setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
         setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners);
         schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName());
         
@@ -128,15 +153,33 @@ public final class JobScheduler {
         
         validateJobProperties();
         jobExecutor = new ElasticJobExecutor(elasticJob, this.jobConfig, jobFacade);
-        setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
         jobScheduleController = createJobScheduleController();
     }
     
     public JobScheduler(final CoordinatorRegistryCenter regCenter, final String elasticJobType, final JobConfiguration jobConfig) {
+        this(regCenter, elasticJobType, jobConfig, Collections.emptyList());
+    }
+    
+    /**
+     * Construct a job scheduler of a job type with listener candidates.
+     *
+     * <p>
+     * The listener candidates work in the same way as {@link #JobScheduler(CoordinatorRegistryCenter, ElasticJob, JobConfiguration, Collection)}.
+     * </p>
+     *
+     * @param regCenter registry center
+     * @param elasticJobType elastic job type
+     * @param jobConfig job configuration
+     * @param listenerCandidates listener candidates, which are preferred to the listeners loaded by SPI
+     * @throws JobConfigurationException if a job listener type matches more than one candidate, or a distribute once listener is bound to another job
+     */
+    public JobScheduler(final CoordinatorRegistryCenter regCenter, final String elasticJobType, final JobConfiguration jobConfig, final Collection<? extends ElasticJobListener> listenerCandidates) {
         Preconditions.checkArgument(!Strings.isNullOrEmpty(elasticJobType), "Elastic job type cannot be null or empty.");
+        Preconditions.checkNotNull(listenerCandidates, "Listener candidates cannot be null.");
         this.regCenter = regCenter;
         this.jobConfig = setUpJobConfiguration(regCenter, elasticJobType, jobConfig);
-        Collection<ElasticJobListener> jobListeners = getElasticJobListeners(this.jobConfig);
+        jobListeners = ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates);
+        setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
         setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners);
         schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName());
         
@@ -149,17 +192,12 @@ public final class JobScheduler {
         
         validateJobProperties();
         jobExecutor = new ElasticJobExecutor(elasticJobType, this.jobConfig, jobFacade);
-        setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
         jobScheduleController = createJobScheduleController();
     }
     
     private JobConfiguration setUpJobConfiguration(final CoordinatorRegistryCenter regCenter, final String jobClassName, final JobConfiguration jobConfig) {
         ConfigurationService configService = new ConfigurationService(regCenter, jobConfig.getJobName());
         return configService.setUpJobConfiguration(jobClassName, jobConfig);
-    }
-    
-    private Collection<ElasticJobListener> getElasticJobListeners(final JobConfiguration jobConfig) {
-        return jobConfig.getJobListenerTypes().stream().map(each -> TypedSPILoader.getService(ElasticJobListener.class, each)).collect(Collectors.toList());
     }
     
     private Optional<TracingConfiguration<?>> findTracingConfiguration() {
@@ -175,12 +213,7 @@ public final class JobScheduler {
     }
     
     private void setGuaranteeServiceForElasticJobListeners(final CoordinatorRegistryCenter regCenter, final Collection<ElasticJobListener> elasticJobListeners) {
-        GuaranteeService guaranteeService = new GuaranteeService(regCenter, jobConfig.getJobName());
-        for (ElasticJobListener each : elasticJobListeners) {
-            if (each instanceof AbstractDistributeOnceElasticJobListener) {
-                ((AbstractDistributeOnceElasticJobListener) each).setGuaranteeService(guaranteeService);
-            }
-        }
+        DistributeOnceListenerBinder.bind(jobConfig.getJobName(), elasticJobListeners, new GuaranteeService(regCenter, jobConfig.getJobName()));
     }
     
     private JobScheduleController createJobScheduleController() {
@@ -293,6 +326,7 @@ public final class JobScheduler {
         setUpFacade.tearDown();
         schedulerFacade.shutdownInstance();
         jobExecutor.shutdown();
+        DistributeOnceListenerBinder.release(jobConfig.getJobName(), jobListeners);
     }
     
     /**
