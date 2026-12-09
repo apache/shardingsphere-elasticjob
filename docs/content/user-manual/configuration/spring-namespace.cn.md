@@ -76,6 +76,7 @@ chapter = true
 | label                             | 否    |
 | static-sharding                   | 否    |
 | max-wait-millis                   | 否    |
+| shutdown-after-last-fire          | 否    |
 
 ## 作业扫描配置
 

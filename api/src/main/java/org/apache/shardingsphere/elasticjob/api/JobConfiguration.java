@@ -83,6 +83,8 @@ public final class JobConfiguration {
     
     private final long maxWaitMillis;
     
+    private final boolean shutdownAfterLastFire;
+    
     /**
      * Create ElasticJob configuration builder.
      *
@@ -142,6 +144,8 @@ public final class JobConfiguration {
         private boolean staticSharding;
         
         private long maxWaitMillis = 60_000L;
+        
+        private boolean shutdownAfterLastFire;
         
         /**
          * Cron expression.
@@ -432,6 +436,25 @@ public final class JobConfiguration {
         }
         
         /**
+         * Set whether to shut down the job on the local instance after its cron expression has fired for the last time.
+         *
+         * <p>
+         * It only takes effect for a job scheduled by a cron expression that has a last fire time, such as one that specifies the year.
+         * When the cron expression has no more fire times, that is, when its last fire has completed or has been missed,
+         * the job is shut down on this instance and can no longer be triggered, manually or by failover.
+         * The job configuration and the other data in the registry center are kept.
+         * A job without a cron expression, such as a one-off job, ignores it.
+         * </p>
+         *
+         * @param shutdownAfterLastFire whether to shut down the job after its cron expression has fired for the last time
+         * @return ElasticJob configuration builder
+         */
+        public Builder shutdownAfterLastFire(final boolean shutdownAfterLastFire) {
+            this.shutdownAfterLastFire = shutdownAfterLastFire;
+            return this;
+        }
+        
+        /**
          * Build ElasticJob configuration.
          * 
          * @return ElasticJob configuration
@@ -442,7 +465,7 @@ public final class JobConfiguration {
             return new JobConfiguration(jobName, cron, timeZone, shardingTotalCount, shardingItemParameters, jobParameter,
                     monitorExecution, failover, misfire, maxTimeDiffSeconds, reconcileIntervalMinutes,
                     jobShardingStrategyType, jobExecutorThreadPoolSizeProviderType, jobErrorHandlerType, jobListenerTypes,
-                    extraConfigurations, description, props, disabled, overwrite, label, staticSharding, maxWaitMillis);
+                    extraConfigurations, description, props, disabled, overwrite, label, staticSharding, maxWaitMillis, shutdownAfterLastFire);
         }
     }
 }

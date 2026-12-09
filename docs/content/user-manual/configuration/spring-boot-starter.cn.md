@@ -85,6 +85,7 @@ elasticjob.reg-center.namespace=elasticjob-springboot
 | label                             | 否    |
 | static-sharding                   | 否    |
 | max-wait-millis                   | 否    |
+| shutdown-after-last-fire          | 否    |
 
 **elasticJobClass 与 elasticJobType 互斥，每项作业只能有一种类型**
 

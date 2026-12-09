@@ -77,6 +77,7 @@ Configuration:
 | label                             | No       |
 | static-sharding                   | No       |
 | max-wait-millis                   | No       |
+| shutdown-after-last-fire          | No       |
 
 ## Job Scanner Configuration
 

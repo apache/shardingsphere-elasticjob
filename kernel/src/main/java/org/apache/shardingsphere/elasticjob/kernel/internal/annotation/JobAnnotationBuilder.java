@@ -62,7 +62,8 @@ public final class JobAnnotationBuilder {
                 .overwrite(annotation.overwrite())
                 .label(Strings.isNullOrEmpty(annotation.label()) ? null : annotation.label())
                 .staticSharding(annotation.staticSharding())
-                .maxWaitMillis(annotation.maxWaitMillis());
+                .maxWaitMillis(annotation.maxWaitMillis())
+                .shutdownAfterLastFire(annotation.shutdownAfterLastFire());
         for (Class<? extends JobExtraConfigurationFactory> clazz : annotation.extraConfigurations()) {
             try {
                 Optional<JobExtraConfiguration> jobExtraConfig = clazz.newInstance().getJobExtraConfiguration();

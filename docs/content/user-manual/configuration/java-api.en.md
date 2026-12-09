@@ -67,3 +67,4 @@ Configuration:
 | disabled                          | No                    |
 | overwrite                         | No                    |
 | maxWaitMillis                     | No                    |
+| shutdownAfterLastFire             | No                    |
