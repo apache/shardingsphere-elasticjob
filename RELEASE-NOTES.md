@@ -15,6 +15,7 @@
 1. Kernel: Adds `shutdownAfterLastFire` to shut down a job whose CRON expression has no more fire times - [#2602](https://github.com/apache/shardingsphere-elasticjob/pull/2602)
 1. Build: Supports building ElasticJob GraalVM Native Images via GraalVM CE `25.0.2` - [#2520](https://github.com/apache/shardingsphere-elasticjob/pull/2520)
 1. Registry Center: Support etcd as a registry center - [#2221](https://github.com/apache/shardingsphere-elasticjob/issues/2221)
+1. Kernel: `jobErrorHandlerType` accepts several types separated by commas - [#2594](https://github.com/apache/shardingsphere-elasticjob/pull/2594)
 1. Registry Center: Supports Nacos and in-memory storage as the registry center - [#2436](https://github.com/apache/shardingsphere-elasticjob/issues/2436)
 1. Spring: Spring Boot Starter and Spring Namespace support etcd, Nacos and in-memory registry centers - [#2548](https://github.com/apache/shardingsphere-elasticjob/pull/2548)
 1. Kernel: The default job instance ID is `IP@-@PID-<random suffix>`, so that the containers of different hosts that have the same IP and process ID no longer get the same ID, and adds `elasticjob.instance.ip` and `elasticjob.instance.labels`, with the environment variables `ELASTICJOB_INSTANCE_IP` and `ELASTICJOB_INSTANCE_LABELS` - [#2585](https://github.com/apache/shardingsphere-elasticjob/pull/2585)
