@@ -151,6 +151,22 @@ class ShardingListenerManagerTest {
     }
     
     @Test
+    void assertListenServersChangedJobListenerWhenIsServerChangeWithIpv6() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).build());
+        shardingListenerManager.new ListenServersChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/servers/2001:db8::1", ""));
+        verify(shardingService).setReshardingFlag();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertListenServersChangedJobListenerWhenIsNotServerStatusPathWithIpv6() {
+        shardingListenerManager.new ListenServersChangedJobListener().onChange(new DataChangedEvent(Type.ADDED, "/test_job/servers/2001:db8::1/other", ""));
+        verify(shardingService, times(0)).setReshardingFlag();
+    }
+    
+    @Test
     void assertListenServersChangedJobListenerWhenIsConfigurationRemoved() {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);

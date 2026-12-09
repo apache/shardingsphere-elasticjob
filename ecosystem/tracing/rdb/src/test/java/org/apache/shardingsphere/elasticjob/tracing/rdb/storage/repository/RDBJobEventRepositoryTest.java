@@ -65,6 +65,8 @@ import static org.mockito.Mockito.when;
 
 class RDBJobEventRepositoryTest {
     
+    private static final String LONGEST_IPV6_TEXT = "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255";
+    
     private static final int CONCURRENT_EXECUTION_COUNT = 1000;
     
     private final Collection<SQLException> thrownSQLExceptions = new CopyOnWriteArrayList<>();
@@ -114,6 +116,19 @@ class RDBJobEventRepositoryTest {
     @Test
     void assertAddJobExecutionEvent() {
         assertTrue(repository.addJobExecutionEvent(new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0)));
+    }
+    
+    @Test
+    void assertAddJobExecutionEventWithIpv6() {
+        assertThat(LONGEST_IPV6_TEXT.length(), is(45));
+        assertTrue(repository.addJobExecutionEvent(new JobExecutionEvent("localhost", "2001:db8::1", "fake_task_id", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0)));
+        assertTrue(repository.addJobExecutionEvent(new JobExecutionEvent("localhost", LONGEST_IPV6_TEXT, "fake_task_id", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0)));
+    }
+    
+    @Test
+    void assertAddJobStatusTraceEventWithIpv6() {
+        assertTrue(repository.addJobStatusTraceEvent(new JobStatusTraceEvent("test_job", "fake_task_id", "2001:db8::1", ExecutionType.READY, "0", State.TASK_RUNNING, "message is empty.")));
+        assertTrue(repository.addJobStatusTraceEvent(new JobStatusTraceEvent("test_job", "fake_task_id", LONGEST_IPV6_TEXT, ExecutionType.READY, "0", State.TASK_RUNNING, "message is empty.")));
     }
     
     @Test
