@@ -62,9 +62,8 @@ public interface JobFacade {
      * Register job completed.
      *
      * @param shardingContexts sharding contexts
-     * @param failedItems failed sharding items
      */
-    void registerJobCompleted(ShardingContexts shardingContexts, Collection<Integer> failedItems);
+    void registerJobCompleted(ShardingContexts shardingContexts);
     
     /**
      * Get sharding contexts.

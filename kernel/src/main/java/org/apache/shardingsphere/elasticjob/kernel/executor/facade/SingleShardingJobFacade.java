@@ -83,8 +83,8 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
     }
     
     @Override
-    public void registerJobCompleted(final ShardingContexts shardingContexts, final Collection<Integer> failedItems) {
-        super.registerJobCompleted(shardingContexts, failedItems);
+    public void registerJobCompleted(final ShardingContexts shardingContexts) {
+        super.registerJobCompleted(shardingContexts);
         
         JobConfiguration jobConfig = configService.load(true);
         JobInstance jobInst = JobRegistry.getInstance().getJobInstance(jobConfig.getJobName());
