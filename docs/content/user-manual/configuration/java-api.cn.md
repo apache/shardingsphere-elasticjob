@@ -50,6 +50,7 @@ ElasticJob 支持 `ZooKeeper`（默认）、`etcd`、`Nacos` 和内存注册中�
 | shardingTotalCount                | 是     |
 | cron                              | 否     |
 | timeZone                          | 否     |
+| fixedRateMillis                   | 否     |
 | shardingItemParameters            | 否     |
 | jobParameter                      | 否     |
 | monitorExecution                  | 否     |
