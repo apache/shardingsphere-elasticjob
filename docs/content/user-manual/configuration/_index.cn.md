@@ -61,6 +61,7 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 | jobShardingStrategyType           | String     | AVG_ALLOCATION | 作业分片策略类型             |
 | jobExecutorThreadPoolSizeProviderType | String | CPU            | 作业线程池处理策略            |
 | jobErrorHandlerType               | String     |                | 作业错误处理策略             |
+| jobListenerTypes                  | `Collection<String>` | 空（不使用监听器） | 作业监听器类型            |
 | description                       | String     |                | 作业描述信息               |
 | props                             | Properties |                | 作业属性配置信息             |
 | disabled                          | boolean    | false          | 作业是否禁止启动             |
@@ -118,6 +119,10 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 **jobErrorHandlerType:**
 
 详情请参见[内置错误处理策略列表](/cn/user-manual/configuration/built-in-strategy/error-handler)。
+
+**jobListenerTypes:**
+
+详情请参见[作业监听器](/cn/user-manual/usage/job-listener)。
 
 **props:**
 

@@ -91,17 +91,7 @@ Open cmd.exe and execute the following command:
 tar zxvf apache-shardingsphere-elasticjob-${RELEASE.VERSION}-lite-ui-bin.tar.gz
 ```
 
-## 11. Unable to startup Cloud Scheduler. Continuously output "Elastic job: IP:PORT has leadership"
-
-Answer: 
-
-Cloud Scheduler required Mesos native library. Specify Mesos native library path by property `-Djava.library.path`.
-
-For instance, Mesos native libraries are under `/usr/local/lib`, so the property `-Djava.library.path=/usr/local/lib` need to be set to start the Cloud Scheduler.
-
-About Apache Mesos, please refer to [Apache Mesos](https://mesos.apache.org/).
-
-## 12. Unable to obtain a suitable IP in the case of multiple network interfaces
+## 11. Unable to obtain a suitable IP in the case of multiple network interfaces
 
 Answer: 
 
@@ -113,7 +103,7 @@ For example
 1. specify network addresses, 192.168.0.100: `-Delasticjob.preferred.network.ip=192.168.0.100`.
 1. specify network addresses for regular expressions, 192.168.*: `-Delasticjob.preferred.network.ip=192.168.*`.
 
-## 13. During the zk authorization upgrade process, there was a false death of the instance during the rolling deployment process, and even if the historical version was rolled back, there was still false death.
+## 12. During the zk authorization upgrade process, there was a false death of the instance during the rolling deployment process, and even if the historical version was rolled back, there was still false death.
 
 Answer:
 
@@ -130,7 +120,7 @@ xxxx-07-27 22:33:55.224 [DEBUG] [localhost-startStop-1-EventThread] [] [] [] - o
 1. If you encounter the issue of returning to the historical version and still pretending to be dead during the upgrade process, it is recommended to delete all job directories on zk and restart the historical version afterwards.
 2. Calculate a reasonable job execution gap, such as when the job will not trigger from 21:00 to 21:30 in the evening. During this period, first stop all instances, and then deploy all versions with passwords online.
 
-## 14. How to aggregate the results of all sharding items?
+## 13. How to aggregate the results of all sharding items?
 
 Answer:
 

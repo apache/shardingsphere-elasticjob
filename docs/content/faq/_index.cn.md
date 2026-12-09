@@ -92,17 +92,7 @@ ElasticJob 执行任务会获取本机IP，首次可能存在获取IP较慢的�
 tar zxvf apache-shardingsphere-elasticjob-${RELEASE.VERSION}-lite-ui-bin.tar.gz
 ```
 
-## 11. 运行 Cloud Scheduler 持续输出日志 "Elastic job: IP:PORT has leadership"，不能正常运行
-
-回答：
-
-Cloud Scheduler 依赖 Mesos 库，启动时需要通过 `-Djava.library.path` 指定 Mesos 库所在目录。
-
-例如，Mesos 库位于 `/usr/local/lib`，启动 Cloud Scheduler 前需要设置 `-Djava.library.path=/usr/local/lib`。
-
-Mesos 相关请参考 [Apache Mesos](https://mesos.apache.org/)。
-
-## 12. 在多网卡的情况下无法获取到合适的 IP
+## 11. 在多网卡的情况下无法获取到合适的 IP
 
 回答：
 
@@ -114,7 +104,7 @@ Mesos 相关请参考 [Apache Mesos](https://mesos.apache.org/)。
 1. 指定IP地址 192.168.0.100：`-Delasticjob.preferred.network.ip=192.168.0.100`。
 1. 泛指IP地址(正则表达式) 192.168.*：`-Delasticjob.preferred.network.ip=192.168.*`。
 
-## 13. zk授权升级,在滚动部署过程中出现实例假死,回退到历史版本也依然存在假死。
+## 12. zk授权升级,在滚动部署过程中出现实例假死,回退到历史版本也依然存在假死。
 
 回答:
 
@@ -133,7 +123,7 @@ xxxx-07-27 22:33:55.224 [DEBUG] [localhost-startStop-1-EventThread] [] [] [] - o
 1.如果您在升级的过程中出现回退历史版本也依然假死的问题,建议删除zk上所有作业目录,之后再重启历史版本。
 2.计算出合理的作业执行间隙,比如晚上21:00-21:30作业不会触发,在此期间先将实例全部停止,然后将带密码的版本全部部署上线。
 
-## 14. 如何汇总所有分片的执行结果？
+## 13. 如何汇总所有分片的执行结果？
 
 回答：
 

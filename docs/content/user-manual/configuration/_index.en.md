@@ -60,6 +60,7 @@ Include IP and port, multiple addresses are separated by commas.
 | jobShardingStrategyType           | String     | AVG_ALLOCATION | Job sharding strategy type                                                          |
 | jobExecutorThreadPoolSizeProviderType | String | CPU            | Job thread pool handler type                                                        |
 | jobErrorHandlerType               | String     |                | Job error handler type                                                              |
+| jobListenerTypes                  | `Collection<String>` | empty (no listener) | Job listener types                                                     |
 | description                       | String     |                | Job description                                                                     |
 | props                             | Properties |                | Job properties                                                                      |
 | disabled                          | boolean    | false          | Enable or disable start the job                                                     |
@@ -117,6 +118,10 @@ For details, see [Thread Pool Strategy](/en/user-manual/configuration/built-in-s
 **jobErrorHandlerType:**
 
 For details, see [Error Handler Strategy](/en/user-manual/configuration/built-in-strategy/error-handler).
+
+**jobListenerTypes:**
+
+For details, see [Job Listener](/en/user-manual/usage/job-listener).
 
 **props:**
 
