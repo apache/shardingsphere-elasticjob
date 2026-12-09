@@ -31,6 +31,7 @@
 1. Registry Center: Fixes closed-client reads and listener removal on `NacosRegistryCenter` close - [#2553](https://github.com/apache/shardingsphere-elasticjob/pull/2553)
 1. Registry Center: Skips revoking already expired leases when closing `EtcdRegistryCenter` - [#2560](https://github.com/apache/shardingsphere-elasticjob/pull/2560)
 1. Spring: Shuts down scheduled job bootstraps gracefully when the Spring application context closes - [#2548](https://github.com/apache/shardingsphere-elasticjob/pull/2548)
+1. Registry Center: Fixes the issue that the ephemeral nodes of the etcd registry center expire after 30 seconds, they live as long as the session now, whose timeout is the new option `sessionTimeoutMilliseconds` - [#2601](https://github.com/apache/shardingsphere-elasticjob/pull/2601)
 1. Spring: Fixes the issue that `@ElasticJobScan` skips bootstrap registration when the job bean is already registered by component scanning - [#2559](https://github.com/apache/shardingsphere-elasticjob/pull/2559)
 
 ## 3.0.5
