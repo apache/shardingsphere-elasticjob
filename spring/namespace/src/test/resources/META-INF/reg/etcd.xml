@@ -25,5 +25,5 @@
                            http://shardingsphere.apache.org/schema/elasticjob/elasticjob.xsd
                            ">
     <elasticjob:etcd id="etcdRegistryCenter" server-lists="http://localhost:2379" namespace="elasticjob-namespace"
-                     connection-timeout-milliseconds="6000" username="root" password="password" ssl="true" authority="etcd-server:2379" />
+                     connection-timeout-milliseconds="6000" session-timeout-milliseconds="45000" username="root" password="password" ssl="true" authority="etcd-server:2379" />
 </beans>

@@ -58,7 +58,7 @@
     {
       "name": "elasticjob.reg-center.session-timeout-milliseconds",
       "type": "java.lang.Integer",
-      "description": "Session timeout milliseconds.",
+      "description": "Session timeout milliseconds, used by ZooKeeper and etcd.",
       "sourceType": "org.apache.shardingsphere.elasticjob.spring.boot.reg.RegistryCenterProperties"
     },
     {

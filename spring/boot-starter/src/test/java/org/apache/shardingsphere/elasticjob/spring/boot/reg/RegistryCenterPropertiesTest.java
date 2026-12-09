@@ -82,6 +82,7 @@ class RegistryCenterPropertiesTest {
         assertThat(actual.getServerLists(), is(properties.getServerLists()));
         assertThat(actual.getNamespace(), is(properties.getNamespace()));
         assertThat(actual.getConnectionTimeoutMilliseconds(), is(5000L));
+        assertThat(actual.getSessionTimeoutMilliseconds(), is(30000L));
         assertThat(actual.getUsername(), is(nullValue()));
         assertThat(actual.getPassword(), is(nullValue()));
         assertThat(actual.isSsl(), is(false));
@@ -94,6 +95,7 @@ class RegistryCenterPropertiesTest {
         assertThat(actual.getServerLists(), is("host1:2181,host2:2181"));
         assertThat(actual.getNamespace(), is("test"));
         assertThat(actual.getConnectionTimeoutMilliseconds(), is(6000L));
+        assertThat(actual.getSessionTimeoutMilliseconds(), is(5000L));
         assertThat(actual.getUsername(), is("root"));
         assertThat(actual.getPassword(), is("password"));
         assertThat(actual.isSsl(), is(true));

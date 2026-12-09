@@ -51,6 +51,9 @@ public class EtcdRegistryCenterConfiguration {
         if (0 != properties.getConnectionTimeoutMilliseconds()) {
             result.setConnectionTimeoutMilliseconds(properties.getConnectionTimeoutMilliseconds());
         }
+        if (0 != properties.getSessionTimeoutMilliseconds()) {
+            result.setSessionTimeoutMilliseconds(properties.getSessionTimeoutMilliseconds());
+        }
         result.setUsername(properties.getUsername());
         result.setPassword(properties.getPassword());
         result.setSsl(properties.isSsl());
