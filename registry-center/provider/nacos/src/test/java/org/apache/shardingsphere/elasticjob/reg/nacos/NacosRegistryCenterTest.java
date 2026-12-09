@@ -83,6 +83,10 @@ class NacosRegistryCenterTest {
         assertThat(NacosRegistryCenter.toOriginalKey(NacosRegistryCenter.toDataId("/job/config")), is("/job/config"));
         assertThat(NacosRegistryCenter.toOriginalKey(NacosRegistryCenter.toDataId("/job/servers/192.168.0.1@-@1234")), is("/job/servers/192.168.0.1@-@1234"));
         assertThat(NacosRegistryCenter.toOriginalKey(NacosRegistryCenter.toDataId("/job/中文")), is("/job/中文"));
+        assertThat(NacosRegistryCenter.toOriginalKey(NacosRegistryCenter.toDataId("/job/servers/2001:db8::1")), is("/job/servers/2001:db8::1"));
+        assertThat(NacosRegistryCenter.toOriginalKey(NacosRegistryCenter.toDataId("/job/servers/fd00::")), is("/job/servers/fd00::"));
+        assertThat(NacosRegistryCenter.toOriginalKey(NacosRegistryCenter.toDataId("/job/instances/2001:db8::1@-@1234-0123abcd")), is("/job/instances/2001:db8::1@-@1234-0123abcd"));
+        assertThat(NacosRegistryCenter.toDataId("/job/servers/2001:db8::1").contains(":"), is(false));
         assertThat(NacosRegistryCenter.normalizeKey("/job/"), is("/job"));
         assertThat(NacosRegistryCenter.normalizeKey(""), is("/"));
         assertThat(NacosRegistryCenter.resolveServerAddr("nacos://127.0.0.1:8848"), is("127.0.0.1:8848"));
@@ -133,6 +137,19 @@ class NacosRegistryCenterTest {
         assertTrue(children.contains("config"));
         assertTrue(children.contains("servers"));
         assertThat(registryCenter.getNumChildren("/job"), is(2));
+    }
+    
+    @Test
+    void assertGetChildrenKeysWithIpv6Servers() throws Exception {
+        String parentDataId = NacosRegistryCenter.toDataId("/job/servers");
+        Set<String> groupKeys = new HashSet<>(Arrays.asList(
+                GroupKey.getKey(NacosRegistryCenter.toDataId("/job/servers/2001:db8::1"), GROUP),
+                GroupKey.getKey(NacosRegistryCenter.toDataId("/job/servers/fd00::"), GROUP),
+                GroupKey.getKey(NacosRegistryCenter.toDataId("/job/servers/192.168.0.1"), GROUP)));
+        when(configService.fuzzyWatchWithGroupKeys(eq(parentDataId + ".*"), eq(GROUP), any(FuzzyWatchEventWatcher.class)))
+                .thenReturn(CompletableFuture.completedFuture(groupKeys));
+        doNothing().when(configService).cancelFuzzyWatch(anyString(), anyString(), any(FuzzyWatchEventWatcher.class));
+        assertThat(registryCenter.getChildrenKeys("/job/servers"), is(Arrays.asList("fd00::", "2001:db8::1", "192.168.0.1")));
     }
     
     @Test

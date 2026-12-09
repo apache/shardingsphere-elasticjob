@@ -24,6 +24,8 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.context.TaskContext.
 import org.apache.shardingsphere.elasticjob.kernel.internal.context.fixture.TaskNode;
 import org.hamcrest.CoreMatchers;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -118,6 +120,41 @@ class TaskContextTest {
     }
     
     @Test
+    void assertTaskContextFromWithIpv6JobInstanceId() {
+        String id = "test_job@-@0,1@-@READY@-@2001:db8::1@-@1-3f2a9c1e";
+        TaskContext actual = TaskContext.from(id);
+        assertThat(actual.getId(), is(id));
+        assertThat(actual.getMetaInfo().getJobName(), is("test_job"));
+        assertThat(actual.getMetaInfo().getShardingItems(), is(Arrays.asList(0, 1)));
+        assertThat(actual.getType(), is(ExecutionType.READY));
+        assertThat(actual.getSlaveId(), is("2001:db8::1"));
+        assertThat(actual.getTaskName(), is("test_job@-@0,1@-@READY@-@2001:db8::1"));
+        assertThat(actual.getExecutorId("app"), is("app@-@2001:db8::1"));
+    }
+    
+    @Test
+    void assertTaskContextFromWithLocalIpv6JobInstanceId() {
+        JobInstance jobInstance = new JobInstance("fd00::@-@1234-0123abcd", null, "fd00::");
+        TaskContext actual = TaskContext.from(String.join(JobInstance.DELIMITER, "test_job", "0", "READY", jobInstance.getJobInstanceId()));
+        assertThat(actual.getMetaInfo().getJobName(), is("test_job"));
+        assertThat(actual.getMetaInfo().getShardingItems(), is(Collections.singletonList(0)));
+        assertThat(actual.getType(), is(ExecutionType.READY));
+        assertThat(actual.getSlaveId(), is(jobInstance.getServerIp()));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"2001:db8::1", "2001:db8:0:0:1:0:0:1", "fd00::", "::1", "1::", "1:2:3:4:5:6:7:8", "fe80::1"})
+    void assertTaskContextFromWithIpv6SlaveId(final String ip) {
+        TaskContext expected = new TaskContext("test_job", Arrays.asList(0, 2), ExecutionType.FAILOVER, ip);
+        TaskContext actual = TaskContext.from(expected.getId());
+        assertThat(actual.getId(), is(expected.getId()));
+        assertThat(actual.getMetaInfo(), is(expected.getMetaInfo()));
+        assertThat(actual.getType(), is(ExecutionType.FAILOVER));
+        assertThat(actual.getSlaveId(), is(ip));
+        assertThat(actual.getTaskName(), is(expected.getTaskName()));
+    }
+    
+    @Test
     void assertMetaInfoFromWithMetaInfo() {
         MetaInfo actual = MetaInfo.from("test_job@-@1");
         assertThat(actual.getJobName(), is("test_job"));
@@ -180,6 +217,12 @@ class TaskContextTest {
     }
     
     @Test
+    void assertGetIdForUnassignedSlaveWithIpv6() {
+        assertThat(TaskContext.getIdForUnassignedSlave("test_job@-@0@-@READY@-@2001:db8::1@-@0"), is("test_job@-@0@-@READY@-@unassigned-slave@-@0"));
+        assertThat(TaskContext.getIdForUnassignedSlave("test_job@-@0@-@READY@-@fd00::@-@0"), is("test_job@-@0@-@READY@-@unassigned-slave@-@0"));
+    }
+    
+    @Test
     void assertGetTaskName() {
         TaskContext actual = TaskContext.from(TaskNode.builder().build().getTaskNodeValue());
         assertThat(actual.getTaskName(), is("test_job@-@0@-@READY@-@slave-S0"));
@@ -197,6 +240,19 @@ class TaskContextTest {
         assertThat(actual.getSlaveId(), is("slave-S0"));
         actual.setSlaveId("slave-S1");
         assertThat(actual.getSlaveId(), is("slave-S1"));
+    }
+    
+    @Test
+    void assertSetSlaveIdWithIpv6() {
+        TaskContext actual = new TaskContext("test_job", Collections.singletonList(0), ExecutionType.READY);
+        actual.setSlaveId("2001:db8::1");
+        assertThat(actual.getSlaveId(), is("2001:db8::1"));
+        assertThat(TaskContext.from(actual.getId()).getSlaveId(), is("2001:db8::1"));
+        assertThat(actual.getId(), startsWith("test_job@-@0@-@READY@-@2001:db8::1@-@"));
+        actual.setSlaveId("fd00::2");
+        assertThat(actual.getSlaveId(), is("fd00::2"));
+        assertThat(TaskContext.from(actual.getId()).getSlaveId(), is("fd00::2"));
+        assertThat(actual.getId(), startsWith("test_job@-@0@-@READY@-@fd00::2@-@"));
     }
     
     @Test

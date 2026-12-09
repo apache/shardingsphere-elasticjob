@@ -292,4 +292,20 @@ class ShardingServiceTest {
         assertThat(shardingService.getCrashedShardingItems("127.0.0.1@-@0"), is(Arrays.asList(0, 2)));
         JobRegistry.getInstance().shutdown("test_job");
     }
+    
+    @Test
+    void assertGetCrashedShardingItemsWithIpv6JobInstanceId() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(serverService.isEnableServer("2001:db8::1")).thenReturn(true);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/instance")).thenReturn("2001:db8::1@-@0");
+        when(jobNodeStorage.isJobNodeExisted("sharding/0/running")).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/instance")).thenReturn("2001:db8::10@-@0");
+        when(jobNodeStorage.isJobNodeExisted("sharding/1/running")).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/2/instance")).thenReturn("2001:db8::1@-@0");
+        when(jobNodeStorage.isJobNodeExisted("sharding/2/running")).thenReturn(true);
+        assertThat(shardingService.getCrashedShardingItems("2001:db8::1@-@0"), is(Arrays.asList(0, 2)));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
 }
