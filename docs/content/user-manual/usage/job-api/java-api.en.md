@@ -178,6 +178,43 @@ public class JobMain {
 }
 ```
 
+## Shutdown and remove a job
+
+A job bootstrap has two methods to stop a job.
+
+- `shutdown()` stops the job in the current process. The configuration of the job in the registry center and the other instances of the job are not affected.
+- `remove()` shuts down the job in the current process, and then removes all the data of the job from the registry center, including its configuration. The other instances of the job shut down by themselves, because their instances are removed.
+
+```java
+public class JobDemo {
+    
+    public static void main(String[] args) {
+        ScheduleJobBootstrap jobBootstrap = new ScheduleJobBootstrap(createRegistryCenter(), new MyJob(), createJobConfiguration());
+        jobBootstrap.schedule();
+        // Stop the job in the current process, and keep the job in the registry center
+        jobBootstrap.shutdown();
+        // Or stop the job, and remove it from the registry center
+        jobBootstrap.remove();
+    }
+    
+    private static CoordinatorRegistryCenter createRegistryCenter() {
+        // create registry center
+        ...
+    }
+    
+    private static JobConfiguration createJobConfiguration() {
+        // Create job configuration
+        ...
+    }
+}
+```
+
+`remove()` is the same as shutting down the job and removing its data by `removeJobConfiguration` of the [Operation API](/en/user-manual/usage/operation-api/#remove-job-configuration), but it removes the instances of the job first and waits for the running items to finish.
+It waits at most `maxWaitMillis` of the job configuration, 60 seconds by default, and then removes the data anyway.
+
+The other instances shut down after a delay, so an instance which is slow to shut down may still write data of the job after it has been removed. In extreme cases a few nodes of the job are left in the registry center.
+Call `removeJobConfiguration` of the Operation API again to clear them.
+
 ## Configuration error handler strategy
 
 In the process of using ElasticJob, when the job is abnormal, the following error handling strategies can be used.

@@ -179,6 +179,43 @@ public class JobMain {
 ```
 
 
+## 关闭和删除作业
+
+作业启动器提供两个方法来停止作业。
+
+- `shutdown()` 停止当前进程中的作业。注册中心中的作业配置以及作业的其他实例不受影响。
+- `remove()` 先关闭当前进程中的作业，再从注册中心删除该作业的全部数据，包括作业配置。作业的其他实例会因为自己的作业实例被删除而自行关闭。
+
+```java
+public class JobDemo {
+    
+    public static void main(String[] args) {
+        ScheduleJobBootstrap jobBootstrap = new ScheduleJobBootstrap(createRegistryCenter(), new MyJob(), createJobConfiguration());
+        jobBootstrap.schedule();
+        // 停止当前进程中的作业，作业仍保留在注册中心
+        jobBootstrap.shutdown();
+        // 或者停止作业，并将它从注册中心删除
+        jobBootstrap.remove();
+    }
+    
+    private static CoordinatorRegistryCenter createRegistryCenter() {
+        // 创建注册中心
+        ...
+    }
+    
+    private static JobConfiguration createJobConfiguration() {
+        // 创建作业配置
+        ...
+    }
+}
+```
+
+`remove()` 相当于先关闭作业，再通过[运维 API](/cn/user-manual/usage/operation-api/#删除作业设置) 的 `removeJobConfiguration` 删除作业数据，区别是它会先删除作业的实例，并等待正在运行的分片项结束。
+最长等待作业配置中的 `maxWaitMillis`，默认 60 秒，超时后仍会删除数据。
+
+作业的其他实例会延迟关闭，因此关闭较慢的实例可能在作业数据被删除后又写入作业数据。极端情况下，注册中心里会留下少量该作业的节点。
+可以再次调用运维 API 的 `removeJobConfiguration` 清理它们。
+
 ## 配置错误处理策略
 
 使用 ElasticJob 过程中当作业发生异常后，可采用以下错误处理策略。
