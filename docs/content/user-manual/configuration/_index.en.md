@@ -130,12 +130,34 @@ Configuration: no
 
 ### Distributed Listener Configuration
 
-Configuration
+Configuration: no
 
-| Name                           | Data Type    | Default Value  | Description                                                 |
-| ------------------------------ |:------------ |:-------------- |:----------------------------------------------------------- |
-| started-timeout-milliseconds   | long         | Long.MAX_VALUE | The timeout in milliseconds before the last job is executed |
-| completed-timeout-milliseconds | long         | Long.MAX_VALUE | The timeout in milliseconds after the last job is executed  |
+The timeouts of a distributed listener are not configuration items. They are the constructor arguments of `AbstractDistributeOnceElasticJobListener`, which the subclass passes through `super(startedTimeoutMilliseconds, completedTimeoutMilliseconds)`.
+For an example, see [Listener Development](/en/user-manual/usage/job-listener/listener-interface).
+
+| Constructor Argument         | Data Type | Description                                                                                       |
+| ---------------------------- |:--------- |:------------------------------------------------------------------------------------------------- |
+| startedTimeoutMilliseconds   | long      | Maximum time in milliseconds to wait for all sharding items to start before the job is executed   |
+| completedTimeoutMilliseconds | long      | Maximum time in milliseconds to wait for all sharding items to complete after the job is executed |
+
+**startedTimeoutMilliseconds and completedTimeoutMilliseconds:**
+
+Both timeouts must be positive, otherwise the constructor throws `IllegalArgumentException`. Use `Long.MAX_VALUE` to wait without a time limit.
+
+Each job instance records in the registry center that its sharding items have started (or completed), then waits until all `shardingTotalCount` sharding items of the job have started (or completed).
+The last instance to record its sharding items runs `doBeforeJobExecutedAtLastStarted` (or `doAfterJobExecutedAtLastCompleted`) once and wakes up the other instances.
+The timeout is counted from the moment the instance starts to record its sharding items.
+When it elapses, the instance clears the records of the whole job, which also releases the other waiting instances, and throws `JobSystemException` to the job error handler.
+`doBeforeJobExecutedAtLastStarted` (or `doAfterJobExecutedAtLastCompleted`) is not called for that execution, but the sharding items are still executed after a start timeout.
+While waiting, the instance logs a warning every 60 seconds with the number of sharding items recorded so far.
+
+In the following cases not all sharding items of the job take part in an execution, so the wait can only end with the timeout:
+
+- A failover execution only runs the sharding items taken over from a crashed instance.
+- Disabled sharding items are not executed.
+- When `monitorExecution` is enabled, an instance skips an execution if any of its sharding items is still running, so its sharding items are not recorded.
+
+A finite timeout is recommended for such jobs.
 
 ## Event Tracing Configuration
 

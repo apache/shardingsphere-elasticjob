@@ -39,8 +39,12 @@ This type of task is complicated to process and needs to synchronize the status 
 
 public class MyDistributeOnceJobListener extends AbstractDistributeOnceElasticJobListener {
     
-    public TestDistributeOnceElasticJobListener(long startTimeoutMills, long completeTimeoutMills) {
-        super(startTimeoutMills, completeTimeoutMills);
+    private static final long STARTED_TIMEOUT_MILLISECONDS = 3000L;
+    
+    private static final long COMPLETED_TIMEOUT_MILLISECONDS = 3000L;
+    
+    public MyDistributeOnceJobListener() {
+        super(STARTED_TIMEOUT_MILLISECONDS, COMPLETED_TIMEOUT_MILLISECONDS);
     }
     
     @Override
@@ -60,7 +64,12 @@ public class MyDistributeOnceJobListener extends AbstractDistributeOnceElasticJo
 }
 ```
 
+The constructor arguments are the timeouts in milliseconds for waiting for all sharding items to start and to complete.
+They must be positive; use `Long.MAX_VALUE` to wait without a time limit.
+For details, see [Distributed Listener Configuration](/en/user-manual/configuration/#distributed-listener-configuration).
+
 ## Add SPI implementation
 
-Put JobListener implementation to module infra-common, resources/META-INF/services/org.apache.shardingsphere.elasticjob.infra.listener.ElasticJobListener
+Add the fully qualified class name of the listener implementation to the `META-INF/services/org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener` file on the classpath, for example under `src/main/resources` of your project.
+The value returned by `getType()` is the name to use in `jobListenerTypes`.
 

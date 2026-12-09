@@ -39,13 +39,13 @@ public class MyJobListener implements ElasticJobListener {
 
 public class MyDistributeOnceJobListener extends AbstractDistributeOnceElasticJobListener {
     
-    private static final long startTimeoutMills = 3000;
-    private static final long completeTimeoutMills = 3000;
-
-    public MyDistributeOnceJobListener() {
-        super(startTimeoutMills, completeTimeoutMills);
-    }
+    private static final long STARTED_TIMEOUT_MILLISECONDS = 3000L;
     
+    private static final long COMPLETED_TIMEOUT_MILLISECONDS = 3000L;
+    
+    public MyDistributeOnceJobListener() {
+        super(STARTED_TIMEOUT_MILLISECONDS, COMPLETED_TIMEOUT_MILLISECONDS);
+    }
     
     @Override
     public void doBeforeJobExecutedAtLastStarted(ShardingContexts shardingContexts) {
@@ -64,6 +64,10 @@ public class MyDistributeOnceJobListener extends AbstractDistributeOnceElasticJo
 }
 ```
 
+构造参数分别是等待所有分片开始和等待所有分片完成的超时时间（毫秒），必须为正数；如需不限时等待，请使用 `Long.MAX_VALUE`。
+详情请参见[分布式监听器配置项](/cn/user-manual/configuration/#分布式监听器配置项)。
+
 ## 添加SPI实现
 
-将JobListener实现添加至infra-common下resources/META-INF/services/org.apache.shardingsphere.elasticjob.infra.listener.ElasticJobListener
+将监听器实现类的全限定名添加至类路径下的 `META-INF/services/org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener` 文件中，例如项目的 `src/main/resources` 目录下。
+`getType()` 的返回值即为 `jobListenerTypes` 中使用的名称。

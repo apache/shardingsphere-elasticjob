@@ -29,7 +29,11 @@ public final class TestDistributeOnceElasticJobListener extends AbstractDistribu
     }
     
     public TestDistributeOnceElasticJobListener(final ElasticJobListenerCaller caller) {
-        super(1L, 1L);
+        this(caller, 1L, 1L);
+    }
+    
+    public TestDistributeOnceElasticJobListener(final ElasticJobListenerCaller caller, final long startedTimeoutMilliseconds, final long completedTimeoutMilliseconds) {
+        super(startedTimeoutMilliseconds, completedTimeoutMilliseconds);
         this.caller = caller;
     }
     

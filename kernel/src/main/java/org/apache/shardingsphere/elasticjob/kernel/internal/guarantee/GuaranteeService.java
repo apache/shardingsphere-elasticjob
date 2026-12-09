@@ -78,6 +78,15 @@ public final class GuaranteeService {
     }
     
     /**
+     * Get count of sharding items which are registered as started.
+     *
+     * @return count of sharding items which are registered as started
+     */
+    public int getStartedCount() {
+        return jobNodeStorage.getJobNodeChildrenKeys(GuaranteeNode.STARTED_ROOT).size();
+    }
+    
+    /**
      * Clear all started job's info.
      */
     public void clearAllStartedInfo() {
@@ -118,6 +127,15 @@ public final class GuaranteeService {
     public boolean isAllCompleted() {
         return jobNodeStorage.isJobNodeExisted(GuaranteeNode.COMPLETED_ROOT)
                 && configService.load(false).getShardingTotalCount() <= jobNodeStorage.getJobNodeChildrenKeys(GuaranteeNode.COMPLETED_ROOT).size();
+    }
+    
+    /**
+     * Get count of sharding items which are registered as completed.
+     *
+     * @return count of sharding items which are registered as completed
+     */
+    public int getCompletedCount() {
+        return jobNodeStorage.getJobNodeChildrenKeys(GuaranteeNode.COMPLETED_ROOT).size();
     }
     
     /**
