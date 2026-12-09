@@ -40,6 +40,7 @@
 1. Registry Center: Fixes the issue that `ZookeeperRegistryCenter` throws a null pointer exception when watching a path without cache - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
 1. Registry Center: Fixes the issue that `EtcdRegistryCenter#remove` also removes the keys with the same prefix, such as `/job2` for `/job` - [#2593](https://github.com/apache/shardingsphere-elasticjob/pull/2593)
 1. Registry Center: Fixes registry center closed-client reads and nested interrupts - [#2551](https://github.com/apache/shardingsphere-elasticjob/pull/2551)
+1. Spring: Fixes the issue that the jobs defined by `@ElasticJobConfiguration` do not get the global tracing configuration, and adds `JobConfigurationCustomizer` - [#2595](https://github.com/apache/shardingsphere-elasticjob/pull/2595)
 1. Registry Center: Fixes closed-client reads and listener removal on `NacosRegistryCenter` close - [#2553](https://github.com/apache/shardingsphere-elasticjob/pull/2553)
 1. Spring: Shuts down the jobs defined by the Spring namespace and the scanner, and the one-off jobs of the Spring Boot Starter, when the application context closes - [#2597](https://github.com/apache/shardingsphere-elasticjob/pull/2597)
 1. Registry Center: Skips revoking already expired leases when closing `EtcdRegistryCenter` - [#2560](https://github.com/apache/shardingsphere-elasticjob/pull/2560)
