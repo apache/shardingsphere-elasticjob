@@ -34,6 +34,9 @@ import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -83,6 +86,52 @@ class ServerServiceTest {
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         serverService.persistOnline(true);
         verify(jobNodeStorage).fillJobNode("servers/127.0.0.1", ServerStatus.ENABLED.name());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertPersistOnlineIfAbsentForInstanceShutdown() {
+        JobRegistry.getInstance().shutdown("test_job");
+        serverService.persistOnlineIfAbsent(true);
+        verify(jobNodeStorage, never()).getJobNodeDataDirectly("servers/127.0.0.1");
+        verify(jobNodeStorage, never()).fillJobNode(anyString(), any());
+    }
+    
+    @Test
+    void assertPersistOnlineIfAbsentForAbsentServerNode() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        serverService.persistOnlineIfAbsent(true);
+        verify(jobNodeStorage).fillJobNode("servers/127.0.0.1", ServerStatus.ENABLED.name());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertPersistOnlineIfAbsentForAbsentServerNodeWhenDisabled() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        serverService.persistOnlineIfAbsent(false);
+        verify(jobNodeStorage).fillJobNode("servers/127.0.0.1", ServerStatus.DISABLED.name());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertPersistOnlineIfAbsentForServerNodeWithoutData() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(jobNodeStorage.getJobNodeDataDirectly("servers/127.0.0.1")).thenReturn("");
+        serverService.persistOnlineIfAbsent(true);
+        verify(jobNodeStorage).fillJobNode("servers/127.0.0.1", ServerStatus.ENABLED.name());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertPersistOnlineIfAbsentForExistedServerNode() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(jobNodeStorage.getJobNodeDataDirectly("servers/127.0.0.1")).thenReturn(ServerStatus.DISABLED.name());
+        serverService.persistOnlineIfAbsent(true);
+        verify(jobNodeStorage, never()).fillJobNode(anyString(), any());
         JobRegistry.getInstance().shutdown("test_job");
     }
     
