@@ -17,7 +17,8 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.listener;
 
-import org.apache.curator.utils.ThreadUtils;
+import com.google.common.util.concurrent.ThreadFactoryBuilder;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.Map;
 import java.util.Optional;
@@ -34,6 +35,7 @@ import java.util.concurrent.TimeUnit;
  * Manage listener's notify executor and notify scheduler,
  * each job has its own listener notify executor and notify scheduler.
  */
+@Slf4j
 public final class ListenerNotifierManager {
     
     private static final long NOTIFY_SCHEDULER_KEEP_ALIVE_SECONDS = 60L;
@@ -70,7 +72,7 @@ public final class ListenerNotifierManager {
         if (!listenerNotifyExecutors.containsKey(jobName)) {
             synchronized (this) {
                 if (!listenerNotifyExecutors.containsKey(jobName)) {
-                    ThreadFactory threadFactory = ThreadUtils.newGenericThreadFactory("ListenerNotify-" + jobName);
+                    ThreadFactory threadFactory = newThreadFactory("ListenerNotify-" + jobName);
                     ExecutorService notifyExecutor = Executors.newSingleThreadExecutor(threadFactory);
                     listenerNotifySchedulers.put(jobName, createNotifyScheduler(jobName));
                     listenerNotifyExecutors.put(jobName, notifyExecutor);
@@ -80,7 +82,7 @@ public final class ListenerNotifierManager {
     }
     
     private ScheduledExecutorService createNotifyScheduler(final String jobName) {
-        ScheduledThreadPoolExecutor result = new ScheduledThreadPoolExecutor(1, ThreadUtils.newGenericThreadFactory("ListenerNotifyScheduler-" + jobName));
+        ScheduledThreadPoolExecutor result = new ScheduledThreadPoolExecutor(1, newThreadFactory("ListenerNotifyScheduler-" + jobName));
         result.setKeepAliveTime(NOTIFY_SCHEDULER_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS);
         result.allowCoreThreadTimeOut(true);
         result.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
@@ -114,5 +116,13 @@ public final class ListenerNotifierManager {
     public void removeJobNotifyExecutor(final String jobName) {
         Optional.ofNullable(listenerNotifyExecutors.remove(jobName)).ifPresent(ExecutorService::shutdown);
         Optional.ofNullable(listenerNotifySchedulers.remove(jobName)).ifPresent(ExecutorService::shutdown);
+    }
+    
+    private static ThreadFactory newThreadFactory(final String name) {
+        return new ThreadFactoryBuilder()
+                .setNameFormat(name + "-%d")
+                .setDaemon(true)
+                .setUncaughtExceptionHandler((thread, ex) -> log.error("Unexpected exception in thread: {}", thread, ex))
+                .build();
     }
 }
