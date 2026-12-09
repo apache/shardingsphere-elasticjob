@@ -125,7 +125,7 @@ Total: 83 companies.
     <li><a href="https://www.gizwits.com/" rel="nofollow">Gizwits</a></li>
     <li><a href="http://www.gdyuanpeng.com/" rel="nofollow">YY Cloud</a></li>
     <li><a href="https://www.g7.com.cn/" rel="nofollow">G7</a></li>
-    <li><a href="http://www.glsx.com.cn/">ShenzhenGuangliansaixun Co.，LTD.</a></li>
+    <li><a href="http://www.glsx.com.cn/">ShenzhenGuangliansaixun Co., LTD.</a></li>
     <li><a href="https://sunwuu.com">Guangzhou shang mai network technology co. LTD</a></li>
 </ul>
 

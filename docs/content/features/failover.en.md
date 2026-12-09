@@ -30,7 +30,7 @@ With sufficient resources, the job can still be executed completely at 13:30.
 
 ## Execution mechanism
 
-When the job execution node goes down, the failover process will be triggered. ElasticJob determines the execution timing of the failover according to the different conditions of the distributed job execution when it is triggered。
+When the job execution node goes down, the failover process will be triggered. ElasticJob determines the execution timing of the failover according to the different conditions of the distributed job execution when it is triggered.
 
 ### Notification execution
 

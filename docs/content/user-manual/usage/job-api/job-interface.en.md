@@ -133,7 +133,7 @@ public class HttpJobController {
 }
 ```
 
-When the job runs, it will output：
+When the job runs, it will output:
 ```
 execute from source : ejob, shardingContext : {"jobName":"scriptElasticDemoJob","shardingTotalCount":3,"jobParameter":"","shardingItem":0,"shardingParameter":"Beijing"}
 ```

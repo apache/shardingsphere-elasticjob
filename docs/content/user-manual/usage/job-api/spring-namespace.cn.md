@@ -84,7 +84,7 @@ public class AnnotationSimpleJob implements SimpleJob {
 
 ```xml
 
-<bean id="oneOffJob" class="org.apache.shardingsphere.elasticjob.kernel.example.job.simple.SpringSimpleJob"/>
+<bean id="oneOffJob" class="org.apache.shardingsphere.elasticjob.example.job.simple.SpringSimpleJob"/>
 <elasticjob:job id="oneOffJobBean" job-ref="oneOffJob" ...  />
 ```
 ```java

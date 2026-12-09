@@ -38,7 +38,7 @@ Configuration:
 
 ### HTTP Job
 
-Type：`HTTP`
+Type: `HTTP`
 
 Configuration: 
 
