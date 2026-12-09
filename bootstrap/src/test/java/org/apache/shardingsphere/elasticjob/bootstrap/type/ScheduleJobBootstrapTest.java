@@ -21,22 +21,30 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.curator.CuratorZookeeperClient;
 import org.apache.curator.retry.ExponentialBackoffRetry;
 import org.apache.curator.test.TestingServer;
+import org.apache.shardingsphere.elasticjob.annotation.ElasticJobConfiguration;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.ShutdownListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.reconcile.ReconcileService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduler;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
+import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.AdditionalAnswers;
+import org.quartz.CronTrigger;
+import org.quartz.Scheduler;
+import org.quartz.SchedulerException;
+import org.quartz.SimpleTrigger;
+import org.quartz.TriggerKey;
 import org.quartz.core.JobRunShell;
 import org.slf4j.LoggerFactory;
 
@@ -54,6 +62,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 
+import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.lessThan;
@@ -486,6 +495,71 @@ class ScheduleJobBootstrapTest {
             assertTrue(latch.await(10L, TimeUnit.SECONDS));
         } catch (final InterruptedException ex) {
             Thread.currentThread().interrupt();
+        }
+    }
+    
+    @Test
+    void assertScheduleFailedWithoutCronAndFixedRate() {
+        ScheduleJobBootstrap bootstrap = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder("testScheduleWithoutCronAndFixedRate", 1).build());
+        try {
+            assertThrows(IllegalArgumentException.class, bootstrap::schedule);
+        } finally {
+            bootstrap.shutdown();
+        }
+    }
+    
+    @Test
+    void assertScheduleWithFixedRate() throws SchedulerException {
+        ScheduleJobBootstrap bootstrap = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder("testScheduleWithFixedRate", 1).fixedRateMillis(60_000L).build());
+        try {
+            bootstrap.schedule();
+            Scheduler scheduler = getScheduler(bootstrap);
+            assertTrue(scheduler.isStarted());
+            SimpleTrigger actual = (SimpleTrigger) scheduler.getTrigger(TriggerKey.triggerKey("testScheduleWithFixedRate"));
+            assertThat(actual.getRepeatInterval(), is(60_000L));
+            assertThat(actual.getRepeatCount(), is(SimpleTrigger.REPEAT_INDEFINITELY));
+            assertThat(actual.getStartTime().getTime() % 60_000L, is(0L));
+        } finally {
+            bootstrap.shutdown();
+        }
+    }
+    
+    @Test
+    void assertScheduleWithFixedRateByAnnotation() throws SchedulerException {
+        ScheduleJobBootstrap bootstrap = new ScheduleJobBootstrap(regCenter, new FixedRateAnnotationJob());
+        try {
+            bootstrap.schedule();
+            SimpleTrigger actual = (SimpleTrigger) getScheduler(bootstrap).getTrigger(TriggerKey.triggerKey("testScheduleWithFixedRateByAnnotation"));
+            assertThat(actual.getRepeatInterval(), is(90_000L));
+        } finally {
+            bootstrap.shutdown();
+        }
+    }
+    
+    @Test
+    void assertScheduleWithCronStillUsesCronTrigger() throws SchedulerException {
+        ScheduleJobBootstrap bootstrap = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder("testScheduleWithCron", 1).cron("0 0 0 1 1 ?").build());
+        try {
+            bootstrap.schedule();
+            assertThat(getScheduler(bootstrap).getTrigger(TriggerKey.triggerKey("testScheduleWithCron")), instanceOf(CronTrigger.class));
+        } finally {
+            bootstrap.shutdown();
+        }
+    }
+    
+    private Scheduler getScheduler(final ScheduleJobBootstrap bootstrap) {
+        JobScheduler jobScheduler = (JobScheduler) ReflectionUtils.getFieldValue(bootstrap, "jobScheduler");
+        return (Scheduler) ReflectionUtils.getFieldValue(jobScheduler.getJobScheduleController(), "scheduler");
+    }
+    
+    @ElasticJobConfiguration(jobName = "testScheduleWithFixedRateByAnnotation", shardingTotalCount = 1, fixedRateMillis = 90_000L)
+    private static final class FixedRateAnnotationJob implements SimpleJob {
+        
+        @Override
+        public void execute(final ShardingContext shardingContext) {
         }
     }
 }

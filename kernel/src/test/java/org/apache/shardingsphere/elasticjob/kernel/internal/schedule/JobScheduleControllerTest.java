@@ -18,16 +18,20 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
 import lombok.RequiredArgsConstructor;
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.quartz.CronScheduleBuilder;
+import org.quartz.CronTrigger;
 import org.quartz.Job;
 import org.quartz.JobBuilder;
 import org.quartz.JobDataMap;
@@ -39,24 +43,29 @@ import org.quartz.ScheduleBuilder;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
 import org.quartz.SimpleScheduleBuilder;
+import org.quartz.SimpleTrigger;
 import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
 import org.quartz.TriggerKey;
 import org.quartz.impl.StdSchedulerFactory;
-import org.quartz.impl.triggers.CronTriggerImpl;
 import org.quartz.impl.triggers.SimpleTriggerImpl;
 import org.quartz.listeners.TriggerListenerSupport;
 import org.quartz.simpl.SimpleThreadPool;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Date;
+import java.util.LinkedList;
+import java.util.List;
 import java.util.Properties;
+import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -73,6 +82,8 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class JobScheduleControllerTest {
+    
+    private static final TriggerKey TRIGGER_KEY = TriggerKey.triggerKey("test_job_Trigger");
     
     private static final int QUEUED_MANUAL_TRIGGER_COUNT = 5000;
     
@@ -471,79 +482,288 @@ class JobScheduleControllerTest {
     }
     
     @Test
+    void assertScheduleJobWithCron() throws SchedulerException {
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").timeZone("GMT+08:00").build());
+        CronTrigger actual = captureScheduledTrigger(CronTrigger.class, 1).get(0);
+        assertThat(actual.getKey(), is(TRIGGER_KEY));
+        assertThat(actual.getCronExpression(), is("0/1 * * * * ?"));
+        assertThat(actual.getTimeZone(), is(TimeZone.getTimeZone("GMT+08:00")));
+        assertThat(actual.getMisfireInstruction(), is(CronTrigger.MISFIRE_INSTRUCTION_DO_NOTHING));
+        verify(scheduler).start();
+    }
+    
+    @Test
+    void assertScheduleJobWithFixedRate() throws SchedulerException {
+        long before = System.currentTimeMillis();
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 3).fixedRateMillis(500L).build());
+        long after = System.currentTimeMillis();
+        SimpleTrigger actual = captureScheduledTrigger(SimpleTrigger.class, 1).get(0);
+        assertStartTimeIsNextMultipleOfFixedRate(actual, 500L, before, after);
+        assertThat(actual.getKey(), is(TRIGGER_KEY));
+        assertThat(actual.getRepeatInterval(), is(500L));
+        assertThat(actual.getRepeatCount(), is(SimpleTrigger.REPEAT_INDEFINITELY));
+        assertThat(actual.getMisfireInstruction(), is(SimpleTrigger.MISFIRE_INSTRUCTION_RESCHEDULE_NEXT_WITH_REMAINING_COUNT));
+        verify(scheduler).start();
+    }
+    
+    @ParameterizedTest
+    @ValueSource(longs = {1L, 7L, 200L, 500L, 1000L, 70_000L, 90_000L, 3_600_000L})
+    void assertFixedRateTriggerStartsAtMultipleOfFixedRate(final long fixedRateMillis) throws SchedulerException {
+        long before = System.currentTimeMillis();
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 3).fixedRateMillis(fixedRateMillis).build());
+        long after = System.currentTimeMillis();
+        SimpleTriggerImpl actual = (SimpleTriggerImpl) captureScheduledTrigger(SimpleTrigger.class, 1).get(0);
+        assertStartTimeIsNextMultipleOfFixedRate(actual, fixedRateMillis, before, after);
+        long startTime = actual.getStartTime().getTime();
+        assertThat(actual.computeFirstFireTime(null).getTime(), is(startTime));
+        assertThat(actual.getFireTimeAfter(new Date(startTime)).getTime(), is(startTime + fixedRateMillis));
+        assertThat(actual.getFireTimeAfter(new Date(startTime + 3 * fixedRateMillis + fixedRateMillis / 2)).getTime(), is(startTime + 4 * fixedRateMillis));
+    }
+    
+    @Test
+    void assertFixedRateTriggerFiresAtFutureMultipleOfFixedRateAfterMisfire() throws SchedulerException {
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 3).fixedRateMillis(500L).build());
+        SimpleTriggerImpl actual = (SimpleTriggerImpl) captureScheduledTrigger(SimpleTrigger.class, 1).get(0);
+        long alignedTimeInThePast = System.currentTimeMillis() / 500L * 500L - 10 * 500L;
+        actual.setStartTime(new Date(alignedTimeInThePast));
+        actual.computeFirstFireTime(null);
+        long before = System.currentTimeMillis();
+        actual.updateAfterMisfire(null);
+        long nextFireTime = actual.getNextFireTime().getTime();
+        assertThat(nextFireTime % 500L, is(0L));
+        assertTrue(nextFireTime > before);
+        assertTrue(nextFireTime <= System.currentTimeMillis() + 500L);
+    }
+    
+    @Test
+    void assertScheduleJobIfJobExists() throws SchedulerException {
+        JobKey jobKey = new JobKey("test_job");
+        when(jobDetail.getKey()).thenReturn(jobKey);
+        when(scheduler.checkExists(jobKey)).thenReturn(true);
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        verify(scheduler, times(0)).scheduleJob(any(JobDetail.class), any(Trigger.class));
+        verify(scheduler).start();
+    }
+    
+    @Test
+    void assertScheduleJobFailure() throws SchedulerException {
+        doThrow(SchedulerException.class).when(scheduler).scheduleJob(any(JobDetail.class), any(Trigger.class));
+        assertThrows(JobSystemException.class, () -> jobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build()));
+    }
+    
+    @Test
     void assertRescheduleJobIfShutdown() throws SchedulerException {
-        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
         when(scheduler.isShutdown()).thenReturn(true);
-        jobScheduleController.rescheduleJob("0/1 * * * * ?", null);
-        verify(scheduler, times(0)).rescheduleJob(eq(TriggerKey.triggerKey("test_job_Trigger")), any());
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        verify(scheduler, times(0)).getTrigger(any());
+        verify(scheduler, times(0)).rescheduleJob(any(), any());
     }
     
     @Test
-    void assertRescheduleJobFailure() {
-        assertThrows(JobSystemException.class, () -> {
-            when(scheduler.getTrigger(TriggerKey.triggerKey("test_job_Trigger"))).thenReturn(new CronTriggerImpl());
-            doThrow(SchedulerException.class).when(scheduler).rescheduleJob(eq(TriggerKey.triggerKey("test_job_Trigger")), any());
-            ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
-            try {
-                jobScheduleController.rescheduleJob("0/1 * * * * ?", null);
-            } finally {
-                verify(scheduler).rescheduleJob(eq(TriggerKey.triggerKey("test_job_Trigger")), any());
-            }
-        });
+    void assertRescheduleJobFailure() throws SchedulerException {
+        when(scheduler.getTrigger(TRIGGER_KEY)).thenReturn(createCronTrigger("0/2 * * * * ?", null));
+        doThrow(SchedulerException.class).when(scheduler).rescheduleJob(eq(TRIGGER_KEY), any());
+        assertThrows(JobSystemException.class, () -> jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build()));
+        verify(scheduler).rescheduleJob(eq(TRIGGER_KEY), any());
     }
     
     @Test
-    void assertRescheduleJobSuccess() throws SchedulerException {
-        when(scheduler.getTrigger(TriggerKey.triggerKey("test_job_Trigger"))).thenReturn(new CronTriggerImpl());
-        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
-        jobScheduleController.rescheduleJob("0/1 * * * * ?", null);
-        verify(scheduler).rescheduleJob(eq(TriggerKey.triggerKey("test_job_Trigger")), any());
+    void assertRescheduleJobWithAnotherCron() throws SchedulerException {
+        when(scheduler.getTrigger(TRIGGER_KEY)).thenReturn(createCronTrigger("0/2 * * * * ?", "GMT+08:00"));
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").timeZone("GMT+08:00").build());
+        CronTrigger actual = captureRescheduledTrigger(CronTrigger.class);
+        assertThat(actual.getCronExpression(), is("0/1 * * * * ?"));
+        assertThat(actual.getTimeZone(), is(TimeZone.getTimeZone("GMT+08:00")));
+        assertThat(actual.getMisfireInstruction(), is(CronTrigger.MISFIRE_INSTRUCTION_DO_NOTHING));
     }
     
     @Test
-    void assertRescheduleJobWhenTriggerIsNull() throws SchedulerException {
-        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
-        jobScheduleController.rescheduleJob("0/1 * * * * ?", null);
-        verify(scheduler, times(0)).rescheduleJob(eq(TriggerKey.triggerKey("test_job_Trigger")), any());
+    void assertRescheduleJobWithAnotherTimeZoneOnly() throws SchedulerException {
+        when(scheduler.getTrigger(TRIGGER_KEY)).thenReturn(createCronTrigger("0/1 * * * * ?", "GMT+08:00"));
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").timeZone("GMT+09:00").build());
+        CronTrigger actual = captureRescheduledTrigger(CronTrigger.class);
+        assertThat(actual.getCronExpression(), is("0/1 * * * * ?"));
+        assertThat(actual.getTimeZone(), is(TimeZone.getTimeZone("GMT+09:00")));
     }
     
     @Test
-    void assertRescheduleJobIfShutdownForOneOffJob() throws SchedulerException {
-        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
-        when(scheduler.isShutdown()).thenReturn(true);
-        jobScheduleController.rescheduleJob();
-        verify(scheduler, times(0)).rescheduleJob(eq(TriggerKey.triggerKey("test_job_Trigger")), any());
+    void assertRescheduleJobFromTimeZoneToDefaultTimeZoneOnly() throws SchedulerException {
+        when(scheduler.getTrigger(TRIGGER_KEY)).thenReturn(createCronTrigger("0/1 * * * * ?", "GMT+08:00"));
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        CronTrigger actual = captureRescheduledTrigger(CronTrigger.class);
+        assertThat(actual.getTimeZone(), is(TimeZone.getDefault()));
     }
     
     @Test
-    void assertRescheduleJobFailureForOneOffJob() {
-        assertThrows(JobSystemException.class, () -> {
-            when(scheduler.getTrigger(TriggerKey.triggerKey("test_job_Trigger"))).thenReturn(new SimpleTriggerImpl());
-            doThrow(SchedulerException.class).when(scheduler).rescheduleJob(eq(TriggerKey.triggerKey("test_job_Trigger")), any());
-            ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
-            try {
-                jobScheduleController.rescheduleJob();
-            } finally {
-                verify(scheduler).rescheduleJob(eq(TriggerKey.triggerKey("test_job_Trigger")), any());
-            }
-        });
+    void assertNotRescheduleJobWithSameCronAndTimeZone() throws SchedulerException {
+        when(scheduler.getTrigger(TRIGGER_KEY)).thenReturn(createCronTrigger("0/1 * * * * ?", "GMT+08:00"));
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").timeZone("GMT+8:00").build());
+        verify(scheduler, times(0)).rescheduleJob(any(), any());
     }
     
     @Test
-    void assertRescheduleJobSuccessForOneOffJob() throws SchedulerException {
-        when(scheduler.getTrigger(TriggerKey.triggerKey("test_job_Trigger"))).thenReturn(new SimpleTriggerImpl());
-        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
-        jobScheduleController.rescheduleJob();
-        final ArgumentCaptor<Trigger> triggerCaptor = ArgumentCaptor.forClass(Trigger.class);
-        verify(scheduler).rescheduleJob(eq(TriggerKey.triggerKey("test_job_Trigger")), triggerCaptor.capture());
-        assertThat(triggerCaptor.getValue().getMisfireInstruction(), is(Trigger.MISFIRE_INSTRUCTION_IGNORE_MISFIRE_POLICY));
+    void assertNotRescheduleJobWithSameCronAndDefaultTimeZone() throws SchedulerException {
+        when(scheduler.getTrigger(TRIGGER_KEY)).thenReturn(createCronTrigger("0/1 * * * * ?", null));
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        verify(scheduler, times(0)).rescheduleJob(any(), any());
     }
     
     @Test
-    void assertRescheduleJobWhenTriggerIsNullForOneOffJob() throws SchedulerException {
-        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
-        jobScheduleController.rescheduleJob();
-        verify(scheduler, times(0)).rescheduleJob(eq(TriggerKey.triggerKey("test_job_Trigger")), any());
+    void assertRescheduleJobWithAnotherFixedRate() throws SchedulerException {
+        when(scheduler.getTrigger(TRIGGER_KEY)).thenReturn(createFixedRateTrigger(1000L));
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).fixedRateMillis(500L).build());
+        SimpleTrigger actual = captureRescheduledTrigger(SimpleTrigger.class);
+        assertThat(actual.getRepeatInterval(), is(500L));
+        assertThat(actual.getRepeatCount(), is(SimpleTrigger.REPEAT_INDEFINITELY));
+        assertThat(actual.getMisfireInstruction(), is(SimpleTrigger.MISFIRE_INSTRUCTION_RESCHEDULE_NEXT_WITH_REMAINING_COUNT));
+        assertThat(actual.getStartTime().getTime() % 500L, is(0L));
+    }
+    
+    @Test
+    void assertNotRescheduleJobWithSameFixedRate() throws SchedulerException {
+        when(scheduler.getTrigger(TRIGGER_KEY)).thenReturn(createFixedRateTrigger(500L));
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).fixedRateMillis(500L).build());
+        verify(scheduler, times(0)).rescheduleJob(any(), any());
+    }
+    
+    @Test
+    void assertRescheduleJobFromCronToFixedRate() throws SchedulerException {
+        when(scheduler.getTrigger(TRIGGER_KEY)).thenReturn(createCronTrigger("0/1 * * * * ?", null));
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).fixedRateMillis(90_000L).build());
+        SimpleTrigger actual = captureRescheduledTrigger(SimpleTrigger.class);
+        assertThat(actual.getRepeatInterval(), is(90_000L));
+        assertThat(actual.getRepeatCount(), is(SimpleTrigger.REPEAT_INDEFINITELY));
+    }
+    
+    @Test
+    void assertRescheduleJobFromFixedRateToCron() throws SchedulerException {
+        when(scheduler.getTrigger(TRIGGER_KEY)).thenReturn(createFixedRateTrigger(500L));
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        assertThat(captureRescheduledTrigger(CronTrigger.class).getCronExpression(), is("0/1 * * * * ?"));
+    }
+    
+    @Test
+    void assertRescheduleJobFromCronToOneOff() throws SchedulerException {
+        when(scheduler.getTrigger(TRIGGER_KEY)).thenReturn(createCronTrigger("0/1 * * * * ?", null));
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).build());
+        SimpleTrigger actual = captureRescheduledTrigger(SimpleTrigger.class);
+        assertThat(actual.getRepeatCount(), is(0));
+        assertThat(actual.getMisfireInstruction(), is(Trigger.MISFIRE_INSTRUCTION_IGNORE_MISFIRE_POLICY));
+    }
+    
+    @Test
+    void assertRescheduleJobFromFixedRateToOneOff() throws SchedulerException {
+        when(scheduler.getTrigger(TRIGGER_KEY)).thenReturn(createFixedRateTrigger(500L));
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).build());
+        SimpleTrigger actual = captureRescheduledTrigger(SimpleTrigger.class);
+        assertThat(actual.getRepeatCount(), is(0));
+        assertThat(actual.getMisfireInstruction(), is(Trigger.MISFIRE_INSTRUCTION_IGNORE_MISFIRE_POLICY));
+    }
+    
+    @Test
+    void assertRescheduleJobFromOneOffToCron() throws SchedulerException {
+        when(scheduler.getTrigger(TRIGGER_KEY)).thenReturn(createOneOffTrigger());
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        assertThat(captureRescheduledTrigger(CronTrigger.class).getCronExpression(), is("0/1 * * * * ?"));
+    }
+    
+    @Test
+    void assertRescheduleJobFromOneOffToFixedRate() throws SchedulerException {
+        when(scheduler.getTrigger(TRIGGER_KEY)).thenReturn(createOneOffTrigger());
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).fixedRateMillis(500L).build());
+        assertThat(captureRescheduledTrigger(SimpleTrigger.class).getRepeatInterval(), is(500L));
+    }
+    
+    @Test
+    void assertNotRescheduleJobFromOneOffToOneOff() throws SchedulerException {
+        when(scheduler.getTrigger(TRIGGER_KEY)).thenReturn(createOneOffTrigger());
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).build());
+        verify(scheduler, times(0)).rescheduleJob(any(), any());
+    }
+    
+    @Test
+    void assertRescheduleJobWhenTriggerIsNullAndJobIsNeverScheduled() throws SchedulerException {
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        verify(scheduler, times(0)).rescheduleJob(any(), any());
+        verify(scheduler, times(0)).scheduleJob(any(JobDetail.class), any(Trigger.class));
+        verify(scheduler, times(0)).start();
+    }
+    
+    @Test
+    void assertRescheduleJobWhenTriggerIsNullAfterJobIsScheduled() throws SchedulerException {
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ? 2020").build());
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        List<CronTrigger> actual = captureScheduledTrigger(CronTrigger.class, 2);
+        assertThat(actual.get(0).getCronExpression(), is("0/1 * * * * ? 2020"));
+        assertThat(actual.get(1).getCronExpression(), is("0/1 * * * * ?"));
+        verify(scheduler, times(0)).rescheduleJob(any(), any());
+        verify(scheduler, times(2)).start();
+    }
+    
+    @Test
+    void assertRescheduleJobWithFixedRateWhenTriggerIsNullAfterJobIsScheduled() throws SchedulerException {
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ? 2020").build());
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).fixedRateMillis(500L).build());
+        List<Trigger> actual = captureScheduledTrigger(Trigger.class, 2);
+        assertThat(actual.get(1), instanceOf(SimpleTrigger.class));
+        assertThat(((SimpleTrigger) actual.get(1)).getRepeatInterval(), is(500L));
+    }
+    
+    @Test
+    void assertRescheduleJobToOneOffWhenTriggerIsNullAfterJobIsScheduled() throws SchedulerException {
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ? 2020").build());
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).build());
+        captureScheduledTrigger(CronTrigger.class, 1);
+        verify(scheduler, times(0)).rescheduleJob(any(), any());
+    }
+    
+    @Test
+    void assertRescheduleJobToOneOffWhenTriggerIsNullAndJobIsNeverScheduled() throws SchedulerException {
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).build());
+        verify(scheduler, times(0)).rescheduleJob(any(), any());
+        verify(scheduler, times(0)).scheduleJob(any(JobDetail.class), any(Trigger.class));
+    }
+    
+    private void assertStartTimeIsNextMultipleOfFixedRate(final SimpleTrigger trigger, final long fixedRateMillis, final long before, final long after) {
+        long startTime = trigger.getStartTime().getTime();
+        assertThat(startTime % fixedRateMillis, is(0L));
+        assertTrue(startTime > before);
+        assertTrue(startTime <= after + fixedRateMillis);
+    }
+    
+    private <T extends Trigger> List<T> captureScheduledTrigger(final Class<T> triggerType, final int expectedTimes) throws SchedulerException {
+        ArgumentCaptor<Trigger> captor = ArgumentCaptor.forClass(Trigger.class);
+        verify(scheduler, times(expectedTimes)).scheduleJob(eq(jobDetail), captor.capture());
+        List<T> result = new LinkedList<>();
+        for (Trigger each : captor.getAllValues()) {
+            assertThat(each, instanceOf(triggerType));
+            result.add(triggerType.cast(each));
+        }
+        return result;
+    }
+    
+    private <T extends Trigger> T captureRescheduledTrigger(final Class<T> triggerType) throws SchedulerException {
+        ArgumentCaptor<Trigger> captor = ArgumentCaptor.forClass(Trigger.class);
+        verify(scheduler).rescheduleJob(eq(TRIGGER_KEY), captor.capture());
+        assertThat(captor.getValue().getKey(), is(TRIGGER_KEY));
+        assertThat(captor.getValue(), instanceOf(triggerType));
+        return triggerType.cast(captor.getValue());
+    }
+    
+    private Trigger createCronTrigger(final String cron, final String timeZone) {
+        CronScheduleBuilder scheduleBuilder = CronScheduleBuilder.cronSchedule(cron);
+        if (null != timeZone) {
+            scheduleBuilder.inTimeZone(TimeZone.getTimeZone(timeZone));
+        }
+        return TriggerBuilder.newTrigger().withIdentity(TRIGGER_KEY).withSchedule(scheduleBuilder).build();
+    }
+    
+    private Trigger createFixedRateTrigger(final long fixedRateMillis) {
+        return TriggerBuilder.newTrigger().withIdentity(TRIGGER_KEY).withSchedule(SimpleScheduleBuilder.simpleSchedule().withIntervalInMilliseconds(fixedRateMillis).repeatForever()).build();
+    }
+    
+    private Trigger createOneOffTrigger() {
+        return TriggerBuilder.newTrigger().withIdentity(TRIGGER_KEY).withSchedule(SimpleScheduleBuilder.simpleSchedule()).build();
     }
     
     public static final class BlockingFirstExecutionJob implements Job {
