@@ -77,7 +77,7 @@ Configuration:
 | max-time-diff-seconds             | No       |
 | reconcile-interval-minutes        | No       |
 | job-sharding-strategy-type        | No       |
-| job-executor-service-handler-type | No       |
+| job-executor-thread-pool-size-provider-type | No |
 | job-error-handler-type            | No       |
 | job-listener-types                | No       |
 | description                       | No       |
@@ -95,6 +95,22 @@ The Starter will start scheduling when application is ready.
 Otherwise, the job will be created as a OneOffJobBootstrap with a name specified by "jobBootstrapBeanName".
 It requires manual injection and execution.
 
+**props:**
+
+Extra properties of the job, such as `streaming.process` for dataflow jobs and `script.command.line` for script jobs.
+See [Job Properties](/en/user-manual/configuration/props) for the properties of each job type.
+These keys must be set under `props`, for example `elasticjob.jobs.dataflowJob.props.streaming.process=true`.
+A key such as `elasticjob.jobs.dataflowJob.streaming-process` is not a Starter property and is ignored without any error.
+
+**overwrite:**
+
+Defaults to `false`.
+When a job starts and the registry center has no configuration for it, the local configuration is saved to the registry center.
+After that, as long as `overwrite` is `false`, the job uses the configuration in the registry center and ignores the local one,
+so changing properties such as `sharding-total-count`, `sharding-item-parameters` or `cron` has no effect.
+Set `overwrite` to `true` to save the local configuration to the registry center every time the job starts.
+Changes made directly in the registry center, for example from the web console, are then replaced at the next start.
+
 Reference: 
 
 **YAML**
@@ -102,7 +118,7 @@ Reference:
 elasticjob:
   jobs:
     simpleJob:
-      elasticJobClass: org.apache.shardingsphere.elasticjob.kernel.example.job.SpringBootSimpleJob
+      elasticJobClass: org.apache.shardingsphere.elasticjob.example.job.SpringBootSimpleJob
       cron: 0/5 * * * * ?
       timeZone: GMT+08:00
       shardingTotalCount: 3
@@ -123,7 +139,7 @@ elasticjob:
 
 **Properties**
 ```
-elasticjob.jobs.simpleJob.elastic-job-class=org.apache.shardingsphere.elasticjob.kernel.example.job.SpringBootSimpleJob
+elasticjob.jobs.simpleJob.elastic-job-class=org.apache.shardingsphere.elasticjob.example.job.SpringBootSimpleJob
 elasticjob.jobs.simpleJob.cron=0/5 * * * * ?
 elasticjob.jobs.simpleJob.timeZone=GMT+08:00
 elasticjob.jobs.simpleJob.sharding-total-count=3
@@ -142,15 +158,17 @@ elasticjob.jobs.manualScriptJob.props.script.command.line=echo Manual SCRIPT Job
 
 Prefix: `elasticjob.tracing`
 
-| Property name   | Options | Required | Description       |
-|-----------------|:--------|:---------|:------------------|
-| type            | RDB     | No       |                   |
-| includeJobNames |         | No       | allow list of job |
-| excludeJobNames |         | No       | block list of job |
+| Property name   | Options | Required | Description                                          |
+|-----------------|:--------|:---------|:-----------------------------------------------------|
+| type            | RDB     | No       |                                                      |
+| includeJobNames |         | No       | Only the listed jobs record trace events             |
+| excludeJobNames |         | No       | All jobs except the listed ones record trace events  |
 
 **"includeJobNames" and "excludeJobNames" are mutually exclusive.**
 
-**Load all Job When "includeJobNames" and "excludeJobNames" are null.**
+**When neither "includeJobNames" nor "excludeJobNames" is set, all jobs record trace events.**
+
+The job names are the keys under `elasticjob.jobs`.
 
 RDB is the only supported type at present.
 If Spring IoC container contained a bean of DataSource and RDB was set in configuration, an instance of TracingConfiguration will be created automatically.
@@ -168,8 +186,15 @@ elasticjob:
 **Properties**
 ```
 elasticjob.tracing.type=RDB
-elasticjob.tracing.excludeJobNames=[ job-name ]
+elasticjob.tracing.excludeJobNames=job-name-1,job-name-2
 ```
+
+In a properties file, separate the job names with commas and do not wrap them in brackets.
+`elasticjob.tracing.excludeJobNames=[ job-name ]` is read as a single job name `[ job-name ]`, so no job is excluded.
+
+Whether a job records trace events is saved with its configuration in the registry center.
+For a job that is already registered, a change to `includeJobNames` or `excludeJobNames` only takes effect after the job starts with `overwrite` set to `true`,
+see [Choose the Jobs to Trace](/en/user-manual/usage/tracing/spring-boot-starter/#choose-the-jobs-to-trace).
 
 ### Dump Job Info Configuration
 

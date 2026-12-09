@@ -59,6 +59,8 @@ elasticjob:
       cron: 0/5 * * * * ?
       shardingTotalCount: 3
       shardingItemParameters: 0=Beijing,1=Shanghai,2=Guangzhou
+      props:
+        streaming.process: true
     scriptJob:
       elasticJobType: SCRIPT
       cron: 0/10 * * * * ?
@@ -66,6 +68,17 @@ elasticjob:
       props:
         script.command.line: "echo SCRIPT Job: "
 ```
+
+Properties of a job type, such as `streaming.process` of dataflow jobs and `script.command.line` of script jobs, go under `props`.
+See [Job Properties](/en/user-manual/configuration/props) for the properties of each job type.
+In a properties file, the streaming setting above is written as:
+
+```
+elasticjob.jobs.dataflowJob.props.streaming.process=true
+```
+
+Do not write it as `elasticjob.jobs.dataflowJob.streaming-process=true`.
+That key is not a property of the Starter, so it is ignored without any error and the job runs without streaming.
 
 ### Configure jobs with annotation
 

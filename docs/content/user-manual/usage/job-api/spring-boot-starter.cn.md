@@ -58,6 +58,8 @@ elasticjob:
       cron: 0/5 * * * * ?
       shardingTotalCount: 3
       shardingItemParameters: 0=Beijing,1=Shanghai,2=Guangzhou
+      props:
+        streaming.process: true
     scriptJob:
       elasticJobType: SCRIPT
       cron: 0/10 * * * * ?
@@ -65,6 +67,17 @@ elasticjob:
       props:
         script.command.line: "echo SCRIPT Job: "
 ```
+
+数据流作业的 `streaming.process`、脚本作业的 `script.command.line` 等作业类型相关的属性需要配置在 `props` 下，
+各作业类型支持的属性请参见[作业属性配置](/cn/user-manual/configuration/props)。
+上面的流式处理配置在 properties 文件中的写法为：
+
+```
+elasticjob.jobs.dataflowJob.props.streaming.process=true
+```
+
+不要写成 `elasticjob.jobs.dataflowJob.streaming-process=true`。
+这不是 Starter 的配置项，会被直接忽略且不会报错，作业仍以非流式方式执行。
 
 ### 使用注解配置作业
 
