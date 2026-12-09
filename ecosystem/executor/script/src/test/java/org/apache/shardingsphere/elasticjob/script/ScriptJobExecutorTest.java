@@ -33,10 +33,15 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Properties;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
+import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -86,6 +91,26 @@ class ScriptJobExecutorTest {
         when(jobConfig.getProps()).thenReturn(properties);
         when(properties.getProperty(ScriptJobProperties.SCRIPT_KEY)).thenReturn(determineCommandByPlatform());
         jobExecutor.process(elasticJob, jobConfig, jobRuntimeService, shardingContext);
+    }
+    
+    @Test
+    void assertProcessWhenThreadInterrupted() throws InterruptedException {
+        assumeFalse(OS.isFamilyWindows());
+        when(jobConfig.getProps()).thenReturn(properties);
+        when(properties.getProperty(ScriptJobProperties.SCRIPT_KEY)).thenReturn("sh -c \"sleep 30\"");
+        AtomicReference<Throwable> actual = new AtomicReference<>();
+        Thread thread = new Thread(() -> {
+            try {
+                jobExecutor.process(elasticJob, jobConfig, jobRuntimeService, shardingContext);
+            } catch (final JobSystemException ex) {
+                actual.set(ex);
+            }
+        });
+        thread.start();
+        thread.interrupt();
+        thread.join(TimeUnit.SECONDS.toMillis(10L));
+        assertFalse(thread.isAlive());
+        assertThat(actual.get(), instanceOf(JobSystemException.class));
     }
     
     private String determineCommandByPlatform() {

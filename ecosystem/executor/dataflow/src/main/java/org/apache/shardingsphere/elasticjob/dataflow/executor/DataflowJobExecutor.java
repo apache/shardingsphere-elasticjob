@@ -52,7 +52,8 @@ public final class DataflowJobExecutor implements ClassedJobItemExecutor<Dataflo
     }
     
     private boolean isEligibleForJobRunning(final JobConfiguration jobConfig, final JobRuntimeService jobRuntimeService) {
-        return !jobRuntimeService.isNeedSharding() && Boolean.parseBoolean(jobConfig.getProps().getOrDefault(DataflowJobProperties.STREAM_PROCESS_KEY, false).toString());
+        return !Thread.currentThread().isInterrupted() && !jobRuntimeService.isNeedSharding()
+                && Boolean.parseBoolean(jobConfig.getProps().getOrDefault(DataflowJobProperties.STREAM_PROCESS_KEY, false).toString());
     }
     
     private void oneOffExecute(final DataflowJob elasticJob, final ShardingContext shardingContext) {
