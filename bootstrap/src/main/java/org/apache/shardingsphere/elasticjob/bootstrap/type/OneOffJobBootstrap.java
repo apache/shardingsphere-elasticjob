@@ -18,7 +18,6 @@
 package org.apache.shardingsphere.elasticjob.bootstrap.type;
 
 import com.google.common.base.Preconditions;
-import com.google.common.base.Strings;
 import org.apache.shardingsphere.elasticjob.api.ElasticJob;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.bootstrap.JobBootstrap;
@@ -59,7 +58,7 @@ public class OneOffJobBootstrap implements JobBootstrap {
      */
     public OneOffJobBootstrap(final CoordinatorRegistryCenter regCenter, final ElasticJob elasticJob, final JobConfiguration jobConfig,
                               final Iterable<? extends ElasticJobListener> listenerCandidates) {
-        Preconditions.checkArgument(Strings.isNullOrEmpty(jobConfig.getCron()), "Cron should be empty.");
+        checkNotSchedule(jobConfig);
         jobScheduler = new JobScheduler(regCenter, elasticJob, jobConfig, listenerCandidates);
         instanceService = new InstanceService(regCenter, jobConfig.getJobName());
     }
@@ -82,15 +81,20 @@ public class OneOffJobBootstrap implements JobBootstrap {
      */
     public OneOffJobBootstrap(final CoordinatorRegistryCenter regCenter, final String elasticJobType, final JobConfiguration jobConfig,
                               final Iterable<? extends ElasticJobListener> listenerCandidates) {
-        Preconditions.checkArgument(Strings.isNullOrEmpty(jobConfig.getCron()), "Cron should be empty.");
+        checkNotSchedule(jobConfig);
         jobScheduler = new JobScheduler(regCenter, elasticJobType, jobConfig, listenerCandidates);
         instanceService = new InstanceService(regCenter, jobConfig.getJobName());
     }
     
     public OneOffJobBootstrap(final CoordinatorRegistryCenter regCenter, final ElasticJob elasticJob) {
         JobConfiguration jobConfig = JobAnnotationBuilder.generateJobConfiguration(elasticJob.getClass());
+        checkNotSchedule(jobConfig);
         jobScheduler = new JobScheduler(regCenter, elasticJob, jobConfig);
         instanceService = new InstanceService(regCenter, jobConfig.getJobName());
+    }
+    
+    private static void checkNotSchedule(final JobConfiguration jobConfig) {
+        Preconditions.checkArgument(!jobConfig.isSchedule(), "Neither cron nor fixedRateMillis should be set for a one-off job.");
     }
     
     /**

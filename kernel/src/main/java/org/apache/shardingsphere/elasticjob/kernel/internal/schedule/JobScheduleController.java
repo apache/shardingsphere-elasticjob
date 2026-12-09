@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
 import lombok.RequiredArgsConstructor;
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.quartz.CronScheduleBuilder;
 import org.quartz.CronTrigger;
@@ -32,6 +33,7 @@ import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
 import org.quartz.TriggerKey;
 
+import java.util.Date;
 import java.util.TimeZone;
 
 /**
@@ -48,18 +50,20 @@ public final class JobScheduleController {
     
     private final String triggerIdentity;
     
+    private boolean scheduled;
+    
     /**
      * Schedule job.
      * 
-     * @param cron CRON expression
-     * @param timeZone the time zone
+     * @param jobConfig job configuration with a CRON expression or a fixed rate
      */
-    public void scheduleJob(final String cron, final String timeZone) {
+    public synchronized void scheduleJob(final JobConfiguration jobConfig) {
         try {
             if (!scheduler.checkExists(jobDetail.getKey())) {
-                scheduler.scheduleJob(jobDetail, createCronTrigger(cron, timeZone));
+                scheduler.scheduleJob(jobDetail, createTrigger(jobConfig));
             }
             scheduler.start();
+            scheduled = true;
         } catch (final SchedulerException ex) {
             throw new JobSystemException(ex);
         }
@@ -68,37 +72,86 @@ public final class JobScheduleController {
     /**
      * Reschedule job.
      * 
-     * @param cron CRON expression
-     * @param timeZone the time zone
+     * <p>
+     * The trigger is replaced only if the job configuration defines a different one: another type, another CRON expression or time zone, or another fixed rate.
+     * A job configuration without CRON expression and fixed rate defines a one-off trigger.
+     * </p>
+     * 
+     * <p>
+     * If the trigger does not exist, for example the CRON expression has no more fire time, the job is scheduled again when the job configuration has a CRON expression or a fixed rate.
+     * It is not scheduled if it has never been scheduled by {@link #scheduleJob(JobConfiguration)}, like a one-off job.
+     * </p>
+     * 
+     * @param jobConfig job configuration
      */
-    public synchronized void rescheduleJob(final String cron, final String timeZone) {
+    public synchronized void rescheduleJob(final JobConfiguration jobConfig) {
         try {
-            CronTrigger trigger = (CronTrigger) scheduler.getTrigger(TriggerKey.triggerKey(triggerIdentity));
-            if (!scheduler.isShutdown() && null != trigger && !cron.equals(trigger.getCronExpression())) {
-                scheduler.rescheduleJob(TriggerKey.triggerKey(triggerIdentity), createCronTrigger(cron, timeZone));
+            if (scheduler.isShutdown()) {
+                return;
+            }
+            Trigger trigger = scheduler.getTrigger(TriggerKey.triggerKey(triggerIdentity));
+            if (null == trigger) {
+                if (scheduled && jobConfig.isSchedule()) {
+                    scheduleJob(jobConfig);
+                }
+            } else if (!isSameTrigger(trigger, jobConfig)) {
+                scheduler.rescheduleJob(TriggerKey.triggerKey(triggerIdentity), createTrigger(jobConfig));
             }
         } catch (final SchedulerException ex) {
             throw new JobSystemException(ex);
         }
     }
     
-    /**
-     * Reschedule OneOff job.
-     */
-    public synchronized void rescheduleJob() {
-        try {
-            SimpleTrigger trigger = (SimpleTrigger) scheduler.getTrigger(TriggerKey.triggerKey(triggerIdentity));
-            if (!scheduler.isShutdown() && null != trigger) {
-                scheduler.rescheduleJob(TriggerKey.triggerKey(triggerIdentity), createOneOffTrigger());
-            }
-        } catch (final SchedulerException ex) {
-            throw new JobSystemException(ex);
+    private Trigger createTrigger(final JobConfiguration jobConfig) {
+        if (!Strings.isNullOrEmpty(jobConfig.getCron())) {
+            return createCronTrigger(jobConfig.getCron(), jobConfig.getTimeZone());
         }
+        if (jobConfig.getFixedRateMillis() > 0) {
+            return createFixedRateTrigger(jobConfig.getFixedRateMillis());
+        }
+        return createOneOffTrigger();
     }
     
     private Trigger createCronTrigger(final String cron, final String timeZoneString) {
         return TriggerBuilder.newTrigger().withIdentity(triggerIdentity).withSchedule(
                 CronScheduleBuilder.cronSchedule(cron).inTimeZone(parseTimeZoneString(timeZoneString)).withMisfireHandlingInstructionDoNothing()).build();
+    }
+    
+    /**
+     * Create fixed rate trigger.
+     * 
+     * <p>
+     * The first fire time is the next integer multiple of the fixed rate since the epoch, and the following ones are spaced by the fixed rate.
+     * So every job instance fires at the same moments, no matter when it starts or when the trigger is replaced.
+     * A missed fire time is skipped, and the next fire time is the next one in the future.
+     * Firing immediately after a miss is avoided on purpose, because the misfire threshold is very small and a job slower than the fixed rate would then run back to back.
+     * </p>
+     * 
+     * @param fixedRateMillis fixed rate in milliseconds
+     * @return fixed rate trigger
+     */
+    private Trigger createFixedRateTrigger(final long fixedRateMillis) {
+        Date startTime = new Date((System.currentTimeMillis() / fixedRateMillis + 1) * fixedRateMillis);
+        return TriggerBuilder.newTrigger().withIdentity(triggerIdentity).startAt(startTime).withSchedule(
+                SimpleScheduleBuilder.simpleSchedule().withIntervalInMilliseconds(fixedRateMillis).repeatForever().withMisfireHandlingInstructionNextWithRemainingCount()).build();
+    }
+    
+    private boolean isSameTrigger(final Trigger trigger, final JobConfiguration jobConfig) {
+        if (!Strings.isNullOrEmpty(jobConfig.getCron())) {
+            return trigger instanceof CronTrigger && isSameCronTrigger((CronTrigger) trigger, jobConfig.getCron(), jobConfig.getTimeZone());
+        }
+        if (jobConfig.getFixedRateMillis() > 0) {
+            return trigger instanceof SimpleTrigger && isSameFixedRateTrigger((SimpleTrigger) trigger, jobConfig.getFixedRateMillis());
+        }
+        return trigger instanceof SimpleTrigger && 0 == ((SimpleTrigger) trigger).getRepeatCount();
+    }
+    
+    private boolean isSameCronTrigger(final CronTrigger trigger, final String cron, final String timeZoneString) {
+        return cron.equals(trigger.getCronExpression()) && parseTimeZoneString(timeZoneString).equals(trigger.getTimeZone());
+    }
+    
+    private boolean isSameFixedRateTrigger(final SimpleTrigger trigger, final long fixedRateMillis) {
+        return SimpleTrigger.REPEAT_INDEFINITELY == trigger.getRepeatCount() && fixedRateMillis == trigger.getRepeatInterval();
     }
     
     /**

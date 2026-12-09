@@ -17,6 +17,8 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.config;
 
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.YamlConstants;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
@@ -28,10 +30,16 @@ import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -64,19 +72,19 @@ class RescheduleListenerManagerTest {
     @Test
     void assertCronSettingChangedJobListenerWhenIsNotCronPath() {
         rescheduleListenerManager.new CronSettingAndJobEventChangedJobListener().onChange(new DataChangedEvent(DataChangedEvent.Type.ADDED, "/test_job/config/other", YamlConstants.getJobYaml()));
-        verify(jobScheduleController, times(0)).rescheduleJob(any(), any());
+        verify(jobScheduleController, times(0)).rescheduleJob(any());
     }
     
     @Test
     void assertCronSettingChangedJobListenerWhenIsCronPathButNotUpdate() {
         rescheduleListenerManager.new CronSettingAndJobEventChangedJobListener().onChange(new DataChangedEvent(DataChangedEvent.Type.ADDED, "/test_job/config", YamlConstants.getJobYaml()));
-        verify(jobScheduleController, times(0)).rescheduleJob(any(), any());
+        verify(jobScheduleController, times(0)).rescheduleJob(any());
     }
     
     @Test
     void assertCronSettingChangedJobListenerWhenIsCronPathAndUpdateButCannotFindJob() {
         rescheduleListenerManager.new CronSettingAndJobEventChangedJobListener().onChange(new DataChangedEvent(DataChangedEvent.Type.UPDATED, "/test_job/config", YamlConstants.getJobYaml()));
-        verify(jobScheduleController, times(0)).rescheduleJob(any(), any());
+        verify(jobScheduleController, times(0)).rescheduleJob(any());
     }
     
     @Test
@@ -85,7 +93,45 @@ class RescheduleListenerManagerTest {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         rescheduleListenerManager.new CronSettingAndJobEventChangedJobListener().onChange(new DataChangedEvent(DataChangedEvent.Type.UPDATED, "/test_job/config", YamlConstants.getJobYaml()));
-        verify(jobScheduleController).rescheduleJob("0/1 * * * * ?", null);
+        JobConfiguration actual = captureRescheduledJobConfiguration();
+        assertThat(actual.getCron(), is("0/1 * * * * ?"));
+        assertNull(actual.getTimeZone());
+        assertThat(actual.getFixedRateMillis(), is(0L));
+        assertTrue(actual.isSchedule());
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertCronSettingChangedJobListenerWhenJobHasFixedRate() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        String yaml = YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(JobConfiguration.newBuilder("test_job", 3).fixedRateMillis(500L).build()));
+        rescheduleListenerManager.new CronSettingAndJobEventChangedJobListener().onChange(new DataChangedEvent(DataChangedEvent.Type.UPDATED, "/test_job/config", yaml));
+        JobConfiguration actual = captureRescheduledJobConfiguration();
+        assertNull(actual.getCron());
+        assertThat(actual.getFixedRateMillis(), is(500L));
+        assertTrue(actual.isSchedule());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertCronSettingChangedJobListenerWhenJobIsOneOff() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        String yaml = YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(JobConfiguration.newBuilder("test_job", 3).build()));
+        rescheduleListenerManager.new CronSettingAndJobEventChangedJobListener().onChange(new DataChangedEvent(DataChangedEvent.Type.UPDATED, "/test_job/config", yaml));
+        JobConfiguration actual = captureRescheduledJobConfiguration();
+        assertNull(actual.getCron());
+        assertThat(actual.getFixedRateMillis(), is(0L));
+        assertFalse(actual.isSchedule());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    private JobConfiguration captureRescheduledJobConfiguration() {
+        ArgumentCaptor<JobConfiguration> captor = ArgumentCaptor.forClass(JobConfiguration.class);
+        verify(jobScheduleController).rescheduleJob(captor.capture());
+        return captor.getValue();
     }
 }
