@@ -17,13 +17,12 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.server;
 
+import com.google.common.net.InetAddresses;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
-import org.apache.shardingsphere.elasticjob.kernel.infra.env.IpUtils;
 
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 /**
  * Server node.
@@ -45,12 +44,15 @@ public final class ServerNode {
     
     /**
      * Judge is server path or not.
+     * 
+     * <p>A server path is the path of a child node of the server root node, which is named by an IPv4 or IPv6 address.</p>
      *
      * @param path path to be judged
      * @return is server path or not
      */
     public boolean isServerPath(final String path) {
-        return Pattern.compile(jobNodePath.getFullPath(ServerNode.ROOT) + "/" + IpUtils.IP_REGEX).matcher(path).matches();
+        String serverRootPrefix = jobNodePath.getFullPath(ServerNode.ROOT) + "/";
+        return path.startsWith(serverRootPrefix) && InetAddresses.isInetAddress(path.substring(serverRootPrefix.length()));
     }
     
     /**
