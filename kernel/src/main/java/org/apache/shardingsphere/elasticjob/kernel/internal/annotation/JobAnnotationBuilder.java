@@ -47,6 +47,7 @@ public final class JobAnnotationBuilder {
                 .shardingItemParameters(annotation.shardingItemParameters())
                 .cron(Strings.isNullOrEmpty(annotation.cron()) ? null : annotation.cron())
                 .timeZone(Strings.isNullOrEmpty(annotation.timeZone()) ? null : annotation.timeZone())
+                .fixedRateMillis(annotation.fixedRateMillis())
                 .jobParameter(annotation.jobParameter())
                 .monitorExecution(annotation.monitorExecution())
                 .failover(annotation.failover())

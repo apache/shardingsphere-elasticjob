@@ -83,6 +83,67 @@ class JobConfigurationTest {
     }
     
     @Test
+    void assertBuildWithFixedRate() {
+        JobConfiguration actual = JobConfiguration.newBuilder("test_job", 3).fixedRateMillis(500L).timeZone("GMT+8").build();
+        assertThat(actual.getFixedRateMillis(), is(500L));
+        assertNull(actual.getCron());
+        assertThat(actual.getTimeZone(), is("GMT+8"));
+        assertTrue(actual.isSchedule());
+    }
+    
+    @Test
+    void assertBuildWithoutFixedRate() {
+        JobConfiguration actual = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build();
+        assertThat(actual.getFixedRateMillis(), is(0L));
+        assertTrue(actual.isSchedule());
+    }
+    
+    @Test
+    void assertBuildWithEmptyCronAndFixedRate() {
+        JobConfiguration actual = JobConfiguration.newBuilder("test_job", 3).cron("").fixedRateMillis(500L).build();
+        assertThat(actual.getFixedRateMillis(), is(500L));
+        assertTrue(actual.isSchedule());
+    }
+    
+    @Test
+    void assertBuildWithCronAndZeroFixedRate() {
+        JobConfiguration actual = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").fixedRateMillis(0L).build();
+        assertThat(actual.getCron(), is("0/1 * * * * ?"));
+        assertThat(actual.getFixedRateMillis(), is(0L));
+        assertTrue(actual.isSchedule());
+    }
+    
+    @Test
+    void assertBuildWithCronAndFixedRate() {
+        IllegalArgumentException actual = assertThrows(IllegalArgumentException.class,
+                () -> JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").fixedRateMillis(500L).build());
+        assertThat(actual.getMessage(), is("cron and fixedRateMillis are mutually exclusive, but cron was '0/1 * * * * ?' and fixedRateMillis was 500."));
+    }
+    
+    @Test
+    void assertBuildWithNegativeFixedRate() {
+        IllegalArgumentException actual = assertThrows(IllegalArgumentException.class, () -> JobConfiguration.newBuilder("test_job", 3).fixedRateMillis(-1L).build());
+        assertThat(actual.getMessage(), is("fixedRateMillis should not be negative, but was -1."));
+    }
+    
+    @Test
+    void assertBuildWithNegativeFixedRateAndCron() {
+        assertThrows(IllegalArgumentException.class, () -> JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").fixedRateMillis(-1L).build());
+    }
+    
+    @Test
+    void assertIsScheduleForOneOffJob() {
+        JobConfiguration actual = JobConfiguration.newBuilder("test_job", 3).build();
+        assertThat(actual.getFixedRateMillis(), is(0L));
+        assertFalse(actual.isSchedule());
+    }
+    
+    @Test
+    void assertIsScheduleForEmptyCron() {
+        assertFalse(JobConfiguration.newBuilder("test_job", 3).cron("").build().isSchedule());
+    }
+    
+    @Test
     void assertBuildWithEmptyJobName() {
         assertThrows(IllegalArgumentException.class, () -> JobConfiguration.newBuilder("", 3).cron("0/1 * * * * ?").build());
     }

@@ -55,6 +55,18 @@ public @interface ElasticJobConfiguration {
     String timeZone() default "";
     
     /**
+     * Fixed rate in milliseconds, an alternative to CRON expression to control the job trigger time.
+     * 
+     * <p>
+     * Mutually exclusive with {@link #cron()}, 0 means the fixed rate is not set.
+     * The job is triggered at every integer multiple of the fixed rate, counted from the epoch.
+     * </p>
+     * 
+     * @return fixed rate milliseconds
+     */
+    long fixedRateMillis() default 0L;
+    
+    /**
      * Registry center name.
      * 
      * @return registry center
