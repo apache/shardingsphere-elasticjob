@@ -42,13 +42,13 @@ new ScheduleJobBootstrap(createRegistryCenter(), new MyJob(), jobConfig).schedul
 ```
 
 Or omit the `JobConfiguration` parameter and let the bootstrap resolve it from the annotation.
-An empty `cron` means a one-off job:
+A job with neither `cron` nor `fixedRateMillis` is a one-off job:
 
 ```java
-// Schedule job, cron must not be empty
+// Schedule job, cron or fixedRateMillis must be set
 new ScheduleJobBootstrap(createRegistryCenter(), new MyJob()).schedule();
 
-// One-off job, cron must be empty
+// One-off job, neither cron nor fixedRateMillis may be set, otherwise the constructor throws IllegalArgumentException
 new OneOffJobBootstrap(createRegistryCenter(), new MyOneOffJob()).execute();
 ```
 
