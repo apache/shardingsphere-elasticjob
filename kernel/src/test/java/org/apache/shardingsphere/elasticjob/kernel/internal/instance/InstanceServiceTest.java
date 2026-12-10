@@ -124,6 +124,7 @@ class InstanceServiceTest {
     void assertTriggerAllInstances() {
         when(jobNodeStorage.getJobNodeChildrenKeys(InstanceNode.ROOT)).thenReturn(Arrays.asList("127.0.0.1@-@0", "127.0.0.2@-@0"));
         instanceService.triggerAllInstances();
+        verify(jobNodeStorage).removeJobNode("trigger");
         verify(jobNodeStorage).createJobNodeIfNeeded("trigger/127.0.0.1@-@0");
         verify(jobNodeStorage).createJobNodeIfNeeded("trigger/127.0.0.2@-@0");
     }

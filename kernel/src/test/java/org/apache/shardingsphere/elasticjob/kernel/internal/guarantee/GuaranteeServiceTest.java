@@ -30,6 +30,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Arrays;
+import java.util.Collections;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -82,8 +83,8 @@ class GuaranteeServiceTest {
     }
     
     @Test
-    void assertIsNotAllStartedWhenRootNodeIsNotExisted() {
-        when(jobNodeStorage.isJobNodeExisted("guarantee/started")).thenReturn(false);
+    void assertIsNotAllStartedWhenNoItemIsStarted() {
+        when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/started")).thenReturn(Collections.emptyList());
         assertFalse(guaranteeService.isAllStarted());
     }
     
@@ -91,14 +92,12 @@ class GuaranteeServiceTest {
     void assertIsNotAllStarted() {
         when(configService.load(false)).thenReturn(
                 JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").setProperty("streaming.process", Boolean.TRUE.toString()).build());
-        when(jobNodeStorage.isJobNodeExisted("guarantee/started")).thenReturn(true);
         when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/started")).thenReturn(Arrays.asList("0", "1"));
         assertFalse(guaranteeService.isAllStarted());
     }
     
     @Test
     void assertIsAllStarted() {
-        when(jobNodeStorage.isJobNodeExisted("guarantee/started")).thenReturn(true);
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
         when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/started")).thenReturn(Arrays.asList("0", "1", "2"));
         assertTrue(guaranteeService.isAllStarted());
@@ -113,7 +112,7 @@ class GuaranteeServiceTest {
     @Test
     void assertClearAllStartedInfo() {
         guaranteeService.clearAllStartedInfo();
-        verify(jobNodeStorage).removeJobNodeIfExisted("guarantee/started");
+        verify(jobNodeStorage).removeJobNode("guarantee/started");
     }
     
     @Test
@@ -136,20 +135,20 @@ class GuaranteeServiceTest {
     }
     
     @Test
-    void assertIsNotAllCompletedWhenRootNodeIsNotExisted() {
-        when(jobNodeStorage.isJobNodeExisted("guarantee/completed")).thenReturn(false);
+    void assertIsNotAllCompletedWhenNoItemIsCompleted() {
+        when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/completed")).thenReturn(Collections.emptyList());
         assertFalse(guaranteeService.isAllCompleted());
     }
     
     @Test
     void assertIsNotAllCompleted() {
-        when(jobNodeStorage.isJobNodeExisted("guarantee/completed")).thenReturn(false);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/completed")).thenReturn(Arrays.asList("0", "1"));
         assertFalse(guaranteeService.isAllCompleted());
     }
     
     @Test
     void assertIsAllCompleted() {
-        when(jobNodeStorage.isJobNodeExisted("guarantee/completed")).thenReturn(true);
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
         when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/completed")).thenReturn(Arrays.asList("0", "1", "2"));
         assertTrue(guaranteeService.isAllCompleted());
@@ -164,12 +163,11 @@ class GuaranteeServiceTest {
     @Test
     void assertClearAllCompletedInfo() {
         guaranteeService.clearAllCompletedInfo();
-        verify(jobNodeStorage).removeJobNodeIfExisted("guarantee/completed");
+        verify(jobNodeStorage).removeJobNode("guarantee/completed");
     }
     
     @Test
     void assertExecuteInLeaderForLastCompleted() {
-        when(jobNodeStorage.isJobNodeExisted("guarantee/completed")).thenReturn(true);
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
         when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/completed")).thenReturn(Arrays.asList("0", "1", "2"));
         guaranteeService.new LeaderExecutionCallbackForLastCompleted(listener, shardingContexts).execute();
@@ -178,14 +176,13 @@ class GuaranteeServiceTest {
     
     @Test
     void assertExecuteInLeaderForNotLastCompleted() {
-        when(jobNodeStorage.isJobNodeExisted("guarantee/completed")).thenReturn(false);
+        when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/completed")).thenReturn(Collections.emptyList());
         guaranteeService.new LeaderExecutionCallbackForLastCompleted(listener, shardingContexts).execute();
         verify(listener, never()).doAfterJobExecutedAtLastCompleted(shardingContexts);
     }
     
     @Test
     void assertExecuteInLeaderForLastStarted() {
-        when(jobNodeStorage.isJobNodeExisted("guarantee/started")).thenReturn(true);
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
         when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/started")).thenReturn(Arrays.asList("0", "1", "2"));
         guaranteeService.new LeaderExecutionCallbackForLastStarted(listener, shardingContexts).execute();
@@ -194,7 +191,7 @@ class GuaranteeServiceTest {
     
     @Test
     void assertExecuteInLeaderForNotLastStarted() {
-        when(jobNodeStorage.isJobNodeExisted("guarantee/started")).thenReturn(false);
+        when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/started")).thenReturn(Collections.emptyList());
         guaranteeService.new LeaderExecutionCallbackForLastStarted(listener, shardingContexts).execute();
         verify(listener, never()).doBeforeJobExecutedAtLastStarted(shardingContexts);
     }

@@ -1,0 +1,180 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.shardingsphere.elasticjob.kernel.internal;
+
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.LiteJob;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
+import org.apache.shardingsphere.elasticjob.kernel.listener.AbstractDistributeOnceElasticJobListener;
+import org.apache.shardingsphere.elasticjob.reg.memory.MemoryConfiguration;
+import org.apache.shardingsphere.elasticjob.reg.memory.MemoryRegistryCenter;
+import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.quartz.JobBuilder;
+import org.quartz.JobDetail;
+import org.quartz.Scheduler;
+import org.quartz.SchedulerException;
+import org.quartz.Trigger;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+
+/**
+ * Only ZooKeeper has a node for the parent of other nodes, such as {@code guarantee/started}.
+ * The other registry centers do not report such a parent as existed, so the kernel must not rely on it.
+ */
+class RegistryCenterWithoutParentNodeTest {
+    
+    private static final String JOB_NAME = "test_parent_node_job";
+    
+    private final MemoryRegistryCenter regCenter = new MemoryRegistryCenter(new MemoryConfiguration(RegistryCenterWithoutParentNodeTest.class.getSimpleName()));
+    
+    @BeforeEach
+    void setUp() {
+        regCenter.init();
+        new ConfigurationService(regCenter, JOB_NAME).setUpJobConfiguration("TestJob", JobConfiguration.newBuilder(JOB_NAME, 2).failover(true).monitorExecution(true).build());
+    }
+    
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().shutdown(JOB_NAME);
+        regCenter.remove("/" + JOB_NAME);
+        regCenter.close();
+    }
+    
+    @Test
+    void assertDetectAndClearAllStartedAndCompletedItems() {
+        GuaranteeService guaranteeService = new GuaranteeService(regCenter, JOB_NAME);
+        guaranteeService.registerStart(Arrays.asList(0, 1));
+        guaranteeService.registerComplete(Arrays.asList(0, 1));
+        assertTrue(guaranteeService.isAllStarted());
+        assertTrue(guaranteeService.isAllCompleted());
+        guaranteeService.clearAllStartedInfo();
+        guaranteeService.clearAllCompletedInfo();
+        assertFalse(guaranteeService.isRegisterStartSuccess(Collections.singletonList(0)));
+        assertFalse(guaranteeService.isRegisterCompleteSuccess(Collections.singletonList(0)));
+        assertThat(guaranteeService.getStartedCount(), is(0));
+        assertThat(guaranteeService.getCompletedCount(), is(0));
+    }
+    
+    @Test
+    void assertDistributeOnceListenersRunOnceInEveryRound() throws InterruptedException, ExecutionException, TimeoutException {
+        OnceListener first = createOnceListener();
+        OnceListener second = createOnceListener();
+        ExecutorService executorService = Executors.newFixedThreadPool(2);
+        try {
+            for (int round = 1; round <= 2; round++) {
+                runTogether(executorService, () -> first.beforeJobExecuted(createShardingContexts(0)), () -> second.beforeJobExecuted(createShardingContexts(1)));
+                assertThat(first.started.get() + second.started.get(), is(round));
+                runTogether(executorService, () -> first.afterJobExecuted(createShardingContexts(0)), () -> second.afterJobExecuted(createShardingContexts(1)));
+                assertThat(first.completed.get() + second.completed.get(), is(round));
+            }
+        } finally {
+            executorService.shutdownNow();
+        }
+    }
+    
+    @Test
+    void assertTakeOverItemOfCrashedInstance() throws SchedulerException {
+        Scheduler scheduler = mock(Scheduler.class);
+        JobRegistry.getInstance().registerRegistryCenter(JOB_NAME, regCenter);
+        JobRegistry.getInstance().registerJob(JOB_NAME, new JobScheduleController(scheduler, JobBuilder.newJob(LiteJob.class).withIdentity(JOB_NAME).build(), JOB_NAME));
+        JobRegistry.getInstance().addJobInstance(JOB_NAME, new JobInstance("127.0.0.1@-@1", null, "127.0.0.1"));
+        FailoverService failoverService = new FailoverService(regCenter, JOB_NAME);
+        failoverService.setCrashedFailoverFlag(1);
+        failoverService.failoverIfNecessary();
+        assertThat(regCenter.get("/" + JOB_NAME + "/sharding/1/failover"), is("127.0.0.1@-@1"));
+        verify(scheduler).scheduleJob(any(JobDetail.class), any(Trigger.class));
+    }
+    
+    @Test
+    void assertTriggerAllInstancesReplacesTriggerNodesLeftOver() {
+        regCenter.persist("/" + JOB_NAME + "/instances/127.0.0.1@-@1", "");
+        regCenter.persist("/" + JOB_NAME + "/trigger/127.0.0.1@-@1", "left over");
+        regCenter.persist("/" + JOB_NAME + "/trigger/127.0.0.2@-@2", "left over");
+        new InstanceService(regCenter, JOB_NAME).triggerAllInstances();
+        assertThat(regCenter.get("/" + JOB_NAME + "/trigger/127.0.0.1@-@1"), is(""));
+        assertNull(regCenter.get("/" + JOB_NAME + "/trigger/127.0.0.2@-@2"));
+    }
+    
+    private OnceListener createOnceListener() {
+        OnceListener result = new OnceListener();
+        result.setGuaranteeService(new GuaranteeService(regCenter, JOB_NAME));
+        return result;
+    }
+    
+    private ShardingContexts createShardingContexts(final int item) {
+        return new ShardingContexts("fake_task_id", JOB_NAME, 2, "", Collections.singletonMap(item, ""));
+    }
+    
+    private void runTogether(final ExecutorService executorService, final Runnable first, final Runnable second) throws InterruptedException, ExecutionException, TimeoutException {
+        CompletableFuture<Void> firstFuture = CompletableFuture.runAsync(first, executorService);
+        CompletableFuture<Void> secondFuture = CompletableFuture.runAsync(second, executorService);
+        CompletableFuture.allOf(firstFuture, secondFuture).get(30L, TimeUnit.SECONDS);
+    }
+    
+    private static final class OnceListener extends AbstractDistributeOnceElasticJobListener {
+        
+        private final AtomicInteger started = new AtomicInteger();
+        
+        private final AtomicInteger completed = new AtomicInteger();
+        
+        private OnceListener() {
+            super(10000L, 10000L);
+        }
+        
+        @Override
+        public void doBeforeJobExecutedAtLastStarted(final ShardingContexts shardingContexts) {
+            started.incrementAndGet();
+        }
+        
+        @Override
+        public void doAfterJobExecutedAtLastCompleted(final ShardingContexts shardingContexts) {
+            completed.incrementAndGet();
+        }
+        
+        @Override
+        public String getType() {
+            return "onceListener";
+        }
+    }
+}

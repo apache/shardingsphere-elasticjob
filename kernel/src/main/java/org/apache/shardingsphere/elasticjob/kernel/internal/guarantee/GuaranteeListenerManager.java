@@ -52,7 +52,7 @@ public final class GuaranteeListenerManager extends AbstractListenerManager {
         
         @Override
         public void onChange(final DataChangedEvent event) {
-            if (Type.DELETED == event.getType() && guaranteeNode.isStartedRootNode(event.getKey())) {
+            if (Type.DELETED == event.getType() && (guaranteeNode.isStartedRootNode(event.getKey()) || guaranteeNode.isStartedItemNode(event.getKey()))) {
                 for (ElasticJobListener each : elasticJobListeners) {
                     if (each instanceof AbstractDistributeOnceElasticJobListener) {
                         ((AbstractDistributeOnceElasticJobListener) each).notifyWaitingTaskStart();
@@ -66,7 +66,7 @@ public final class GuaranteeListenerManager extends AbstractListenerManager {
         
         @Override
         public void onChange(final DataChangedEvent event) {
-            if (Type.DELETED == event.getType() && guaranteeNode.isCompletedRootNode(event.getKey())) {
+            if (Type.DELETED == event.getType() && (guaranteeNode.isCompletedRootNode(event.getKey()) || guaranteeNode.isCompletedItemNode(event.getKey()))) {
                 for (ElasticJobListener each : elasticJobListeners) {
                     if (each instanceof AbstractDistributeOnceElasticJobListener) {
                         ((AbstractDistributeOnceElasticJobListener) each).notifyWaitingTaskComplete();
