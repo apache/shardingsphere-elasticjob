@@ -97,6 +97,16 @@ class JobConfigurationPOJOFixedRateMillisTest {
     }
     
     @Test
+    void assertMarshalWithZeroFixedRateMillisOmitsTheField() {
+        JobConfigurationPOJO actual = new JobConfigurationPOJO();
+        actual.setJobName("test_job");
+        actual.setFixedRateMillis(0L);
+        actual.setShardingTotalCount(3);
+        assertNull(actual.getFixedRateMillis());
+        assertThat(YamlEngine.marshal(actual), not(containsString("fixedRateMillis")));
+    }
+    
+    @Test
     void assertUnmarshalWithFixedRateMillis() {
         JobConfigurationPOJO actual = YamlEngine.unmarshal(YAML_WITH_FIXED_RATE, JobConfigurationPOJO.class);
         assertThat(actual.getFixedRateMillis(), is(500L));
