@@ -161,12 +161,34 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 
 ### 分布式监听器配置项
 
-可配置属性
+可配置属性：无
 
-| 属性名                          | 类型    | 缺省值          | 描述                               |
-| ------------------------------ |:------- |:-------------- |:---------------------------------- |
-| started-timeout-milliseconds   | long   | Long.MAX_VALUE | 最后一个作业执行前的执行方法的超时毫秒数 |
-| completed-timeout-milliseconds | long   | Long.MAX_VALUE | 最后一个作业执行后的执行方法的超时毫秒数 |
+分布式监听器的超时时间不是配置项，而是 `AbstractDistributeOnceElasticJobListener` 的构造参数，由子类通过 `super(startedTimeoutMilliseconds, completedTimeoutMilliseconds)` 传入。
+示例请参见[监听器开发](/cn/user-manual/usage/job-listener/listener-interface)。
+
+| 构造参数                      | 类型  | 描述                                   |
+| ---------------------------- |:---- |:------------------------------------- |
+| startedTimeoutMilliseconds   | long | 作业执行前等待所有分片开始的最长时间（毫秒） |
+| completedTimeoutMilliseconds | long | 作业执行后等待所有分片完成的最长时间（毫秒） |
+
+**startedTimeoutMilliseconds 和 completedTimeoutMilliseconds:**
+
+两个超时时间都必须为正数，否则构造器会抛出 `IllegalArgumentException`。如需不限时等待，请使用 `Long.MAX_VALUE`。
+
+每个作业实例先在注册中心记录自己的分片已开始（或已完成），然后等待作业的全部 `shardingTotalCount` 个分片都开始（或完成）。
+最后完成记录的实例会执行一次 `doBeforeJobExecutedAtLastStarted`（或 `doAfterJobExecutedAtLastCompleted`），并唤醒其他实例。
+超时时间从实例开始记录自己的分片时计算。
+超时后，该实例会清除整个作业的记录（其他正在等待的实例也随之结束等待），并抛出 `JobSystemException` 交由作业错误处理策略处理。
+本次执行不会调用 `doBeforeJobExecutedAtLastStarted`（或 `doAfterJobExecutedAtLastCompleted`），但开始阶段超时后作业分片仍会继续执行。
+等待期间，实例每 60 秒输出一条警告日志，包含目前已记录的分片数量。
+
+以下情况下，一次执行并不会包含作业的全部分片，等待只能以超时结束：
+
+- 失效转移执行只包含从崩溃实例接管的分片；
+- 被禁用的分片不会执行；
+- 开启 `monitorExecution` 时，如果实例的某个分片仍在运行，该实例会跳过本次执行，其分片不会被记录。
+
+因此对这类作业，建议设置有限的超时时间。
 
 ## 事件追踪配置项
 
