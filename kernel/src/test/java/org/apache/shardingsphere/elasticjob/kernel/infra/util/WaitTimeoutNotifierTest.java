@@ -18,7 +18,6 @@
 package org.apache.shardingsphere.elasticjob.kernel.infra.util;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
-import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.spi.executor.error.handler.JobErrorHandler;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
@@ -121,6 +120,6 @@ class WaitTimeoutNotifierTest {
     @Test
     void assertNotifyTimeoutWithDuplicatedTypes() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("job", 1).maxWaitMillis(1000L).jobErrorHandlerType("FOO,foo").build();
-        assertThrows(JobConfigurationException.class, () -> WaitTimeoutNotifier.notifyTimeout("job", jobConfig, "sharding to complete"));
+        assertThrows(IllegalArgumentException.class, () -> WaitTimeoutNotifier.notifyTimeout("job", jobConfig, "sharding to complete"));
     }
 }

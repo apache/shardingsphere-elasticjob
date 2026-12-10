@@ -17,11 +17,11 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.executor.error.handler;
 
+import com.google.common.base.Preconditions;
 import com.google.common.base.Splitter;
 import com.google.common.base.Strings;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
-import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.spi.executor.error.handler.JobErrorHandler;
 import org.apache.shardingsphere.elasticjob.spi.executor.error.handler.JobErrorHandlerPropertiesValidator;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
@@ -45,7 +45,7 @@ public final class JobErrorHandlerFactory {
      *
      * <p>
      * Multiple types are separated by commas. Spaces around the types and empty types are ignored.
-     * A type that is configured more than once, ignoring case, is rejected with {@link JobConfigurationException}.
+     * A type that is configured more than once, ignoring case, is rejected with {@link IllegalArgumentException}.
      * </p>
      *
      * @param jobErrorHandlerType job error handler type, multiple types are separated by commas
@@ -55,9 +55,8 @@ public final class JobErrorHandlerFactory {
         List<String> result = Splitter.on(TYPE_SEPARATOR).trimResults().omitEmptyStrings().splitToList(Strings.nullToEmpty(jobErrorHandlerType));
         Set<String> existedTypes = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         for (String each : result) {
-            if (!existedTypes.add(each)) {
-                throw new JobConfigurationException("Job error handler type `%s` is configured more than once in `%s`.", each, jobErrorHandlerType);
-            }
+            // Not a JobConfigurationException, which a job treats as its configuration being removed and silently skips the execution.
+            Preconditions.checkArgument(existedTypes.add(each), "Job error handler type `%s` is configured more than once in `%s`.", each, jobErrorHandlerType);
         }
         return result;
     }

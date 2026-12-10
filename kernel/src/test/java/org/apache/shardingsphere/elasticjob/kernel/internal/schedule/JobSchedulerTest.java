@@ -19,7 +19,6 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
-import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -58,6 +57,6 @@ class JobSchedulerTest {
     @Test
     void assertNewInstanceWithDuplicatedJobErrorHandlerTypes() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("test_job", 1).jobErrorHandlerType("FOO,foo").build();
-        assertThrows(JobConfigurationException.class, () -> new JobScheduler(regCenter, fooJob, jobConfig));
+        assertThrows(IllegalArgumentException.class, () -> new JobScheduler(regCenter, fooJob, jobConfig));
     }
 }

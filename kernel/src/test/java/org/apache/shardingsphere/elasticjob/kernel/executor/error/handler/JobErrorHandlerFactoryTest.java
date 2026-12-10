@@ -20,7 +20,6 @@ package org.apache.shardingsphere.elasticjob.kernel.executor.error.handler;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.fixture.BarJobErrorHandlerFixture;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.fixture.DefaultJobErrorHandlerFixture;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.fixture.FooJobErrorHandlerFixture;
-import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.spi.executor.error.handler.JobErrorHandler;
 import org.apache.shardingsphere.infra.spi.exception.ServiceProviderNotFoundException;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
@@ -75,7 +74,7 @@ class JobErrorHandlerFactoryTest {
     
     @Test
     void assertParseTypesWithDuplicatedTypes() {
-        JobConfigurationException actual = assertThrows(JobConfigurationException.class, () -> JobErrorHandlerFactory.parseTypes("EMAIL,THROW, email"));
+        IllegalArgumentException actual = assertThrows(IllegalArgumentException.class, () -> JobErrorHandlerFactory.parseTypes("EMAIL,THROW, email"));
         assertThat(actual.getMessage(), is("Job error handler type `email` is configured more than once in `EMAIL,THROW, email`."));
     }
     
@@ -153,7 +152,7 @@ class JobErrorHandlerFactoryTest {
     
     @Test
     void assertValidatePropertiesWithDuplicatedTypes() {
-        assertThrows(JobConfigurationException.class, () -> JobErrorHandlerFactory.validateProperties("FOO,foo", new Properties()));
+        assertThrows(IllegalArgumentException.class, () -> JobErrorHandlerFactory.validateProperties("FOO,foo", new Properties()));
     }
     
     @ParameterizedTest(name = "[{index}] {0}")

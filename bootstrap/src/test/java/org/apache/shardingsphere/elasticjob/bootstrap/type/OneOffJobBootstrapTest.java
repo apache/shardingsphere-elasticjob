@@ -21,7 +21,6 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.error.handler.normal.LogJobErrorHandler;
-import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduler;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
@@ -106,7 +105,7 @@ class OneOffJobBootstrapTest {
     
     @Test
     void assertConfigFailedWithDuplicatedJobErrorHandlerTypes() {
-        assertThrows(JobConfigurationException.class, () -> new OneOffJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
+        assertThrows(IllegalArgumentException.class, () -> new OneOffJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
         }, JobConfiguration.newBuilder("test_one_off_job_duplicated_error_handlers", SHARDING_TOTAL_COUNT).jobErrorHandlerType("LOG,THROW,log").build()));
     }
     

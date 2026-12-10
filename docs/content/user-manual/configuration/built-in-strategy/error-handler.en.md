@@ -127,7 +127,7 @@ Combine several strategies for one job. For example, send the email and dingtalk
 
 * The strategies are invoked one by one in the declared order.
 * A strategy that throws an exception, such as `THROW`, does not prevent the following strategies from being invoked. After all the strategies have been invoked, the first exception is thrown, and the exceptions thrown by the other strategies are added to it as suppressed exceptions. Therefore, the strategies after `THROW` are still invoked.
-* Spaces around the types and empty types are ignored, and the types are case-insensitive. The same type cannot be configured more than once, otherwise the job fails to start. Since commas separate the types, the type of a custom `JobErrorHandler` cannot contain commas.
+* Spaces around the types and empty types are ignored, and the types are case-insensitive. The same type cannot be configured more than once, otherwise the job fails to start, and `JobConfigurationAPI` rejects such a configuration. Since commas separate the types, the type of a custom `JobErrorHandler` cannot contain commas.
 * All the strategies share the `props` of the job. The properties of the built-in strategies are prefixed with `email.`, `dingtalk.` and `wechat.`, so they can be configured together. When the job starts, the properties are validated by the validator of each strategy.
 * The behavior of a single type is the same as before, and the default `LOG` strategy is used if no type is configured.
 

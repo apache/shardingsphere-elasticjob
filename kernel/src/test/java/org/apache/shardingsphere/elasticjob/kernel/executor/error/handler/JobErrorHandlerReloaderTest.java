@@ -21,7 +21,6 @@ import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.fixture.BarJobErrorHandlerFixture;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.fixture.DefaultJobErrorHandlerFixture;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.fixture.FooJobErrorHandlerFixture;
-import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.spi.executor.error.handler.JobErrorHandler;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.infra.spi.exception.ServiceProviderNotFoundException;
@@ -92,7 +91,7 @@ class JobErrorHandlerReloaderTest {
     @Test
     void assertInitializeWithDuplicatedTypes() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("job", 1).jobErrorHandlerType("FOO,BAR,foo").build();
-        assertThrows(JobConfigurationException.class, () -> new JobErrorHandlerReloader(jobConfig));
+        assertThrows(IllegalArgumentException.class, () -> new JobErrorHandlerReloader(jobConfig));
     }
     
     @Test
