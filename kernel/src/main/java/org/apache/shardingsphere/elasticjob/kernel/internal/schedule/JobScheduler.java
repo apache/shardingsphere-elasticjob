@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
+import com.google.common.util.concurrent.Uninterruptibles;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.api.ElasticJob;
@@ -37,10 +38,14 @@ import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.listener.AbstractDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.instance.ShutdownListenerManager;
+import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerStatus;
 import org.apache.shardingsphere.elasticjob.kernel.internal.setup.JobClassNameProviderFactory;
 import org.apache.shardingsphere.elasticjob.kernel.internal.setup.SetUpFacade;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
+import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
@@ -53,8 +58,12 @@ import org.quartz.listeners.SchedulerListenerSupport;
 import org.quartz.simpl.SimpleThreadPool;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /**
@@ -64,6 +73,12 @@ import java.util.stream.Collectors;
 public final class JobScheduler {
     
     private static final String JOB_EXECUTOR_DATA_MAP_KEY = "jobExecutor";
+    
+    // The node which is also used to read the time of the registry center.
+    private static final String PROBE_NODE = "systemTime/current";
+    
+    // Time for the other instances to be notified of their removal and to shut down, on top of the delay before they confirm it.
+    private static final long OTHER_INSTANCES_SHUTDOWN_MARGIN_MILLISECONDS = 1000L;
     
     @Getter
     private final CoordinatorRegistryCenter regCenter;
@@ -83,6 +98,12 @@ public final class JobScheduler {
     private final JobScheduleController jobScheduleController;
     
     private volatile boolean shutdownStarted;
+    
+    private final Set<Thread> removingThreads = ConcurrentHashMap.newKeySet();
+    
+    private final Object removeLock = new Object();
+    
+    private boolean removed;
     
     public JobScheduler(final CoordinatorRegistryCenter regCenter, final ElasticJob elasticJob, final JobConfiguration jobConfig) {
         Preconditions.checkArgument(null != elasticJob, "Elastic job cannot be null.");
@@ -264,23 +285,72 @@ public final class JobScheduler {
      * Remove job.
      *
      * <p>
-     * Shutdown the job of this instance, and then remove all the data of the job from the registry center, including the configuration.
-     * The instances are removed first, so the other instances of the job shut down by themselves.
-     * It waits for the running items to finish at most {@code maxWaitMillis} of the job configuration before it removes the data.
-     * An instance which is slow to shut down may still write the data of the job after it is removed.
+     * Disable the job on all its servers, so that no instance takes new items of it, shutdown the job of this instance, wait for the running items to finish,
+     * remove the instances of the job, so that the other instances shut down by themselves, and then remove all the data of the job from the registry center,
+     * including the configuration.
      * </p>
+     *
+     * <p>
+     * It waits for the running items at most {@code maxWaitMillis} of the job configuration, and then removes the data anyway.
+     * The items of the other instances are only waited for if {@code monitorExecution} is enabled. A job may call this method from its own execution,
+     * the item of the calling thread is not waited for.
+     * If there are other instances, it also waits for them to shut down. An instance which is slow to do so may still write the data of the job after it is removed.
+     * Once the job is removed, calling this method again does nothing.
+     * </p>
+     *
+     * @throws JobSystemException if the data of the job cannot be removed, for example because the registry center is closed or unavailable
      */
     public void remove() {
-        shutdown();
-        regCenter.remove(new JobNodePath(jobConfig.getJobName()).getInstancesNodePath());
-        waitForRunningItemsFinished();
-        regCenter.remove("/" + jobConfig.getJobName());
+        // The calling thread may be processing an item of this job, it must not be waited for, nor must any other thread which is removing the job.
+        removingThreads.add(Thread.currentThread());
+        try {
+            synchronized (removeLock) {
+                if (!removed) {
+                    removeJob();
+                    removed = true;
+                }
+            }
+        } finally {
+            removingThreads.remove(Thread.currentThread());
+        }
+    }
+    
+    private void removeJob() {
+        // The calls of a registry center fail on an interrupted thread, and shutdown() interrupts the calling thread if it is running the job.
+        boolean interrupted = Thread.interrupted();
+        try {
+            disableServers();
+            shutdown();
+            interrupted |= Thread.interrupted();
+            // Fail here instead of waiting for every one of the following calls to time out on an unavailable registry center.
+            checkRegistryCenterWritable();
+            waitForRunningItemsFinished();
+            interrupted |= Thread.interrupted();
+            removeInstances();
+            interrupted |= Thread.interrupted();
+            removeJobData();
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+    
+    private void disableServers() {
+        // A disabled server takes no items, so the instances start no new items and fail over none of each other while the job is being removed.
+        JobNodePath jobNodePath = new JobNodePath(jobConfig.getJobName());
+        for (String each : regCenter.getChildrenKeys(jobNodePath.getServerNodePath())) {
+            regCenter.update(jobNodePath.getServerNodePath(each), ServerStatus.DISABLED.name());
+        }
+        // A running execution does not run its misfired items again while the job needs resharding.
+        new ShardingService(regCenter, jobConfig.getJobName()).setReshardingFlagDirectly();
     }
     
     private void waitForRunningItemsFinished() {
         ExecutionService executionService = new ExecutionService(regCenter, jobConfig.getJobName());
         BoundedWaitGuard waitGuard = BoundedWaitGuard.start(jobConfig.getMaxWaitMillis());
-        while (hasRunningItems(executionService)) {
+        // The items of this instance are tracked in memory, their running nodes cannot be removed once shutdown() has interrupted them.
+        while (jobExecutor.isProcessingItems(removingThreads) || hasRunningItemsOfOtherInstances(executionService)) {
             if (waitGuard.shouldGiveUp()) {
                 log.warn("Stop waiting for the running items of job '{}' to finish, remove it anyway. The max wait is {} ms.", jobConfig.getJobName(), jobConfig.getMaxWaitMillis());
                 return;
@@ -289,11 +359,50 @@ public final class JobScheduler {
         }
     }
     
-    private boolean hasRunningItems(final ExecutionService executionService) {
+    private boolean hasRunningItemsOfOtherInstances(final ExecutionService executionService) {
+        JobNodePath jobNodePath = new JobNodePath(jobConfig.getJobName());
+        String localInstanceId = new JobInstance().getJobInstanceId();
         try {
-            return executionService.hasRunningItems();
+            // The running node of an instance which is offline is a leftover that nobody is going to remove.
+            return executionService.getAllRunningItems().values().stream().map(JobInstance::getJobInstanceId)
+                    .anyMatch(each -> !each.equals(localInstanceId) && regCenter.isExisted(jobNodePath.getInstanceNodePath(each)));
         } catch (final JobConfigurationException ignored) {
+            // The job configuration has been removed by someone else, so there is nothing to wait for.
             return false;
+        }
+    }
+    
+    private void removeInstances() {
+        JobNodePath jobNodePath = new JobNodePath(jobConfig.getJobName());
+        List<String> instances = regCenter.getChildrenKeys(jobNodePath.getInstancesNodePath());
+        // Remove the instances one by one, because the failover listener of the other instances cannot handle the removal of their parent node.
+        instances.forEach(each -> regCenter.remove(jobNodePath.getInstanceNodePath(each)));
+        String localInstanceId = new JobInstance().getJobInstanceId();
+        if (instances.stream().anyMatch(each -> !each.equals(localInstanceId))) {
+            // The other instances shut down after they have confirmed the removal, until then they may write the data of the job again.
+            Uninterruptibles.sleepUninterruptibly(
+                    ShutdownListenerManager.SHUTDOWN_CONFIRMATION_DELAY_MILLISECONDS + OTHER_INSTANCES_SHUTDOWN_MARGIN_MILLISECONDS, TimeUnit.MILLISECONDS);
+        }
+    }
+    
+    private void removeJobData() {
+        String jobPath = "/" + jobConfig.getJobName();
+        regCenter.remove(jobPath);
+        // The registry center may have become unavailable in the meantime and ignored the removal.
+        if (!regCenter.isExisted("/") || regCenter.isExisted(jobPath)) {
+            throw new JobSystemException("Cannot remove job '%s', its data may be left in the registry center.", jobConfig.getJobName());
+        }
+    }
+    
+    private void checkRegistryCenterWritable() {
+        // A closed or unavailable registry center may ignore the calls instead of failing them, so remove() would seem to succeed.
+        // Write a node of the job, which is removed with it, and read it back.
+        JobNodeStorage jobNodeStorage = new JobNodeStorage(regCenter, jobConfig.getJobName());
+        if (regCenter.isExisted("/")) {
+            jobNodeStorage.fillJobNode(PROBE_NODE, "");
+        }
+        if (!jobNodeStorage.isJobNodeExisted(PROBE_NODE)) {
+            throw new JobSystemException("Cannot remove job '%s', the registry center is closed or unavailable.", jobConfig.getJobName());
         }
     }
 }

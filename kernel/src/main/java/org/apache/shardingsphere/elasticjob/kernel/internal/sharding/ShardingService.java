@@ -92,6 +92,13 @@ public final class ShardingService {
     }
     
     /**
+     * Set resharding flag, even if the current server is not the leader.
+     */
+    public void setReshardingFlagDirectly() {
+        jobNodeStorage.createJobNodeIfNeeded(ShardingNode.NECESSARY);
+    }
+    
+    /**
      * Judge is need resharding or not.
      * 
      * @return is need resharding or not

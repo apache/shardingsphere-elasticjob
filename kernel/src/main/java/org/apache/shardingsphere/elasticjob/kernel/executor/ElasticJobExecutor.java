@@ -41,6 +41,7 @@ import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -63,6 +64,8 @@ public final class ElasticJobExecutor {
     private final JobErrorHandlerReloader jobErrorHandlerReloader;
     
     private final Map<Integer, String> itemErrorMessages;
+    
+    private final Set<Thread> itemProcessingThreads = ConcurrentHashMap.newKeySet();
     
     public ElasticJobExecutor(final ElasticJob elasticJob, final JobConfiguration jobConfig, final JobFacade jobFacade) {
         this(elasticJob, jobConfig, jobFacade, JobItemExecutorFactory.getExecutor(elasticJob.getClass()));
@@ -182,8 +185,17 @@ public final class ElasticJobExecutor {
         }
     }
     
-    @SuppressWarnings("unchecked")
     private void process(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final int item, final JobExecutionEvent startEvent) {
+        itemProcessingThreads.add(Thread.currentThread());
+        try {
+            doProcess(jobConfig, shardingContexts, item, startEvent);
+        } finally {
+            itemProcessingThreads.remove(Thread.currentThread());
+        }
+    }
+    
+    @SuppressWarnings("unchecked")
+    private void doProcess(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final int item, final JobExecutionEvent startEvent) {
         jobFacade.postJobExecutionEvent(startEvent);
         log.trace("Job '{}' executing, item is: '{}'.", jobConfig.getJobName(), item);
         JobExecutionEvent completeEvent;
@@ -201,6 +213,16 @@ public final class ElasticJobExecutor {
             JobErrorHandler jobErrorHandler = jobErrorHandlerReloader.getJobErrorHandler();
             jobErrorHandler.handleException(jobConfig.getJobName(), cause);
         }
+    }
+    
+    /**
+     * Judge whether sharding items are being processed by threads other than the excluded ones.
+     *
+     * @param excludedThreads excluded threads
+     * @return whether sharding items are being processed
+     */
+    public boolean isProcessingItems(final Collection<Thread> excludedThreads) {
+        return itemProcessingThreads.stream().anyMatch(each -> !excludedThreads.contains(each));
     }
     
     /**
