@@ -42,13 +42,13 @@ new ScheduleJobBootstrap(createRegistryCenter(), new MyJob(), jobConfig).schedul
 ```
 
 也可以省略 `JobConfiguration` 参数，让 Bootstrap 自动从注解解析。
-`cron` 为空表示一次性作业：
+`cron` 与 `fixedRateMillis` 都未设置表示一次性作业：
 
 ```java
-// 定时作业，cron 不能为空
+// 定时作业，cron 与 fixedRateMillis 必须设置其一
 new ScheduleJobBootstrap(createRegistryCenter(), new MyJob()).schedule();
 
-// 一次性作业，cron 必须为空
+// 一次性作业，cron 与 fixedRateMillis 都不能设置，否则构造方法抛出 IllegalArgumentException
 new OneOffJobBootstrap(createRegistryCenter(), new MyOneOffJob()).execute();
 ```
 

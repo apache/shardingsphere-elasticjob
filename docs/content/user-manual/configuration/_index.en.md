@@ -90,6 +90,8 @@ It covers the intervals that a CRON expression cannot express, such as 90 second
 - For an interval shorter than 1 second, the registry center round-trips of each execution are a significant overhead. It is recommended to set `monitorExecution` and `misfire` to `false`,
   and to keep the execution time shorter than the interval. Otherwise, the job keeps missing triggers.
 - Fixed delay, which counts the interval from the completion of the previous execution, is not supported. The completion time is different on each job instance, so the instances would be triggered at different moments.
+- Removing both `cron` and `fixedRateMillis` of a running job stops its periodic triggering without executing it. It can still be triggered manually.
+- Earlier versions of ElasticJob cannot read a job configuration which sets `fixedRateMillis`. Upgrade all the instances of a job, and any other client that reads its configuration from the registry center, before setting it.
 
 Note that the CRON expression `30 1/3 * * * ?` does not trigger a job every 90 seconds. It triggers a job at second 30 of every third minute, which is every 180 seconds.
 Use `fixedRateMillis` with `90000` for the interval of 90 seconds.
@@ -188,7 +190,7 @@ Before that, the instance completes the executions of the job which it is runnin
 - A job that has been shut down can no longer be triggered, neither manually nor by failover. In particular, failover cannot recover the sharding items of an instance that crashed during the last fire once the other instances have shut down. To run the job again, start it again.
 - An instance which has executed the last fire leaves without resharding, so that instances which have not executed it yet, for example because their clocks are behind, do not take over its sharding items. If another instance joins or leaves before they fire, the resharding assigns these sharding items to the online instances all the same. Changing the CRON expression reshards. Jobs with `staticSharding` are not resharded in either case.
 - The value is read when the CRON expression has no more fire times, so a change made in the registry center while the job is running is also honored.
-- It is ignored by one-off jobs and by jobs without a CRON expression. If the CRON expression has no fire time at all when the job starts, the job fails to start regardless of this value.
+- It is ignored by one-off jobs and by jobs without a CRON expression, such as the jobs with `fixedRateMillis`. If the CRON expression has no fire time at all when the job starts, the job fails to start regardless of this value.
 
 **executionTimeoutMillis:**
 
