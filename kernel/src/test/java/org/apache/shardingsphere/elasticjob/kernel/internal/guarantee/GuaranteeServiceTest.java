@@ -63,6 +63,18 @@ class GuaranteeServiceTest {
     }
     
     @Test
+    void assertIsJobRootNodeExisted() {
+        when(jobNodeStorage.isJobRootNodeExisted()).thenReturn(true);
+        assertTrue(guaranteeService.isJobRootNodeExisted());
+    }
+    
+    @Test
+    void assertIsGuaranteeRootNodeExisted() {
+        when(jobNodeStorage.isJobNodeExisted("guarantee")).thenReturn(true);
+        assertTrue(guaranteeService.isGuaranteeRootNodeExisted());
+    }
+    
+    @Test
     void assertRegisterStart() {
         guaranteeService.registerStart(Arrays.asList(0, 1));
         verify(jobNodeStorage).createJobNodeIfNeeded("guarantee/started/0");

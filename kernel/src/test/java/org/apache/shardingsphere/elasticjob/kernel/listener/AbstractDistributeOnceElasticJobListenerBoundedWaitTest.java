@@ -66,6 +66,7 @@ class AbstractDistributeOnceElasticJobListenerBoundedWaitTest {
     
     private ShardingContexts createShardingContexts() {
         ShardingContexts result = mock(ShardingContexts.class);
+        when(result.getJobName()).thenReturn("test_job");
         when(result.getShardingItemParameters()).thenReturn(Collections.singletonMap(0, "0"));
         return result;
     }

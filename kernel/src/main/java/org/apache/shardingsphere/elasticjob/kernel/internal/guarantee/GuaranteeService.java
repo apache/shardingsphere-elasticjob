@@ -42,6 +42,25 @@ public final class GuaranteeService {
     }
     
     /**
+     * Judge whether job root node is existed, which stays as long as the job is registered.
+     *
+     * @return job root node is existed or not
+     */
+    public boolean isJobRootNodeExisted() {
+        return jobNodeStorage.isJobRootNodeExisted();
+    }
+    
+    /**
+     * Judge whether guarantee root node is existed, which clearing the started or completed info leaves in place.
+     * Registry centers which do not create parent nodes never have it.
+     *
+     * @return guarantee root node is existed or not
+     */
+    public boolean isGuaranteeRootNodeExisted() {
+        return jobNodeStorage.isJobNodeExisted(GuaranteeNode.ROOT);
+    }
+    
+    /**
      * Register start.
      *
      * @param shardingItems to be registered sharding items
