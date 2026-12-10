@@ -28,9 +28,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -70,6 +72,22 @@ class JobConfigurationAPIImplExecutionTimeoutMillisTest {
     void assertUpdateJobConfigWithoutExecutionTimeoutMillis() {
         jobConfigAPI.updateJobConfiguration(createJobConfiguration());
         verify(regCenter).update(eq("/test_job/config"), argThat(yaml -> !yaml.contains("executionTimeoutMillis")));
+    }
+    
+    @Test
+    void assertUpdateJobConfigWithZeroExecutionTimeoutMillis() {
+        JobConfigurationPOJO jobConfig = createJobConfiguration();
+        jobConfig.setExecutionTimeoutMillis(0L);
+        jobConfigAPI.updateJobConfiguration(jobConfig);
+        verify(regCenter).update(eq("/test_job/config"), argThat(yaml -> !yaml.contains("executionTimeoutMillis")));
+    }
+    
+    @Test
+    void assertUpdateJobConfigWithNegativeExecutionTimeoutMillis() {
+        JobConfigurationPOJO jobConfig = createJobConfiguration();
+        jobConfig.setExecutionTimeoutMillis(-1L);
+        assertThrows(IllegalArgumentException.class, () -> jobConfigAPI.updateJobConfiguration(jobConfig));
+        verifyNoInteractions(regCenter);
     }
     
     private JobConfigurationPOJO createJobConfiguration() {
