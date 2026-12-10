@@ -49,15 +49,15 @@ public final class ElasticJobConfigurationProperties {
     
     private String jobParameter;
     
-    private boolean monitorExecution;
+    private boolean monitorExecution = true;
     
     private boolean failover;
     
-    private boolean misfire;
+    private boolean misfire = true;
     
     private int maxTimeDiffSeconds = -1;
     
-    private int reconcileIntervalMinutes;
+    private int reconcileIntervalMinutes = 10;
     
     private String jobShardingStrategyType;
     
