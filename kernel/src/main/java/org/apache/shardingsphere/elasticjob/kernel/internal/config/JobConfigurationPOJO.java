@@ -94,6 +94,15 @@ public final class JobConfigurationPOJO {
     private Boolean shutdownAfterLastFire;
     
     /**
+     * Get whether to shut down the job after its cron expression has fired for the last time.
+     *
+     * @return {@code true} if enabled, otherwise {@code null} even if the option was set to {@code false}, so that it is not written to the registry center
+     */
+    public Boolean getShutdownAfterLastFire() {
+        return Boolean.TRUE.equals(shutdownAfterLastFire) ? Boolean.TRUE : null;
+    }
+    
+    /**
      * Convert to job configuration.
      *
      * @return job configuration

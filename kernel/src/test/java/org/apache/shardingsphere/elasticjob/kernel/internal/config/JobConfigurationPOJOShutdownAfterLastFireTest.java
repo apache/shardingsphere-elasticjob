@@ -106,6 +106,21 @@ class JobConfigurationPOJOShutdownAfterLastFireTest {
         assertTrue(actual.toJobConfiguration().isShutdownAfterLastFire());
     }
     
+    @Test
+    void assertExplicitlyDisabledShutdownAfterLastFireIsNotMarshalled() {
+        JobConfigurationPOJO actual = createPOJO();
+        actual.setShutdownAfterLastFire(false);
+        assertNull(actual.getShutdownAfterLastFire());
+        assertThat(YamlEngine.marshal(actual), is(YAML_WITHOUT_SHUTDOWN_AFTER_LAST_FIRE));
+    }
+    
+    @Test
+    void assertDisabledShutdownAfterLastFireOfYamlIsNotMarshalledAgain() {
+        JobConfigurationPOJO actual = YamlEngine.unmarshal(YAML_WITHOUT_SHUTDOWN_AFTER_LAST_FIRE + "shutdownAfterLastFire: false\n", JobConfigurationPOJO.class);
+        assertFalse(actual.toJobConfiguration().isShutdownAfterLastFire());
+        assertThat(YamlEngine.marshal(actual), is(YAML_WITHOUT_SHUTDOWN_AFTER_LAST_FIRE));
+    }
+    
     private JobConfigurationPOJO createPOJO() {
         JobConfigurationPOJO result = new JobConfigurationPOJO();
         result.setJobName("test_job");

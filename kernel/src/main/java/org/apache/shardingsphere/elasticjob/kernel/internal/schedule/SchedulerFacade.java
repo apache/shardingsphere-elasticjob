@@ -52,6 +52,15 @@ public final class SchedulerFacade {
     }
     
     /**
+     * Set finished flag of this instance, which has executed the last fire of the CRON expression.
+     *
+     * @param cron CRON expression
+     */
+    public void setFinishedFlag(final String cron) {
+        shardingService.setFinishedFlag(cron);
+    }
+    
+    /**
      * Shutdown instance.
      */
     public void shutdownInstance() {

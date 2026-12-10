@@ -26,6 +26,7 @@ import org.quartz.TriggerBuilder;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -51,7 +52,7 @@ class LastFireShutdownListenerTest {
     void assertShutdownOnSeparateDaemonThreadWhenCronTriggerOfJobFinalized() throws Exception {
         CountDownLatch shutdownRelease = new CountDownLatch(1);
         CompletableFuture<Thread> shutdownThread = new CompletableFuture<>();
-        LastFireShutdownListener listener = new LastFireShutdownListener(JOB_NAME, () -> true, () -> {
+        LastFireShutdownListener listener = new LastFireShutdownListener(JOB_NAME, () -> true, lastTrigger -> {
             shutdownThread.complete(Thread.currentThread());
             awaitQuietly(shutdownRelease);
         });
@@ -72,6 +73,16 @@ class LastFireShutdownListenerTest {
         assertThat(shutdownCount.get(), is(0));
         handedOverTasks.forEach(Runnable::run);
         assertThat(shutdownCount.get(), is(1));
+    }
+    
+    @Test
+    void assertPassFinalizedTriggerToShutdownAction() {
+        Collection<Trigger> actual = new ArrayList<>();
+        LastFireShutdownListener listener = new LastFireShutdownListener(JOB_NAME, () -> true, actual::add, handedOverTasks::add);
+        Trigger trigger = createCronTrigger(JOB_NAME, Scheduler.DEFAULT_GROUP);
+        listener.triggerFinalized(trigger);
+        handedOverTasks.forEach(Runnable::run);
+        assertThat(actual, is(Collections.singletonList(trigger)));
     }
     
     @Test
@@ -124,7 +135,7 @@ class LastFireShutdownListenerTest {
     @Test
     void assertShutdownFailureDoesNotEscapeFromShutdownThread() {
         AtomicInteger attemptCount = new AtomicInteger();
-        LastFireShutdownListener listener = new LastFireShutdownListener(JOB_NAME, () -> true, () -> {
+        LastFireShutdownListener listener = new LastFireShutdownListener(JOB_NAME, () -> true, lastTrigger -> {
             attemptCount.incrementAndGet();
             throw new IllegalStateException("Shutdown failed.");
         }, handedOverTasks::add);
@@ -135,7 +146,7 @@ class LastFireShutdownListenerTest {
     }
     
     private LastFireShutdownListener createListener(final BooleanSupplier enabled) {
-        return new LastFireShutdownListener(JOB_NAME, enabled, shutdownCount::incrementAndGet, handedOverTasks::add);
+        return new LastFireShutdownListener(JOB_NAME, enabled, lastTrigger -> shutdownCount.incrementAndGet(), handedOverTasks::add);
     }
     
     private Trigger createCronTrigger(final String name, final String group) {

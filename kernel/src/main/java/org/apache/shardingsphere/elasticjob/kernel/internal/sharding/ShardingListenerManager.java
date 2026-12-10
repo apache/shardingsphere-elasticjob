@@ -91,9 +91,16 @@ public final class ShardingListenerManager extends AbstractListenerManager {
         
         @Override
         public void onChange(final DataChangedEvent event) {
-            if (!JobRegistry.getInstance().isShutdown(jobName) && (isInstanceChange(event.getType(), event.getKey()) || isServerChange(event.getKey())) && !(isStaticSharding() && hasShardingInfo())) {
+            if (!JobRegistry.getInstance().isShutdown(jobName) && (isInstanceChange(event.getType(), event.getKey()) || isServerChange(event.getKey()))
+                    && !(isStaticSharding() && hasShardingInfo()) && !isFinishedInstanceRemoval(event.getType(), event.getKey())) {
                 shardingService.setReshardingFlag();
             }
+        }
+        
+        // An instance which leaves after executing the last fire of the CRON expression keeps its sharding items, so that they are not executed again.
+        private boolean isFinishedInstanceRemoval(final Type eventType, final String path) {
+            String instancePathPrefix = instanceNode.getInstanceFullPath() + "/";
+            return Type.DELETED == eventType && path.startsWith(instancePathPrefix) && shardingService.isFinished(path.substring(instancePathPrefix.length()));
         }
         
         private boolean isStaticSharding() {

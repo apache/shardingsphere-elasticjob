@@ -25,13 +25,14 @@ import org.quartz.listeners.SchedulerListenerSupport;
 
 import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * Last fire shutdown listener.
  *
  * <p>
  * After the cron trigger of a job has no more fire times, Quartz keeps the scheduler and its threads, and ElasticJob keeps the services of the job.
- * If the shutdown is enabled, this listener shuts the job down at that time.
+ * If the shutdown is enabled, this listener starts to shut the job down at that time.
  * </p>
  *
  * <p>
@@ -49,15 +50,15 @@ public final class LastFireShutdownListener extends SchedulerListenerSupport {
     
     private final BooleanSupplier enabled;
     
-    private final Runnable shutdownAction;
+    private final Consumer<CronTrigger> shutdownAction;
     
     private final Executor shutdownExecutor;
     
-    public LastFireShutdownListener(final String jobName, final BooleanSupplier enabled, final Runnable shutdownAction) {
+    public LastFireShutdownListener(final String jobName, final BooleanSupplier enabled, final Consumer<CronTrigger> shutdownAction) {
         this(jobName, enabled, shutdownAction, createShutdownExecutor(jobName));
     }
     
-    LastFireShutdownListener(final String jobName, final BooleanSupplier enabled, final Runnable shutdownAction, final Executor shutdownExecutor) {
+    LastFireShutdownListener(final String jobName, final BooleanSupplier enabled, final Consumer<CronTrigger> shutdownAction, final Executor shutdownExecutor) {
         this.jobName = jobName;
         triggerKey = TriggerKey.triggerKey(jobName);
         this.enabled = enabled;
@@ -78,17 +79,17 @@ public final class LastFireShutdownListener extends SchedulerListenerSupport {
         if (!isCronTriggerOfJob(trigger) || !enabled.getAsBoolean()) {
             return;
         }
-        log.info("Cron expression of job '{}' has no more fire times, shutting down the job.", jobName);
-        shutdownExecutor.execute(this::shutdown);
+        log.info("Cron expression of job '{}' has no more fire times, the job is shut down once its executions complete.", jobName);
+        shutdownExecutor.execute(() -> shutdown((CronTrigger) trigger));
     }
     
     private boolean isCronTriggerOfJob(final Trigger trigger) {
         return trigger instanceof CronTrigger && triggerKey.equals(trigger.getKey());
     }
     
-    private void shutdown() {
+    private void shutdown(final CronTrigger lastTrigger) {
         try {
-            shutdownAction.run();
+            shutdownAction.accept(lastTrigger);
             // CHECKSTYLE:OFF
         } catch (final RuntimeException ex) {
             // CHECKSTYLE:ON

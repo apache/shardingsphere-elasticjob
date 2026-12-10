@@ -39,12 +39,14 @@ import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * Sharding service.
@@ -100,6 +102,37 @@ public final class ShardingService {
     }
     
     /**
+     * Set finished flag of the local instance, which has executed the last fire of the CRON expression.
+     *
+     * <p>
+     * Other instances do not reshard when the local instance leaves, so that those which fire later do not execute its sharding items again.
+     * </p>
+     *
+     * @param cron CRON expression whose last fire is executed
+     */
+    public void setFinishedFlag(final String cron) {
+        // Do not create the job again if it has been removed.
+        if (jobNodeStorage.isJobRootNodeExisted()) {
+            jobNodeStorage.fillJobNode(ShardingNode.getFinishedNode(JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId()), cron);
+        }
+    }
+    
+    /**
+     * Judge whether the instance has executed the last fire of the current CRON expression.
+     *
+     * @param jobInstanceId job instance ID
+     * @return whether the instance has the finished flag of the current CRON expression
+     */
+    public boolean isFinished(final String jobInstanceId) {
+        String finishedNode = ShardingNode.getFinishedNode(jobInstanceId);
+        if (!jobNodeStorage.isJobNodeExisted(finishedNode)) {
+            return false;
+        }
+        String cron = jobNodeStorage.getJobNodeDataDirectly(finishedNode);
+        return null != cron && cron.equalsIgnoreCase(configService.load(true).getCron());
+    }
+    
+    /**
      * Judge is need resharding or not.
      * 
      * @return is need resharding or not
@@ -138,6 +171,7 @@ public final class ShardingService {
             jobNodeStorage.removeJobNodeIfExisted(ShardingNode.PROCESSING);
             return;
         }
+        removeObsoleteFinishedFlags(availableJobInstances);
         log.debug("Job '{}' sharding complete.", jobName);
     }
     
@@ -192,6 +226,16 @@ public final class ShardingService {
         if (actualShardingTotalCount > shardingTotalCount) {
             for (int i = shardingTotalCount; i < actualShardingTotalCount; i++) {
                 jobNodeStorage.removeJobNodeIfExisted(ShardingNode.ROOT + "/" + i);
+            }
+        }
+    }
+    
+    // The sharding items of the instances which have left are assigned to others now.
+    private void removeObsoleteFinishedFlags(final List<JobInstance> availableJobInstances) {
+        Collection<String> availableJobInstanceIds = availableJobInstances.stream().map(JobInstance::getJobInstanceId).collect(Collectors.toSet());
+        for (String each : jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.FINISHED_ROOT)) {
+            if (!availableJobInstanceIds.contains(each)) {
+                jobNodeStorage.removeJobNodeIfExisted(ShardingNode.getFinishedNode(each));
             }
         }
     }
@@ -277,7 +321,8 @@ public final class ShardingService {
         List<String> onlineInstances = jobNodeStorage.getJobNodeChildrenKeys(InstanceNode.ROOT);
         int shardingTotalCount = configService.load(true).getShardingTotalCount();
         for (int i = 0; i < shardingTotalCount; i++) {
-            if (!onlineInstances.contains(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getInstanceNode(i)))) {
+            String jobInstanceId = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getInstanceNode(i));
+            if (!onlineInstances.contains(jobInstanceId) && !isFinished(jobInstanceId)) {
                 return true;
             }
         }

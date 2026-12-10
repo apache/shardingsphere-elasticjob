@@ -58,6 +58,12 @@ class SchedulerFacadeTest {
     }
     
     @Test
+    void assertSetFinishedFlag() {
+        schedulerFacade.setFinishedFlag("0/1 * * * * ?");
+        verify(shardingService).setFinishedFlag("0/1 * * * * ?");
+    }
+    
+    @Test
     void assertShutdownInstanceIfNotLeaderAndReconcileServiceIsNotRunning() {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
