@@ -18,12 +18,14 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.quartz.CronTrigger;
 import org.quartz.Job;
 import org.quartz.JobBuilder;
+import org.quartz.JobDataMap;
 import org.quartz.JobDetail;
 import org.quartz.JobExecutionContext;
 import org.quartz.Scheduler;
@@ -34,13 +36,20 @@ import org.quartz.TriggerKey;
 import org.quartz.impl.StdSchedulerFactory;
 import org.quartz.simpl.SimpleThreadPool;
 
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.Properties;
 import java.util.TimeZone;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JobScheduleControllerWithQuartzTest {
@@ -48,6 +57,14 @@ class JobScheduleControllerWithQuartzTest {
     private static final String JOB_NAME = "job_schedule_controller_with_quartz";
     
     private static final TriggerKey TRIGGER_KEY = TriggerKey.triggerKey(JOB_NAME);
+    
+    private static final String EXECUTION_COUNT_KEY = "executionCount";
+    
+    private static final String EXECUTION_RELEASE_KEY = "executionRelease";
+    
+    private final AtomicInteger executionCount = new AtomicInteger();
+    
+    private final CountDownLatch executionRelease = new CountDownLatch(1);
     
     private Scheduler scheduler;
     
@@ -63,12 +80,15 @@ class JobScheduleControllerWithQuartzTest {
         StdSchedulerFactory factory = new StdSchedulerFactory();
         factory.initialize(props);
         scheduler = factory.getScheduler();
-        JobDetail jobDetail = JobBuilder.newJob(NoopJob.class).withIdentity(JOB_NAME).build();
+        JobDetail jobDetail = JobBuilder.newJob(RecordingJob.class).withIdentity(JOB_NAME).build();
+        jobDetail.getJobDataMap().put(EXECUTION_COUNT_KEY, executionCount);
+        jobDetail.getJobDataMap().put(EXECUTION_RELEASE_KEY, executionRelease);
         jobScheduleController = new JobScheduleController(scheduler, jobDetail, JOB_NAME);
     }
     
     @AfterEach
     void tearDown() throws SchedulerException {
+        executionRelease.countDown();
         scheduler.shutdown();
     }
     
@@ -127,10 +147,109 @@ class JobScheduleControllerWithQuartzTest {
         assertThat(scheduler.getTrigger(TRIGGER_KEY), is(nullValue()));
     }
     
-    public static final class NoopJob implements Job {
+    @Test
+    void assertRemoveScheduleWithoutExecutingTheJob() throws SchedulerException {
+        executionRelease.countDown();
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).cron("0 0 0 1 1 ? 2099").build());
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).build());
+        assertExecutionCountStays(0);
+        assertThat(scheduler.getTrigger(TRIGGER_KEY), is(nullValue()));
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).fixedRateMillis(100L).build());
+        awaitExecutionCountAtLeast(2);
+    }
+    
+    @Test
+    void assertScheduleAgainWhileManualTriggerIsExecuting() throws SchedulerException {
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).cron("0 0 0 1 1 ?").build());
+        jobScheduleController.triggerJob();
+        awaitExecutionCountAtLeast(1);
+        // Quartz removes the trigger like this when its CRON expression has no more fire times, the job stays for the manual trigger.
+        scheduler.unscheduleJob(TRIGGER_KEY);
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).fixedRateMillis(100L).build());
+        assertThat(scheduler.getTrigger(TRIGGER_KEY), instanceOf(SimpleTrigger.class));
+        executionRelease.countDown();
+        awaitExecutionCountAtLeast(3);
+    }
+    
+    @Test
+    void assertScheduleJobAfterItIsTriggeredManually() throws SchedulerException {
+        jobScheduleController.triggerJob();
+        awaitExecutionCountAtLeast(1);
+        jobScheduleController.triggerJob();
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).cron("0 0 0 1 1 ?").build());
+        assertThat(scheduler.getTrigger(TRIGGER_KEY), instanceOf(CronTrigger.class));
+        executionRelease.countDown();
+        awaitExecutionCountAtLeast(2);
+        assertThat(scheduler.getTrigger(TRIGGER_KEY), instanceOf(CronTrigger.class));
+    }
+    
+    @Test
+    void assertNotScheduleOneOffJobByConfigurationChangedWhileItIsExecuting() throws SchedulerException {
+        jobScheduleController.triggerJob();
+        awaitExecutionCountAtLeast(1);
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).fixedRateMillis(100L).build());
+        executionRelease.countDown();
+        assertExecutionCountStays(1);
+        assertThat(scheduler.getTrigger(TRIGGER_KEY), is(nullValue()));
+    }
+    
+    @Test
+    void assertConfigurationChangedAfterLastFireTimeOfCron() throws SchedulerException {
+        executionRelease.countDown();
+        String cron = cronFiringOnceAt(System.currentTimeMillis() + 2_000L);
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).cron(cron).build());
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> null == scheduler.getTrigger(TRIGGER_KEY));
+        assertThat(executionCount.get(), is(1));
+        assertDoesNotThrow(() -> jobScheduleController.rescheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).cron(cron).description("changed").build()));
+        assertThat(scheduler.getTrigger(TRIGGER_KEY), is(nullValue()));
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).cron("0 0 0 1 1 ?").build());
+        assertThat(scheduler.getTrigger(TRIGGER_KEY), instanceOf(CronTrigger.class));
+    }
+    
+    @Test
+    void assertKeepScheduleIfNewCronHasNoMoreFireTimes() throws SchedulerException {
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).cron("0 0 0 1 1 ?").build());
+        assertDoesNotThrow(() -> jobScheduleController.rescheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).cron("0 0 0 1 1 ? 2020").build()));
+        assertThat(((CronTrigger) scheduler.getTrigger(TRIGGER_KEY)).getCronExpression(), is("0 0 0 1 1 ?"));
+    }
+    
+    @Test
+    void assertJobPausedWithoutTriggerStaysPausedWhenScheduleIsAddedAgain() throws SchedulerException {
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).cron("0 0 0 1 1 ?").build());
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).build());
+        jobScheduleController.pauseJob();
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).fixedRateMillis(100L).build());
+        assertTrue(jobScheduleController.isPaused());
+        assertExecutionCountStays(0);
+        executionRelease.countDown();
+        jobScheduleController.resumeJob();
+        awaitExecutionCountAtLeast(1);
+    }
+    
+    private void awaitExecutionCountAtLeast(final int expected) {
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> executionCount.get() >= expected);
+    }
+    
+    private void assertExecutionCountStays(final int expected) {
+        Awaitility.await().during(500L, TimeUnit.MILLISECONDS).atMost(2L, TimeUnit.SECONDS).until(() -> expected == executionCount.get());
+    }
+    
+    private String cronFiringOnceAt(final long epochMillis) {
+        ZonedDateTime time = Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault());
+        return String.format("%d %d %d %d %d ? %d", time.getSecond(), time.getMinute(), time.getHour(), time.getDayOfMonth(), time.getMonthValue(), time.getYear());
+    }
+    
+    public static final class RecordingJob implements Job {
         
         @Override
         public void execute(final JobExecutionContext context) {
+            JobDataMap jobDataMap = context.getMergedJobDataMap();
+            ((AtomicInteger) jobDataMap.get(EXECUTION_COUNT_KEY)).incrementAndGet();
+            try {
+                ((CountDownLatch) jobDataMap.get(EXECUTION_RELEASE_KEY)).await(10L, TimeUnit.SECONDS);
+            } catch (final InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 }
