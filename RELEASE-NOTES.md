@@ -2,6 +2,7 @@
 
 ### API Changes
 
+1. Spring: The jobs use an `ElasticJobListener` bean of the Spring container in preference to the listener of the same type registered by SPI. A listener which is both, for example a `@Component` with an SPI file, was loaded by SPI as a new instance for each job, and is now the bean, which is a singleton by default. If such a distributed listener is used by more than one job, the application fails to start unless the scope of the bean is `prototype` - [#2603](https://github.com/apache/shardingsphere-elasticjob/pull/2603)
 1. Spring Boot Starter: The defaults of `monitorExecution`, `misfire` and `reconcileIntervalMinutes` of `elasticjob.jobs.<name>` are `true`, `true` and `10` like those of `JobConfiguration`, they were `false`, `false` and `0` - [#2591](https://github.com/apache/shardingsphere-elasticjob/pull/2591)
 1. Kernel: `AbstractDistributeOnceElasticJobListener` throws an `IllegalArgumentException` for a timeout of 0 or less, which meant no time limit before, pass `Long.MAX_VALUE` instead. A listener registered through SPI which still passes such a value fails the loading of every job listener type, the built-in ones included - [#2580](https://github.com/apache/shardingsphere-elasticjob/pull/2580)
 1. Spring Boot Starter: Rename `ZookeeperProperties` to `RegistryCenterProperties`, the registry center type is selected by the new `elasticjob.reg-center.type` property - [#2554](https://github.com/apache/shardingsphere-elasticjob/pull/2554)

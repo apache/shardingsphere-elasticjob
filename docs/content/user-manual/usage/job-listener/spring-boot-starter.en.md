@@ -76,6 +76,7 @@ Each type of `jobListenerTypes` is resolved in the following order:
 
 A job fails to start if no bean or SPI implementation matches one of its types,
 or if more than one bean matches a type, because the type is ambiguous.
+As with autowiring, a bean with `autowireCandidate = false` is not looked up, and a scoped proxy is looked up instead of its target.
 
 Only the types are saved in the registry center as a part of the job configuration, listener beans are not.
 If the job configuration already exists in the registry center and `overwrite` of the job is `false`, which is the default,
@@ -84,6 +85,32 @@ A type that is saved in the registry center but has neither a bean nor an SPI im
 
 Beans are looked up by `getType()`, so the callback `init` of `TypedSPI` is not called for a bean.
 Use the lifecycle callbacks of Spring instead.
+
+## A Listener That Triggers Another Job
+
+The listener beans are looked up only for a job with job listener types, and then all of them are created, including the ones the job does not use.
+So a listener which injects the bootstrap of another job, for example to trigger it when the job is done, should inject it with `@Lazy`:
+
+```java
+@Component
+public class ChainJobListener implements ElasticJobListener {
+    
+    @Autowired
+    @Lazy
+    @Qualifier("downstreamJobBootstrap")
+    private OneOffJobBootstrap downstreamJob;
+    
+    @Override
+    public void afterJobExecuted(final ShardingContexts shardingContexts) {
+        downstreamJob.execute();
+    }
+    
+    // beforeJobExecuted(...) and getType() are omitted
+}
+```
+
+Without `@Lazy` the application can fail to start with a `BeanCurrentlyInCreationException`, if the other job has job listener types too,
+or with a `NoSuchBeanDefinitionException`, if the other job is configured by `elasticjob.jobs`, whose bootstraps are registered after the other beans are created.
 
 ## Scope of the Listener Bean
 
@@ -130,4 +157,4 @@ If a listener bean is wrapped by a Spring AOP proxy, for example by an aspect, t
 A distributed listener is different. `beforeJobExecuted` and `afterJobExecuted` are final and use the state of the instance,
 which a CGLIB proxy does not have, and a JDK dynamic proxy is not an instance of `AbstractDistributeOnceElasticJobListener`.
 So the jobs use the target of the proxy and the advices do not apply to its calls.
-The application fails to start if the target of the proxy cannot be determined, for example for a scoped proxy.
+If the target of the proxy cannot be determined, for example for a scoped proxy, the jobs that use the type of the listener fail to start.

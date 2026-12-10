@@ -76,6 +76,7 @@ public class MyAnnotationJob implements SimpleJob {
 
 作业的类型既没有匹配的 Bean，也没有匹配的 SPI 实现时，作业启动失败；
 同一个类型匹配到多个 Bean 时，该类型有歧义，作业同样启动失败。
+与自动装配一致，`autowireCandidate = false` 的 Bean 不会被查找；作用域代理查找的是代理本身，而不是它的目标对象。
 
 只有类型会作为作业配置的一部分保存到注册中心，监听器 Bean 不会保存。
 如果注册中心已存在该作业的配置，且作业的 `overwrite` 为 `false`（默认值），
@@ -83,6 +84,32 @@ public class MyAnnotationJob implements SimpleJob {
 注册中心里保存的类型，如果应用中既没有对应的 Bean，也没有对应的 SPI 实现，作业将启动失败。
 
 监听器 Bean 按 `getType()` 匹配，不会调用 `TypedSPI` 的 `init` 回调，请使用 Spring 的生命周期回调。
+
+## 触发其他作业的监听器
+
+只有配置了作业监听器类型的作业才会查找监听器 Bean，查找时会创建所有监听器 Bean，包括该作业用不到的。
+因此，注入另一个作业的 Bootstrap（例如在作业完成后触发它）的监听器应使用 `@Lazy` 注入：
+
+```java
+@Component
+public class ChainJobListener implements ElasticJobListener {
+    
+    @Autowired
+    @Lazy
+    @Qualifier("downstreamJobBootstrap")
+    private OneOffJobBootstrap downstreamJob;
+    
+    @Override
+    public void afterJobExecuted(final ShardingContexts shardingContexts) {
+        downstreamJob.execute();
+    }
+    
+    // beforeJobExecuted(...) 与 getType() 省略
+}
+```
+
+不使用 `@Lazy` 时，如果另一个作业也配置了作业监听器类型，应用可能因 `BeanCurrentlyInCreationException` 启动失败；
+如果另一个作业是通过 `elasticjob.jobs` 配置的，则可能因 `NoSuchBeanDefinitionException` 启动失败，因为这类 Bootstrap 在其他 Bean 创建完成后才注册。
 
 ## 监听器 Bean 的作用域
 
@@ -129,4 +156,4 @@ public class MyDistributeOnceJobListener extends AbstractDistributeOnceElasticJo
 分布式监听器是例外。`beforeJobExecuted` 和 `afterJobExecuted` 是 final 方法并使用实例的状态，
 CGLIB 代理对象没有这些状态，JDK 动态代理又不是 `AbstractDistributeOnceElasticJobListener` 的实例。
 因此作业使用代理的目标对象，通知不会作用于它的调用。
-无法确定代理的目标对象时（例如作用域代理），应用将启动失败。
+无法确定代理的目标对象时（例如作用域代理），使用该监听器类型的作业启动失败。

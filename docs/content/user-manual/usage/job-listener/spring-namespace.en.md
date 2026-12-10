@@ -52,6 +52,11 @@ A listener bean is not attached to a job automatically, only the types of the jo
 Each type is resolved to the listener bean of the container whose `getType()` equals the type ignoring case, or whose `getTypeAliases()` contains the type (the aliases are case-sensitive).
 If no bean matches, the listener registered by SPI is used, so the container beans are preferred to SPI.
 A job fails to start if no bean or SPI implementation matches one of its types, or if more than one bean matches a type.
+As with autowiring, a bean with `autowire-candidate="false"` is not looked up, and a scoped proxy is looked up instead of its target.
+
+The listener beans are looked up only for a job with job listener types, and then all of them are created, including the ones the job does not use.
+So a listener which needs the bootstrap of another job, for example to trigger it when the job is done, should not depend on it directly, if that job has job listener types too,
+because the application then fails to start with a `BeanCurrentlyInCreationException`. Get it when it is needed instead, for example by `@Autowired` together with `@Lazy`, or an `ObjectProvider`.
 
 - A bean is singleton by default, so the jobs that refer to its type share the instance and it has to be thread-safe.
   A bean of `prototype` scope is a new instance of each job.
@@ -60,6 +65,7 @@ A job fails to start if no bean or SPI implementation matches one of its types, 
 - A listener bean wrapped by a Spring AOP proxy is called through the proxy, so the advices apply to its calls.
   A distributed listener is the exception: the job uses the target of the proxy, because the final methods of the distributed listener use the state of the instance, which a CGLIB proxy does not have,
   and a JDK dynamic proxy is not an instance of its class. So the advices do not apply to its calls.
+  If the target cannot be determined, for example for a scoped proxy, the jobs that use the type of the listener fail to start.
 - If `overwrite` of the job is `false`, which is the default, and the job configuration already exists in the registry center,
   the job uses the types saved in the registry center instead of `job-listener-types` of the XML. Only the types are saved, listener beans are not.
 
