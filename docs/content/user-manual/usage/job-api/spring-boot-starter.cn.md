@@ -54,10 +54,12 @@ elasticjob:
     namespace: elasticjob-springboot
   jobs:
     dataflowJob:
-      elasticJobClass: org.apache.shardingsphere.elasticjob.dataflow.job.DataflowJob
+      elasticJobClass: org.apache.shardingsphere.elasticjob.example.job.SpringBootDataflowJob
       cron: 0/5 * * * * ?
       shardingTotalCount: 3
       shardingItemParameters: 0=Beijing,1=Shanghai,2=Guangzhou
+      props:
+        streaming.process: true
     scriptJob:
       elasticJobType: SCRIPT
       cron: 0/10 * * * * ?
@@ -65,6 +67,17 @@ elasticjob:
       props:
         script.command.line: "echo SCRIPT Job: "
 ```
+
+数据流作业的 `streaming.process`、脚本作业的 `script.command.line` 等作业类型相关的属性需要配置在 `props` 下，
+各作业类型支持的属性请参见[作业属性配置](/cn/user-manual/configuration/props)。
+上面的流式处理配置在 properties 文件中的写法为：
+
+```
+elasticjob.jobs.dataflowJob.props.streaming.process=true
+```
+
+不要写成 `elasticjob.jobs.dataflowJob.streaming-process=true`。
+这不是 Starter 的配置项，会被直接忽略且不会报错，作业仍以非流式方式执行。
 
 ### 使用注解配置作业
 
@@ -184,8 +197,9 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: LOG 
+    myJob:
+      ...
+      jobErrorHandlerType: LOG
 ```
 
 ### 抛出异常策略
@@ -194,8 +208,9 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: THROW 
+    myJob:
+      ...
+      jobErrorHandlerType: THROW
 ```
 
 
@@ -205,8 +220,9 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: IGNORE 
+    myJob:
+      ...
+      jobErrorHandlerType: IGNORE
 ```
 
 ### 邮件通知策略
@@ -226,21 +242,22 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: EMAIL 
-    props:
-      email:
-        host: host
-        port: 465
-        username: username
-        password: password
-        useSsl: true
-        subject: ElasticJob error message
-        from: from@xxx.xx
-        to: to1@xxx.xx,to2@xxx.xx
-        cc: cc@xxx.xx
-        bcc: bcc@xxx.xx
-        debug: false
+    myJob:
+      ...
+      jobErrorHandlerType: EMAIL
+      props:
+        email:
+          host: host
+          port: 465
+          username: username
+          password: password
+          useSsl: true
+          subject: ElasticJob error message
+          from: from@xxx.xx
+          to: to1@xxx.xx,to2@xxx.xx
+          cc: cc@xxx.xx
+          bcc: bcc@xxx.xx
+          debug: false
 ```
 
 ### 企业微信通知策略
@@ -260,13 +277,14 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: WECHAT 
-    props:
-      wechat:
-        webhook: you_webhook
-        connectTimeout: 3000
-        readTimeout: 5000
+    myJob:
+      ...
+      jobErrorHandlerType: WECHAT
+      props:
+        wechat:
+          webhook: you_webhook
+          connectTimeoutMilliseconds: 3000
+          readTimeoutMilliseconds: 5000
 ```
 
 
@@ -287,13 +305,14 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: DINGTALK 
-    props:
-      dingtalk:
-        webhook: you_webhook
-        keyword: you_keyword
-        secret: you_secret
-        connectTimeout: 3000
-        readTimeout: 5000
+    myJob:
+      ...
+      jobErrorHandlerType: DINGTALK
+      props:
+        dingtalk:
+          webhook: you_webhook
+          keyword: you_keyword
+          secret: you_secret
+          connectTimeoutMilliseconds: 3000
+          readTimeoutMilliseconds: 5000
 ```

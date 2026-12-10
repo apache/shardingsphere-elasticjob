@@ -40,3 +40,38 @@ elasticjob:
 TracingConfiguration will be registered into the IoC container imperceptibly after setting tracing type to RDB.
 If elasticjob-spring-boot-starter was imported, developers need to do nothing else. 
 The instances of JobBootstrap will use the TracingConfiguration automatically.
+
+## Choose the Jobs to Trace
+
+By default, all jobs configured under `elasticjob.jobs` record trace events.
+To trace only some of them, or to keep jobs that run very often out of the tracing tables, set one of the following properties.
+Their values are job names, that is, the keys under `elasticjob.jobs`.
+
+- `includeJobNames`: only the listed jobs record trace events.
+- `excludeJobNames`: all jobs except the listed ones record trace events.
+
+Set only one of them. If both are set, the Starter throws an exception when it creates the job bootstraps.
+
+**YAML**
+```yaml
+elasticjob:
+  tracing:
+    type: RDB
+    excludeJobNames: [ frequentJob, anotherFrequentJob ]
+```
+
+**Properties**
+```
+elasticjob.tracing.type=RDB
+elasticjob.tracing.excludeJobNames=frequentJob,anotherFrequentJob
+```
+
+In a properties file, separate the job names with commas and do not wrap them in brackets.
+`elasticjob.tracing.excludeJobNames=[ frequentJob ]` is read as a single job name `[ frequentJob ]`, so no job is excluded.
+
+Whether a job records trace events is saved in the registry center as part of the job configuration.
+When `overwrite` is `false`, which is the default, a job that is already in the registry center keeps using the saved configuration,
+so changing `includeJobNames` or `excludeJobNames` has no effect on it.
+After changing them, start the affected jobs once with `overwrite` set to `true`, for example `elasticjob.jobs.frequentJob.overwrite=true`.
+Note that this saves the whole local job configuration to the registry center, not only the tracing part.
+See [Spring Boot Starter Configuration](/en/user-manual/configuration/spring-boot-starter) for `overwrite`.

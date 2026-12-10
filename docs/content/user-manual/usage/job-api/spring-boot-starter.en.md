@@ -55,10 +55,12 @@ elasticjob:
     namespace: elasticjob-springboot
   jobs:
     dataflowJob:
-      elasticJobClass: org.apache.shardingsphere.elasticjob.dataflow.job.DataflowJob
+      elasticJobClass: org.apache.shardingsphere.elasticjob.example.job.SpringBootDataflowJob
       cron: 0/5 * * * * ?
       shardingTotalCount: 3
       shardingItemParameters: 0=Beijing,1=Shanghai,2=Guangzhou
+      props:
+        streaming.process: true
     scriptJob:
       elasticJobType: SCRIPT
       cron: 0/10 * * * * ?
@@ -66,6 +68,17 @@ elasticjob:
       props:
         script.command.line: "echo SCRIPT Job: "
 ```
+
+Properties of a job type, such as `streaming.process` of dataflow jobs and `script.command.line` of script jobs, go under `props`.
+See [Job Properties](/en/user-manual/configuration/props) for the properties of each job type.
+In a properties file, the streaming setting above is written as:
+
+```
+elasticjob.jobs.dataflowJob.props.streaming.process=true
+```
+
+Do not write it as `elasticjob.jobs.dataflowJob.streaming-process=true`.
+That key is not a property of the Starter, so it is ignored without any error and the job runs without streaming.
 
 ### Configure jobs with annotation
 
@@ -185,8 +198,9 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: LOG 
+    myJob:
+      ...
+      jobErrorHandlerType: LOG
 ```
 
 ### Throw Strategy
@@ -195,8 +209,9 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: THROW 
+    myJob:
+      ...
+      jobErrorHandlerType: THROW
 ```
 
 ### Ignore Strategy
@@ -205,8 +220,9 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: IGNORE 
+    myJob:
+      ...
+      jobErrorHandlerType: IGNORE
 ```
 
 ### Email Notification Strategy
@@ -226,21 +242,22 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: EMAIL 
-    props:
-      email:
-        host: host
-        port: 465
-        username: username
-        password: password
-        useSsl: true
-        subject: ElasticJob error message
-        from: from@xxx.xx
-        to: to1@xxx.xx,to2@xxx.xx
-        cc: cc@xxx.xx
-        bcc: bcc@xxx.xx
-        debug: false
+    myJob:
+      ...
+      jobErrorHandlerType: EMAIL
+      props:
+        email:
+          host: host
+          port: 465
+          username: username
+          password: password
+          useSsl: true
+          subject: ElasticJob error message
+          from: from@xxx.xx
+          to: to1@xxx.xx,to2@xxx.xx
+          cc: cc@xxx.xx
+          bcc: bcc@xxx.xx
+          debug: false
 ```
 
 ### Wechat Enterprise Notification Strategy
@@ -260,13 +277,14 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: WECHAT 
-    props:
-      wechat:
-        webhook: you_webhook
-        connectTimeout: 3000
-        readTimeout: 5000
+    myJob:
+      ...
+      jobErrorHandlerType: WECHAT
+      props:
+        wechat:
+          webhook: you_webhook
+          connectTimeoutMilliseconds: 3000
+          readTimeoutMilliseconds: 5000
 ```
 
 ### Dingtalk Notification Strategy
@@ -286,13 +304,14 @@ elasticjob:
   regCenter:
     ...
   jobs:
-    ...
-    jobErrorHandlerType: DINGTALK 
-    props:
-      dingtalk:
-        webhook: you_webhook
-        keyword: you_keyword
-        secret: you_secret
-        connectTimeout: 3000
-        readTimeout: 5000
+    myJob:
+      ...
+      jobErrorHandlerType: DINGTALK
+      props:
+        dingtalk:
+          webhook: you_webhook
+          keyword: you_keyword
+          secret: you_secret
+          connectTimeoutMilliseconds: 3000
+          readTimeoutMilliseconds: 5000
 ```
