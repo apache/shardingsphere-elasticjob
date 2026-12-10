@@ -62,6 +62,8 @@ HTTP/2 authority header, used for some special network environment configuration
 
 - `init()` grants the session lease, and fails if etcd cannot be reached within `connectionTimeoutMilliseconds`.
 - The session lease is renewed in the background. An interruption shorter than the session timeout does not affect the ephemeral nodes.
+- The session also asks etcd about its lease every second, so a lease which is revoked while etcd is reachable is found within about a second, and handled like an expired one described below.
+- A job does not notice an interruption which is shorter than the session timeout. A session timeout close to the minimum of etcd, about 2 seconds, makes the session sensitive to short hiccups.
 - `close()` revokes the session lease, so the ephemeral nodes disappear immediately instead of after the session timeout.
 - If the process dies, etcd removes the ephemeral nodes of the session after the session timeout.
 - If the registry center cannot reach etcd for longer than the session timeout, the session lease expires and etcd removes the ephemeral nodes of the session.

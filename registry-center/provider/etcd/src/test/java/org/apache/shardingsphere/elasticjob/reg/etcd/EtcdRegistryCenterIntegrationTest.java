@@ -157,6 +157,19 @@ class EtcdRegistryCenterIntegrationTest {
     }
     
     @Test
+    void assertRevokedLeaseIsDetectedBeforeNextKeepAlive() throws Exception {
+        // The lease is renewed only every 10 seconds with this session timeout
+        EtcdRegistryCenter registryCenter = newRegistryCenter(30000L);
+        RecordingListener listener = new RecordingListener();
+        registryCenter.addConnectionStateChangedEventListener("/revoke", listener);
+        registryCenter.persistEphemeral("/revoke/ephemeral", "before");
+        // Let the first renewal of the lease pass
+        Awaitility.await().pollDelay(2L, TimeUnit.SECONDS).until(() -> true);
+        revokeLeaseOf(registryCenter, "/revoke/ephemeral");
+        Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.UNAVAILABLE, State.RECONNECTED).equals(listener.getStates()));
+    }
+    
+    @Test
     void assertSessionIsRecoveredAfterEtcdIsUnreachableLongerThanSessionTimeout() {
         EtcdRegistryCenter registryCenter = newRegistryCenter(SESSION_TIMEOUT_MILLISECONDS);
         RecordingListener listener = new RecordingListener();

@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.reg.etcd;
 import com.google.common.base.Preconditions;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import io.etcd.jetcd.Lease;
+import io.etcd.jetcd.options.LeaseOption;
 import io.etcd.jetcd.support.CloseableClient;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
@@ -41,6 +42,11 @@ import java.util.function.Consumer;
  * </p>
  *
  * <p>
+ * The keep alive finds out the loss of the lease only when it renews the lease the next time, which is a third of the TTL away,
+ * while watchers see the removal of the ephemeral keys immediately. So the session also asks etcd about the lease once per interval.
+ * </p>
+ *
+ * <p>
  * When the lease is lost, the session reports {@link State#UNAVAILABLE}, revokes the lost lease so that all of its keys are removed,
  * grants a new lease until it succeeds, then reports {@link State#RECONNECTED}.
  * The states are reported one by one by a single thread of the session, never on a thread of the jetcd client,
@@ -50,7 +56,7 @@ import java.util.function.Consumer;
 @Slf4j
 final class EtcdSession {
     
-    private static final long DEFAULT_RETRY_INTERVAL_MILLISECONDS = 1000L;
+    private static final long DEFAULT_INTERVAL_MILLISECONDS = 1000L;
     
     private final Lease leaseClient;
     
@@ -58,7 +64,7 @@ final class EtcdSession {
     
     private final long timeoutMilliseconds;
     
-    private final long retryIntervalMilliseconds;
+    private final long intervalMilliseconds;
     
     private final Consumer<State> stateListener;
     
@@ -73,14 +79,14 @@ final class EtcdSession {
     private boolean closed;
     
     EtcdSession(final Lease leaseClient, final long ttlSeconds, final long timeoutMilliseconds, final Consumer<State> stateListener) {
-        this(leaseClient, ttlSeconds, timeoutMilliseconds, DEFAULT_RETRY_INTERVAL_MILLISECONDS, stateListener);
+        this(leaseClient, ttlSeconds, timeoutMilliseconds, DEFAULT_INTERVAL_MILLISECONDS, stateListener);
     }
     
-    EtcdSession(final Lease leaseClient, final long ttlSeconds, final long timeoutMilliseconds, final long retryIntervalMilliseconds, final Consumer<State> stateListener) {
+    EtcdSession(final Lease leaseClient, final long ttlSeconds, final long timeoutMilliseconds, final long intervalMilliseconds, final Consumer<State> stateListener) {
         this.leaseClient = leaseClient;
         this.ttlSeconds = ttlSeconds;
         this.timeoutMilliseconds = timeoutMilliseconds;
-        this.retryIntervalMilliseconds = retryIntervalMilliseconds;
+        this.intervalMilliseconds = intervalMilliseconds;
         this.stateListener = stateListener;
         executor = new ScheduledThreadPoolExecutor(1, new ThreadFactoryBuilder().setNameFormat("ElasticJob-Etcd-Session-%d").setDaemon(true).build());
     }
@@ -96,6 +102,7 @@ final class EtcdSession {
             leaseId = newLeaseId;
         }
         attachKeepAlive(newLeaseId);
+        executor.scheduleWithFixedDelay(this::checkLease, intervalMilliseconds, intervalMilliseconds, TimeUnit.MILLISECONDS);
     }
     
     /**
@@ -168,6 +175,29 @@ final class EtcdSession {
         }
     }
     
+    private void checkLease() {
+        long checkedLeaseId;
+        synchronized (this) {
+            if (closed || leaseId == lastLostLeaseId) {
+                return;
+            }
+            checkedLeaseId = leaseId;
+        }
+        try {
+            // The TTL of a lease which does not exist is -1
+            if (0L > leaseClient.timeToLive(checkedLeaseId, LeaseOption.DEFAULT).get(timeoutMilliseconds, TimeUnit.MILLISECONDS).getTTL()) {
+                recover(checkedLeaseId);
+            }
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            if (ex instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            log.debug("Elastic job: cannot check etcd session lease {}.", Long.toHexString(checkedLeaseId), ex);
+        }
+    }
+    
     private void recover(final long lostLeaseId) {
         CloseableClient lostKeepAliveClient;
         synchronized (this) {
@@ -223,10 +253,10 @@ final class EtcdSession {
         if (isClosed()) {
             return;
         }
-        log.warn("Elastic job: cannot grant a new etcd session lease, retry after {} milliseconds: {}", retryIntervalMilliseconds, cause.toString());
+        log.warn("Elastic job: cannot grant a new etcd session lease, retry after {} milliseconds: {}", intervalMilliseconds, cause.toString());
         log.debug("Elastic job: failure of granting a new etcd session lease.", cause);
         try {
-            executor.schedule(this::reestablish, retryIntervalMilliseconds, TimeUnit.MILLISECONDS);
+            executor.schedule(this::reestablish, intervalMilliseconds, TimeUnit.MILLISECONDS);
         } catch (final RejectedExecutionException ex) {
             log.debug("Elastic job: etcd session is closed, stop granting a new lease.", ex);
         }
