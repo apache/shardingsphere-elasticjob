@@ -29,9 +29,14 @@ import org.apache.shardingsphere.elasticjob.script.props.ScriptJobProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -41,6 +46,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.Mockito.when;
 
@@ -94,10 +100,14 @@ class ScriptJobExecutorTest {
     }
     
     @Test
-    void assertProcessWhenThreadInterrupted() throws InterruptedException {
+    void assertProcessWhenThreadInterrupted(@TempDir final Path tempDir) throws IOException, InterruptedException {
         assumeFalse(OS.isFamilyWindows());
+        Path started = tempDir.resolve("started");
+        Path script = tempDir.resolve("sleep.sh");
+        // "exec" makes the sleeping process the one destroyed on interruption: a child process of the script would keep the output of the script open.
+        Files.write(script, Arrays.asList("touch '" + started + "'", "exec sleep 30"));
         when(jobConfig.getProps()).thenReturn(properties);
-        when(properties.getProperty(ScriptJobProperties.SCRIPT_KEY)).thenReturn("sh -c \"sleep 30\"");
+        when(properties.getProperty(ScriptJobProperties.SCRIPT_KEY)).thenReturn("sh " + script);
         AtomicReference<Throwable> actual = new AtomicReference<>();
         Thread thread = new Thread(() -> {
             try {
@@ -107,6 +117,11 @@ class ScriptJobExecutorTest {
             }
         });
         thread.start();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10L);
+        while (!Files.exists(started) && System.nanoTime() - deadline < 0L) {
+            Thread.sleep(10L);
+        }
+        assertTrue(Files.exists(started));
         thread.interrupt();
         thread.join(TimeUnit.SECONDS.toMillis(10L));
         assertFalse(thread.isAlive());

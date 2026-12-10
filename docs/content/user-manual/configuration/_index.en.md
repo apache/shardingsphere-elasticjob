@@ -188,7 +188,7 @@ The result of a sharding item returning after its timeout is discarded: no execu
 |:---------|:-------------------------|
 | Simple job | Interrupts the thread running `execute`. The business code has to respond to the interruption. |
 | Dataflow job | Interrupts the thread running `fetchData` or `processData`, the business code has to respond to the interruption. A streaming job also stops fetching data once its thread is interrupted, even if the last fetch returned data. |
-| Script job | Interrupts the thread running the script, which makes the script executor destroy the script process. Child processes started by the script are not destroyed and may keep running. |
+| Script job | Interrupts the thread running the script, which makes the script executor destroy the script process. Child processes started by the script are not destroyed and may keep running. As long as a child process holds the standard output or standard error of the script, the thread running the script stays occupied until that child process ends, with the consequences described below. Start a long-running last command with `exec`, so that it is the process destroyed. |
 | HTTP job | The blocking read of the HTTP request cannot be interrupted. The sharding item is reported as timed out, but its thread keeps waiting for the response until `http.connect.timeout.milliseconds` or `http.read.timeout.milliseconds` elapses, so set them according to the execution timeout. |
 
 A job that does not respond to the interruption:
