@@ -323,7 +323,9 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     @Override
     public void remove(final String key) {
         try {
-            kvClient.delete(toByteSequence(key), DeleteOption.newBuilder().withPrefix(toByteSequence(key)).build()).get();
+            String childrenPrefix = key.endsWith("/") ? key : key + "/";
+            kvClient.delete(toByteSequence(childrenPrefix), DeleteOption.newBuilder().withPrefix(toByteSequence(childrenPrefix)).build()).get();
+            kvClient.delete(toByteSequence(key)).get();
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
