@@ -27,6 +27,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.instance.ShutdownLis
 import org.apache.shardingsphere.elasticjob.kernel.internal.reconcile.ReconcileService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
@@ -35,6 +36,7 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.AdditionalAnswers;
 import org.quartz.core.JobRunShell;
 import org.slf4j.LoggerFactory;
 
@@ -55,10 +57,14 @@ import ch.qos.logback.classic.Logger;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.lessThan;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 
 @Slf4j
 class ScheduleJobBootstrapTest {
@@ -410,6 +416,33 @@ class ScheduleJobBootstrapTest {
         } finally {
             otherRegCenter.close();
         }
+    }
+    
+    @Test
+    void assertReleaseResourcesWhenInstanceRemovedByOthersAndShutdownPluginFails() {
+        String jobName = "testReleaseResourcesWhenShutdownPluginFails";
+        CoordinatorRegistryCenter failingRegCenter = mock(CoordinatorRegistryCenter.class, AdditionalAnswers.delegatesTo(regCenter));
+        // The registry center fails the plugin of the scheduler, which runs after the job is removed from the registry of this instance
+        doAnswer(invocation -> {
+            if (null == JobRegistry.getInstance().getJobScheduleController(jobName)) {
+                throw new RegException(new IllegalStateException("Registry center failed."));
+            }
+            return regCenter.isExisted(invocation.getArgument(0));
+        }).when(failingRegCenter).isExisted(startsWith("/" + jobName + "/instances/"));
+        ScheduleJobBootstrap bootstrap = new ScheduleJobBootstrap(failingRegCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder(jobName, 1).cron("0 0 0 1 1 ? 2099").build());
+        bootstrap.schedule();
+        Object jobScheduler = ReflectionUtils.getFieldValue(bootstrap, "jobScheduler");
+        ReconcileService reconcileService = (ReconcileService) ReflectionUtils.getFieldValue(ReflectionUtils.getFieldValue(jobScheduler, "setUpFacade"), "reconcileService");
+        Object executorServiceReloader = ReflectionUtils.getFieldValue(ReflectionUtils.getFieldValue(jobScheduler, "jobExecutor"), "executorServiceReloader");
+        ExecutorService executorService = (ExecutorService) ReflectionUtils.getFieldValue(executorServiceReloader, "executorService");
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(reconcileService::isRunning);
+        regCenter.remove("/" + jobName + "/instances");
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> {
+            assertFalse(reconcileService.isRunning());
+            assertTrue(executorService.isShutdown());
+            assertThat(JobRegistry.getInstance().getRegCenter(jobName), nullValue());
+        });
     }
     
     private ScheduleJobBootstrap createIdleJob(final String jobName, final long maxWaitMillis) {
