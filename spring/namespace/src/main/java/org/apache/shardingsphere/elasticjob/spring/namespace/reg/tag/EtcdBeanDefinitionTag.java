@@ -32,6 +32,8 @@ public final class EtcdBeanDefinitionTag {
     
     public static final String CONNECTION_TIMEOUT_MILLISECONDS_ATTRIBUTE = "connection-timeout-milliseconds";
     
+    public static final String SESSION_TIMEOUT_MILLISECONDS_ATTRIBUTE = "session-timeout-milliseconds";
+    
     public static final String USERNAME_ATTRIBUTE = "username";
     
     public static final String PASSWORD_ATTRIBUTE = "password";

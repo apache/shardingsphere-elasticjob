@@ -18,27 +18,40 @@
 package org.apache.shardingsphere.elasticjob.reg.etcd;
 
 import io.etcd.jetcd.ByteSequence;
+import io.etcd.jetcd.Client;
 import io.etcd.jetcd.KV;
 import io.etcd.jetcd.Lease;
-import io.etcd.jetcd.kv.PutResponse;
+import io.etcd.jetcd.Response;
+import io.etcd.jetcd.Watch;
+import io.etcd.jetcd.Watch.Watcher;
+import io.etcd.jetcd.kv.GetResponse;
 import io.etcd.jetcd.lease.LeaseGrantResponse;
 import io.etcd.jetcd.lease.LeaseRevokeResponse;
-import io.etcd.jetcd.options.PutOption;
+import io.etcd.jetcd.options.GetOption;
+import io.etcd.jetcd.options.WatchOption;
+import io.etcd.jetcd.support.CloseableClient;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.internal.configuration.plugins.Plugins;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.lang.reflect.Method;
+import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -46,9 +59,10 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class EtcdRegistryCenterCloseTest {
     
-    private static final String CACHE_KEY = "/job/config";
+    private static final String CACHE_PATH = "/job";
     
-    private EtcdRegistryCenter registryCenter;
+    @Mock
+    private Client client;
     
     @Mock
     private KV kvClient;
@@ -56,9 +70,18 @@ class EtcdRegistryCenterCloseTest {
     @Mock
     private Lease leaseClient;
     
+    @Mock
+    private Watch watchClient;
+    
+    @Mock
+    private Watcher watcher;
+    
+    private EtcdRegistryCenter registryCenter;
+    
     @BeforeEach
     void setUp() throws ReflectiveOperationException {
         registryCenter = new EtcdRegistryCenter(new EtcdConfiguration("http://localhost:2379", "test"));
+        Plugins.getMemberAccessor().set(EtcdRegistryCenter.class.getDeclaredField("client"), registryCenter, client);
         Plugins.getMemberAccessor().set(EtcdRegistryCenter.class.getDeclaredField("kvClient"), registryCenter, kvClient);
         Plugins.getMemberAccessor().set(EtcdRegistryCenter.class.getDeclaredField("leaseClient"), registryCenter, leaseClient);
     }
@@ -73,17 +96,42 @@ class EtcdRegistryCenterCloseTest {
     }
     
     @Test
-    void assertCloseToleratesExpiredLease() {
-        LeaseGrantResponse grantResponse = mock(LeaseGrantResponse.class);
-        when(grantResponse.getID()).thenReturn(12345L);
-        when(leaseClient.grant(30L)).thenReturn(CompletableFuture.completedFuture(grantResponse));
-        when(kvClient.put(any(ByteSequence.class), any(ByteSequence.class), any(PutOption.class)))
-                .thenReturn(CompletableFuture.completedFuture(mock(PutResponse.class)));
+    void assertCloseToleratesExpiredLease() throws ReflectiveOperationException {
+        startSession();
         CompletableFuture<LeaseRevokeResponse> revokeFuture = new CompletableFuture<>();
         revokeFuture.completeExceptionally(new StatusRuntimeException(Status.NOT_FOUND.withDescription("etcdserver: requested lease not found")));
         when(leaseClient.revoke(12345L)).thenReturn(revokeFuture);
-        registryCenter.persistEphemeral(CACHE_KEY, "value");
-        registryCenter.close();
+        assertDoesNotThrow(registryCenter::close);
         verify(leaseClient).revoke(12345L);
+        verify(client).close();
+    }
+    
+    @Test
+    void assertCloseRevokesSessionLeaseAfterClosingWatchersAndBeforeClosingClient() throws ReflectiveOperationException {
+        startSession();
+        GetResponse snapshot = mock(GetResponse.class);
+        when(snapshot.getKvs()).thenReturn(Collections.emptyList());
+        Response.Header header = mock(Response.Header.class);
+        when(header.getRevision()).thenReturn(10L);
+        when(snapshot.getHeader()).thenReturn(header);
+        when(kvClient.get(any(ByteSequence.class), any(GetOption.class))).thenReturn(CompletableFuture.completedFuture(snapshot));
+        when(client.getWatchClient()).thenReturn(watchClient);
+        when(watchClient.watch(any(ByteSequence.class), any(WatchOption.class), any(Watch.Listener.class))).thenReturn(watcher);
+        when(leaseClient.revoke(12345L)).thenReturn(CompletableFuture.completedFuture(mock(LeaseRevokeResponse.class)));
+        registryCenter.addCacheData(CACHE_PATH);
+        registryCenter.close();
+        InOrder inOrder = inOrder(watcher, leaseClient, client);
+        inOrder.verify(watcher).close();
+        inOrder.verify(leaseClient).revoke(12345L);
+        inOrder.verify(client).close();
+    }
+    
+    private void startSession() throws ReflectiveOperationException {
+        LeaseGrantResponse grantResponse = mock(LeaseGrantResponse.class);
+        when(grantResponse.getID()).thenReturn(12345L);
+        when(leaseClient.grant(30L, 5000L, TimeUnit.MILLISECONDS)).thenReturn(CompletableFuture.completedFuture(grantResponse));
+        when(leaseClient.keepAlive(eq(12345L), any())).thenReturn(mock(CloseableClient.class));
+        Method method = EtcdRegistryCenter.class.getDeclaredMethod("startSession");
+        Plugins.getMemberAccessor().invoke(method, registryCenter);
     }
 }

@@ -220,7 +220,10 @@ class EtcdOperationJavaTest {
                 .collect(Collectors.toList());
         assertThat(firstShardingInfos.size(), is(1));
         assertThat(firstShardingInfos.get(0).getStatus(), is(ShardingInfo.ShardingStatus.DISABLED));
+        // The ephemeral nodes of etcd live as long as the session of the registry center, so the instance of the job is not lost while it is running.
+        // The steady state after enable is PENDING (idle) or RUNNING (executing), SHARDING_FLAG is only seen while the sharding is in progress.
         shardingOperateAPI.enable(jobName, "0");
+        assertThat(secondRegCenter.isExisted("/" + jobName + "/sharding/0/disabled"), is(false));
         Awaitility.await()
                 .atMost(1L, TimeUnit.MINUTES)
                 .ignoreExceptions()
@@ -229,14 +232,14 @@ class EtcdOperationJavaTest {
                             .stream()
                             .filter(shardingInfo -> 0 == shardingInfo.getItem())
                             .collect(Collectors.toList());
-                    return 1 == shardingInfos.size() && ShardingInfo.ShardingStatus.SHARDING_FLAG == shardingInfos.get(0).getStatus();
+                    return 1 == shardingInfos.size() && ShardingInfo.ShardingStatus.DISABLED != shardingInfos.get(0).getStatus();
                 });
         List<ShardingInfo> secondShardingInfos = shardingStatisticsAPI.getShardingInfo(jobName)
                 .stream()
                 .filter(shardingInfo -> 0 == shardingInfo.getItem())
                 .collect(Collectors.toList());
         assertThat(secondShardingInfos.size(), is(1));
-        assertThat(secondShardingInfos.get(0).getStatus(), is(ShardingInfo.ShardingStatus.SHARDING_FLAG));
+        assertThat(secondShardingInfos.get(0).getStatus(), not(ShardingInfo.ShardingStatus.DISABLED));
         job.shutdown();
     }
     

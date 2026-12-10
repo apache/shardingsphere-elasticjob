@@ -95,6 +95,7 @@
                     <xsd:attribute name="server-lists" type="xsd:string" use="required" />
                     <xsd:attribute name="namespace" type="xsd:string" use="required" />
                     <xsd:attribute name="connection-timeout-milliseconds" type="xsd:string" />
+                    <xsd:attribute name="session-timeout-milliseconds" type="xsd:string" />
                     <xsd:attribute name="username" type="xsd:string" />
                     <xsd:attribute name="password" type="xsd:string" />
                     <xsd:attribute name="ssl" type="xsd:string" />

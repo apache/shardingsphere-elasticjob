@@ -25,6 +25,7 @@ etcd 是一个分布式键值存储系统，ElasticJob 支持使用 etcd3 作为
 | serverLists                   | String |       | 连接 etcd 服务器的列表 |
 | namespace                     | String |       | etcd 的命名空间     |
 | connectionTimeoutMilliseconds | long   | 5000  | 连接超时毫秒数             |
+| sessionTimeoutMilliseconds    | long   | 30000 | 会话超时毫秒数，详见下文         |
 | username                      | String |       | 认证用户名  |
 | password                      | String |       | 认证密码  |
 | ssl                           | boolean | false | 是否使用 HTTPS |
@@ -40,6 +41,14 @@ etcd 是一个分布式键值存储系统，ElasticJob 支持使用 etcd3 作为
 
 etcd 的命名空间，用于隔离不同的作业集群。建议使用有意义的名称，如: `elasticjob`
 
+**sessionTimeoutMilliseconds:**
+
+注册中心持有一个 TTL 为该值的租约，称为会话租约，并在注册中心关闭之前持续为它续约。
+作业的实例节点、主节点等临时节点都挂在会话租约上，因此和 ZooKeeper 的会话一样，临时节点的生命周期与会话相同。
+超时时间越短，越早发现崩溃的实例；超时时间越长，越能容忍更长时间的网络中断。
+etcd 租约的 TTL 以秒为单位，因此该值会向上取整到秒；短于 etcd 最小值（缺省为 2 秒）的 TTL 会被 etcd 提升到最小值。
+Spring Boot Starter 的 `session-timeout-milliseconds` 属性与 ZooKeeper 共用，其中 `0` 表示使用注册中心的缺省值。
+
 **username 和 password:**
 
 etcd 的认证信息。如果 etcd 启用了认证，需要配置用户名和密码。
@@ -47,6 +56,18 @@ etcd 的认证信息。如果 etcd 启用了认证，需要配置用户名和密
 **authority:**
 
 HTTP/2 的 authority 头，用于某些特殊的网络环境配置。
+
+### 会话
+
+- `init()` 会申请会话租约；如果在 `connectionTimeoutMilliseconds` 内无法连接 etcd，则初始化失败。
+- 会话租约在后台持续续约。短于会话超时时间的中断不会影响临时节点。
+- `close()` 会撤销会话租约，临时节点会立即消失，而不是等到会话超时。
+- 如果进程崩溃，etcd 会在会话超时时间之后删除该会话的临时节点。
+- 如果注册中心与 etcd 的连接中断超过会话超时时间，会话租约会过期，etcd 会删除该会话的临时节点。
+  注册中心会先通知连接状态监听器 `UNAVAILABLE`，然后重新申请会话租约（直到 etcd 可连接为止），再通知 `RECONNECTED`。
+  ElasticJob 在 `UNAVAILABLE` 时暂停该实例的作业，在 `RECONNECTED` 时重新注册实例并恢复作业。
+- 主节点选举、失效转移和分布式单次执行监听器所使用的 Leader 锁，由独立的、TTL 相同的租约持有。
+  该租约在持有锁期间持续续约，因此任务执行时间超过会话超时时间时，锁也不会被释放。
 
 ## 使用示例
 
@@ -62,6 +83,7 @@ public class EtcdRegistryCenterExample {
     public static void main(String[] args) {
         EtcdConfiguration etcdConfig = new EtcdConfiguration("http://host1:2379,http://host2:2379", "elasticjob");
         etcdConfig.setConnectionTimeoutMilliseconds(5000);
+        etcdConfig.setSessionTimeoutMilliseconds(30000);
         etcdConfig.setUsername("root");
         etcdConfig.setPassword("password");
         
@@ -84,6 +106,7 @@ elasticjob:
     server-lists: http://host1:2379,http://host2:2379
     namespace: elasticjob
     connection-timeout-milliseconds: 5000
+    session-timeout-milliseconds: 30000
     username: root
     password: password
     ssl: true
@@ -97,6 +120,7 @@ elasticjob:
     server-lists="http://host1:2379,http://host2:2379" 
     namespace="elasticjob"
     connection-timeout-milliseconds="5000"
+    session-timeout-milliseconds="30000"
     username="root"
     password="password"
     ssl="true"

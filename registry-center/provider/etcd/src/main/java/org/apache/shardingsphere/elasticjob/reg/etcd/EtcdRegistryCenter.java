@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.reg.etcd;
 
+import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
 import io.etcd.jetcd.ByteSequence;
 import io.etcd.jetcd.Client;
@@ -28,12 +29,12 @@ import io.etcd.jetcd.Lock;
 import io.etcd.jetcd.Watch;
 import io.etcd.jetcd.Watch.Watcher;
 import io.etcd.jetcd.kv.GetResponse;
-import io.etcd.jetcd.lease.LeaseGrantResponse;
 import io.etcd.jetcd.lock.LockResponse;
 import io.etcd.jetcd.options.DeleteOption;
 import io.etcd.jetcd.options.GetOption;
 import io.etcd.jetcd.options.PutOption;
 import io.etcd.jetcd.options.WatchOption;
+import io.etcd.jetcd.support.CloseableClient;
 import io.etcd.jetcd.watch.WatchEvent;
 import io.etcd.jetcd.watch.WatchResponse;
 import io.grpc.Status;
@@ -47,6 +48,7 @@ import org.apache.shardingsphere.elasticjob.reg.base.transaction.TransactionOper
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegExceptionHandler;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
+import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent.Type;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
@@ -61,11 +63,26 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Registry center of etcd.
+ *
+ * <p>
+ * The registry center holds a session lease, which is kept alive until the registry center is closed.
+ * Ephemeral keys are attached to the session lease, so they live as long as the session, like the ephemeral nodes of a ZooKeeper session:
+ * they are removed immediately when the registry center is closed, and after the session timeout when the process dies or cannot reach etcd.
+ * </p>
+ *
+ * <p>
+ * If the session lease is lost, for example because etcd is unreachable for longer than the session timeout,
+ * the connection state listeners are notified of {@link State#UNAVAILABLE}, then of {@link State#RECONNECTED} once a new session lease is granted.
+ * The ephemeral keys of the lost session are removed, so they have to be persisted again after {@link State#RECONNECTED}.
+ * An interruption which the session lease survives is not notified, and {@link State#CONNECTED} is never notified.
+ * </p>
  */
 @Slf4j
 public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
@@ -85,7 +102,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     
     private final Map<String, List<ConnectionStateChangedEventListener>> connStateListeners = new ConcurrentHashMap<>();
     
-    private final Map<Long, Long> leaseIdMap = new ConcurrentHashMap<>();
+    private final Set<Long> lockLeaseIds = ConcurrentHashMap.newKeySet();
     
     private final AtomicLong sequenceCounter = new AtomicLong(0);
     
@@ -98,6 +115,8 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     
     private Lock lockClient;
     
+    private EtcdSession session;
+    
     private volatile boolean closed;
     
     public EtcdRegistryCenter(final EtcdConfiguration etcdConfig) {
@@ -108,6 +127,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     @Override
     public void init() {
         log.debug("Elastic job: etcd registry center init, server lists is: {}.", etcdConfig.getServerLists());
+        Preconditions.checkArgument(etcdConfig.getSessionTimeoutMilliseconds() > 0L, "Session timeout milliseconds of etcd registry center must be positive.");
         try {
             ClientBuilder builder = Client.builder()
                     .endpoints(etcdConfig.getServerLists().split(","))
@@ -128,24 +148,27 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             // CHECKSTYLE:ON
             RegExceptionHandler.handleException(ex);
         }
+        startSession();
+    }
+    
+    private void startSession() {
+        EtcdSession newSession = new EtcdSession(leaseClient, getLeaseTtlSeconds(), etcdConfig.getConnectionTimeoutMilliseconds(), this::fireConnectionStateChanged);
+        try {
+            newSession.start();
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            newSession.close();
+            if (null != client) {
+                client.close();
+            }
+            throw ex;
+        }
+        session = newSession;
     }
     
     @Override
     public void close() {
-        for (Long leaseId : leaseIdMap.values()) {
-            try {
-                leaseClient.revoke(leaseId).get();
-                // CHECKSTYLE:OFF
-            } catch (final Exception ex) {
-                // CHECKSTYLE:ON
-                if (isLeaseNotFound(ex)) {
-                    log.debug("Elastic job: etcd lease {} already expired, skip revoking.", leaseId);
-                } else {
-                    log.warn("Failed to revoke lease: {}", leaseId, ex);
-                }
-            }
-        }
-        leaseIdMap.clear();
         List<EtcdCacheWatchListener> cacheWatchListeners;
         synchronized (cacheWatches) {
             closed = true;
@@ -158,8 +181,32 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             watchList.forEach(Watcher::close);
         }
         watches.clear();
+        if (null != session) {
+            session.close();
+        }
+        for (Long leaseId : lockLeaseIds) {
+            revokeLease(leaseClient, leaseId, etcdConfig.getConnectionTimeoutMilliseconds());
+        }
+        lockLeaseIds.clear();
         if (client != null) {
             client.close();
+        }
+    }
+    
+    static void revokeLease(final Lease leaseClient, final long leaseId, final long timeoutMilliseconds) {
+        try {
+            leaseClient.revoke(leaseId).get(timeoutMilliseconds, TimeUnit.MILLISECONDS);
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            if (ex instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            if (isLeaseNotFound(ex)) {
+                log.debug("Elastic job: etcd lease {} already expired, skip revoking.", leaseId);
+            } else {
+                log.warn("Failed to revoke lease: {}", leaseId, ex);
+            }
         }
     }
     
@@ -282,8 +329,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     @Override
     public void persistEphemeral(final String key, final String value) {
         try {
-            long leaseId = createLease(30);
-            kvClient.put(toByteSequence(key), toByteSequence(value), PutOption.newBuilder().withLeaseId(leaseId).build()).get();
+            kvClient.put(toByteSequence(key), toByteSequence(value), PutOption.newBuilder().withLeaseId(session.getLeaseId()).build()).get();
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
@@ -309,10 +355,9 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     @Override
     public void persistEphemeralSequential(final String key) {
         try {
-            long leaseId = createLease(30);
             long seq = sequenceCounter.incrementAndGet();
             String sequentialKey = key + String.format("%010d", seq);
-            kvClient.put(toByteSequence(sequentialKey), toByteSequence(""), PutOption.newBuilder().withLeaseId(leaseId).build()).get();
+            kvClient.put(toByteSequence(sequentialKey), toByteSequence(""), PutOption.newBuilder().withLeaseId(session.getLeaseId()).build()).get();
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
@@ -357,8 +402,10 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     @Override
     public void executeInLeader(final String key, final LeaderExecutionCallback callback) {
         long leaseId = 0L;
+        CloseableClient keepAliveClient = null;
         try {
-            leaseId = createLease(30);
+            leaseId = createLockLease();
+            keepAliveClient = leaseClient.keepAlive(leaseId, new EtcdKeepAliveObserver(leaseId, this::onLockLeaseLost));
             ByteSequence lockKey = toByteSequence(key);
             LockResponse lockResponse = lockClient.lock(lockKey, leaseId).get();
             try {
@@ -371,17 +418,18 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             // CHECKSTYLE:ON
             handleException(ex);
         } finally {
+            if (null != keepAliveClient) {
+                keepAliveClient.close();
+            }
             if (0L != leaseId) {
-                try {
-                    leaseClient.revoke(leaseId).get();
-                    // CHECKSTYLE:OFF
-                } catch (final Exception ignored) {
-                    // CHECKSTYLE:ON
-                    // ignored, lease will expire automatically or be revoked on close
-                }
-                leaseIdMap.remove(leaseId);
+                revokeLease(leaseClient, leaseId, etcdConfig.getConnectionTimeoutMilliseconds());
+                lockLeaseIds.remove(leaseId);
             }
         }
+    }
+    
+    private void onLockLeaseLost(final long leaseId) {
+        log.warn("Elastic job: etcd lease {} of the leader lock is lost, the lock may be held by another instance.", Long.toHexString(leaseId));
     }
     
     @Override
@@ -505,7 +553,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     @Override
     public void addConnectionStateChangedEventListener(final String key,
                                                        final ConnectionStateChangedEventListener listener) {
-        connStateListeners.computeIfAbsent(key, k -> new ArrayList<>()).add(listener);
+        connStateListeners.computeIfAbsent(key, k -> new CopyOnWriteArrayList<>()).add(listener);
     }
     
     @Override
@@ -513,12 +561,41 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
         connStateListeners.remove(key);
     }
     
-    private long createLease(final long ttlSeconds) {
+    private void fireConnectionStateChanged(final State state) {
+        for (List<ConnectionStateChangedEventListener> each : connStateListeners.values()) {
+            for (ConnectionStateChangedEventListener listener : each) {
+                try {
+                    listener.onStateChanged(this, state);
+                    // CHECKSTYLE:OFF
+                } catch (final Exception ex) {
+                    // CHECKSTYLE:ON
+                    log.error("Elastic job: etcd connection state listener failed to handle state {}.", state, ex);
+                }
+            }
+        }
+    }
+    
+    private long getLeaseTtlSeconds() {
+        return (etcdConfig.getSessionTimeoutMilliseconds() + 999L) / 1000L;
+    }
+    
+    /**
+     * Create the lease of a leader lock.
+     *
+     * <p>
+     * A leader lock is held by a lease of its own instead of the session lease, because etcd identifies the holder of a lock by its lease,
+     * so the threads which share a lease would not exclude each other.
+     * The lease has the TTL of the session, and it is kept alive while the lock is waited for and held, so a callback may take longer than the TTL.
+     * If the registry center dies, the lock is released after the TTL.
+     * </p>
+     *
+     * @return id of the lease
+     */
+    private long createLockLease() {
         try {
-            LeaseGrantResponse response = leaseClient.grant(ttlSeconds).get();
-            long leaseId = response.getID();
-            leaseIdMap.put(leaseId, leaseId);
-            return leaseId;
+            long result = leaseClient.grant(getLeaseTtlSeconds(), etcdConfig.getConnectionTimeoutMilliseconds(), TimeUnit.MILLISECONDS).get().getID();
+            lockLeaseIds.add(result);
+            return result;
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON

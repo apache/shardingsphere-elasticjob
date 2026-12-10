@@ -42,6 +42,7 @@ class EtcdBeanDefinitionParserTest {
         assertThat(config.getServerLists(), is("http://localhost:2379"));
         assertThat(config.getNamespace(), is("elasticjob-namespace"));
         assertThat(config.getConnectionTimeoutMilliseconds(), is(6000L));
+        assertThat(config.getSessionTimeoutMilliseconds(), is(45000L));
         assertThat(config.getUsername(), is("root"));
         assertThat(config.getPassword(), is("password"));
         assertThat(config.isSsl(), is(true));

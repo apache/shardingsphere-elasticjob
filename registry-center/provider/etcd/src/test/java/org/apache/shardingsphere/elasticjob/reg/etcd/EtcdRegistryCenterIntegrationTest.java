@@ -1,0 +1,250 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.shardingsphere.elasticjob.reg.etcd;
+
+import io.etcd.jetcd.ByteSequence;
+import io.etcd.jetcd.Client;
+import io.etcd.jetcd.KeyValue;
+import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
+import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
+import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
+import org.testcontainers.DockerClientFactory;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.utility.DockerImageName;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.nullValue;
+import static org.hamcrest.MatcherAssert.assertThat;
+
+/**
+ * Integration test of {@link EtcdRegistryCenter} against a real etcd.
+ *
+ * <p>
+ * It is skipped if there is no Docker, or Docker does not run Linux containers, for example on the Windows and macOS runners of GitHub Actions.
+ * </p>
+ */
+@EnabledIf("isLinuxContainerAvailable")
+class EtcdRegistryCenterIntegrationTest {
+    
+    private static final int CLIENT_PORT = 2379;
+    
+    private static final long SESSION_TIMEOUT_MILLISECONDS = 4000L;
+    
+    private static GenericContainer<?> etcdContainer;
+    
+    private final List<EtcdRegistryCenter> registryCenters = new ArrayList<>();
+    
+    static boolean isLinuxContainerAvailable() {
+        return DockerClientFactory.instance().isDockerAvailable() && "linux".equalsIgnoreCase(DockerClientFactory.instance().getInfo().getOsType());
+    }
+    
+    @BeforeAll
+    static void startEtcd() {
+        etcdContainer = new GenericContainer<>(DockerImageName.parse("quay.io/coreos/etcd:v3.5.18"))
+                .withExposedPorts(CLIENT_PORT)
+                .withCommand("etcd", "--advertise-client-urls", "http://0.0.0.0:2379", "--listen-client-urls", "http://0.0.0.0:2379")
+                .waitingFor(Wait.forLogMessage(".*ready to serve client requests.*", 1));
+        etcdContainer.start();
+    }
+    
+    @AfterAll
+    static void stopEtcd() {
+        if (null != etcdContainer) {
+            etcdContainer.stop();
+        }
+    }
+    
+    @AfterEach
+    void tearDown() {
+        registryCenters.forEach(EtcdRegistryCenter::close);
+        registryCenters.clear();
+    }
+    
+    private static String getServerLists() {
+        return "http://127.0.0.1:" + etcdContainer.getMappedPort(CLIENT_PORT);
+    }
+    
+    private EtcdRegistryCenter newRegistryCenter(final long sessionTimeoutMilliseconds) {
+        EtcdConfiguration config = new EtcdConfiguration(getServerLists(), "elasticjob-etcd-integration-test");
+        config.setSessionTimeoutMilliseconds(sessionTimeoutMilliseconds);
+        config.setConnectionTimeoutMilliseconds(2000L);
+        EtcdRegistryCenter result = new EtcdRegistryCenter(config);
+        result.init();
+        registryCenters.add(result);
+        return result;
+    }
+    
+    @Test
+    void assertEphemeralNodesOutliveSessionTimeout() {
+        EtcdRegistryCenter registryCenter = newRegistryCenter(SESSION_TIMEOUT_MILLISECONDS);
+        registryCenter.persistEphemeral("/outlive/ephemeral", "value");
+        registryCenter.persistEphemeralSequential("/outlive/sequential-");
+        Awaitility.await().during(3L * SESSION_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS).atMost(5L * SESSION_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS)
+                .pollInterval(500L, TimeUnit.MILLISECONDS)
+                .until(() -> "value".equals(registryCenter.getDirectly("/outlive/ephemeral")) && 2 == registryCenter.getNumChildren("/outlive"));
+    }
+    
+    @Test
+    void assertEphemeralNodesDisappearAfterSessionTimeoutIfRegistryCenterIsNotClosed() {
+        EtcdRegistryCenter registryCenter = newRegistryCenter(SESSION_TIMEOUT_MILLISECONDS);
+        EtcdRegistryCenter observer = newRegistryCenter(60000L);
+        registryCenter.persistEphemeral("/crash/ephemeral", "value");
+        registryCenter.getClient().close();
+        assertThat(observer.getDirectly("/crash/ephemeral"), is("value"));
+        Awaitility.await().atMost(3L * SESSION_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS).pollInterval(200L, TimeUnit.MILLISECONDS)
+                .until(() -> null == observer.getDirectly("/crash/ephemeral"));
+    }
+    
+    @Test
+    void assertCloseRemovesEphemeralNodesImmediately() {
+        EtcdRegistryCenter registryCenter = newRegistryCenter(60000L);
+        registryCenter.persist("/close/persistent", "value");
+        registryCenter.persistEphemeral("/close/ephemeral", "value");
+        registryCenter.persistEphemeralSequential("/close/sequential-");
+        EtcdRegistryCenter observer = newRegistryCenter(60000L);
+        assertThat(observer.getNumChildren("/close"), is(3));
+        registryCenter.close();
+        assertThat(observer.getDirectly("/close/ephemeral"), is(nullValue()));
+        assertThat(observer.getChildrenKeys("/close"), is(Arrays.asList("persistent")));
+        assertThat(observer.getDirectly("/close/persistent"), is("value"));
+    }
+    
+    @Test
+    void assertSessionIsRecoveredAfterLeaseIsRevoked() throws Exception {
+        EtcdRegistryCenter registryCenter = newRegistryCenter(SESSION_TIMEOUT_MILLISECONDS);
+        RecordingListener listener = new RecordingListener();
+        registryCenter.addConnectionStateChangedEventListener("/recover", listener);
+        registryCenter.persistEphemeral("/recover/ephemeral", "before");
+        revokeLeaseOf(registryCenter, "/recover/ephemeral");
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.UNAVAILABLE, State.RECONNECTED).equals(listener.getStates()));
+        assertThat(registryCenter.getDirectly("/recover/ephemeral"), is(nullValue()));
+        registryCenter.persistEphemeral("/recover/ephemeral", "after");
+        Awaitility.await().during(SESSION_TIMEOUT_MILLISECONDS + 1500L, TimeUnit.MILLISECONDS).atMost(3L * SESSION_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS)
+                .pollInterval(500L, TimeUnit.MILLISECONDS).until(() -> "after".equals(registryCenter.getDirectly("/recover/ephemeral")));
+        assertThat(listener.getStates(), is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+    }
+    
+    @Test
+    void assertSessionIsRecoveredAfterEtcdIsUnreachableLongerThanSessionTimeout() {
+        EtcdRegistryCenter registryCenter = newRegistryCenter(SESSION_TIMEOUT_MILLISECONDS);
+        RecordingListener listener = new RecordingListener();
+        registryCenter.addConnectionStateChangedEventListener("/partition", listener);
+        registryCenter.persistEphemeral("/partition/ephemeral", "before");
+        String containerId = etcdContainer.getContainerId();
+        etcdContainer.getDockerClient().pauseContainerCmd(containerId).exec();
+        try {
+            Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> listener.getStates().contains(State.UNAVAILABLE));
+            assertThat(listener.getStates(), is(Arrays.asList(State.UNAVAILABLE)));
+        } finally {
+            etcdContainer.getDockerClient().unpauseContainerCmd(containerId).exec();
+        }
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.UNAVAILABLE, State.RECONNECTED).equals(listener.getStates()));
+        assertThat(registryCenter.getDirectly("/partition/ephemeral"), is(nullValue()));
+        registryCenter.persistEphemeral("/partition/ephemeral", "after");
+        assertThat(registryCenter.getDirectly("/partition/ephemeral"), is("after"));
+    }
+    
+    @Test
+    void assertLeaderLockIsHeldWhileCallbackOutlivesLeaseTtl() throws Exception {
+        EtcdRegistryCenter first = newRegistryCenter(SESSION_TIMEOUT_MILLISECONDS);
+        EtcdRegistryCenter second = newRegistryCenter(SESSION_TIMEOUT_MILLISECONDS);
+        AtomicBoolean firstRunning = new AtomicBoolean();
+        AtomicBoolean overlapped = new AtomicBoolean();
+        CountDownLatch firstStarted = new CountDownLatch(1);
+        CompletableFuture<Void> firstTask = CompletableFuture.runAsync(() -> first.executeInLeader("/leader/latch", () -> {
+            firstRunning.set(true);
+            firstStarted.countDown();
+            sleep(2L * SESSION_TIMEOUT_MILLISECONDS);
+            firstRunning.set(false);
+        }));
+        assertThat(firstStarted.await(10L, TimeUnit.SECONDS), is(true));
+        CompletableFuture<Void> secondTask = CompletableFuture.runAsync(() -> second.executeInLeader("/leader/latch", () -> overlapped.set(firstRunning.get())));
+        firstTask.get(30L, TimeUnit.SECONDS);
+        secondTask.get(30L, TimeUnit.SECONDS);
+        assertThat(overlapped.get(), is(false));
+    }
+    
+    @Test
+    void assertThreadsOfOneRegistryCenterExcludeEachOtherInLeader() throws Exception {
+        EtcdRegistryCenter registryCenter = newRegistryCenter(SESSION_TIMEOUT_MILLISECONDS);
+        AtomicBoolean running = new AtomicBoolean();
+        AtomicBoolean overlapped = new AtomicBoolean();
+        CountDownLatch started = new CountDownLatch(1);
+        CompletableFuture<Void> firstTask = CompletableFuture.runAsync(() -> registryCenter.executeInLeader("/leader/threads", () -> {
+            running.set(true);
+            started.countDown();
+            sleep(1000L);
+            running.set(false);
+        }));
+        assertThat(started.await(10L, TimeUnit.SECONDS), is(true));
+        CompletableFuture<Void> secondTask = CompletableFuture.runAsync(() -> registryCenter.executeInLeader("/leader/threads", () -> overlapped.set(running.get())));
+        firstTask.get(30L, TimeUnit.SECONDS);
+        secondTask.get(30L, TimeUnit.SECONDS);
+        assertThat(overlapped.get(), is(false));
+    }
+    
+    private void revokeLeaseOf(final EtcdRegistryCenter registryCenter, final String key) throws Exception {
+        Client client = registryCenter.getClient();
+        List<KeyValue> keyValues = client.getKVClient().get(ByteSequence.from(key, StandardCharsets.UTF_8)).get().getKvs();
+        assertThat(keyValues.size(), is(1));
+        long leaseId = keyValues.get(0).getLease();
+        assertThat(leaseId != 0L, is(true));
+        try (Client otherClient = Client.builder().endpoints(getServerLists()).build()) {
+            otherClient.getLeaseClient().revoke(leaseId).get(10L, TimeUnit.SECONDS);
+        }
+    }
+    
+    private static void sleep(final long milliseconds) {
+        try {
+            Thread.sleep(milliseconds);
+        } catch (final InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+    
+    private static final class RecordingListener implements ConnectionStateChangedEventListener {
+        
+        private final List<State> states = new CopyOnWriteArrayList<>();
+        
+        @Override
+        public void onStateChanged(final CoordinatorRegistryCenter registryCenter, final State newState) {
+            states.add(newState);
+        }
+        
+        List<State> getStates() {
+            return new ArrayList<>(states);
+        }
+    }
+}

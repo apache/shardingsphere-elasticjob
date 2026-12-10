@@ -40,6 +40,7 @@ public final class EtcdBeanDefinitionParser extends AbstractRegistryCenterBeanDe
         config.addConstructorArgValue(element.getAttribute(EtcdBeanDefinitionTag.SERVER_LISTS_ATTRIBUTE));
         config.addConstructorArgValue(element.getAttribute(EtcdBeanDefinitionTag.NAMESPACE_ATTRIBUTE));
         addPropertyValueIfNotEmpty(EtcdBeanDefinitionTag.CONNECTION_TIMEOUT_MILLISECONDS_ATTRIBUTE, "connectionTimeoutMilliseconds", element, config);
+        addPropertyValueIfNotEmpty(EtcdBeanDefinitionTag.SESSION_TIMEOUT_MILLISECONDS_ATTRIBUTE, "sessionTimeoutMilliseconds", element, config);
         addPropertyValueIfNotEmpty(EtcdBeanDefinitionTag.USERNAME_ATTRIBUTE, "username", element, config);
         addPropertyValueIfNotEmpty(EtcdBeanDefinitionTag.PASSWORD_ATTRIBUTE, "password", element, config);
         addPropertyValueIfNotEmpty(EtcdBeanDefinitionTag.SSL_ATTRIBUTE, "ssl", element, config);
