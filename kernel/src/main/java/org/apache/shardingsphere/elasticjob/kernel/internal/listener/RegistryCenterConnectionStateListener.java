@@ -56,8 +56,10 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         }
         JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
         if (State.UNAVAILABLE == newState) {
+            JobRegistry.getInstance().markRegistryCenterUnavailable(jobName);
             jobScheduleController.pauseJob();
         } else if (State.RECONNECTED == newState) {
+            JobRegistry.getInstance().markRegistryCenterReconnected(jobName);
             serverService.persistOnline(serverService.isEnableServer(JobRegistry.getInstance().getJobInstance(jobName).getServerIp()));
             instanceService.persistOnline();
             executionService.clearRunningInfo(shardingService.getLocalShardingItems());

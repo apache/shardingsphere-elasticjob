@@ -17,7 +17,9 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.instance;
 
+import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.AbstractListenerManager;
+import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerNotifierManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.SchedulerFacade;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
@@ -25,10 +27,28 @@ import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent.Type;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
 
+import java.util.OptionalLong;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
 /**
  * Job instance shutdown listener manager.
+ *
+ * <p>Removing the local instance node is how a job instance is asked to shut down, but the registry center also removes it when the session expires.
+ * The removal may be noticed before the connection loss, so the job instance only shuts down if the instance node is still missing after
+ * {@link #SHUTDOWN_CONFIRMATION_DELAY_MILLISECONDS} and the registry center connection stayed available in the meantime.
+ * Otherwise the job instance registers itself again once reconnected.</p>
  */
+@Slf4j
 public final class ShutdownListenerManager extends AbstractListenerManager {
+    
+    /**
+     * Delay in milliseconds before confirming the removal of the local instance node.
+     *
+     * <p>It has to be long enough for the connection state change, which follows the removal of the instance node of an expired session, to be noticed.</p>
+     */
+    public static final long SHUTDOWN_CONFIRMATION_DELAY_MILLISECONDS = 3000L;
     
     private final String jobName;
     
@@ -38,12 +58,15 @@ public final class ShutdownListenerManager extends AbstractListenerManager {
     
     private final SchedulerFacade schedulerFacade;
     
+    private final ScheduledExecutorService confirmationScheduler;
+    
     public ShutdownListenerManager(final CoordinatorRegistryCenter regCenter, final String jobName) {
         super(regCenter, jobName);
         this.jobName = jobName;
         instanceNode = new InstanceNode(jobName);
         instanceService = new InstanceService(regCenter, jobName);
         schedulerFacade = new SchedulerFacade(regCenter, jobName);
+        confirmationScheduler = ListenerNotifierManager.getInstance().getJobNotifyScheduler(jobName);
     }
     
     @Override
@@ -51,22 +74,59 @@ public final class ShutdownListenerManager extends AbstractListenerManager {
         addDataListener(new InstanceShutdownStatusJobListener());
     }
     
+    private void scheduleShutdownConfirmation(final long connectionVersion) {
+        try {
+            confirmationScheduler.schedule(() -> confirmShutdown(connectionVersion), SHUTDOWN_CONFIRMATION_DELAY_MILLISECONDS, TimeUnit.MILLISECONDS);
+        } catch (final RejectedExecutionException ignore) {
+            log.debug("Elastic job: job '{}' is shutting down, ignore the removal of its instance.", jobName);
+        }
+    }
+    
+    private void confirmShutdown(final long connectionVersion) {
+        try {
+            if (isLocalInstanceRemovalConfirmed(connectionVersion)) {
+                log.info("Elastic job: instance of job '{}' was removed from registry center, shutting it down.", jobName);
+                schedulerFacade.shutdownInstance();
+            } else {
+                log.debug("Elastic job: removal of the instance of job '{}' is not confirmed, keep it running.", jobName);
+            }
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.error("Elastic job: failed to confirm the removal of the instance of job '{}'.", jobName, ex);
+        }
+    }
+    
+    private boolean isLocalInstanceRemovalConfirmed(final long connectionVersion) {
+        if (JobRegistry.getInstance().isShutdown(jobName) || !isConnectionUnchanged(connectionVersion)) {
+            return false;
+        }
+        boolean localInstanceExisted = instanceService.isLocalJobInstanceExisted();
+        // A failed read also reports the node as missing, so it only counts if the connection stayed available during the read.
+        return !localInstanceExisted && isConnectionUnchanged(connectionVersion);
+    }
+    
+    private boolean isConnectionUnchanged(final long connectionVersion) {
+        OptionalLong currentConnectionVersion = JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName);
+        return currentConnectionVersion.isPresent() && connectionVersion == currentConnectionVersion.getAsLong();
+    }
+    
     class InstanceShutdownStatusJobListener implements DataChangedEventListener {
         
         @Override
         public void onChange(final DataChangedEvent event) {
-            if (!JobRegistry.getInstance().isShutdown(jobName) && !JobRegistry.getInstance().getJobScheduleController(jobName).isPaused()
-                    && isRemoveInstance(event.getKey(), event.getType()) && !isReconnectedRegistryCenter()) {
-                schedulerFacade.shutdownInstance();
+            if (JobRegistry.getInstance().isShutdown(jobName) || !isRemoveInstance(event.getKey(), event.getType())) {
+                return;
+            }
+            // Take the connection version before checking whether the job is paused, so that a connection change after this point is noticed by the confirmation.
+            OptionalLong connectionVersion = JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName);
+            if (connectionVersion.isPresent() && !JobRegistry.getInstance().getJobScheduleController(jobName).isPaused()) {
+                scheduleShutdownConfirmation(connectionVersion.getAsLong());
             }
         }
         
         private boolean isRemoveInstance(final String path, final Type eventType) {
             return instanceNode.isLocalInstancePath(path) && Type.DELETED == eventType;
-        }
-        
-        private boolean isReconnectedRegistryCenter() {
-            return instanceService.isLocalJobInstanceExisted();
         }
     }
 }

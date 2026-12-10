@@ -22,6 +22,8 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.Test;
 
+import java.util.OptionalLong;
+
 import static org.hamcrest.CoreMatchers.is;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -72,6 +74,33 @@ class JobRegistryTest {
         JobRegistry.getInstance().setCurrentShardingTotalCount("exist_job_instance", 10);
         assertThat(JobRegistry.getInstance().getCurrentShardingTotalCount("exist_job_instance"), is(10));
         ReflectionUtils.setFieldValue(JobRegistry.getInstance(), "instance", null);
+    }
+    
+    @Test
+    void assertFindAvailableRegistryCenterConnectionVersionIfNull() {
+        assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job_for_reg_center_connection_null"), is(OptionalLong.of(0L)));
+    }
+    
+    @Test
+    void assertMarkRegistryCenterUnavailable() {
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job_for_reg_center_unavailable");
+        assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job_for_reg_center_unavailable").isPresent());
+        JobRegistry.getInstance().shutdown("test_job_for_reg_center_unavailable");
+    }
+    
+    @Test
+    void assertMarkRegistryCenterReconnected() {
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job_for_reg_center_reconnected");
+        JobRegistry.getInstance().markRegistryCenterReconnected("test_job_for_reg_center_reconnected");
+        assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job_for_reg_center_reconnected"), is(OptionalLong.of(2L)));
+        JobRegistry.getInstance().shutdown("test_job_for_reg_center_reconnected");
+    }
+    
+    @Test
+    void assertShutdownWithRegistryCenterConnectionVersion() {
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job_for_shutdown_reg_center_connection");
+        JobRegistry.getInstance().shutdown("test_job_for_shutdown_reg_center_connection");
+        assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job_for_shutdown_reg_center_connection"), is(OptionalLong.of(0L)));
     }
     
     @Test

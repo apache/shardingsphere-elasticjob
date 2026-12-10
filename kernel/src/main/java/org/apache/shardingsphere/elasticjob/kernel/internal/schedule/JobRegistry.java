@@ -25,6 +25,7 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -44,6 +45,8 @@ public final class JobRegistry {
     private final Map<String, Boolean> jobRunningMap = new ConcurrentHashMap<>();
     
     private final Map<String, Integer> currentShardingTotalCountMap = new ConcurrentHashMap<>();
+    
+    private final Map<String, RegistryCenterConnectionState> regCenterConnectionStateMap = new ConcurrentHashMap<>();
     
     /**
      * Get instance of job registry.
@@ -163,6 +166,38 @@ public final class JobRegistry {
     }
     
     /**
+     * Mark registry center connection of the job as unavailable.
+     *
+     * @param jobName job name
+     */
+    public void markRegistryCenterUnavailable(final String jobName) {
+        regCenterConnectionStateMap.computeIfAbsent(jobName, key -> new RegistryCenterConnectionState()).change(false);
+    }
+    
+    /**
+     * Mark registry center connection of the job as reconnected.
+     *
+     * @param jobName job name
+     */
+    public void markRegistryCenterReconnected(final String jobName) {
+        regCenterConnectionStateMap.computeIfAbsent(jobName, key -> new RegistryCenterConnectionState()).change(true);
+    }
+    
+    /**
+     * Find version of the available registry center connection of the job.
+     *
+     * <p>The version changes every time the registry center connection of the job becomes unavailable or is re-established,
+     * so finding the same version twice means the connection stayed available in between.</p>
+     *
+     * @param jobName job name
+     * @return version of the available registry center connection, or empty if the registry center connection is unavailable
+     */
+    public OptionalLong findAvailableRegistryCenterConnectionVersion(final String jobName) {
+        RegistryCenterConnectionState state = regCenterConnectionStateMap.get(jobName);
+        return null == state ? OptionalLong.of(0L) : state.findAvailableVersion();
+    }
+    
+    /**
      * Shutdown job schedule.
      * 
      * @param jobName job name
@@ -174,6 +209,7 @@ public final class JobRegistry {
         jobInstanceMap.remove(jobName);
         jobRunningMap.remove(jobName);
         currentShardingTotalCountMap.remove(jobName);
+        regCenterConnectionStateMap.remove(jobName);
     }
     
     /**
@@ -184,5 +220,21 @@ public final class JobRegistry {
      */
     public boolean isShutdown(final String jobName) {
         return !schedulerMap.containsKey(jobName) || !jobInstanceMap.containsKey(jobName);
+    }
+    
+    private static final class RegistryCenterConnectionState {
+        
+        private long version;
+        
+        private boolean available = true;
+        
+        synchronized void change(final boolean available) {
+            version++;
+            this.available = available;
+        }
+        
+        synchronized OptionalLong findAvailableVersion() {
+            return available ? OptionalLong.of(version) : OptionalLong.empty();
+        }
     }
 }
