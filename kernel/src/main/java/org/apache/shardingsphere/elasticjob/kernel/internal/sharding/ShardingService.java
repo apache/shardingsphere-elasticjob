@@ -129,7 +129,12 @@ public final class ShardingService {
             return false;
         }
         String cron = jobNodeStorage.getJobNodeDataDirectly(finishedNode);
-        return null != cron && cron.equalsIgnoreCase(configService.load(true).getCron());
+        try {
+            return null != cron && cron.equalsIgnoreCase(configService.load(true).getCron());
+        } catch (final JobConfigurationException ignored) {
+            // The job configuration is being removed together with the flag.
+            return false;
+        }
     }
     
     /**

@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceNode;
@@ -314,6 +315,14 @@ class ShardingServiceTest {
         when(jobNodeStorage.isJobNodeExisted("leader/sharding/finished/127.0.0.1@-@1")).thenReturn(true);
         when(jobNodeStorage.getJobNodeDataDirectly("leader/sharding/finished/127.0.0.1@-@1")).thenReturn("0 0 0 1 1 ? 2099");
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        assertFalse(shardingService.isFinished("127.0.0.1@-@1"));
+    }
+    
+    @Test
+    void assertIsNotFinishedWhenJobConfigurationIsRemoved() {
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/finished/127.0.0.1@-@1")).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly("leader/sharding/finished/127.0.0.1@-@1")).thenReturn("0/1 * * * * ?");
+        when(configService.load(true)).thenThrow(new JobConfigurationException("JobConfiguration was not found."));
         assertFalse(shardingService.isFinished("127.0.0.1@-@1"));
     }
     
