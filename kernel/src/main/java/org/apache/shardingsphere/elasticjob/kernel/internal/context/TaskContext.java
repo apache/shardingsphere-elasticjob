@@ -26,10 +26,13 @@ import lombok.Setter;
 import lombok.ToString;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
  * Task runtime context.
@@ -131,6 +134,10 @@ public final class TaskContext {
     @EqualsAndHashCode
     public static class MetaInfo {
         
+        private static final String SHARDING_ITEMS_DELIMITER = ",";
+        
+        private static final String SHARDING_ITEMS_RANGE_DELIMITER = "-";
+        
         private final String jobName;
         
         private final List<Integer> shardingItems;
@@ -146,12 +153,61 @@ public final class TaskContext {
             Preconditions.checkState(1 == result.length || 2 == result.length || 5 == result.length);
             return new MetaInfo(result[0], 1 == result.length || "".equals(result[1])
                     ? Collections.emptyList()
-                    : Splitter.on(",").splitToList(result[1]).stream().map(Integer::parseInt).collect(Collectors.toList()));
+                    : parseShardingItems(result[1]));
+        }
+        
+        private static List<Integer> parseShardingItems(final String value) {
+            List<Integer> result = new ArrayList<>();
+            for (String each : Splitter.on(SHARDING_ITEMS_DELIMITER).split(value)) {
+                // Search from the second character, so that a leading minus sign is not taken as the range delimiter.
+                int rangeDelimiterIndex = each.indexOf(SHARDING_ITEMS_RANGE_DELIMITER, 1);
+                if (rangeDelimiterIndex < 0) {
+                    result.add(Integer.parseInt(each));
+                } else {
+                    int first = Integer.parseInt(each.substring(0, rangeDelimiterIndex));
+                    int last = Integer.parseInt(each.substring(rangeDelimiterIndex + 1));
+                    Preconditions.checkState(first <= last, "Invalid sharding items range '%s'.", each);
+                    IntStream.rangeClosed(first, last).forEach(result::add);
+                }
+            }
+            return result;
+        }
+        
+        /**
+         * Format sharding items in compact form.
+         * Sharding items are sorted and deduplicated, and each run of at least three consecutive items is written as a range,
+         * for example {@code [0, 1, 2, 3, 5, 7, 8, 9]} is formatted as {@code 0-3,5,7-9}.
+         *
+         * @param shardingItems sharding items
+         * @return sharding items in compact form
+         */
+        public static String formatShardingItems(final Collection<Integer> shardingItems) {
+            List<Integer> sortedShardingItems = shardingItems.stream().distinct().sorted().collect(Collectors.toList());
+            List<String> result = new ArrayList<>(sortedShardingItems.size());
+            int index = 0;
+            while (index < sortedShardingItems.size()) {
+                int first = sortedShardingItems.get(index);
+                int last = first;
+                while (index + 1 < sortedShardingItems.size() && last + 1 == sortedShardingItems.get(index + 1)) {
+                    index++;
+                    last = sortedShardingItems.get(index);
+                }
+                result.add(formatConsecutiveShardingItems(first, last));
+                index++;
+            }
+            return String.join(SHARDING_ITEMS_DELIMITER, result);
+        }
+        
+        private static String formatConsecutiveShardingItems(final int first, final int last) {
+            if (last - first > 1) {
+                return first + SHARDING_ITEMS_RANGE_DELIMITER + last;
+            }
+            return first == last ? String.valueOf(first) : first + SHARDING_ITEMS_DELIMITER + last;
         }
         
         @Override
         public final String toString() {
-            return String.join(DELIMITER, jobName, shardingItems.stream().map(Object::toString).collect(Collectors.joining(",")));
+            return String.join(DELIMITER, jobName, formatShardingItems(shardingItems));
         }
     }
 }

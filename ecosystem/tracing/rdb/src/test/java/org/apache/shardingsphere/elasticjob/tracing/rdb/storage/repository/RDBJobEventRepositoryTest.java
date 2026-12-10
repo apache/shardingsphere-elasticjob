@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.tracing.rdb.storage.repository;
 
 import com.zaxxer.hikari.HikariDataSource;
+import org.apache.shardingsphere.elasticjob.kernel.internal.context.TaskContext.MetaInfo;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
@@ -27,6 +28,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.sql.SQLException;
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.startsWith;
@@ -65,6 +69,17 @@ class RDBJobEventRepositoryTest {
     void assertAddJobStatusTraceEvent() {
         assertTrue(repository.addJobStatusTraceEvent(
                 new JobStatusTraceEvent("test_job", "fake_task_id", "fake_slave_id", ExecutionType.READY, "0", State.TASK_RUNNING, "message is empty.")));
+    }
+    
+    @Test
+    void assertAddJobEventsWithLargeNumberOfConsecutiveShardingItems() {
+        List<Integer> shardingItems = IntStream.range(0, 1000).boxed().collect(Collectors.toList());
+        String taskId = String.join("@-@", new MetaInfo("test_job", shardingItems).toString(), ExecutionType.READY.name(), "192.168.100.100@-@1234567");
+        assertTrue(repository.addJobExecutionEvent(new JobExecutionEvent("localhost", "192.168.100.100", taskId, "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 999)));
+        JobStatusTraceEvent jobStatusTraceEvent = new JobStatusTraceEvent(
+                "test_job", taskId, "192.168.100.100", ExecutionType.READY, MetaInfo.formatShardingItems(shardingItems), State.TASK_STAGING, "Job 'test_job' execute begin.");
+        jobStatusTraceEvent.setOriginalTaskId(taskId);
+        assertTrue(repository.addJobStatusTraceEvent(jobStatusTraceEvent));
     }
     
     @Test

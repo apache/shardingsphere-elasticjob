@@ -34,10 +34,11 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -63,8 +64,23 @@ class ExecutionContextServiceTest {
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3)
                 .cron("0/1 * * * * ?").setProperty("streaming.process", Boolean.TRUE.toString()).monitorExecution(false).build());
         ShardingContexts shardingContexts = executionContextService.getJobShardingContext(Collections.emptyList());
-        assertTrue(shardingContexts.getTaskId().startsWith("test_job@-@@-@READY@-@"));
+        assertThat(shardingContexts.getTaskId(), is("test_job@-@@-@READY@-@127.0.0.1@-@0"));
         assertThat(shardingContexts.getShardingTotalCount(), is(3));
+    }
+    
+    @Test
+    void assertGetShardingContextWhenAssignConsecutiveShardingItems() {
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 100).cron("0/1 * * * * ?").monitorExecution(false).build());
+        ShardingContexts actual = executionContextService.getJobShardingContext(IntStream.range(0, 100).boxed().collect(Collectors.toList()));
+        assertThat(actual.getTaskId(), is("test_job@-@0-99@-@READY@-@127.0.0.1@-@0"));
+        assertThat(actual.getShardingItemParameters().size(), is(100));
+    }
+    
+    @Test
+    void assertGetShardingContextWhenAssignNonConsecutiveShardingItems() {
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 10).cron("0/1 * * * * ?").monitorExecution(false).build());
+        ShardingContexts actual = executionContextService.getJobShardingContext(Arrays.asList(0, 1, 2, 3, 5, 7, 8, 9));
+        assertThat(actual.getTaskId(), is("test_job@-@0-3,5,7-9@-@READY@-@127.0.0.1@-@0"));
     }
     
     @Test
