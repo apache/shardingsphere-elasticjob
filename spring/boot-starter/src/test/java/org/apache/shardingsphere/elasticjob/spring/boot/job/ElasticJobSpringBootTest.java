@@ -35,6 +35,7 @@ import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -72,6 +73,8 @@ class ElasticJobSpringBootTest {
     
     private static TestingServer testingServer;
     
+    private static ApplicationContext savedApplicationContext;
+    
     @Autowired
     private ApplicationContext applicationContext;
     
@@ -92,8 +95,18 @@ class ElasticJobSpringBootTest {
         }
     }
     
+    @BeforeEach
+    void saveApplicationContext() {
+        savedApplicationContext = applicationContext;
+    }
+    
     @AfterAll
     static void afterAll() throws IOException {
+        // The jobs are shut down when the context closes, which is after this method. Shut them down here while the server is running,
+        // otherwise every shutdown waits for the lost connection to time out. The context cannot be closed here, the test framework needs it after the class.
+        if (null != savedApplicationContext) {
+            savedApplicationContext.getBeansOfType(JobBootstrap.class).values().forEach(JobBootstrap::shutdown);
+        }
         testingServer.close();
     }
     

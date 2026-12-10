@@ -41,6 +41,8 @@ import java.util.Set;
  * <p>
  * Schedule jobs (with {@code cron}) are registered as {@link ScheduleJobBootstrap} with init method {@code schedule}.
  * One-off jobs (without {@code cron}) are registered as {@link OneOffJobBootstrap} without init method.
+ * Both are registered with destroy method {@code shutdown}, because Spring does not infer the destroy method of a bean definition registered here.
+ * They reference the registry center, so Spring shuts the jobs down before it closes the registry center when the application context is closed.
  * Only bean references are registered in the bean definition so that Spring AOT native images can generate code for them.
  * Job configuration is resolved at runtime from {@link ElasticJobConfiguration} (with superclass fallback for CGLIB proxies).
  * Registration is idempotent: a bootstrap whose {@code jobName} is already taken (e.g. equal to the scanned job bean name,
@@ -148,6 +150,7 @@ public class ClassPathJobScanner extends ClassPathBeanDefinitionScanner {
             factory = BeanDefinitionBuilder.rootBeanDefinition(ScheduleJobBootstrap.class);
             factory.setInitMethodName("schedule");
         }
+        factory.setDestroyMethodName("shutdown");
         if (!StringUtils.isEmpty(registryCenter)) {
             factory.addConstructorArgReference(registryCenter);
         } else {

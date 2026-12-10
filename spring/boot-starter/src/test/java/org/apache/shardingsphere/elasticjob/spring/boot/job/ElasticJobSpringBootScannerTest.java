@@ -20,12 +20,14 @@ package org.apache.shardingsphere.elasticjob.spring.boot.job;
 import org.apache.curator.CuratorZookeeperClient;
 import org.apache.curator.retry.ExponentialBackoffRetry;
 import org.apache.curator.test.TestingServer;
+import org.apache.shardingsphere.elasticjob.bootstrap.JobBootstrap;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
 import org.apache.shardingsphere.elasticjob.spring.boot.job.fixture.job.impl.AnnotationCustomJob;
 import org.apache.shardingsphere.elasticjob.spring.core.scanner.ElasticJobScan;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -50,6 +52,8 @@ class ElasticJobSpringBootScannerTest {
     
     private static TestingServer testingServer;
     
+    private static ApplicationContext savedApplicationContext;
+    
     @Autowired
     private ApplicationContext applicationContext;
     
@@ -71,8 +75,18 @@ class ElasticJobSpringBootScannerTest {
         AnnotationCustomJob.reset();
     }
     
+    @BeforeEach
+    void saveApplicationContext() {
+        savedApplicationContext = applicationContext;
+    }
+    
     @AfterAll
     static void afterAll() throws IOException {
+        // The jobs are shut down when the context closes, which is after this method. Shut them down here while the server is running,
+        // otherwise every shutdown waits for the lost connection to time out. The context cannot be closed here, the test framework needs it after the class.
+        if (null != savedApplicationContext) {
+            savedApplicationContext.getBeansOfType(JobBootstrap.class).values().forEach(JobBootstrap::shutdown);
+        }
         testingServer.close();
     }
     

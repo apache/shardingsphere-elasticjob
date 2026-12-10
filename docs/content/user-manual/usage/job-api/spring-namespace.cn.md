@@ -97,6 +97,28 @@ public final class SpringMain {
 }
 ```
 
+## 作业关闭
+
+Spring 应用上下文关闭时，Spring 会先关闭由 `<elasticjob:job />`、`<elasticjob:job-scanner />` 和 `@ElasticJobScan` 创建的作业启动器，再关闭注册中心。
+定时作业和一次性作业都会被关闭。
+作业启动器依赖注册中心 Bean，因此 Spring 总是先销毁作业启动器。无需编写额外代码。
+
+```java
+public final class SpringMain {
+    public static void main(final String[] args) {
+        ClassPathXmlApplicationContext context = new ClassPathXmlApplicationContext("classpath:META-INF/application-context.xml");
+        // 关闭上下文时，先关闭作业，再关闭注册中心
+        context.close();
+    }
+}
+```
+
+应用上下文通过 `close()` 关闭。如需在 JVM 退出时关闭上下文，请调用上下文的 `registerShutdownHook()`。
+
+通过 `@Bean` 方法声明的作业启动器也会以同样的方式被关闭，因为 Spring 会把 `shutdown()` 推断为该 Bean 的销毁方法。
+也可以随时自行调用作业启动器的 `shutdown()`，上下文再次关闭该作业时不会产生任何效果。
+关闭作业的具体行为请参见[使用 Java API](/cn/user-manual/usage/job-api/java-api/#作业关闭)。
+
 ## 配置作业导出端口
 
 使用 ElasticJob 过程中可能会碰到一些分布式问题，导致作业运行不稳定。
