@@ -40,13 +40,13 @@ import java.util.TimeZone;
 @RequiredArgsConstructor
 public final class JobScheduleController {
     
+    private final Object assignmentLock = new Object();
+    
     private final Scheduler scheduler;
     
     private final JobDetail jobDetail;
     
     private final String triggerIdentity;
-    
-    private final Object assignmentLock = new Object();
     
     /**
      * Schedule job.

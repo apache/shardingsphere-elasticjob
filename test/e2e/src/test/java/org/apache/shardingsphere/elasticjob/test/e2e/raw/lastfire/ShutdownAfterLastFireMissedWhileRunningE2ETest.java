@@ -47,7 +47,7 @@ class ShutdownAfterLastFireMissedWhileRunningE2ETest extends BaseE2ETest {
     void assertDoNotInterruptRunningExecutionWhenLastFireIsMissed() throws InterruptedException {
         BlockingFirstExecutionJob job = (BlockingFirstExecutionJob) getElasticJob();
         assertTrue(job.awaitFirstExecutionStarted());
-        String instanceId = JobRegistry.getInstance().getJobInstance(getJobName()).getJobInstanceId();
+        final String instanceId = JobRegistry.getInstance().getJobInstance(getJobName()).getJobInstanceId();
         ((ScheduleJobBootstrap) getJobBootstrap()).pause();
         long lastFireTimePassed = System.currentTimeMillis() + 3000L;
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> System.currentTimeMillis() > lastFireTimePassed);

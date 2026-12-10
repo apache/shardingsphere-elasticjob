@@ -52,7 +52,7 @@ class ShutdownAfterLastFireFinishedFlagE2ETest extends BaseE2ETest {
     
     @Test
     void assertNoFinishedFlagWhenLastFireIsMissed() {
-        String instanceId = JobRegistry.getInstance().getJobInstance(getJobName()).getJobInstanceId();
+        final String instanceId = JobRegistry.getInstance().getJobInstance(getJobName()).getJobInstanceId();
         ((ScheduleJobBootstrap) getJobBootstrap()).pause();
         long lastFireTimePassed = System.currentTimeMillis() + 7000L;
         Awaitility.await().atMost(15L, TimeUnit.SECONDS).until(() -> System.currentTimeMillis() > lastFireTimePassed);
