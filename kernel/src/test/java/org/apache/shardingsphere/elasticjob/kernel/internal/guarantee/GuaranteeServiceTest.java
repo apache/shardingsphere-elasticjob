@@ -26,6 +26,7 @@ import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -36,6 +37,9 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -77,9 +81,16 @@ class GuaranteeServiceTest {
     
     @Test
     void assertRegisterStart() {
+        when(jobNodeStorage.isJobRootNodeExisted()).thenReturn(true);
+        String registrationId = guaranteeService.registerStart(Arrays.asList(0, 1));
+        verify(jobNodeStorage).fillJobNode("guarantee/started/0", registrationId);
+        verify(jobNodeStorage).fillJobNode("guarantee/started/1", registrationId);
+    }
+    
+    @Test
+    void assertRegisterStartWhenJobIsRemoved() {
         guaranteeService.registerStart(Arrays.asList(0, 1));
-        verify(jobNodeStorage).createJobNodeIfNeeded("guarantee/started/0");
-        verify(jobNodeStorage).createJobNodeIfNeeded("guarantee/started/1");
+        verify(jobNodeStorage, never()).fillJobNode(anyString(), any());
     }
     
     @Test
@@ -122,6 +133,18 @@ class GuaranteeServiceTest {
     }
     
     @Test
+    void assertIsStartedRegistrationCleared() {
+        when(jobNodeStorage.getJobNodeDataDirectly("guarantee/started-cleared")).thenReturn("foo_id,bar_id");
+        assertTrue(guaranteeService.isStartedRegistrationCleared("bar_id"));
+        assertFalse(guaranteeService.isStartedRegistrationCleared("baz_id"));
+    }
+    
+    @Test
+    void assertIsNotStartedRegistrationClearedWhenNothingIsRecorded() {
+        assertFalse(guaranteeService.isStartedRegistrationCleared("foo_id"));
+    }
+    
+    @Test
     void assertClearAllStartedInfo() {
         guaranteeService.clearAllStartedInfo();
         verify(jobNodeStorage).removeJobNode("guarantee/started");
@@ -129,9 +152,16 @@ class GuaranteeServiceTest {
     
     @Test
     void assertRegisterComplete() {
+        when(jobNodeStorage.isJobRootNodeExisted()).thenReturn(true);
+        String registrationId = guaranteeService.registerComplete(Arrays.asList(0, 1));
+        verify(jobNodeStorage).fillJobNode("guarantee/completed/0", registrationId);
+        verify(jobNodeStorage).fillJobNode("guarantee/completed/1", registrationId);
+    }
+    
+    @Test
+    void assertRegisterCompleteWhenJobIsRemoved() {
         guaranteeService.registerComplete(Arrays.asList(0, 1));
-        verify(jobNodeStorage).createJobNodeIfNeeded("guarantee/completed/0");
-        verify(jobNodeStorage).createJobNodeIfNeeded("guarantee/completed/1");
+        verify(jobNodeStorage, never()).fillJobNode(anyString(), any());
     }
     
     @Test
@@ -173,6 +203,18 @@ class GuaranteeServiceTest {
     }
     
     @Test
+    void assertIsCompletedRegistrationCleared() {
+        when(jobNodeStorage.getJobNodeDataDirectly("guarantee/completed-cleared")).thenReturn("foo_id,bar_id");
+        assertTrue(guaranteeService.isCompletedRegistrationCleared("bar_id"));
+        assertFalse(guaranteeService.isCompletedRegistrationCleared("baz_id"));
+    }
+    
+    @Test
+    void assertIsNotCompletedRegistrationClearedWhenNothingIsRecorded() {
+        assertFalse(guaranteeService.isCompletedRegistrationCleared("foo_id"));
+    }
+    
+    @Test
     void assertClearAllCompletedInfo() {
         guaranteeService.clearAllCompletedInfo();
         verify(jobNodeStorage).removeJobNode("guarantee/completed");
@@ -184,6 +226,32 @@ class GuaranteeServiceTest {
         when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/completed")).thenReturn(Arrays.asList("0", "1", "2"));
         guaranteeService.new LeaderExecutionCallbackForLastCompleted(listener, shardingContexts).execute();
         verify(listener).doAfterJobExecutedAtLastCompleted(shardingContexts);
+    }
+    
+    @Test
+    void assertRecordRegistrationsClearedByLastCompleted() {
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        when(jobNodeStorage.isJobRootNodeExisted()).thenReturn(true);
+        when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/completed")).thenReturn(Arrays.asList("0", "1", "2"));
+        when(jobNodeStorage.getJobNodeDataDirectly("guarantee/completed/0")).thenReturn("foo_id");
+        when(jobNodeStorage.getJobNodeDataDirectly("guarantee/completed/1")).thenReturn("foo_id");
+        when(jobNodeStorage.getJobNodeDataDirectly("guarantee/completed/2")).thenReturn("bar_id");
+        guaranteeService.new LeaderExecutionCallbackForLastCompleted(listener, shardingContexts).execute();
+        InOrder inOrder = inOrder(jobNodeStorage);
+        inOrder.verify(jobNodeStorage).fillJobNode("guarantee/completed-cleared", "foo_id,bar_id");
+        inOrder.verify(jobNodeStorage).removeJobNode("guarantee/completed");
+    }
+    
+    @Test
+    void assertKeepRecordWhenPartOfRegistrationsIsAlreadyClearedByAnotherLastCompleted() {
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        when(jobNodeStorage.isJobRootNodeExisted()).thenReturn(true);
+        when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/completed")).thenReturn(Arrays.asList("0", "1", "2"));
+        when(jobNodeStorage.getJobNodeDataDirectly("guarantee/completed/0")).thenReturn(null);
+        when(jobNodeStorage.getJobNodeDataDirectly("guarantee/completed/1")).thenReturn(null);
+        when(jobNodeStorage.getJobNodeDataDirectly("guarantee/completed/2")).thenReturn("bar_id");
+        guaranteeService.new LeaderExecutionCallbackForLastCompleted(listener, shardingContexts).execute();
+        verify(jobNodeStorage, never()).fillJobNode(anyString(), any());
     }
     
     @Test
@@ -199,6 +267,32 @@ class GuaranteeServiceTest {
         when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/started")).thenReturn(Arrays.asList("0", "1", "2"));
         guaranteeService.new LeaderExecutionCallbackForLastStarted(listener, shardingContexts).execute();
         verify(listener).doBeforeJobExecutedAtLastStarted(shardingContexts);
+    }
+    
+    @Test
+    void assertRecordRegistrationsClearedByLastStarted() {
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        when(jobNodeStorage.isJobRootNodeExisted()).thenReturn(true);
+        when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/started")).thenReturn(Arrays.asList("0", "1", "2"));
+        when(jobNodeStorage.getJobNodeDataDirectly("guarantee/started/0")).thenReturn("foo_id");
+        when(jobNodeStorage.getJobNodeDataDirectly("guarantee/started/1")).thenReturn("foo_id");
+        when(jobNodeStorage.getJobNodeDataDirectly("guarantee/started/2")).thenReturn("bar_id");
+        guaranteeService.new LeaderExecutionCallbackForLastStarted(listener, shardingContexts).execute();
+        InOrder inOrder = inOrder(jobNodeStorage);
+        inOrder.verify(jobNodeStorage).fillJobNode("guarantee/started-cleared", "foo_id,bar_id");
+        inOrder.verify(jobNodeStorage).removeJobNode("guarantee/started");
+    }
+    
+    @Test
+    void assertKeepRecordWhenPartOfRegistrationsIsAlreadyClearedByAnotherLastStarted() {
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        when(jobNodeStorage.isJobRootNodeExisted()).thenReturn(true);
+        when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/started")).thenReturn(Arrays.asList("0", "1", "2"));
+        when(jobNodeStorage.getJobNodeDataDirectly("guarantee/started/0")).thenReturn(null);
+        when(jobNodeStorage.getJobNodeDataDirectly("guarantee/started/1")).thenReturn(null);
+        when(jobNodeStorage.getJobNodeDataDirectly("guarantee/started/2")).thenReturn("bar_id");
+        guaranteeService.new LeaderExecutionCallbackForLastStarted(listener, shardingContexts).execute();
+        verify(jobNodeStorage, never()).fillJobNode(anyString(), any());
     }
     
     @Test

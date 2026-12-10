@@ -32,6 +32,8 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Distributed once ElasticJob listener.
@@ -82,7 +84,7 @@ public abstract class AbstractDistributeOnceElasticJobListener implements Elasti
         }
         GuaranteeWait guaranteeWait = new GuaranteeWait(startedWait, startedTimeoutMilliseconds, shardingContexts, "started", guaranteeService::getStartedCount);
         BooleanSupplier registered = () -> guaranteeService.isRegisterStartSuccess(shardingItems);
-        if (guaranteeWait.register(() -> guaranteeService.registerStart(shardingItems), registered)) {
+        if (guaranteeWait.register(() -> guaranteeService.registerStart(shardingItems), registered, guaranteeService::isStartedRegistrationCleared)) {
             if (guaranteeService.isAllStarted()) {
                 guaranteeService.executeInLeaderForLastStarted(this, shardingContexts);
                 return;
@@ -105,7 +107,7 @@ public abstract class AbstractDistributeOnceElasticJobListener implements Elasti
         }
         GuaranteeWait guaranteeWait = new GuaranteeWait(completedWait, completedTimeoutMilliseconds, shardingContexts, "completed", guaranteeService::getCompletedCount);
         BooleanSupplier registered = () -> guaranteeService.isRegisterCompleteSuccess(shardingItems);
-        if (guaranteeWait.register(() -> guaranteeService.registerComplete(shardingItems), registered)) {
+        if (guaranteeWait.register(() -> guaranteeService.registerComplete(shardingItems), registered, guaranteeService::isCompletedRegistrationCleared)) {
             if (guaranteeService.isAllCompleted()) {
                 guaranteeService.executeInLeaderForLastCompleted(this, shardingContexts);
                 return;
@@ -182,15 +184,16 @@ public abstract class AbstractDistributeOnceElasticJobListener implements Elasti
         }
         
         // Run the registration, and read it back if the write is in doubt. It is not read back otherwise, as the last instance may have cleared it already.
-        boolean register(final Runnable registration, final BooleanSupplier registered) {
+        // If the last instance has cleared it before it is read back, it is found among the registrations which the last instance recorded.
+        boolean register(final Supplier<String> registration, final BooleanSupplier registered, final Predicate<String> cleared) {
             OptionalLong connectionVersion = findConnectionVersion();
-            registration.run();
+            String registrationId = registration.get();
             // ZooKeeper ignores a failed write only if the connection is lost. etcd and Nacos can ignore one without a connection state change,
             // but they have no guarantee root node, so their registrations are always read back.
             if (!Thread.currentThread().isInterrupted() && isMet(() -> guaranteeService.isGuaranteeRootNodeExisted() && isConnectionUnchanged(connectionVersion))) {
                 return true;
             }
-            return waitUntil(registered, REGISTRATION_CHECK_INTERVAL_MILLISECONDS);
+            return waitUntil(() -> registered.getAsBoolean() || cleared.test(registrationId), REGISTRATION_CHECK_INTERVAL_MILLISECONDS);
         }
         
         boolean waitUntilCleared(final BooleanSupplier registered) {

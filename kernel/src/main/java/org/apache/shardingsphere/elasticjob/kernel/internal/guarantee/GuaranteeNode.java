@@ -34,6 +34,10 @@ public final class GuaranteeNode {
     
     static final String COMPLETED_LATCH_ROOT = ROOT + "/completed-latch";
     
+    static final String STARTED_CLEARED = ROOT + "/started-cleared";
+    
+    static final String COMPLETED_CLEARED = ROOT + "/completed-cleared";
+    
     private final JobNodePath jobNodePath;
     
     GuaranteeNode(final String jobName) {

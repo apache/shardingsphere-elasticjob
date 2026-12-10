@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
@@ -49,15 +50,18 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
@@ -119,6 +123,47 @@ class RegistryCenterWithoutParentNodeTest {
         } finally {
             executorService.shutdownNow();
         }
+    }
+    
+    @Test
+    void assertReleaseInstanceWhoseRegistrationIsClearedBeforeItIsReadBack() {
+        OnceListener last = createOnceListener();
+        OnceListener slow = createOnceListener();
+        GuaranteeService slowGuaranteeService = spy(new GuaranteeService(regCenter, JOB_NAME));
+        slow.setGuaranteeService(slowGuaranteeService);
+        AtomicBoolean lastStarted = new AtomicBoolean();
+        AtomicBoolean lastCompleted = new AtomicBoolean();
+        // The other instance registers, runs the once method and clears the records before this one reads its own registration back
+        doAnswer(invocation -> {
+            if (lastStarted.compareAndSet(false, true)) {
+                last.beforeJobExecuted(createShardingContexts(1));
+            }
+            return invocation.callRealMethod();
+        }).when(slowGuaranteeService).isRegisterStartSuccess(any());
+        doAnswer(invocation -> {
+            if (lastCompleted.compareAndSet(false, true)) {
+                last.afterJobExecuted(createShardingContexts(1));
+            }
+            return invocation.callRealMethod();
+        }).when(slowGuaranteeService).isRegisterCompleteSuccess(any());
+        slow.beforeJobExecuted(createShardingContexts(0));
+        slow.afterJobExecuted(createShardingContexts(0));
+        assertThat(last.started.get(), is(1));
+        assertThat(last.completed.get(), is(1));
+        assertThat(slow.started.get() + slow.completed.get(), is(0));
+    }
+    
+    @Test
+    void assertDoNotReleaseInstanceWhoseRegistrationIsNotWritten() {
+        GuaranteeService previousRound = new GuaranteeService(regCenter, JOB_NAME);
+        previousRound.registerStart(Arrays.asList(0, 1));
+        previousRound.executeInLeaderForLastStarted(createOnceListener(), createShardingContexts(1));
+        OnceListener failing = new OnceListener(500L);
+        GuaranteeService failingGuaranteeService = spy(new GuaranteeService(regCenter, JOB_NAME));
+        // A registry center which is not available ignores the write, while the records of the previous round are still there
+        doReturn("lost_registration").when(failingGuaranteeService).registerStart(any());
+        failing.setGuaranteeService(failingGuaranteeService);
+        assertThrows(JobSystemException.class, () -> failing.beforeJobExecuted(createShardingContexts(0)));
     }
     
     @Test
@@ -185,7 +230,11 @@ class RegistryCenterWithoutParentNodeTest {
         private final AtomicInteger completed = new AtomicInteger();
         
         private OnceListener() {
-            super(10000L, 10000L);
+            this(10000L);
+        }
+        
+        private OnceListener(final long timeoutMilliseconds) {
+            super(timeoutMilliseconds, timeoutMilliseconds);
         }
         
         @Override

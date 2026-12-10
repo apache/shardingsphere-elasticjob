@@ -26,6 +26,12 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.base.LeaderExecutionCallback;
 
 import java.util.Collection;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.IntFunction;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
  * Guarantee service.
@@ -64,10 +70,57 @@ public final class GuaranteeService {
      * Register start.
      *
      * @param shardingItems to be registered sharding items
+     * @return ID of this registration
      */
-    public void registerStart(final Collection<Integer> shardingItems) {
-        for (int each : shardingItems) {
-            jobNodeStorage.createJobNodeIfNeeded(GuaranteeNode.getStartedNode(each));
+    public String registerStart(final Collection<Integer> shardingItems) {
+        return register(shardingItems, GuaranteeNode::getStartedNode);
+    }
+    
+    private String register(final Collection<Integer> shardingItems, final IntFunction<String> nodeProvider) {
+        String result = UUID.randomUUID().toString();
+        if (jobNodeStorage.isJobRootNodeExisted()) {
+            shardingItems.forEach(each -> jobNodeStorage.fillJobNode(nodeProvider.apply(each), result));
+        }
+        return result;
+    }
+    
+    /**
+     * Judge whether the last started instance has cleared the registration.
+     *
+     * @param registrationId ID returned by {@link #registerStart(Collection)}
+     * @return the registration is cleared by the last started instance or not
+     */
+    public boolean isStartedRegistrationCleared(final String registrationId) {
+        return isRegistrationCleared(GuaranteeNode.STARTED_CLEARED, registrationId);
+    }
+    
+    /**
+     * Judge whether the last completed instance has cleared the registration.
+     *
+     * @param registrationId ID returned by {@link #registerComplete(Collection)}
+     * @return the registration is cleared by the last completed instance or not
+     */
+    public boolean isCompletedRegistrationCleared(final String registrationId) {
+        return isRegistrationCleared(GuaranteeNode.COMPLETED_CLEARED, registrationId);
+    }
+    
+    private boolean isRegistrationCleared(final String clearedNode, final String registrationId) {
+        String clearedIds = jobNodeStorage.getJobNodeDataDirectly(clearedNode);
+        return null != clearedIds && clearedIds.contains(registrationId);
+    }
+    
+    // Record the registrations which are about to be cleared. An instance which has not read its registration back yet finds it here,
+    // while a registration whose write was ignored by an unavailable registry center is never recorded.
+    // The leader latch of Nacos does not exclude other JVMs, so a part of the registrations may already be cleared here, which must not replace a full record.
+    private void recordClearedRegistrations(final IntFunction<String> nodeProvider, final String clearedNode) {
+        if (!jobNodeStorage.isJobRootNodeExisted()) {
+            return;
+        }
+        int shardingTotalCount = configService.load(false).getShardingTotalCount();
+        List<String> registrationIds = IntStream.range(0, shardingTotalCount).mapToObj(each -> jobNodeStorage.getJobNodeDataDirectly(nodeProvider.apply(each)))
+                .filter(Objects::nonNull).collect(Collectors.toList());
+        if (shardingTotalCount == registrationIds.size()) {
+            jobNodeStorage.fillJobNode(clearedNode, registrationIds.stream().distinct().collect(Collectors.joining(",")));
         }
     }
     
@@ -116,11 +169,10 @@ public final class GuaranteeService {
      * Register complete.
      *
      * @param shardingItems to be registered sharding items
+     * @return ID of this registration
      */
-    public void registerComplete(final Collection<Integer> shardingItems) {
-        for (int each : shardingItems) {
-            jobNodeStorage.createJobNodeIfNeeded(GuaranteeNode.getCompletedNode(each));
-        }
+    public String registerComplete(final Collection<Integer> shardingItems) {
+        return register(shardingItems, GuaranteeNode::getCompletedNode);
     }
     
     /**
@@ -206,6 +258,7 @@ public final class GuaranteeService {
                 }
                 listener.doBeforeJobExecutedAtLastStarted(shardingContexts);
             } finally {
+                recordClearedRegistrations(GuaranteeNode::getStartedNode, GuaranteeNode.STARTED_CLEARED);
                 clearAllStartedInfo();
             }
         }
@@ -229,6 +282,7 @@ public final class GuaranteeService {
                 }
                 listener.doAfterJobExecutedAtLastCompleted(shardingContexts);
             } finally {
+                recordClearedRegistrations(GuaranteeNode::getCompletedNode, GuaranteeNode.COMPLETED_CLEARED);
                 clearAllCompletedInfo();
             }
         }
