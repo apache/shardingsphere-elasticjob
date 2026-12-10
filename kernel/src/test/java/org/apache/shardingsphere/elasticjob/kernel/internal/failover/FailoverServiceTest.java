@@ -97,19 +97,9 @@ class FailoverServiceTest {
     }
     
     @Test
-    void assertFailoverIfUnnecessaryWhenItemsRootNodeNotExisted() {
-        when(jobNodeStorage.isJobNodeExisted("leader/failover/items")).thenReturn(false);
-        failoverService.failoverIfNecessary();
-        verify(jobNodeStorage).isJobNodeExisted("leader/failover/items");
-        verify(jobNodeStorage, times(0)).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<FailoverService.FailoverLeaderExecutionCallback>any());
-    }
-    
-    @Test
-    void assertFailoverIfUnnecessaryWhenItemsRootNodeIsEmpty() {
-        when(jobNodeStorage.isJobNodeExisted("leader/failover/items")).thenReturn(true);
+    void assertFailoverIfUnnecessaryWhenThereIsNoItem() {
         when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Collections.emptyList());
         failoverService.failoverIfNecessary();
-        verify(jobNodeStorage).isJobNodeExisted("leader/failover/items");
         verify(jobNodeStorage).getJobNodeChildrenKeys("leader/failover/items");
         verify(jobNodeStorage, times(0)).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<FailoverService.FailoverLeaderExecutionCallback>any());
     }
@@ -117,10 +107,8 @@ class FailoverServiceTest {
     @Test
     void assertFailoverIfUnnecessaryWhenServerIsNotReady() {
         JobRegistry.getInstance().setJobRunning("test_job", true);
-        when(jobNodeStorage.isJobNodeExisted("leader/failover/items")).thenReturn(true);
         when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2"));
         failoverService.failoverIfNecessary();
-        verify(jobNodeStorage).isJobNodeExisted("leader/failover/items");
         verify(jobNodeStorage).getJobNodeChildrenKeys("leader/failover/items");
         verify(jobNodeStorage, times(0)).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<FailoverService.FailoverLeaderExecutionCallback>any());
     }
@@ -128,10 +116,8 @@ class FailoverServiceTest {
     @Test
     void assertFailoverIfNecessary() {
         JobRegistry.getInstance().setJobRunning("test_job", false);
-        when(jobNodeStorage.isJobNodeExisted("leader/failover/items")).thenReturn(true);
         when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2"));
         failoverService.failoverIfNecessary();
-        verify(jobNodeStorage).isJobNodeExisted("leader/failover/items");
         verify(jobNodeStorage).getJobNodeChildrenKeys("leader/failover/items");
         verify(jobNodeStorage).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<FailoverService.FailoverLeaderExecutionCallback>any());
         JobRegistry.getInstance().setJobRunning("test_job", false);
@@ -142,22 +128,19 @@ class FailoverServiceTest {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         JobRegistry.getInstance().setJobRunning("test_job", false);
-        when(jobNodeStorage.isJobNodeExisted("leader/failover/items")).thenReturn(false);
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Collections.emptyList());
         failoverService.new FailoverLeaderExecutionCallback().execute();
-        verify(jobNodeStorage).isJobNodeExisted("leader/failover/items");
-        verify(jobNodeStorage, times(0)).getJobNodeChildrenKeys("leader/failover/items");
+        verify(jobScheduleController, times(0)).triggerJob();
         JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
     void assertFailoverLeaderExecutionCallbackIfNecessary() {
         JobRegistry.getInstance().setJobRunning("test_job", false);
-        when(jobNodeStorage.isJobNodeExisted("leader/failover/items")).thenReturn(true);
         when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2"));
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         failoverService.new FailoverLeaderExecutionCallback().execute();
-        verify(jobNodeStorage).isJobNodeExisted("leader/failover/items");
         verify(jobNodeStorage, times(2)).getJobNodeChildrenKeys("leader/failover/items");
         verify(jobNodeStorage).fillEphemeralJobNode("sharding/0/failover", "127.0.0.1@-@0");
         verify(jobNodeStorage).fillJobNode("sharding/0/failovering", "127.0.0.1@-@0");

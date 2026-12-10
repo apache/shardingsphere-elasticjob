@@ -81,6 +81,18 @@ class GuaranteeListenerManagerTest {
     }
     
     @Test
+    void assertStartedNodeRemovedJobListenerWhenItemNodeIsRemoved() {
+        guaranteeListenerManager.new StartedNodeRemovedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/guarantee/started/0", ""));
+        verify(distributeOnceElasticJobListener).notifyWaitingTaskStart();
+    }
+    
+    @Test
+    void assertCompletedNodeRemovedJobListenerWhenItemNodeIsRemoved() {
+        guaranteeListenerManager.new CompletedNodeRemovedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/guarantee/completed/0", ""));
+        verify(distributeOnceElasticJobListener).notifyWaitingTaskComplete();
+    }
+    
+    @Test
     void assertCompletedNodeRemovedJobListenerWhenIsNotRemoved() {
         guaranteeListenerManager.new CompletedNodeRemovedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/guarantee/completed", ""));
         verify(distributeOnceElasticJobListener, times(0)).notifyWaitingTaskStart();
