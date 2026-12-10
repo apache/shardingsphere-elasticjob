@@ -33,6 +33,7 @@ import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.stubbing.Answer;
 import org.quartz.JobBuilder;
 import org.quartz.JobDetail;
 import org.quartz.Scheduler;
@@ -45,6 +46,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -55,7 +57,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -100,12 +104,16 @@ class RegistryCenterWithoutParentNodeTest {
     void assertDistributeOnceListenersRunOnceInEveryRound() throws InterruptedException, ExecutionException, TimeoutException {
         OnceListener first = createOnceListener();
         OnceListener second = createOnceListener();
+        Semaphore firstReadBack = new Semaphore(0);
+        first.setGuaranteeService(createReportingGuaranteeService(firstReadBack));
         ExecutorService executorService = Executors.newFixedThreadPool(2);
         try {
             for (int round = 1; round <= 2; round++) {
-                runTogether(executorService, () -> first.beforeJobExecuted(createShardingContexts(0)), () -> second.beforeJobExecuted(createShardingContexts(1)));
+                runSecondAfterFirstReadBack(executorService, firstReadBack,
+                        () -> first.beforeJobExecuted(createShardingContexts(0)), () -> second.beforeJobExecuted(createShardingContexts(1)));
                 assertThat(first.started.get() + second.started.get(), is(round));
-                runTogether(executorService, () -> first.afterJobExecuted(createShardingContexts(0)), () -> second.afterJobExecuted(createShardingContexts(1)));
+                runSecondAfterFirstReadBack(executorService, firstReadBack,
+                        () -> first.afterJobExecuted(createShardingContexts(0)), () -> second.afterJobExecuted(createShardingContexts(1)));
                 assertThat(first.completed.get() + second.completed.get(), is(round));
             }
         } finally {
@@ -142,12 +150,30 @@ class RegistryCenterWithoutParentNodeTest {
         return result;
     }
     
+    private GuaranteeService createReportingGuaranteeService(final Semaphore readBack) {
+        GuaranteeService result = spy(new GuaranteeService(regCenter, JOB_NAME));
+        Answer<Object> report = invocation -> {
+            Object success = invocation.callRealMethod();
+            if ((Boolean) success) {
+                readBack.release();
+            }
+            return success;
+        };
+        doAnswer(report).when(result).isRegisterStartSuccess(any());
+        doAnswer(report).when(result).isRegisterCompleteSuccess(any());
+        return result;
+    }
+    
     private ShardingContexts createShardingContexts(final int item) {
         return new ShardingContexts("fake_task_id", JOB_NAME, 2, "", Collections.singletonMap(item, ""));
     }
     
-    private void runTogether(final ExecutorService executorService, final Runnable first, final Runnable second) throws InterruptedException, ExecutionException, TimeoutException {
+    // The second instance starts after the first one has read its registration back, otherwise it may clear the registration before that.
+    private void runSecondAfterFirstReadBack(final ExecutorService executorService, final Semaphore firstReadBack,
+                                             final Runnable first, final Runnable second) throws InterruptedException, ExecutionException, TimeoutException {
+        firstReadBack.drainPermits();
         CompletableFuture<Void> firstFuture = CompletableFuture.runAsync(first, executorService);
+        assertTrue(firstReadBack.tryAcquire(10L, TimeUnit.SECONDS));
         CompletableFuture<Void> secondFuture = CompletableFuture.runAsync(second, executorService);
         CompletableFuture.allOf(firstFuture, secondFuture).get(30L, TimeUnit.SECONDS);
     }
