@@ -153,7 +153,7 @@ class ShardingJobFacadeTest {
         ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap());
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).monitorExecution(true).build());
         when(failoverService.getLocalFailoverItems()).thenReturn(Collections.singletonList(1));
-        when(executionContextService.getJobShardingContext(Collections.singletonList(1))).thenReturn(shardingContexts);
+        when(executionContextService.getJobShardingContext(Collections.singletonList(1), ExecutionType.FAILOVER)).thenReturn(shardingContexts);
         assertThat(shardingJobFacade.getShardingContexts(), is(shardingContexts));
         verify(shardingService, times(0)).shardingIfNecessary();
     }

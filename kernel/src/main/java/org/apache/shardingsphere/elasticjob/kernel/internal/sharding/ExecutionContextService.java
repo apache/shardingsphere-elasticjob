@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.context.TaskContext.MetaInfo;
@@ -55,22 +56,33 @@ public final class ExecutionContextService {
      * @return job sharding context
      */
     public ShardingContexts getJobShardingContext(final List<Integer> shardingItems) {
+        return getJobShardingContext(shardingItems, ExecutionType.READY);
+    }
+    
+    /**
+     * Get job sharding context.
+     * 
+     * @param shardingItems sharding items
+     * @param executionType execution type
+     * @return job sharding context
+     */
+    public ShardingContexts getJobShardingContext(final List<Integer> shardingItems, final ExecutionType executionType) {
         JobConfiguration jobConfig = configService.load(false);
         removeRunningIfMonitorExecution(jobConfig.isMonitorExecution(), shardingItems);
         if (shardingItems.isEmpty()) {
-            return new ShardingContexts(buildTaskId(jobConfig, shardingItems), jobConfig.getJobName(), jobConfig.getShardingTotalCount(),
+            return new ShardingContexts(buildTaskId(jobConfig, shardingItems, executionType), jobConfig.getJobName(), jobConfig.getShardingTotalCount(),
                     jobConfig.getJobParameter(), Collections.emptyMap());
         }
         Map<Integer, String> shardingItemParameterMap = new ShardingItemParameters(jobConfig.getShardingItemParameters()).getMap();
-        return new ShardingContexts(buildTaskId(jobConfig, shardingItems), jobConfig.getJobName(), jobConfig.getShardingTotalCount(),
+        return new ShardingContexts(buildTaskId(jobConfig, shardingItems, executionType), jobConfig.getJobName(), jobConfig.getShardingTotalCount(),
                 jobConfig.getJobParameter(), getAssignedShardingItemParameterMap(shardingItems, shardingItemParameterMap));
     }
     
-    private String buildTaskId(final JobConfiguration jobConfig, final List<Integer> shardingItems) {
+    private String buildTaskId(final JobConfiguration jobConfig, final List<Integer> shardingItems, final ExecutionType executionType) {
         JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
         String shardingItemsString = MetaInfo.formatShardingItems(shardingItems);
         String jobInstanceId = null == jobInstance || null == jobInstance.getJobInstanceId() ? "127.0.0.1@-@1" : jobInstance.getJobInstanceId();
-        return String.join("@-@", jobConfig.getJobName(), shardingItemsString, "READY", jobInstanceId);
+        return String.join("@-@", jobConfig.getJobName(), shardingItemsString, executionType.name(), jobInstanceId);
     }
     
     private void removeRunningIfMonitorExecution(final boolean monitorExecution, final List<Integer> shardingItems) {

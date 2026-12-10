@@ -30,6 +30,8 @@ import org.apache.shardingsphere.elasticjob.kernel.executor.threadpool.ExecutorS
 import org.apache.shardingsphere.elasticjob.kernel.infra.env.IpUtils;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.ExceptionUtils;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionEnvironmentException;
+import org.apache.shardingsphere.elasticjob.kernel.internal.context.TaskContext;
+import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent.ExecutionSource;
@@ -108,7 +110,7 @@ public final class ElasticJobExecutor {
             // CHECKSTYLE:ON
             jobErrorHandler.handleException(jobConfig.getJobName(), cause);
         }
-        execute(jobConfig, shardingContexts, ExecutionSource.NORMAL_TRIGGER);
+        execute(jobConfig, shardingContexts, getExecutionSource(shardingContexts.getTaskId()));
         while (jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())) {
             jobFacade.clearMisfire(shardingContexts.getShardingItemParameters().keySet());
             execute(jobConfig, shardingContexts, ExecutionSource.MISFIRE);
@@ -144,6 +146,10 @@ public final class ElasticJobExecutor {
                 itemErrorMessages.clear();
             }
         }
+    }
+    
+    private ExecutionSource getExecutionSource(final String taskId) {
+        return ExecutionType.FAILOVER == TaskContext.from(taskId).getType() ? ExecutionSource.FAILOVER : ExecutionSource.NORMAL_TRIGGER;
     }
     
     private void process(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource) {

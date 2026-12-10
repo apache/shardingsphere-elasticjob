@@ -23,6 +23,9 @@ import org.apache.shardingsphere.elasticjob.kernel.fixture.executor.ClassedFooJo
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionEnvironmentException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
+import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent.ExecutionSource;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.JobRuntimeService;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
@@ -30,15 +33,21 @@ import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -98,7 +107,7 @@ class ElasticJobExecutorTest {
     
     @Test
     void assertExecuteWhenPreviousJobStillRunning() {
-        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 3, "", Collections.emptyMap());
+        ShardingContexts shardingContexts = new ShardingContexts("test_job@-@@-@READY@-@127.0.0.1@-@1", "test_job", 3, "", Collections.emptyMap());
         when(jobFacade.getShardingContexts()).thenReturn(shardingContexts);
         when(jobFacade.misfireIfRunning(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true);
         elasticJobExecutor.execute();
@@ -110,7 +119,7 @@ class ElasticJobExecutorTest {
     
     @Test
     void assertExecuteWhenShardingItemsIsEmpty() {
-        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 3, "", Collections.emptyMap());
+        ShardingContexts shardingContexts = new ShardingContexts("test_job@-@@-@READY@-@127.0.0.1@-@1", "test_job", 3, "", Collections.emptyMap());
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         elasticJobExecutor.execute();
         verify(jobFacade).postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_STAGING, "Job 'test_job' execute begin.");
@@ -206,6 +215,35 @@ class ElasticJobExecutorTest {
     }
     
     @Test
+    void assertExecuteWithNormalTriggerExecutionSource() {
+        prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
+        elasticJobExecutor.execute();
+        assertThat(getPostedExecutionSources(2), is(Arrays.asList(ExecutionSource.NORMAL_TRIGGER, ExecutionSource.NORMAL_TRIGGER)));
+    }
+    
+    @Test
+    void assertExecuteWithFailoverExecutionSource() {
+        prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.FAILOVER));
+        elasticJobExecutor.execute();
+        assertThat(getPostedExecutionSources(2), is(Arrays.asList(ExecutionSource.FAILOVER, ExecutionSource.FAILOVER)));
+    }
+    
+    @Test
+    void assertExecuteWithMisfireExecutionSource() {
+        final ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        when(jobFacade.getShardingContexts()).thenReturn(shardingContexts);
+        when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true, false);
+        elasticJobExecutor.execute();
+        assertThat(getPostedExecutionSources(4), is(Arrays.asList(ExecutionSource.NORMAL_TRIGGER, ExecutionSource.NORMAL_TRIGGER, ExecutionSource.MISFIRE, ExecutionSource.MISFIRE)));
+    }
+    
+    private List<ExecutionSource> getPostedExecutionSources(final int expectedEventCount) {
+        final ArgumentCaptor<JobExecutionEvent> eventCaptor = ArgumentCaptor.forClass(JobExecutionEvent.class);
+        verify(jobFacade, times(expectedEventCount)).postJobExecutionEvent(eventCaptor.capture());
+        return eventCaptor.getAllValues().stream().map(JobExecutionEvent::getSource).collect(Collectors.toList());
+    }
+    
+    @Test
     void assertBeforeJobExecutedFailure() {
         assertThrows(JobSystemException.class, () -> {
             ShardingContexts shardingContexts = createMultipleShardingContexts();
@@ -234,16 +272,20 @@ class ElasticJobExecutorTest {
     }
     
     private ShardingContexts createSingleShardingContexts() {
+        return createSingleShardingContexts(ExecutionType.READY);
+    }
+    
+    private ShardingContexts createSingleShardingContexts(final ExecutionType executionType) {
         Map<Integer, String> map = new HashMap<>(1, 1);
         map.put(0, "A");
-        return new ShardingContexts("fake_task_id", "test_job", 1, "", map);
+        return new ShardingContexts("test_job@-@0@-@" + executionType.name() + "@-@127.0.0.1@-@1", "test_job", 1, "", map);
     }
     
     private ShardingContexts createMultipleShardingContexts() {
         Map<Integer, String> map = new HashMap<>(2, 1);
         map.put(0, "A");
         map.put(1, "B");
-        return new ShardingContexts("fake_task_id", "test_job", 2, "", map);
+        return new ShardingContexts("test_job@-@0,1@-@READY@-@127.0.0.1@-@1", "test_job", 2, "", map);
     }
     
     private void prepareForIsNotMisfire(final JobFacade jobFacade, final ShardingContexts shardingContexts) {
