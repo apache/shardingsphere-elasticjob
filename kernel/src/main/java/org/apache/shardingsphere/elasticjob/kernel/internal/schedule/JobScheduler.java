@@ -25,6 +25,7 @@ import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.SingleShardingJobFacade;
 import org.apache.shardingsphere.elasticjob.spi.executor.error.handler.JobErrorHandlerPropertiesValidator;
 import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.ShardingJobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.JobFacade;
@@ -166,10 +167,19 @@ public final class JobScheduler {
             factory.initialize(getQuartzProps());
             result = factory.getScheduler();
             result.getListenerManager().addTriggerListener(schedulerFacade.newJobTriggerListener());
+            result.getListenerManager().addSchedulerListener(new LastFireShutdownListener(getJobConfig().getJobName(), this::isShutdownAfterLastFire, this::shutdown));
         } catch (final SchedulerException ex) {
             throw new JobSystemException(ex);
         }
         return result;
+    }
+    
+    private boolean isShutdownAfterLastFire() {
+        try {
+            return jobFacade.loadJobConfiguration(true).isShutdownAfterLastFire();
+        } catch (final JobConfigurationException ignored) {
+            return jobConfig.isShutdownAfterLastFire();
+        }
     }
     
     private Properties getQuartzProps() {

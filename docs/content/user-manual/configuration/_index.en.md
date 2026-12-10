@@ -68,6 +68,7 @@ Include IP and port, multiple addresses are separated by commas.
 | label                             | String     |                | Job label, not used for scheduling at present                                       |
 | staticSharding                    | boolean    | false          | Keep the sharding result once the job has been sharded                              |
 | maxWaitMillis                     | long       | 60000          | Maximum time in milliseconds that the sharding and leader election wait loops block before giving up |
+| shutdownAfterLastFire             | boolean    | false          | Shut down the job on the local instance after its CRON expression has fired for the last time |
 
 ### Core Configuration Description
 
@@ -151,6 +152,17 @@ A change of `shardingTotalCount` still triggers resharding.
 **maxWaitMillis:**
 
 The maximum time in milliseconds that the sharding and leader election wait loops block while waiting for the registry center state to change. The limit applies to each wait separately. When it elapses, or the waiting thread is interrupted, the wait stops, the situation is reported to the job error handler, and the job continues. Defaults to `60000`.
+
+**shutdownAfterLastFire:**
+
+A CRON expression that has a last fire time, for example one that specifies the year such as `0 0 6-23 24 10 ? 2099`, never fires again after that time.
+By default, the job stays alive on the instance after that, together with its scheduler threads, thread pool and registry center cache.
+If the value is `true`, the job is shut down on the local instance once its CRON expression has no more fire times, that is, once the last fire has completed or has been missed (for example, because the job was paused over it), just as `shutdown` of the job bootstrap does. Defaults to `false`.
+
+- Only the job on the local instance is shut down. The job configuration and the other data in the registry center are kept; use `removeJobConfiguration` of `JobConfigurationAPI` to delete them. Each of the other instances shuts down its own job after its own last fire.
+- A job that has been shut down can no longer be triggered, neither manually nor by failover. In particular, failover cannot recover the sharding items of an instance that crashed during the last fire once the other instances have shut down. To run the job again, start it again.
+- The value is read when the CRON expression has no more fire times, so a change made in the registry center while the job is running is also honored.
+- It is ignored by one-off jobs and by jobs without a CRON expression. If the CRON expression has no fire time at all when the job starts, the job fails to start regardless of this value.
 
 ## Job Listener Configuration
 

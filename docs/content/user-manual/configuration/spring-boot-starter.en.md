@@ -87,6 +87,7 @@ Configuration:
 | label                             | No       |
 | static-sharding                   | No       |
 | max-wait-millis                   | No       |
+| shutdown-after-last-fire          | No       |
 
 **"elasticJobClass" and "elasticJobType" are mutually exclusive.**
 

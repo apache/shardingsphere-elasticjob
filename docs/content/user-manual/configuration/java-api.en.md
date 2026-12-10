@@ -69,3 +69,4 @@ Configuration:
 | label                             | No                    |
 | staticSharding                    | No                    |
 | maxWaitMillis                     | No                    |
+| shutdownAfterLastFire             | No                    |

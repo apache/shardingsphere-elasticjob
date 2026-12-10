@@ -415,6 +415,10 @@
           "parameterTypes": []
         },
         {
+          "name": "getShutdownAfterLastFire",
+          "parameterTypes": []
+        },
+        {
           "name": "getTimeZone",
           "parameterTypes": []
         },
@@ -539,6 +543,12 @@
           ]
         },
         {
+          "name": "setShutdownAfterLastFire",
+          "parameterTypes": [
+            "java.lang.Boolean"
+          ]
+        },
+        {
           "name": "setStaticSharding",
           "parameterTypes": [
             "boolean"
@@ -644,6 +654,12 @@
           "name": "setShardingTotalCount",
           "parameterTypes": [
             "int"
+          ]
+        },
+        {
+          "name": "setShutdownAfterLastFire",
+          "parameterTypes": [
+            "java.lang.Boolean"
           ]
         },
         {
@@ -768,6 +784,12 @@
           "name": "setShardingTotalCount",
           "parameterTypes": [
             "int"
+          ]
+        },
+        {
+          "name": "setShutdownAfterLastFire",
+          "parameterTypes": [
+            "java.lang.Boolean"
           ]
         },
         {
@@ -983,6 +1005,12 @@
           ]
         },
         {
+          "name": "setShutdownAfterLastFire",
+          "parameterTypes": [
+            "java.lang.Boolean"
+          ]
+        },
+        {
           "name": "setStaticSharding",
           "parameterTypes": [
             "boolean"
@@ -1102,6 +1130,12 @@
           "name": "setShardingTotalCount",
           "parameterTypes": [
             "int"
+          ]
+        },
+        {
+          "name": "setShutdownAfterLastFire",
+          "parameterTypes": [
+            "java.lang.Boolean"
           ]
         },
         {
@@ -1231,6 +1265,10 @@
           "parameterTypes": []
         },
         {
+          "name": "getShutdownAfterLastFire",
+          "parameterTypes": []
+        },
+        {
           "name": "getTimeZone",
           "parameterTypes": []
         },
@@ -1349,6 +1387,12 @@
           ]
         },
         {
+          "name": "setShutdownAfterLastFire",
+          "parameterTypes": [
+            "java.lang.Boolean"
+          ]
+        },
+        {
           "name": "setStaticSharding",
           "parameterTypes": [
             "boolean"
@@ -1454,6 +1498,12 @@
           "name": "setShardingTotalCount",
           "parameterTypes": [
             "int"
+          ]
+        },
+        {
+          "name": "setShutdownAfterLastFire",
+          "parameterTypes": [
+            "java.lang.Boolean"
           ]
         },
         {

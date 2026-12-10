@@ -81,6 +81,8 @@ public final class ElasticJobConfigurationProperties {
     
     private long maxWaitMillis = 60_000L;
     
+    private boolean shutdownAfterLastFire;
+    
     /**
      * Convert to job configuration.
      *
@@ -94,7 +96,7 @@ public final class ElasticJobConfigurationProperties {
                 .maxTimeDiffSeconds(maxTimeDiffSeconds).reconcileIntervalMinutes(reconcileIntervalMinutes)
                 .jobShardingStrategyType(jobShardingStrategyType).jobExecutorThreadPoolSizeProviderType(jobExecutorThreadPoolSizeProviderType).jobErrorHandlerType(jobErrorHandlerType)
                 .jobListenerTypes(jobListenerTypes.toArray(new String[0])).description(description).disabled(disabled).overwrite(overwrite).label(label).staticSharding(staticSharding)
-                .maxWaitMillis(maxWaitMillis).build();
+                .maxWaitMillis(maxWaitMillis).shutdownAfterLastFire(shutdownAfterLastFire).build();
         props.stringPropertyNames().forEach(each -> result.getProps().setProperty(each, props.getProperty(each)));
         return result;
     }

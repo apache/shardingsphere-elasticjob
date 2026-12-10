@@ -123,6 +123,7 @@ Notes:
   `maxTimeDiffSeconds`, `reconcileIntervalMinutes`, `jobShardingStrategyType`,
   `jobExecutorThreadPoolSizeProviderType`, `jobErrorHandlerType`, `jobListenerTypes`,
   `extraConfigurations`, `description`, `props`, `disabled`, `overwrite`, `label`, `staticSharding`, `maxWaitMillis`.
+- The attribute `shutdownAfterLastFire` shuts the job down on the local instance after its CRON expression has fired for the last time, see [Job Configuration](/en/user-manual/configuration).
 
 ## Job Start
 

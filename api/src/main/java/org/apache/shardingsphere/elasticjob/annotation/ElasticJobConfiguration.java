@@ -200,4 +200,15 @@ public @interface ElasticJobConfiguration {
      * @return max wait milliseconds
      */
     long maxWaitMillis() default 60_000L;
+    
+    /**
+     * Shut down the job on the local instance after its cron expression has fired for the last time.
+     *
+     * <p>
+     * It only takes effect for a job scheduled by a cron expression that has a last fire time, such as one that specifies the year.
+     * </p>
+     *
+     * @return shutdown after last fire
+     */
+    boolean shutdownAfterLastFire() default false;
 }

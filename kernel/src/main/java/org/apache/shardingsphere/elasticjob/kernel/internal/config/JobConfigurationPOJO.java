@@ -84,6 +84,16 @@ public final class JobConfigurationPOJO {
     private long maxWaitMillis = 60_000L;
     
     /**
+     * Whether to shut down the job after its cron expression has fired for the last time.
+     *
+     * <p>
+     * It is {@code null} instead of {@code false} while unset, so the field is left out of the YAML in the registry center,
+     * and the clients and consoles of earlier versions, which do not know the field, can still read the job configuration.
+     * </p>
+     */
+    private Boolean shutdownAfterLastFire;
+    
+    /**
      * Convert to job configuration.
      *
      * @return job configuration
@@ -95,7 +105,8 @@ public final class JobConfigurationPOJO {
                 .maxTimeDiffSeconds(maxTimeDiffSeconds).reconcileIntervalMinutes(reconcileIntervalMinutes)
                 .jobShardingStrategyType(jobShardingStrategyType).jobExecutorThreadPoolSizeProviderType(jobExecutorThreadPoolSizeProviderType)
                 .jobErrorHandlerType(jobErrorHandlerType).jobListenerTypes(jobListenerTypes.toArray(new String[]{})).description(description)
-                .disabled(disabled).overwrite(overwrite).label(label).staticSharding(staticSharding).maxWaitMillis(maxWaitMillis).build();
+                .disabled(disabled).overwrite(overwrite).label(label).staticSharding(staticSharding).maxWaitMillis(maxWaitMillis)
+                .shutdownAfterLastFire(Boolean.TRUE.equals(shutdownAfterLastFire)).build();
         jobExtraConfigurations.stream().map(YamlConfiguration::toConfiguration).forEach(result.getExtraConfigurations()::add);
         for (Object each : props.keySet()) {
             result.getProps().setProperty(each.toString(), props.get(each.toString()).toString());
@@ -136,6 +147,7 @@ public final class JobConfigurationPOJO {
         result.setLabel(jobConfig.getLabel());
         result.setStaticSharding(jobConfig.isStaticSharding());
         result.setMaxWaitMillis(jobConfig.getMaxWaitMillis());
+        result.setShutdownAfterLastFire(jobConfig.isShutdownAfterLastFire() ? Boolean.TRUE : null);
         return result;
     }
 }

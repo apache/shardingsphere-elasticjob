@@ -68,3 +68,4 @@ ElasticJob 支持 `ZooKeeper`（默认）、`etcd`、`Nacos` 和内存注册中�
 | label                             | 否     |
 | staticSharding                    | 否     |
 | maxWaitMillis                     | 否     |
+| shutdownAfterLastFire             | 否     |
