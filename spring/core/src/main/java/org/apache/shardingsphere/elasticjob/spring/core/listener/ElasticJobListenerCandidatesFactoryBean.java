@@ -22,32 +22,32 @@ import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.BeanFactoryAware;
 import org.springframework.beans.factory.FactoryBean;
-
-import java.util.Collection;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 
 /**
  * Factory bean of the {@link ElasticJobListener} candidates of a job.
  *
  * <p>
  * The candidates are the {@link ElasticJobListener} beans of the Spring container, see {@link ElasticJobListenerCandidates}.
- * They are found when the job bootstrap is created, and a new collection is created for each job,
- * so a bean of prototype scope is a new instance of each job.
+ * They are looked up when the job bootstrap iterates them, which it only does for a job with job listener types.
+ * New candidates are created for each job, so a bean of prototype scope is a new instance of each job.
+ * The candidates are an {@link Iterable} rather than a collection, because Spring iterates a collection that is a constructor argument to convert its elements.
  * The bean definition of this factory bean has no property values, so that Spring AOT can generate code for it.
  * </p>
  */
 @Setter
-public final class ElasticJobListenerCandidatesFactoryBean implements FactoryBean<Collection<ElasticJobListener>>, BeanFactoryAware {
+public final class ElasticJobListenerCandidatesFactoryBean implements FactoryBean<Iterable<ElasticJobListener>>, BeanFactoryAware {
     
     private BeanFactory beanFactory;
     
     @Override
-    public Collection<ElasticJobListener> getObject() {
-        return ElasticJobListenerCandidates.getCandidates(beanFactory.getBeanProvider(ElasticJobListener.class));
+    public Iterable<ElasticJobListener> getObject() {
+        return ElasticJobListenerCandidates.getCandidates((ConfigurableListableBeanFactory) beanFactory);
     }
     
     @Override
     public Class<?> getObjectType() {
-        return Collection.class;
+        return Iterable.class;
     }
     
     @Override

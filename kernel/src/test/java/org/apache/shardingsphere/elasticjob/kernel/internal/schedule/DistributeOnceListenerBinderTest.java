@@ -35,6 +35,7 @@ import java.util.Collections;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.sameInstance;
@@ -107,6 +108,15 @@ class DistributeOnceListenerBinderTest {
         assertThat(getGuaranteeService(second), sameInstance(otherGuaranteeService));
         DistributeOnceListenerBinder.release("different_job_a", Collections.singletonList(first));
         DistributeOnceListenerBinder.release("different_job_b", Collections.singletonList(second));
+    }
+    
+    @Test
+    void assertBindReturnsTheListenersWhichWereNotBoundToTheJobBefore() {
+        TestDistributeOnceElasticJobListener first = new TestDistributeOnceElasticJobListener();
+        TestDistributeOnceElasticJobListener second = new TestDistributeOnceElasticJobListener();
+        assertThat(DistributeOnceListenerBinder.bind("returned_job", Collections.singletonList(first), guaranteeService), contains(sameInstance(first)));
+        assertThat(DistributeOnceListenerBinder.bind("returned_job", Arrays.asList(first, second, second), guaranteeService), contains(sameInstance(second)));
+        DistributeOnceListenerBinder.release("returned_job", Arrays.asList(first, second));
     }
     
     @Test

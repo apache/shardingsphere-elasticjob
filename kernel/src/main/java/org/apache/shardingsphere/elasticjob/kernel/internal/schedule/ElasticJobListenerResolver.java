@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
+import com.google.common.collect.Lists;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
@@ -26,6 +27,7 @@ import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -38,6 +40,7 @@ import java.util.stream.Collectors;
  * A type is resolved to the listener candidate that matches it first. The candidates are instances created by the caller,
  * for example the beans of a Spring container, so they can have dependencies injected.
  * If no candidate matches the type, the listener is loaded by SPI.
+ * A candidate that is {@link UnusableElasticJobListener unusable} fails the jobs that use it.
  * </p>
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
@@ -47,16 +50,21 @@ final class ElasticJobListenerResolver {
      * Resolve the listeners of a job.
      *
      * @param jobConfig effective job configuration, whose job listener types are resolved
-     * @param candidates listener candidates, which are preferred to the listeners loaded by SPI
+     * @param candidates listener candidates, which are preferred to the listeners loaded by SPI and are iterated only if there are job listener types
      * @return listeners of the job in the order of the job listener types
-     * @throws JobConfigurationException if more than one candidate matches a job listener type
+     * @throws JobConfigurationException if more than one candidate matches a job listener type, or the candidate that matches it is unusable
      */
-    static Collection<ElasticJobListener> resolve(final JobConfiguration jobConfig, final Collection<? extends ElasticJobListener> candidates) {
+    static Collection<ElasticJobListener> resolve(final JobConfiguration jobConfig, final Iterable<? extends ElasticJobListener> candidates) {
+        if (jobConfig.getJobListenerTypes().isEmpty()) {
+            return Collections.emptyList();
+        }
+        // The candidates can create their instances while they are iterated, so iterate them once for all types.
+        Collection<ElasticJobListener> instances = Lists.newArrayList(candidates);
         return jobConfig.getJobListenerTypes().stream()
-                .map(each -> findCandidate(jobConfig.getJobName(), each, candidates).orElseGet(() -> TypedSPILoader.getService(ElasticJobListener.class, each))).collect(Collectors.toList());
+                .map(each -> findCandidate(jobConfig.getJobName(), each, instances).orElseGet(() -> TypedSPILoader.getService(ElasticJobListener.class, each))).collect(Collectors.toList());
     }
     
-    private static Optional<ElasticJobListener> findCandidate(final String jobName, final String type, final Collection<? extends ElasticJobListener> candidates) {
+    private static Optional<ElasticJobListener> findCandidate(final String jobName, final String type, final Collection<ElasticJobListener> candidates) {
         List<ElasticJobListener> matched = new ArrayList<>(1);
         for (ElasticJobListener each : candidates) {
             if (matchesType(type, each) && matched.stream().noneMatch(listener -> listener == each)) {
@@ -65,9 +73,16 @@ final class ElasticJobListenerResolver {
         }
         if (matched.size() > 1) {
             throw new JobConfigurationException("Job listener type `%s` of job `%s` is ambiguous, it matches more than one listener: %s. Keep only one listener for the type.",
-                    type, jobName, matched.stream().map(each -> each.getClass().getName()).collect(Collectors.toList()));
+                    type, jobName, matched.stream().map(each -> getListenerClassName(each)).collect(Collectors.toList()));
+        }
+        if (!matched.isEmpty() && matched.get(0) instanceof UnusableElasticJobListener) {
+            throw new JobConfigurationException("Job listener type `%s` of job `%s` cannot be used. %s", type, jobName, ((UnusableElasticJobListener) matched.get(0)).getReason());
         }
         return matched.stream().findFirst();
+    }
+    
+    private static String getListenerClassName(final ElasticJobListener listener) {
+        return (listener instanceof UnusableElasticJobListener ? ((UnusableElasticJobListener) listener).getListener() : listener).getClass().getName();
     }
     
     /**

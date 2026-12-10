@@ -35,7 +35,6 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
 import org.springframework.context.ConfigurableApplicationContext;
 
-import java.util.Collection;
 import java.util.Map;
 
 /**
@@ -112,11 +111,11 @@ public class ElasticJobBootstrapConfiguration implements SmartInitializingSingle
     
     /**
      * Get the listener candidates of a job, which are the {@link ElasticJobListener} beans of the container.
-     * They are found for each job, so a bean of prototype scope is a new instance of each job.
+     * They are looked up when the bootstrap iterates them, for each job, so a bean of prototype scope is a new instance of each job.
      *
      * @return listener candidates
      */
-    private Collection<ElasticJobListener> getListenerCandidates() {
-        return ElasticJobListenerCandidates.getCandidates(applicationContext.getBeanProvider(ElasticJobListener.class));
+    private Iterable<ElasticJobListener> getListenerCandidates() {
+        return ElasticJobListenerCandidates.getCandidates(((ConfigurableApplicationContext) applicationContext).getBeanFactory());
     }
 }

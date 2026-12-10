@@ -186,7 +186,8 @@ public class ClassPathJobScanner extends ClassPathBeanDefinitionScanner {
     /**
      * Create the bean definition of listener candidates.
      *
-     * <p>The candidates are the {@code ElasticJobListener} beans of the container, which are found by {@link ElasticJobListenerCandidatesFactoryBean} when the bootstrap is created.
+     * <p>The candidates are the {@code ElasticJobListener} beans of the container,
+     * which are looked up through {@link ElasticJobListenerCandidatesFactoryBean} when the bootstrap of a job with listener types is created.
      * A job uses a bean only if its type is in {@code jobListenerTypes} of the annotation.</p>
      *
      * @return bean definition of listener candidates

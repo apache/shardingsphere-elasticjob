@@ -55,9 +55,10 @@ final class DistributeOnceListenerBinder {
      * @param jobName job name
      * @param listeners listeners of the job
      * @param guaranteeService guarantee service of the job
+     * @return listeners which were not bound to the job before
      * @throws JobConfigurationException if a listener is bound to another job
      */
-    static void bind(final String jobName, final Collection<ElasticJobListener> listeners, final GuaranteeService guaranteeService) {
+    static Collection<AbstractDistributeOnceElasticJobListener> bind(final String jobName, final Collection<ElasticJobListener> listeners, final GuaranteeService guaranteeService) {
         Collection<AbstractDistributeOnceElasticJobListener> distributeOnceListeners = listeners.stream()
                 .filter(AbstractDistributeOnceElasticJobListener.class::isInstance).map(AbstractDistributeOnceElasticJobListener.class::cast).collect(Collectors.toList());
         List<AbstractDistributeOnceElasticJobListener> newlyBound = new ArrayList<>(distributeOnceListeners.size());
@@ -73,6 +74,7 @@ final class DistributeOnceListenerBinder {
             }
         }
         distributeOnceListeners.forEach(each -> each.setGuaranteeService(guaranteeService));
+        return newlyBound;
     }
     
     /**
@@ -81,7 +83,7 @@ final class DistributeOnceListenerBinder {
      * @param jobName job name
      * @param listeners listeners of the job
      */
-    static void release(final String jobName, final Collection<ElasticJobListener> listeners) {
+    static void release(final String jobName, final Collection<? extends ElasticJobListener> listeners) {
         listeners.stream().filter(AbstractDistributeOnceElasticJobListener.class::isInstance).forEach(each -> BOUND_JOB_NAMES.remove(each, jobName));
     }
 }

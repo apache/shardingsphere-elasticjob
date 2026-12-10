@@ -19,13 +19,18 @@ package org.apache.shardingsphere.elasticjob.spring.core.listener;
 
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.UnusableElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.listener.AbstractDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.springframework.aop.framework.AopProxyUtils;
+import org.springframework.aop.scope.ScopedProxyUtils;
 import org.springframework.aop.support.AopUtils;
-import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.BeanFactory;
+import org.springframework.beans.factory.BeanFactoryUtils;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 
-import java.util.Collection;
+import java.util.Arrays;
+import java.util.List;
 import java.util.stream.Collectors;
 
 /**
@@ -34,10 +39,12 @@ import java.util.stream.Collectors;
  * <p>
  * A job listener type is resolved to the candidate that matches it, and to the listener loaded by SPI if no candidate matches it.
  * The candidates are not attached to the jobs automatically, a job uses a candidate only if its type is one of the job listener types of the job.
+ * Like autowiring, a bean which is excluded from it by {@code autowireCandidate=false} is not a candidate, and a scoped proxy is a candidate, its target is not.
  * </p>
  *
  * <p>
- * The candidates are collected for each job, so a bean of prototype scope is a new instance of each job.
+ * The beans are looked up and created when the candidates are iterated, which happens only for a job that has job listener types.
+ * They are looked up again for each job, so a bean of prototype scope is a new instance of each job.
  * A {@link AbstractDistributeOnceElasticJobListener} needs that, because an instance can only serve one job.
  * </p>
  *
@@ -54,12 +61,33 @@ public final class ElasticJobListenerCandidates {
     /**
      * Get the listener candidates of a job.
      *
-     * @param listenerProvider provider of the {@link ElasticJobListener} beans, whose beans of prototype scope are created by each call
-     * @return listener candidates in the order of the beans
-     * @throws IllegalStateException if a distribute once listener is wrapped by a proxy whose target cannot be determined
+     * <p>
+     * A distribute once listener which is wrapped by a proxy whose target cannot be determined, for example a scoped proxy, is an
+     * {@link UnusableElasticJobListener}, so only the jobs which use it fail.
+     * </p>
+     *
+     * @param beanFactory bean factory of the {@link ElasticJobListener} beans, whose beans of prototype scope are created by each iteration
+     * @return listener candidates, which are looked up when they are iterated
      */
-    public static Collection<ElasticJobListener> getCandidates(final ObjectProvider<ElasticJobListener> listenerProvider) {
-        return listenerProvider.orderedStream().map(ElasticJobListenerCandidates::getCandidate).collect(Collectors.toList());
+    public static Iterable<ElasticJobListener> getCandidates(final ConfigurableListableBeanFactory beanFactory) {
+        return () -> findCandidates(beanFactory).iterator();
+    }
+    
+    private static List<ElasticJobListener> findCandidates(final ConfigurableListableBeanFactory beanFactory) {
+        return Arrays.stream(BeanFactoryUtils.beanNamesForTypeIncludingAncestors(beanFactory, ElasticJobListener.class))
+                .filter(each -> !ScopedProxyUtils.isScopedTarget(each) && isAutowireCandidate(beanFactory, each))
+                // A factory method can return null, which is not a listener.
+                .map(beanFactory::getBean).filter(ElasticJobListener.class::isInstance).map(each -> getCandidate((ElasticJobListener) each))
+                .collect(Collectors.toList());
+    }
+    
+    private static boolean isAutowireCandidate(final ConfigurableListableBeanFactory beanFactory, final String beanName) {
+        if (beanFactory.containsBeanDefinition(beanName)) {
+            return beanFactory.getBeanDefinition(beanName).isAutowireCandidate();
+        }
+        // A bean of the parent factory, or a singleton without a bean definition.
+        BeanFactory parent = beanFactory.getParentBeanFactory();
+        return !(parent instanceof ConfigurableListableBeanFactory) || isAutowireCandidate((ConfigurableListableBeanFactory) parent, beanName);
     }
     
     private static ElasticJobListener getCandidate(final ElasticJobListener listener) {
@@ -70,8 +98,9 @@ public final class ElasticJobListenerCandidates {
         while (AopUtils.isAopProxy(result)) {
             Object target = AopProxyUtils.getSingletonTarget(result);
             if (null == target) {
-                throw new IllegalStateException(String.format("The distribute once listener `%s` is wrapped by an AOP proxy whose target is not a singleton, for example a scoped proxy, "
-                        + "so the job cannot use it. Do not proxy the listener bean, or create a bean of the listener for each job.", AopUtils.getTargetClass(listener).getName()));
+                return new UnusableElasticJobListener(listener, String.format("The distribute once listener `%s` is wrapped by an AOP proxy whose target is not a singleton, "
+                        + "for example a scoped proxy, so the job cannot use it. Do not proxy the listener bean, or create a bean of the listener for each job.",
+                        AopUtils.getTargetClass(listener).getName()));
             }
             result = target;
         }

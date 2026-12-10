@@ -32,6 +32,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -53,6 +54,49 @@ class ElasticJobListenerResolverTest {
     @Test
     void assertResolveWithoutListenerTypes() {
         assertTrue(ElasticJobListenerResolver.resolve(createJobConfiguration(), Collections.singletonList(new CandidateListener("TEST"))).isEmpty());
+    }
+    
+    @Test
+    void assertResolveWithoutListenerTypesDoesNotIterateCandidates() {
+        assertTrue(ElasticJobListenerResolver.resolve(createJobConfiguration(), () -> {
+            throw new IllegalStateException("The candidates are not needed.");
+        }).isEmpty());
+    }
+    
+    @Test
+    void assertResolveIteratesCandidatesOnceForAllListenerTypes() {
+        AtomicInteger iterationCount = new AtomicInteger();
+        CandidateListener first = new CandidateListener("first");
+        CandidateListener last = new CandidateListener("last");
+        ElasticJobListenerResolver.resolve(createJobConfiguration("first", "last"), () -> {
+            iterationCount.incrementAndGet();
+            return Arrays.<ElasticJobListener>asList(first, last).iterator();
+        });
+        assertThat(iterationCount.get(), is(1));
+    }
+    
+    @Test
+    void assertResolveWithUnusableCandidate() {
+        JobConfigurationException actual = assertThrows(JobConfigurationException.class, () -> ElasticJobListenerResolver.resolve(
+                createJobConfiguration("unusable"), Collections.singletonList(new UnusableElasticJobListener(new CandidateListener("unusable"), "It is broken."))));
+        assertThat(actual.getMessage(), containsString("`unusable`"));
+        assertThat(actual.getMessage(), containsString("`test_job`"));
+        assertThat(actual.getMessage(), containsString("It is broken."));
+    }
+    
+    @Test
+    void assertResolveWithUnusableCandidateOfAnotherType() {
+        CandidateListener candidate = new CandidateListener("usable");
+        assertThat(ElasticJobListenerResolver.resolve(createJobConfiguration("usable"),
+                Arrays.asList(new UnusableElasticJobListener(new CandidateListener("unusable"), "It is broken."), candidate)).iterator().next(), sameInstance(candidate));
+    }
+    
+    @Test
+    void assertResolveWithAmbiguousUnusableCandidate() {
+        JobConfigurationException actual = assertThrows(JobConfigurationException.class, () -> ElasticJobListenerResolver.resolve(createJobConfiguration("shared"),
+                Arrays.asList(new UnusableElasticJobListener(new OtherCandidateListener("shared"), "It is broken."), new CandidateListener("shared"))));
+        assertThat(actual.getMessage(), containsString("is ambiguous"));
+        assertThat(actual.getMessage(), containsString(OtherCandidateListener.class.getName()));
     }
     
     @Test

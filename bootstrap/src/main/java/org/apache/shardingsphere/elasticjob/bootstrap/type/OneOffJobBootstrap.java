@@ -28,7 +28,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobSchedule
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 
-import java.util.Collection;
+import java.util.Collections;
 
 /**
  * One off job bootstrap.
@@ -40,9 +40,7 @@ public class OneOffJobBootstrap implements JobBootstrap {
     private final InstanceService instanceService;
     
     public OneOffJobBootstrap(final CoordinatorRegistryCenter regCenter, final ElasticJob elasticJob, final JobConfiguration jobConfig) {
-        Preconditions.checkArgument(Strings.isNullOrEmpty(jobConfig.getCron()), "Cron should be empty.");
-        jobScheduler = new JobScheduler(regCenter, elasticJob, jobConfig);
-        instanceService = new InstanceService(regCenter, jobConfig.getJobName());
+        this(regCenter, elasticJob, jobConfig, Collections.emptyList());
     }
     
     /**
@@ -51,6 +49,7 @@ public class OneOffJobBootstrap implements JobBootstrap {
      * <p>
      * A job listener type of the job configuration is resolved to the instance in {@code listenerCandidates} that matches it, which can have its dependencies injected,
      * and to the listener loaded by SPI if no instance matches. A distribute once listener instance can only serve one job.
+     * The candidates are iterated only if the job has job listener types.
      * </p>
      *
      * @param regCenter registry center
@@ -59,23 +58,21 @@ public class OneOffJobBootstrap implements JobBootstrap {
      * @param listenerCandidates job listener instances, which are preferred to the listeners loaded by SPI
      */
     public OneOffJobBootstrap(final CoordinatorRegistryCenter regCenter, final ElasticJob elasticJob, final JobConfiguration jobConfig,
-                              final Collection<? extends ElasticJobListener> listenerCandidates) {
+                              final Iterable<? extends ElasticJobListener> listenerCandidates) {
         Preconditions.checkArgument(Strings.isNullOrEmpty(jobConfig.getCron()), "Cron should be empty.");
         jobScheduler = new JobScheduler(regCenter, elasticJob, jobConfig, listenerCandidates);
         instanceService = new InstanceService(regCenter, jobConfig.getJobName());
     }
     
     public OneOffJobBootstrap(final CoordinatorRegistryCenter regCenter, final String elasticJobType, final JobConfiguration jobConfig) {
-        Preconditions.checkArgument(Strings.isNullOrEmpty(jobConfig.getCron()), "Cron should be empty.");
-        jobScheduler = new JobScheduler(regCenter, elasticJobType, jobConfig);
-        instanceService = new InstanceService(regCenter, jobConfig.getJobName());
+        this(regCenter, elasticJobType, jobConfig, Collections.emptyList());
     }
     
     /**
      * Construct a one off job bootstrap of a job type with job listener instances.
      *
      * <p>
-     * The job listener instances work in the same way as {@link #OneOffJobBootstrap(CoordinatorRegistryCenter, ElasticJob, JobConfiguration, Collection)}.
+     * The job listener instances work in the same way as {@link #OneOffJobBootstrap(CoordinatorRegistryCenter, ElasticJob, JobConfiguration, Iterable)}.
      * </p>
      *
      * @param regCenter registry center
@@ -84,7 +81,7 @@ public class OneOffJobBootstrap implements JobBootstrap {
      * @param listenerCandidates job listener instances, which are preferred to the listeners loaded by SPI
      */
     public OneOffJobBootstrap(final CoordinatorRegistryCenter regCenter, final String elasticJobType, final JobConfiguration jobConfig,
-                              final Collection<? extends ElasticJobListener> listenerCandidates) {
+                              final Iterable<? extends ElasticJobListener> listenerCandidates) {
         Preconditions.checkArgument(Strings.isNullOrEmpty(jobConfig.getCron()), "Cron should be empty.");
         jobScheduler = new JobScheduler(regCenter, elasticJobType, jobConfig, listenerCandidates);
         instanceService = new InstanceService(regCenter, jobConfig.getJobName());

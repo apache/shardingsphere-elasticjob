@@ -22,6 +22,7 @@ import org.apache.shardingsphere.elasticjob.bootstrap.JobBootstrap;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.OneOffJobBootstrap;
 import org.apache.shardingsphere.elasticjob.kernel.listener.AbstractDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
+import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.spring.boot.job.ElasticJobAutoConfiguration;
 import org.apache.shardingsphere.elasticjob.spring.boot.job.fixture.listener.LogElasticJobListener;
 import org.apache.shardingsphere.elasticjob.spring.boot.job.fixture.listener.NoopElasticJobListener;
@@ -37,6 +38,8 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.framework.autoproxy.BeanNameAutoProxyCreator;
 import org.springframework.aop.support.AopUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -45,7 +48,9 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.context.annotation.Scope;
+import org.springframework.context.annotation.ScopedProxyMode;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -270,6 +275,75 @@ class ElasticJobListenerBeanTest {
                 .withPropertyValues(createJobProperties("jdkJob", "proxiedDistribute")), context -> assertUnwrapped(context, "jdkJobBootstrap"));
     }
     
+    @Test
+    void assertListenerBeansAreNotCreatedForJobsWithoutListenerTypes() {
+        UnusedListenerConfiguration.CREATED_COUNT.set(0);
+        run(createContextRunner("listener-bean-not-created", JobBeansConfiguration.class, UnusedListenerConfiguration.class).withPropertyValues(createJobProperties("notCreatedJob", "")),
+                context -> assertThat(UnusedListenerConfiguration.CREATED_COUNT.get(), is(0)));
+    }
+    
+    @Test
+    void assertListenerWhichTriggersAnotherJobCanInjectItsBootstrap() {
+        run(createContextRunner("listener-bean-chain", ChainJobScanConfiguration.class, ChainListenerConfiguration.class), context -> {
+            context.getBean("chainUpstream", OneOffJobBootstrap.class).execute();
+            awaitRecord(context.getBean(CallRecorder.class), "downstream:executed");
+        });
+    }
+    
+    @Test
+    void assertListenerWhichTriggersAJobWithListenersCanInjectItsBootstrapLazily() {
+        run(createContextRunner("listener-bean-lazy-chain", LazyChainJobScanConfiguration.class, LazyChainListenerConfiguration.class), context -> {
+            context.getBean("lazyChainUpstream", OneOffJobBootstrap.class).execute();
+            awaitRecord(context.getBean(CallRecorder.class), "downstream:executed");
+        });
+    }
+    
+    @Test
+    void assertListenerWhichTriggersAPropertiesJobCanInjectItsBootstrapLazily() {
+        run(createContextRunner("listener-bean-properties-chain", JobBeansConfiguration.class, PropertiesChainListenerConfiguration.class)
+                .withPropertyValues(createJobProperties("chainDownstreamJob", "audit")).withPropertyValues(createJobProperties("chainUpstreamJob", "chain")), context -> {
+                    context.getBean("chainUpstreamJobBootstrap", OneOffJobBootstrap.class).execute();
+                    awaitRecord(context.getBean(CallRecorder.class), "audit:after:chainDownstreamJob");
+                });
+    }
+    
+    @Test
+    void assertScopedProxyListenerBeanIsNotAmbiguous() {
+        run(createContextRunner("listener-bean-scoped-proxy", JobBeansConfiguration.class, ScopedProxyListenerConfiguration.class)
+                .withPropertyValues(createJobProperties("scopedProxyJob", "scopedCglib,scopedJdk")), context -> {
+                    CallRecorder recorder = context.getBean(CallRecorder.class);
+                    context.getBean("scopedProxyJobBootstrap", OneOffJobBootstrap.class).execute();
+                    awaitRecord(recorder, "scopedJdk:after:scopedProxyJob");
+                    assertThat(recorder.getRecords(), contains("scopedCglib:before:scopedProxyJob", "scopedJdk:before:scopedProxyJob",
+                            "scopedCglib:after:scopedProxyJob", "scopedJdk:after:scopedProxyJob"));
+                });
+    }
+    
+    @Test
+    void assertListenerBeanExcludedFromAutowiringIsNotUsed() {
+        run(createContextRunner("listener-bean-not-candidate", JobBeansConfiguration.class, NotAutowireCandidateListenerConfiguration.class)
+                .withPropertyValues(createJobProperties("notCandidateJob", "candidate")),
+                context -> assertThat(getJobListeners(context, "notCandidateJobBootstrap"), contains(sameInstance(context.getBean("candidateListener")))));
+    }
+    
+    @Test
+    void assertScopedProxyOfDistributeOnceListenerBeanDoesNotFailJobsWithoutItsType() {
+        run(createContextRunner("listener-bean-unused-scoped-proxy", JobBeansConfiguration.class, ScopedProxyDistributeOnceListenerConfiguration.class)
+                .withPropertyValues(createJobProperties("otherListenerJob", "plain")).withPropertyValues(createJobProperties("noListenerJob", "")),
+                context -> assertThat(getJobListeners(context, "otherListenerJobBootstrap"), contains(sameInstance(context.getBean("plainListener")))));
+    }
+    
+    @Test
+    void assertScopedProxyOfDistributeOnceListenerBeanFailsTheJobWithItsType() {
+        createContextRunner("listener-bean-scoped-distribute", JobBeansConfiguration.class, ScopedProxyDistributeOnceListenerConfiguration.class)
+                .withPropertyValues(createJobProperties("scopedDistributeJob", "scopedDistribute")).run(context -> {
+                    assertNotNull(context.getStartupFailure());
+                    Throwable actual = getRootCause(context.getStartupFailure());
+                    assertThat(actual.getMessage(), containsString("`" + RecordingDistributeOnceElasticJobListener.class.getName() + "`"));
+                    assertThat(actual.getMessage(), containsString("scoped proxy"));
+                });
+    }
+    
     private void assertUnwrapped(final ApplicationContext context, final String bootstrapBeanName) {
         assertTrue(AopUtils.isAopProxy(context.getBean("proxiedDistributeListener")));
         ElasticJobListener actual = getJobListeners(context, bootstrapBeanName).get(0);
@@ -368,6 +442,212 @@ class ElasticJobListenerBeanTest {
     @Configuration(proxyBeanMethods = false)
     @ElasticJobScan(basePackages = "org.apache.shardingsphere.elasticjob.spring.boot.listener.fixture.annotation")
     static class AnnotationJobScanConfiguration {
+    }
+    
+    @Configuration(proxyBeanMethods = false)
+    static class UnusedListenerConfiguration {
+        
+        private static final AtomicInteger CREATED_COUNT = new AtomicInteger();
+        
+        @Bean
+        CallRecorder callRecorder() {
+            return new CallRecorder();
+        }
+        
+        @Bean
+        @Lazy
+        ElasticJobListener lazyListener(final CallRecorder recorder) {
+            CREATED_COUNT.incrementAndGet();
+            return new RecordingElasticJobListener("lazy", recorder);
+        }
+        
+        @Bean
+        @Scope("prototype")
+        ElasticJobListener prototypeListener(final CallRecorder recorder) {
+            CREATED_COUNT.incrementAndGet();
+            return new RecordingElasticJobListener("prototype", recorder);
+        }
+    }
+    
+    @Configuration(proxyBeanMethods = false)
+    @ElasticJobScan(basePackages = "org.apache.shardingsphere.elasticjob.spring.boot.listener.fixture.chain")
+    static class ChainJobScanConfiguration {
+    }
+    
+    @Configuration(proxyBeanMethods = false)
+    static class ChainListenerConfiguration {
+        
+        @Bean
+        CallRecorder callRecorder() {
+            return new CallRecorder();
+        }
+        
+        @Bean
+        ChainListener chainListener(final CallRecorder recorder) {
+            return new ChainListener(recorder);
+        }
+    }
+    
+    @Configuration(proxyBeanMethods = false)
+    @ElasticJobScan(basePackages = "org.apache.shardingsphere.elasticjob.spring.boot.listener.fixture.lazychain")
+    static class LazyChainJobScanConfiguration {
+    }
+    
+    @Configuration(proxyBeanMethods = false)
+    static class LazyChainListenerConfiguration {
+        
+        @Bean
+        CallRecorder callRecorder() {
+            return new CallRecorder();
+        }
+        
+        @Bean
+        LazyChainListener lazyChainListener(final CallRecorder recorder) {
+            return new LazyChainListener(recorder);
+        }
+        
+        @Bean
+        ElasticJobListener auditListener(final CallRecorder recorder) {
+            return new RecordingElasticJobListener("audit", recorder);
+        }
+    }
+    
+    @Configuration(proxyBeanMethods = false)
+    static class PropertiesChainListenerConfiguration {
+        
+        @Bean
+        CallRecorder callRecorder() {
+            return new CallRecorder();
+        }
+        
+        @Bean
+        PropertiesChainListener propertiesChainListener(final CallRecorder recorder) {
+            return new PropertiesChainListener(recorder);
+        }
+        
+        @Bean
+        ElasticJobListener auditListener(final CallRecorder recorder) {
+            return new RecordingElasticJobListener("audit", recorder);
+        }
+    }
+    
+    @Configuration(proxyBeanMethods = false)
+    static class ScopedProxyListenerConfiguration {
+        
+        @Bean
+        CallRecorder callRecorder() {
+            return new CallRecorder();
+        }
+        
+        @Bean
+        @Scope(value = "prototype", proxyMode = ScopedProxyMode.TARGET_CLASS)
+        RecordingElasticJobListener scopedCglibListener(final CallRecorder recorder) {
+            return new RecordingElasticJobListener("scopedCglib", recorder);
+        }
+        
+        @Bean
+        @Scope(value = "prototype", proxyMode = ScopedProxyMode.INTERFACES)
+        RecordingElasticJobListener scopedJdkListener(final CallRecorder recorder) {
+            return new RecordingElasticJobListener("scopedJdk", recorder);
+        }
+    }
+    
+    @Configuration(proxyBeanMethods = false)
+    static class NotAutowireCandidateListenerConfiguration {
+        
+        @Bean
+        CallRecorder callRecorder() {
+            return new CallRecorder();
+        }
+        
+        @Bean
+        ElasticJobListener candidateListener(final CallRecorder recorder) {
+            return new RecordingElasticJobListener("candidate", recorder);
+        }
+        
+        @Bean(autowireCandidate = false)
+        ElasticJobListener excludedListener(final CallRecorder recorder) {
+            return new RecordingElasticJobListener("candidate", recorder);
+        }
+    }
+    
+    @Configuration(proxyBeanMethods = false)
+    static class ScopedProxyDistributeOnceListenerConfiguration {
+        
+        @Bean
+        CallRecorder callRecorder() {
+            return new CallRecorder();
+        }
+        
+        @Bean
+        ElasticJobListener plainListener(final CallRecorder recorder) {
+            return new RecordingElasticJobListener("plain", recorder);
+        }
+        
+        @Bean
+        @Scope(value = "prototype", proxyMode = ScopedProxyMode.TARGET_CLASS)
+        RecordingDistributeOnceElasticJobListener scopedDistributeListener(final CallRecorder recorder) {
+            return new RecordingDistributeOnceElasticJobListener("scopedDistribute", recorder);
+        }
+    }
+    
+    /**
+     * Triggers a downstream job after the upstream job.
+     */
+    static class ChainListener extends RecordingElasticJobListener {
+        
+        @Autowired
+        @Qualifier("chainDownstream")
+        private OneOffJobBootstrap downstream;
+        
+        ChainListener(final CallRecorder recorder) {
+            super("chain", recorder);
+        }
+        
+        @Override
+        public void afterJobExecuted(final ShardingContexts shardingContexts) {
+            downstream.execute();
+        }
+    }
+    
+    /**
+     * Triggers a downstream job which has listeners of its own.
+     */
+    static class LazyChainListener extends RecordingElasticJobListener {
+        
+        @Autowired
+        @Lazy
+        @Qualifier("lazyChainDownstream")
+        private OneOffJobBootstrap downstream;
+        
+        LazyChainListener(final CallRecorder recorder) {
+            super("chain", recorder);
+        }
+        
+        @Override
+        public void afterJobExecuted(final ShardingContexts shardingContexts) {
+            downstream.execute();
+        }
+    }
+    
+    /**
+     * Triggers a downstream job which is configured by {@code elasticjob.jobs}.
+     */
+    static class PropertiesChainListener extends RecordingElasticJobListener {
+        
+        @Autowired
+        @Lazy
+        @Qualifier("chainDownstreamJobBootstrap")
+        private OneOffJobBootstrap downstream;
+        
+        PropertiesChainListener(final CallRecorder recorder) {
+            super("chain", recorder);
+        }
+        
+        @Override
+        public void afterJobExecuted(final ShardingContexts shardingContexts) {
+            downstream.execute();
+        }
     }
     
     @Configuration(proxyBeanMethods = false)

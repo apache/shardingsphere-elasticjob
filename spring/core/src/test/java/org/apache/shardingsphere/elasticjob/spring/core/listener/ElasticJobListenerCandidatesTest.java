@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.spring.core.listener;
 
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.UnusableElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.listener.AbstractDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
@@ -24,26 +25,29 @@ import org.junit.jupiter.api.Test;
 import org.springframework.aop.TargetSource;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.aop.support.AopUtils;
-import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.config.BeanDefinition;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
+import org.springframework.beans.factory.support.AbstractBeanDefinition;
+import org.springframework.beans.factory.support.BeanDefinitionBuilder;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Scope;
-import org.springframework.core.annotation.Order;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
+import java.util.stream.StreamSupport;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.sameInstance;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ElasticJobListenerCandidatesTest {
@@ -52,32 +56,79 @@ class ElasticJobListenerCandidatesTest {
     void assertGetCandidatesWithoutListenerBeans() {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.refresh();
-            assertTrue(ElasticJobListenerCandidates.getCandidates(context.getBeanProvider(ElasticJobListener.class)).isEmpty());
+            assertFalse(ElasticJobListenerCandidates.getCandidates(context.getBeanFactory()).iterator().hasNext());
         }
     }
     
     @Test
-    void assertGetCandidatesInOrderOfBeans() {
-        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(OrderedListenerConfiguration.class)) {
-            assertThat(ElasticJobListenerCandidates.getCandidates(context.getBeanProvider(ElasticJobListener.class)).stream().map(each -> (String) each.getType()).collect(Collectors.toList()),
-                    contains("first", "second", "unordered"));
+    void assertGetCandidatesDoesNotCreateBeansBeforeTheyAreIterated() {
+        DefaultListableBeanFactory beanFactory = new DefaultListableBeanFactory();
+        AtomicInteger createdCount = new AtomicInteger();
+        beanFactory.registerBeanDefinition("listener", BeanDefinitionBuilder.genericBeanDefinition(PlainListener.class, () -> {
+            createdCount.incrementAndGet();
+            return new PlainListener("plain");
+        }).setScope(BeanDefinition.SCOPE_PROTOTYPE).getBeanDefinition());
+        Iterable<ElasticJobListener> actual = ElasticJobListenerCandidates.getCandidates(beanFactory);
+        assertThat(createdCount.get(), is(0));
+        actual.iterator();
+        assertThat(createdCount.get(), is(1));
+    }
+    
+    @Test
+    void assertGetCandidatesOfAllListenerBeans() {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(SeveralListenerConfiguration.class)) {
+            assertThat(StreamSupport.stream(ElasticJobListenerCandidates.getCandidates(context.getBeanFactory()).spliterator(), false)
+                    .map(each -> (String) each.getType()).collect(Collectors.toList()), containsInAnyOrder("first", "second"));
+        }
+    }
+    
+    @Test
+    void assertGetCandidatesWithoutBeansExcludedFromAutowiring() {
+        DefaultListableBeanFactory parent = new DefaultListableBeanFactory();
+        parent.registerBeanDefinition("excludedOfParent", createListenerDefinition(false));
+        DefaultListableBeanFactory beanFactory = new DefaultListableBeanFactory(parent);
+        beanFactory.registerBeanDefinition("excluded", createListenerDefinition(false));
+        beanFactory.registerBeanDefinition("included", createListenerDefinition(true));
+        assertThat(getAll(beanFactory), contains(sameInstance(beanFactory.getBean("included"))));
+    }
+    
+    @Test
+    void assertGetCandidatesOfParentBeanFactory() {
+        DefaultListableBeanFactory parent = new DefaultListableBeanFactory();
+        PlainListener listener = new PlainListener("plain");
+        parent.registerSingleton("listener", listener);
+        assertThat(getAll(new DefaultListableBeanFactory(parent)), contains(sameInstance(listener)));
+    }
+    
+    @Test
+    void assertGetCandidatesWithoutScopedTarget() {
+        DefaultListableBeanFactory beanFactory = new DefaultListableBeanFactory();
+        PlainListener listener = new PlainListener("plain");
+        beanFactory.registerSingleton("listener", listener);
+        beanFactory.registerSingleton("scopedTarget.listener", new PlainListener("plain"));
+        assertThat(getAll(beanFactory), contains(sameInstance(listener)));
+    }
+    
+    @Test
+    void assertGetCandidatesWithoutNullBeans() {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(NullListenerConfiguration.class)) {
+            assertFalse(ElasticJobListenerCandidates.getCandidates(context.getBeanFactory()).iterator().hasNext());
         }
     }
     
     @Test
     void assertGetCandidatesOfSingletonBeanReturnsTheSameInstance() {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(SingletonListenerConfiguration.class)) {
-            ObjectProvider<ElasticJobListener> provider = context.getBeanProvider(ElasticJobListener.class);
-            assertThat(getFirst(provider), sameInstance(getFirst(provider)));
+            assertThat(getFirst(context.getBeanFactory()), sameInstance(getFirst(context.getBeanFactory())));
         }
     }
     
     @Test
-    void assertGetCandidatesOfPrototypeBeanReturnsNewInstanceOfEachCall() {
+    void assertGetCandidatesOfPrototypeBeanReturnsNewInstanceOfEachIteration() {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(PrototypeListenerConfiguration.class)) {
-            ObjectProvider<ElasticJobListener> provider = context.getBeanProvider(ElasticJobListener.class);
-            ElasticJobListener first = getFirst(provider);
-            ElasticJobListener second = getFirst(provider);
+            Iterable<ElasticJobListener> candidates = ElasticJobListenerCandidates.getCandidates(context.getBeanFactory());
+            ElasticJobListener first = candidates.iterator().next();
+            ElasticJobListener second = candidates.iterator().next();
             assertThat(first, not(sameInstance(second)));
             assertThat(first.getClass(), is(DistributeOnceListener.class));
             assertThat(second.getClass(), is(DistributeOnceListener.class));
@@ -89,14 +140,14 @@ class ElasticJobListenerCandidatesTest {
         PlainListener target = new PlainListener("plain");
         ElasticJobListener proxy = createProxy(target, true);
         assertTrue(AopUtils.isCglibProxy(proxy));
-        assertThat(getFirst(createProvider(proxy)), sameInstance(proxy));
+        assertThat(getFirst(createBeanFactory(proxy)), sameInstance(proxy));
     }
     
     @Test
     void assertGetCandidatesKeepsJdkProxyOfPlainListener() {
         ElasticJobListener proxy = createProxy(new PlainListener("plain"), false);
         assertTrue(AopUtils.isJdkDynamicProxy(proxy));
-        assertThat(getFirst(createProvider(proxy)), sameInstance(proxy));
+        assertThat(getFirst(createBeanFactory(proxy)), sameInstance(proxy));
     }
     
     @Test
@@ -104,7 +155,7 @@ class ElasticJobListenerCandidatesTest {
         DistributeOnceListener target = new DistributeOnceListener();
         ElasticJobListener proxy = createProxy(target, true);
         assertTrue(AopUtils.isCglibProxy(proxy));
-        assertThat(getFirst(createProvider(proxy)), sameInstance(target));
+        assertThat(getFirst(createBeanFactory(proxy)), sameInstance(target));
     }
     
     @Test
@@ -113,14 +164,14 @@ class ElasticJobListenerCandidatesTest {
         ElasticJobListener proxy = createProxy(target, false);
         assertTrue(AopUtils.isJdkDynamicProxy(proxy));
         assertFalse(proxy instanceof AbstractDistributeOnceElasticJobListener);
-        assertThat(getFirst(createProvider(proxy)), sameInstance(target));
+        assertThat(getFirst(createBeanFactory(proxy)), sameInstance(target));
     }
     
     @Test
     void assertGetCandidatesUnwrapsNestedProxiesOfDistributeOnceListener() {
         DistributeOnceListener target = new DistributeOnceListener();
         ElasticJobListener proxy = createProxy(createProxy(target, true), false);
-        assertThat(getFirst(createProvider(proxy)), sameInstance(target));
+        assertThat(getFirst(createBeanFactory(proxy)), sameInstance(target));
     }
     
     @Test
@@ -129,8 +180,9 @@ class ElasticJobListenerCandidatesTest {
         proxyFactory.setTargetSource(new NewTargetEachTimeSource());
         proxyFactory.setProxyTargetClass(true);
         ElasticJobListener proxy = (ElasticJobListener) proxyFactory.getProxy();
-        IllegalStateException actual = assertThrows(IllegalStateException.class, () -> ElasticJobListenerCandidates.getCandidates(createProvider(proxy)));
-        assertThat(actual.getMessage(), containsString(DistributeOnceListener.class.getName()));
+        ElasticJobListener actual = getFirst(createBeanFactory(proxy));
+        assertThat(actual, instanceOf(UnusableElasticJobListener.class));
+        assertThat(actual.getType(), is("distributeOnce"));
     }
     
     @Test
@@ -142,22 +194,32 @@ class ElasticJobListenerCandidatesTest {
         DefaultListableBeanFactory beanFactory = new DefaultListableBeanFactory();
         beanFactory.registerSingleton("a", plainProxy);
         beanFactory.registerSingleton("b", distributeOnceProxy);
-        List<ElasticJobListener> actual = new ArrayList<>(ElasticJobListenerCandidates.getCandidates(beanFactory.getBeanProvider(ElasticJobListener.class)));
+        List<ElasticJobListener> actual = getAll(beanFactory);
         assertThat(actual.size(), is(2));
         assertThat(actual.get(0), sameInstance(plainProxy));
         assertThat(actual.get(1), sameInstance(target));
     }
     
-    private ElasticJobListener getFirst(final ObjectProvider<ElasticJobListener> provider) {
-        return ElasticJobListenerCandidates.getCandidates(provider).iterator().next();
+    private ElasticJobListener getFirst(final ConfigurableListableBeanFactory beanFactory) {
+        return ElasticJobListenerCandidates.getCandidates(beanFactory).iterator().next();
     }
     
-    private ObjectProvider<ElasticJobListener> createProvider(final ElasticJobListener... listeners) {
-        DefaultListableBeanFactory beanFactory = new DefaultListableBeanFactory();
+    private List<ElasticJobListener> getAll(final ConfigurableListableBeanFactory beanFactory) {
+        return StreamSupport.stream(ElasticJobListenerCandidates.getCandidates(beanFactory).spliterator(), false).collect(Collectors.toList());
+    }
+    
+    private DefaultListableBeanFactory createBeanFactory(final ElasticJobListener... listeners) {
+        DefaultListableBeanFactory result = new DefaultListableBeanFactory();
         for (int i = 0; i < listeners.length; i++) {
-            beanFactory.registerSingleton("listener" + i, listeners[i]);
+            result.registerSingleton("listener" + i, listeners[i]);
         }
-        return beanFactory.getBeanProvider(ElasticJobListener.class);
+        return result;
+    }
+    
+    private BeanDefinition createListenerDefinition(final boolean autowireCandidate) {
+        AbstractBeanDefinition result = BeanDefinitionBuilder.genericBeanDefinition(PlainListener.class).addConstructorArgValue("plain").getBeanDefinition();
+        result.setAutowireCandidate(autowireCandidate);
+        return result;
     }
     
     private ElasticJobListener createProxy(final ElasticJobListener target, final boolean proxyTargetClass) {
@@ -167,23 +229,25 @@ class ElasticJobListenerCandidatesTest {
     }
     
     @Configuration(proxyBeanMethods = false)
-    static class OrderedListenerConfiguration {
+    static class SeveralListenerConfiguration {
         
         @Bean
-        ElasticJobListener unorderedListener() {
-            return new PlainListener("unordered");
+        ElasticJobListener firstListener() {
+            return new PlainListener("first");
         }
         
         @Bean
-        @Order(2)
         ElasticJobListener secondListener() {
             return new PlainListener("second");
         }
+    }
+    
+    @Configuration(proxyBeanMethods = false)
+    static class NullListenerConfiguration {
         
         @Bean
-        @Order(1)
-        ElasticJobListener firstListener() {
-            return new PlainListener("first");
+        ElasticJobListener nullListener() {
+            return null;
         }
     }
     

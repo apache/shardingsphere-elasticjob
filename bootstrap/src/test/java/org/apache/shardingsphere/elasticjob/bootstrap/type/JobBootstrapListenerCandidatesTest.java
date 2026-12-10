@@ -24,6 +24,7 @@ import org.apache.shardingsphere.elasticjob.bootstrap.type.fixture.RecordingDist
 import org.apache.shardingsphere.elasticjob.bootstrap.type.fixture.RecordingElasticJobListener;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.fixture.SpiRecordingElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduler;
 import org.apache.shardingsphere.elasticjob.kernel.listener.AbstractDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
@@ -38,6 +39,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -46,6 +49,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -67,6 +71,8 @@ class JobBootstrapListenerCandidatesTest {
     
     private final Collection<JobBootstrap> bootstraps = new LinkedList<>();
     
+    private final Collection<String> partlyShutDownJobNames = new LinkedList<>();
+    
     private final List<String> records = new CopyOnWriteArrayList<>();
     
     private CoordinatorRegistryCenter regCenter;
@@ -82,6 +88,8 @@ class JobBootstrapListenerCandidatesTest {
     void tearDown() {
         bootstraps.forEach(JobBootstrap::shutdown);
         regCenter.close();
+        // The listeners of these jobs are still registered, so their notify executors are only removed after the registry center is closed.
+        partlyShutDownJobNames.forEach(JobRegistry.getInstance()::shutdown);
     }
     
     @Test
@@ -238,6 +246,64 @@ class JobBootstrapListenerCandidatesTest {
     }
     
     @Test
+    void assertDistributeOnceCandidateCanServeAnotherJobAfterTheJobIsRemoved() {
+        RecordingDistributeOnceElasticJobListener candidate = new RecordingDistributeOnceElasticJobListener("distributeListener", records);
+        register(new ScheduleJobBootstrap(regCenter, new CountingSimpleJob(), createScheduleJobConfiguration("removed_job_a", "distributeListener"), Collections.singletonList(candidate))).schedule();
+        // Removing the data of the job shuts its instances down, like removeJobConfiguration of the lifecycle API.
+        regCenter.remove("/removed_job_a");
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).ignoreExceptions().until(() -> null != register(
+                new ScheduleJobBootstrap(regCenter, new CountingSimpleJob(), createScheduleJobConfiguration("removed_job_b", "distributeListener"), Collections.singletonList(candidate))));
+    }
+    
+    @Test
+    void assertDistributeOnceCandidateIsReleasedWhenBootstrapCannotBeCreated() {
+        RecordingDistributeOnceElasticJobListener candidate = new RecordingDistributeOnceElasticJobListener("distributeListener", records);
+        assertThrows(ServiceProviderNotFoundException.class, () -> new OneOffJobBootstrap(regCenter, new CountingSimpleJob(),
+                createJobConfigurationWithUnknownErrorHandler("not_created_job_a", false), Collections.singletonList(candidate)));
+        assertDoesNotThrow(() -> register(new OneOffJobBootstrap(regCenter, new CountingSimpleJob(), createJobConfiguration("not_created_job_b", false, "distributeListener"),
+                Collections.singletonList(candidate))));
+    }
+    
+    @Test
+    void assertDistributeOnceCandidateStaysBoundWhenAnotherBootstrapOfItsJobCannotBeCreated() {
+        RecordingDistributeOnceElasticJobListener candidate = new RecordingDistributeOnceElasticJobListener("distributeListener", records);
+        register(new OneOffJobBootstrap(regCenter, new CountingSimpleJob(), createJobConfiguration("running_job", false, "distributeListener"), Collections.singletonList(candidate)));
+        assertThrows(ServiceProviderNotFoundException.class,
+                () -> new OneOffJobBootstrap(regCenter, new CountingSimpleJob(), createJobConfigurationWithUnknownErrorHandler("running_job", true), Collections.singletonList(candidate)));
+        assertThrows(JobConfigurationException.class,
+                () -> new OneOffJobBootstrap(regCenter, new CountingSimpleJob(), createJobConfiguration("other_job", false, "distributeListener"), Collections.singletonList(candidate)));
+    }
+    
+    @Test
+    void assertDistributeOnceCandidateIsReleasedWhenShutdownFails() {
+        RecordingDistributeOnceElasticJobListener candidate = new RecordingDistributeOnceElasticJobListener("distributeListener", records);
+        AtomicBoolean broken = new AtomicBoolean();
+        OneOffJobBootstrap bootstrap = new OneOffJobBootstrap(createBreakableRegistryCenter(broken), new CountingSimpleJob(),
+                createJobConfiguration("broken_shutdown_job_a", false, "distributeListener"), Collections.singletonList(candidate));
+        broken.set(true);
+        assertThrows(IllegalStateException.class, bootstrap::shutdown);
+        partlyShutDownJobNames.add("broken_shutdown_job_a");
+        broken.set(false);
+        assertDoesNotThrow(() -> register(new OneOffJobBootstrap(regCenter, new CountingSimpleJob(), createJobConfiguration("broken_shutdown_job_b", false, "distributeListener"),
+                Collections.singletonList(candidate))));
+    }
+    
+    @Test
+    void assertDistributeOnceCandidateIsReleasedWhenTheRegistryCenterFailsWhileTheJobIsRemoved() {
+        RecordingDistributeOnceElasticJobListener candidate = new RecordingDistributeOnceElasticJobListener("distributeListener", records);
+        AtomicBoolean broken = new AtomicBoolean();
+        new OneOffJobBootstrap(createBreakableRegistryCenter(broken), new CountingSimpleJob(), createJobConfiguration("broken_removal_job_a", false, "distributeListener"),
+                Collections.singletonList(candidate));
+        broken.set(true);
+        // The registry shuts the scheduler down like this when the instance of the job is removed.
+        assertThrows(IllegalStateException.class, () -> JobRegistry.getInstance().shutdown("broken_removal_job_a"));
+        partlyShutDownJobNames.add("broken_removal_job_a");
+        broken.set(false);
+        assertDoesNotThrow(() -> register(new OneOffJobBootstrap(regCenter, new CountingSimpleJob(), createJobConfiguration("broken_removal_job_b", false, "distributeListener"),
+                Collections.singletonList(candidate))));
+    }
+    
+    @Test
     void assertDistributeOnceCandidatesOfEachJob() throws ReflectiveOperationException {
         RecordingDistributeOnceElasticJobListener first = new RecordingDistributeOnceElasticJobListener("distributeListener", records);
         RecordingDistributeOnceElasticJobListener second = new RecordingDistributeOnceElasticJobListener("distributeListener", records);
@@ -260,6 +326,23 @@ class JobBootstrapListenerCandidatesTest {
         awaitRecord("sharedListener:after:plain_job_a");
         awaitRecord("sharedListener:after:plain_job_b");
         assertThat(records, hasItems("sharedListener:before:plain_job_a", "sharedListener:before:plain_job_b"));
+    }
+    
+    private JobConfiguration createJobConfigurationWithUnknownErrorHandler(final String jobName, final boolean overwrite) {
+        return JobConfiguration.newBuilder(jobName, 1).overwrite(overwrite).jobErrorHandlerType("NOT_EXISTING").jobListenerTypes("distributeListener").build();
+    }
+    
+    private CoordinatorRegistryCenter createBreakableRegistryCenter(final AtomicBoolean broken) {
+        return (CoordinatorRegistryCenter) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{CoordinatorRegistryCenter.class}, (proxy, method, args) -> {
+            if (broken.get() && method.getDeclaringClass() != Object.class) {
+                throw new IllegalStateException("The registry center is broken.");
+            }
+            try {
+                return method.invoke(regCenter, args);
+            } catch (final InvocationTargetException ex) {
+                throw ex.getTargetException();
+            }
+        });
     }
     
     private <T extends JobBootstrap> T register(final T bootstrap) {

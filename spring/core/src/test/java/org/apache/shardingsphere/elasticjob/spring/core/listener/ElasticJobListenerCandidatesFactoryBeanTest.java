@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.spring.core.listener;
 
+import com.google.common.collect.Lists;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
@@ -26,8 +27,6 @@ import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.support.BeanDefinitionBuilder;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 
-import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 
 import static org.hamcrest.CoreMatchers.is;
@@ -42,7 +41,7 @@ class ElasticJobListenerCandidatesFactoryBeanTest {
     
     @Test
     void assertGetObjectType() {
-        assertThat(new ElasticJobListenerCandidatesFactoryBean().getObjectType(), is(Collection.class));
+        assertThat(new ElasticJobListenerCandidatesFactoryBean().getObjectType(), is(Iterable.class));
     }
     
     @Test
@@ -52,7 +51,7 @@ class ElasticJobListenerCandidatesFactoryBeanTest {
     
     @Test
     void assertGetObjectWithoutListenerBeans() {
-        assertTrue(createFactoryBean(new DefaultListableBeanFactory()).getObject().isEmpty());
+        assertFalse(createFactoryBean(new DefaultListableBeanFactory()).getObject().iterator().hasNext());
     }
     
     @Test
@@ -62,7 +61,7 @@ class ElasticJobListenerCandidatesFactoryBeanTest {
         beanFactory.registerSingleton("singletonListener", singleton);
         beanFactory.registerBeanDefinition("prototypeListener", BeanDefinitionBuilder.genericBeanDefinition(Listener.class).setScope(BeanDefinition.SCOPE_PROTOTYPE).getBeanDefinition());
         ElasticJobListenerCandidatesFactoryBean factoryBean = createFactoryBean(beanFactory);
-        assertCandidatesOfTwoJobs(new ArrayList<>(factoryBean.getObject()), new ArrayList<>(factoryBean.getObject()), singleton);
+        assertCandidatesOfTwoJobs(Lists.newArrayList(factoryBean.getObject()), Lists.newArrayList(factoryBean.getObject()), singleton);
     }
     
     @Test
@@ -75,11 +74,11 @@ class ElasticJobListenerCandidatesFactoryBeanTest {
             beanFactory.registerBeanDefinition(each, BeanDefinitionBuilder.genericBeanDefinition(CandidatesHolder.class)
                     .addConstructorArgValue(BeanDefinitionBuilder.genericBeanDefinition(ElasticJobListenerCandidatesFactoryBean.class).getBeanDefinition()).getBeanDefinition());
         }
-        assertCandidatesOfTwoJobs(new ArrayList<>(beanFactory.getBean("firstBootstrap", CandidatesHolder.class).getCandidates()),
-                new ArrayList<>(beanFactory.getBean("secondBootstrap", CandidatesHolder.class).getCandidates()), singleton);
+        assertCandidatesOfTwoJobs(Lists.newArrayList(beanFactory.getBean("firstBootstrap", CandidatesHolder.class).getCandidates()),
+                Lists.newArrayList(beanFactory.getBean("secondBootstrap", CandidatesHolder.class).getCandidates()), singleton);
     }
     
-    private void assertCandidatesOfTwoJobs(final List<ElasticJobListener> first, final List<ElasticJobListener> second, final Listener singleton) {
+    private void assertCandidatesOfTwoJobs(final List<? extends ElasticJobListener> first, final List<? extends ElasticJobListener> second, final Listener singleton) {
         assertThat(first, hasSize(2));
         assertThat(second, hasSize(2));
         assertTrue(first.stream().anyMatch(each -> each == singleton));
@@ -87,7 +86,7 @@ class ElasticJobListenerCandidatesFactoryBeanTest {
         assertThat(getPrototypeInstance(first, singleton), not(sameInstance(getPrototypeInstance(second, singleton))));
     }
     
-    private ElasticJobListener getPrototypeInstance(final List<ElasticJobListener> candidates, final Listener singleton) {
+    private ElasticJobListener getPrototypeInstance(final List<? extends ElasticJobListener> candidates, final Listener singleton) {
         return candidates.stream().filter(each -> each != singleton).findFirst().orElseThrow(IllegalStateException::new);
     }
     
@@ -101,7 +100,7 @@ class ElasticJobListenerCandidatesFactoryBeanTest {
     @Getter
     public static class CandidatesHolder {
         
-        private final Collection<? extends ElasticJobListener> candidates;
+        private final Iterable<? extends ElasticJobListener> candidates;
     }
     
     public static class Listener implements ElasticJobListener {
