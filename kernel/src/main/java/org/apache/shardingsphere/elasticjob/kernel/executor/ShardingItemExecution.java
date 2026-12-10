@@ -25,14 +25,14 @@ import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Execution of one sharding item in one round of the job.
  *
  * <p>
  * With an execution timeout, two threads race to report the result of the sharding item: the thread executing it when the job returns or fails,
- * and the thread waiting for it when the timeout elapses. Whoever completes the execution first reports the result, the other one discards its own.
+ * and the thread waiting for it when the timeout elapses or when it is interrupted. Whoever completes the execution first reports the result,
+ * the other one discards its own.
  * </p>
  */
 @RequiredArgsConstructor
@@ -44,7 +44,7 @@ final class ShardingItemExecution {
     @Getter
     private final JobExecutionEvent startEvent;
     
-    private final AtomicBoolean completed = new AtomicBoolean();
+    private boolean completed;
     
     @Getter
     private volatile long startNanos;
@@ -75,12 +75,22 @@ final class ShardingItemExecution {
     }
     
     /**
-     * Try to complete the execution.
+     * Complete the execution and report its result, unless it has already been completed.
      *
+     * <p>
+     * The result is reported while the execution is locked, so when this method returns, the result has been reported, no matter by which thread.
+     * </p>
+     *
+     * @param report reports the result of the sharding item
      * @return {@code true} if the execution is completed by this call, {@code false} if it has already been completed by another thread
      */
-    boolean tryComplete() {
-        return completed.compareAndSet(false, true);
+    synchronized boolean complete(final Runnable report) {
+        if (completed) {
+            return false;
+        }
+        completed = true;
+        report.run();
+        return true;
     }
     
     /**

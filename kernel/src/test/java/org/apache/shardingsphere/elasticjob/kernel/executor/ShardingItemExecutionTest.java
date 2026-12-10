@@ -17,13 +17,18 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.executor;
 
+import com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent.ExecutionSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -46,24 +51,43 @@ class ShardingItemExecutionTest {
     }
     
     @Test
-    void assertTryCompleteSucceedsOnlyOnce() {
+    void assertCompleteSucceedsOnlyOnce() {
         ShardingItemExecution execution = createExecution(0);
-        assertTrue(execution.tryComplete());
-        assertFalse(execution.tryComplete());
+        AtomicInteger reportCount = new AtomicInteger();
+        assertTrue(execution.complete(reportCount::incrementAndGet));
+        assertFalse(execution.complete(reportCount::incrementAndGet));
+        assertThat(reportCount.get(), is(1));
     }
     
     @Test
-    void assertTryCompleteSucceedsForOnlyOneOfConcurrentThreads() throws InterruptedException {
+    @Timeout(10)
+    void assertCompleteReturnsAfterTheReportOfAnotherThread() throws InterruptedException {
         ShardingItemExecution execution = createExecution(0);
-        AtomicBoolean firstCompleted = new AtomicBoolean();
-        AtomicBoolean secondCompleted = new AtomicBoolean();
-        Thread first = new Thread(() -> firstCompleted.set(execution.tryComplete()));
-        Thread second = new Thread(() -> secondCompleted.set(execution.tryComplete()));
+        CountDownLatch reporting = new CountDownLatch(1);
+        CountDownLatch reportReleased = new CountDownLatch(1);
+        AtomicBoolean reported = new AtomicBoolean();
+        Thread first = new Thread(() -> execution.complete(() -> {
+            reporting.countDown();
+            Uninterruptibles.awaitUninterruptibly(reportReleased);
+            reported.set(true);
+        }));
+        AtomicBoolean secondCompleted = new AtomicBoolean(true);
+        AtomicBoolean reportedWhenSecondReturned = new AtomicBoolean();
+        Thread second = new Thread(() -> {
+            secondCompleted.set(execution.complete(() -> {
+            }));
+            reportedWhenSecondReturned.set(reported.get());
+        });
         first.start();
+        assertTrue(reporting.await(5L, TimeUnit.SECONDS));
         second.start();
+        second.join(100L);
+        assertTrue(second.isAlive());
+        reportReleased.countDown();
         first.join();
         second.join();
-        assertTrue(firstCompleted.get() ^ secondCompleted.get());
+        assertFalse(secondCompleted.get());
+        assertTrue(reportedWhenSecondReturned.get());
     }
     
     private ShardingItemExecution createExecution(final int item) {

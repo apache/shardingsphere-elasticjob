@@ -17,6 +17,8 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.executor;
 
+import com.google.common.base.Throwables;
+import com.google.common.collect.Lists;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.api.ElasticJob;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
@@ -31,6 +33,7 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.env.IpUtils;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.ExceptionUtils;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionEnvironmentException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionTimeoutException;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.context.TaskContext;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
@@ -39,8 +42,11 @@ import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent.
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
@@ -48,7 +54,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -199,7 +204,7 @@ public final class ElasticJobExecutor {
         // Every sharding item, even the only one, is executed by the executor service, so that it can be interrupted when it times out.
         // The current thread waits for them instead of any other thread, so no extra thread has to be created, nor to be released on shutdown.
         BlockingQueue<ShardingItemExecution> startedExecutions = new LinkedBlockingQueue<>();
-        int submittedCount = 0;
+        List<ShardingItemExecution> submittedExecutions = new ArrayList<>(shardingContexts.getShardingItemParameters().size());
         for (int each : shardingContexts.getShardingItemParameters().keySet()) {
             ShardingItemExecution execution = createExecution(jobConfig, shardingContexts, executionSource, each);
             ExecutorService executorService = executorServiceReloader.getExecutorService();
@@ -210,60 +215,102 @@ public final class ElasticJobExecutor {
                 execution.start(startedExecutions);
                 processItem(jobConfig, shardingContexts, execution, itemErrorMessages);
             }));
-            submittedCount++;
+            submittedExecutions.add(execution);
         }
-        Collection<JobExecutionTimeoutException> timeoutExceptions = awaitExecutions(jobConfig, startedExecutions, submittedCount, itemErrorMessages);
-        // The error handler is called after all sharding items have been waited for, so that a slow or throwing error handler cannot delay the others.
-        JobErrorHandler jobErrorHandler = jobErrorHandlerReloader.getJobErrorHandler();
-        for (JobExecutionTimeoutException each : timeoutExceptions) {
-            jobErrorHandler.handleException(jobConfig.getJobName(), each);
-        }
-    }
-    
-    private Collection<JobExecutionTimeoutException> awaitExecutions(final JobConfiguration jobConfig, final BlockingQueue<ShardingItemExecution> startedExecutions,
-                                                                     final int executionCount, final Map<Integer, String> itemErrorMessages) {
-        Collection<JobExecutionTimeoutException> result = new LinkedList<>();
-        long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(jobConfig.getExecutionTimeoutMillis());
+        Collection<JobExecutionTimeoutException> timeoutExceptions = new LinkedList<>();
         try {
-            // The timeout is counted from the moment a sharding item starts, so sharding items are waited for in the order they start, which is also the order of their deadlines.
-            for (int i = 0; i < executionCount; i++) {
-                ShardingItemExecution execution = startedExecutions.take();
-                if (!awaitCompletion(execution, timeoutNanos)) {
-                    result.add(reportTimeout(jobConfig, execution, itemErrorMessages));
-                }
-            }
+            awaitDeadlines(jobConfig, startedExecutions, submittedExecutions.size(), itemErrorMessages, timeoutExceptions);
         } catch (final InterruptedException ex) {
+            cancelUnfinished(jobConfig, submittedExecutions, itemErrorMessages);
             Thread.currentThread().interrupt();
         }
-        return result;
+        // The error handler is called once all deadlines have been checked, so that a slow or throwing error handler cannot delay the timeouts of the other sharding items.
+        Map<Integer, Throwable> thrown = handleTimeouts(jobConfig, timeoutExceptions);
+        awaitReturns(submittedExecutions, thrown);
+        // As without execution timeout, an exception thrown by the error handler only reaches the caller if the job has a single sharding item.
+        if (1 == submittedExecutions.size()) {
+            thrown.values().stream().findFirst().ifPresent(this::rethrow);
+        }
+        thrown.forEach((item, cause) -> log.warn("Job '{}' sharding item {} threw an exception, ignore it.", jobConfig.getJobName(), item, cause));
     }
     
-    private boolean awaitCompletion(final ShardingItemExecution execution, final long timeoutNanos) throws InterruptedException {
-        Future<?> future = execution.getFuture();
-        try {
-            try {
-                future.get(timeoutNanos - (System.nanoTime() - execution.getStartNanos()), TimeUnit.NANOSECONDS);
-            } catch (final TimeoutException ex) {
-                if (execution.tryComplete()) {
-                    return false;
+    private void awaitDeadlines(final JobConfiguration jobConfig, final BlockingQueue<ShardingItemExecution> startedExecutions, final int executionCount,
+                                final Map<Integer, String> itemErrorMessages, final Collection<JobExecutionTimeoutException> timeoutExceptions) throws InterruptedException {
+        long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(jobConfig.getExecutionTimeoutMillis());
+        // The timeout is counted from the moment a sharding item starts, so sharding items are waited for in the order they start, which is also the order of their deadlines.
+        for (int i = 0; i < executionCount; i++) {
+            ShardingItemExecution execution = startedExecutions.take();
+            if (!isReturnedBeforeDeadline(execution, timeoutNanos)) {
+                JobExecutionTimeoutException cause = new JobExecutionTimeoutException(jobConfig.getJobName(), execution.getItem(), jobConfig.getExecutionTimeoutMillis());
+                // A sharding item which has completed by itself, and is only still in the error handler, has not timed out.
+                if (execution.complete(() -> reportTimeout(execution, cause, itemErrorMessages))) {
+                    timeoutExceptions.add(cause);
                 }
-                // The sharding item has just completed by itself, wait until it has reported its result.
-                future.get();
             }
-        } catch (final ExecutionException ex) {
-            log.warn("Job '{}' sharding item {} threw an exception out of its executor thread, ignore it.", execution.getStartEvent().getJobName(), execution.getItem(), ex.getCause());
+        }
+    }
+    
+    private boolean isReturnedBeforeDeadline(final ShardingItemExecution execution, final long timeoutNanos) throws InterruptedException {
+        try {
+            execution.getFuture().get(timeoutNanos - (System.nanoTime() - execution.getStartNanos()), TimeUnit.NANOSECONDS);
+        } catch (final TimeoutException ex) {
+            return false;
+        } catch (final ExecutionException ignored) {
+            // The exception is dealt with after all deadlines have been checked.
         }
         return true;
     }
     
-    private JobExecutionTimeoutException reportTimeout(final JobConfiguration jobConfig, final ShardingItemExecution execution, final Map<Integer, String> itemErrorMessages) {
-        JobExecutionTimeoutException result = new JobExecutionTimeoutException(jobConfig.getJobName(), execution.getItem(), jobConfig.getExecutionTimeoutMillis());
-        result.setStackTrace(execution.getThread().getStackTrace());
+    private void reportTimeout(final ShardingItemExecution execution, final JobExecutionTimeoutException cause, final Map<Integer, String> itemErrorMessages) {
+        cause.setStackTrace(execution.getThread().getStackTrace());
         execution.getFuture().cancel(true);
-        String failureCause = ExceptionUtils.transform(result);
-        jobFacade.postJobExecutionEvent(execution.getStartEvent().executionFailure(failureCause));
-        itemErrorMessages.put(execution.getItem(), failureCause);
+        reportFailure(execution, cause, itemErrorMessages);
+    }
+    
+    private void cancelUnfinished(final JobConfiguration jobConfig, final List<ShardingItemExecution> executions, final Map<Integer, String> itemErrorMessages) {
+        // The last submitted are cancelled first, so that those still queued cannot take over the threads which the cancellation of the running ones frees.
+        for (ShardingItemExecution each : Lists.reverse(executions)) {
+            each.complete(() -> {
+                each.getFuture().cancel(true);
+                reportFailure(each, new InterruptedException(String.format("Execution of sharding item %d of job '%s' was cancelled, as the thread waiting for it was interrupted.",
+                        each.getItem(), jobConfig.getJobName())), itemErrorMessages);
+            });
+        }
+    }
+    
+    private Map<Integer, Throwable> handleTimeouts(final JobConfiguration jobConfig, final Collection<JobExecutionTimeoutException> timeoutExceptions) {
+        Map<Integer, Throwable> result = new LinkedHashMap<>();
+        JobErrorHandler jobErrorHandler = jobErrorHandlerReloader.getJobErrorHandler();
+        for (JobExecutionTimeoutException each : timeoutExceptions) {
+            try {
+                jobErrorHandler.handleException(jobConfig.getJobName(), each);
+                // CHECKSTYLE:OFF
+            } catch (final Throwable cause) {
+                // CHECKSTYLE:ON
+                result.put(each.getShardingItem(), cause);
+            }
+        }
         return result;
+    }
+    
+    private void awaitReturns(final Collection<ShardingItemExecution> executions, final Map<Integer, Throwable> thrown) {
+        // The sharding items which have completed by themselves may still be in the error handler.
+        for (ShardingItemExecution each : executions) {
+            if (!each.getFuture().isCancelled()) {
+                try {
+                    each.getFuture().get();
+                } catch (final ExecutionException ex) {
+                    thrown.put(each.getItem(), ex.getCause());
+                } catch (final InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+    
+    private void rethrow(final Throwable cause) {
+        Throwables.throwIfUnchecked(cause);
+        throw new JobSystemException(cause);
     }
     
     private void processItem(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ShardingItemExecution execution, final Map<Integer, String> itemErrorMessages) {
@@ -292,25 +339,28 @@ public final class ElasticJobExecutor {
     }
     
     private void processSuccess(final JobConfiguration jobConfig, final ShardingItemExecution execution) {
-        if (!execution.tryComplete()) {
-            log.warn("Job '{}' sharding item {} returned after {} ms, but it had already timed out, ignore the result.", jobConfig.getJobName(), execution.getItem(), execution.getElapsedMillis());
+        if (!execution.complete(() -> jobFacade.postJobExecutionEvent(execution.getStartEvent().executionSuccess()))) {
+            log.warn("Job '{}' sharding item {} returned after {} ms, but it had already timed out or been cancelled, ignore the result.",
+                    jobConfig.getJobName(), execution.getItem(), execution.getElapsedMillis());
             return;
         }
-        jobFacade.postJobExecutionEvent(execution.getStartEvent().executionSuccess());
         log.trace("Job '{}' executed, item is: '{}'.", jobConfig.getJobName(), execution.getItem());
     }
     
     private void processFailure(final JobConfiguration jobConfig, final ShardingItemExecution execution, final Throwable cause, final Map<Integer, String> itemErrorMessages) {
-        if (!execution.tryComplete()) {
-            log.debug("Job '{}' sharding item {} failed after {} ms, but it had already timed out, ignore the failure.", jobConfig.getJobName(), execution.getItem(), execution.getElapsedMillis(),
-                    cause);
+        if (!execution.complete(() -> reportFailure(execution, cause, itemErrorMessages))) {
+            log.debug("Job '{}' sharding item {} failed after {} ms, but it had already timed out or been cancelled, ignore the failure.",
+                    jobConfig.getJobName(), execution.getItem(), execution.getElapsedMillis(), cause);
             return;
         }
+        JobErrorHandler jobErrorHandler = jobErrorHandlerReloader.getJobErrorHandler();
+        jobErrorHandler.handleException(jobConfig.getJobName(), cause);
+    }
+    
+    private void reportFailure(final ShardingItemExecution execution, final Throwable cause, final Map<Integer, String> itemErrorMessages) {
         String failureCause = ExceptionUtils.transform(cause);
         jobFacade.postJobExecutionEvent(execution.getStartEvent().executionFailure(failureCause));
         itemErrorMessages.put(execution.getItem(), failureCause);
-        JobErrorHandler jobErrorHandler = jobErrorHandlerReloader.getJobErrorHandler();
-        jobErrorHandler.handleException(jobConfig.getJobName(), cause);
     }
     
     /**
