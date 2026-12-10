@@ -17,24 +17,46 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
+import lombok.RequiredArgsConstructor;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.quartz.Job;
+import org.quartz.JobBuilder;
+import org.quartz.JobDataMap;
 import org.quartz.JobDetail;
+import org.quartz.JobExecutionContext;
+import org.quartz.JobExecutionException;
 import org.quartz.JobKey;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
 import org.quartz.Trigger;
 import org.quartz.TriggerKey;
+import org.quartz.impl.StdSchedulerFactory;
 import org.quartz.impl.triggers.CronTriggerImpl;
 import org.quartz.impl.triggers.SimpleTriggerImpl;
+import org.quartz.listeners.TriggerListenerSupport;
+import org.quartz.simpl.SimpleThreadPool;
 
+import java.time.Duration;
+import java.util.Properties;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.not;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -45,6 +67,14 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class JobScheduleControllerTest {
+    
+    private static final int QUEUED_MANUAL_TRIGGER_COUNT = 5000;
+    
+    private static final String EXECUTION_COUNT_KEY = "executionCount";
+    
+    private static final String FIRST_EXECUTION_STARTED_LATCH_KEY = "firstExecutionStartedLatch";
+    
+    private static final String FIRST_EXECUTION_RELEASE_LATCH_KEY = "firstExecutionReleaseLatch";
     
     @Mock
     private Scheduler scheduler;
@@ -156,7 +186,7 @@ class JobScheduleControllerTest {
         ReflectionUtils.setFieldValue(jobScheduleController, "jobDetail", jobDetail);
         jobScheduleController.triggerJob();
         verify(jobDetail, times(0)).getKey();
-        verify(scheduler, times(0)).triggerJob(any());
+        verify(scheduler, times(0)).scheduleJob(any(Trigger.class));
     }
     
     @Test
@@ -165,14 +195,14 @@ class JobScheduleControllerTest {
             JobKey jobKey = new JobKey("test_job");
             when(jobDetail.getKey()).thenReturn(jobKey);
             when(scheduler.checkExists(jobKey)).thenReturn(true);
-            doThrow(SchedulerException.class).when(scheduler).triggerJob(jobKey);
+            doThrow(SchedulerException.class).when(scheduler).scheduleJob(any(Trigger.class));
             ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
             ReflectionUtils.setFieldValue(jobScheduleController, "jobDetail", jobDetail);
             try {
                 jobScheduleController.triggerJob();
             } finally {
                 verify(jobDetail, times(2)).getKey();
-                verify(scheduler).triggerJob(jobKey);
+                verify(scheduler).scheduleJob(any(Trigger.class));
             }
         });
     }
@@ -186,7 +216,11 @@ class JobScheduleControllerTest {
         ReflectionUtils.setFieldValue(jobScheduleController, "jobDetail", jobDetail);
         jobScheduleController.triggerJob();
         verify(jobDetail, times(2)).getKey();
-        verify(scheduler).triggerJob(jobKey);
+        final ArgumentCaptor<Trigger> triggerCaptor = ArgumentCaptor.forClass(Trigger.class);
+        verify(scheduler).scheduleJob(triggerCaptor.capture());
+        assertThat(triggerCaptor.getValue().getJobKey(), is(jobKey));
+        assertThat(triggerCaptor.getValue().getKey(), not(TriggerKey.triggerKey("test_job_Trigger")));
+        assertThat(triggerCaptor.getValue().getMisfireInstruction(), is(Trigger.MISFIRE_INSTRUCTION_IGNORE_MISFIRE_POLICY));
     }
     
     @Test
@@ -198,8 +232,52 @@ class JobScheduleControllerTest {
         ReflectionUtils.setFieldValue(jobScheduleController, "jobDetail", jobDetail);
         jobScheduleController.triggerJob();
         verify(jobDetail, times(2)).getKey();
-        verify(scheduler).scheduleJob(eq(jobDetail), any(Trigger.class));
+        final ArgumentCaptor<Trigger> triggerCaptor = ArgumentCaptor.forClass(Trigger.class);
+        verify(scheduler).scheduleJob(eq(jobDetail), triggerCaptor.capture());
+        assertThat(triggerCaptor.getValue().getKey(), is(TriggerKey.triggerKey("test_job_Trigger")));
+        assertThat(triggerCaptor.getValue().getMisfireInstruction(), is(Trigger.MISFIRE_INSTRUCTION_IGNORE_MISFIRE_POLICY));
         verify(scheduler).start();
+    }
+    
+    @Test
+    void assertTriggerJobRepeatedlyWhileWorkerThreadIsBusy() throws SchedulerException, InterruptedException {
+        final AtomicInteger executionCount = new AtomicInteger();
+        final AtomicInteger misfireCount = new AtomicInteger();
+        final CountDownLatch firstExecutionStartedLatch = new CountDownLatch(1);
+        final CountDownLatch firstExecutionReleaseLatch = new CountDownLatch(1);
+        final JobDetail realJobDetail = JobBuilder.newJob(BlockingFirstExecutionJob.class).withIdentity("test_job").build();
+        realJobDetail.getJobDataMap().put(EXECUTION_COUNT_KEY, executionCount);
+        realJobDetail.getJobDataMap().put(FIRST_EXECUTION_STARTED_LATCH_KEY, firstExecutionStartedLatch);
+        realJobDetail.getJobDataMap().put(FIRST_EXECUTION_RELEASE_LATCH_KEY, firstExecutionReleaseLatch);
+        final Scheduler realScheduler = createRealScheduler();
+        realScheduler.getListenerManager().addTriggerListener(new MisfireCountingTriggerListener(misfireCount));
+        final JobScheduleController realJobScheduleController = new JobScheduleController(realScheduler, realJobDetail, "test_job_Trigger");
+        try {
+            realJobScheduleController.triggerJob();
+            assertTrue(firstExecutionStartedLatch.await(10L, TimeUnit.SECONDS));
+            for (int i = 0; i < QUEUED_MANUAL_TRIGGER_COUNT; i++) {
+                realJobScheduleController.triggerJob();
+            }
+            firstExecutionReleaseLatch.countDown();
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> executionCount.get() > 1);
+            assertFalse(assertTimeoutPreemptively(Duration.ofSeconds(5L), realJobScheduleController::isPaused));
+            Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> QUEUED_MANUAL_TRIGGER_COUNT + 1 == executionCount.get());
+            assertThat(misfireCount.get(), is(0));
+        } finally {
+            firstExecutionReleaseLatch.countDown();
+            realScheduler.shutdown();
+        }
+    }
+    
+    private Scheduler createRealScheduler() throws SchedulerException {
+        final Properties props = new Properties();
+        props.put("org.quartz.threadPool.class", SimpleThreadPool.class.getName());
+        props.put("org.quartz.threadPool.threadCount", "1");
+        props.put("org.quartz.scheduler.instanceName", "JobScheduleControllerTest_" + UUID.randomUUID());
+        props.put("org.quartz.jobStore.misfireThreshold", "1");
+        final StdSchedulerFactory factory = new StdSchedulerFactory();
+        factory.initialize(props);
+        return factory.getScheduler();
     }
     
     @Test
@@ -294,7 +372,9 @@ class JobScheduleControllerTest {
         when(scheduler.getTrigger(TriggerKey.triggerKey("test_job_Trigger"))).thenReturn(new SimpleTriggerImpl());
         ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
         jobScheduleController.rescheduleJob();
-        verify(scheduler).rescheduleJob(eq(TriggerKey.triggerKey("test_job_Trigger")), any());
+        final ArgumentCaptor<Trigger> triggerCaptor = ArgumentCaptor.forClass(Trigger.class);
+        verify(scheduler).rescheduleJob(eq(TriggerKey.triggerKey("test_job_Trigger")), triggerCaptor.capture());
+        assertThat(triggerCaptor.getValue().getMisfireInstruction(), is(Trigger.MISFIRE_INSTRUCTION_IGNORE_MISFIRE_POLICY));
     }
     
     @Test
@@ -302,5 +382,37 @@ class JobScheduleControllerTest {
         ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
         jobScheduleController.rescheduleJob();
         verify(scheduler, times(0)).rescheduleJob(eq(TriggerKey.triggerKey("test_job_Trigger")), any());
+    }
+    
+    public static final class BlockingFirstExecutionJob implements Job {
+        
+        @Override
+        public void execute(final JobExecutionContext context) throws JobExecutionException {
+            final JobDataMap jobDataMap = context.getMergedJobDataMap();
+            ((AtomicInteger) jobDataMap.get(EXECUTION_COUNT_KEY)).incrementAndGet();
+            ((CountDownLatch) jobDataMap.get(FIRST_EXECUTION_STARTED_LATCH_KEY)).countDown();
+            try {
+                ((CountDownLatch) jobDataMap.get(FIRST_EXECUTION_RELEASE_LATCH_KEY)).await();
+            } catch (final InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new JobExecutionException(ex);
+            }
+        }
+    }
+    
+    @RequiredArgsConstructor
+    private static final class MisfireCountingTriggerListener extends TriggerListenerSupport {
+        
+        private final AtomicInteger misfireCount;
+        
+        @Override
+        public String getName() {
+            return "MisfireCountingTriggerListener";
+        }
+        
+        @Override
+        public void triggerMisfired(final Trigger trigger) {
+            misfireCount.incrementAndGet();
+        }
     }
 }

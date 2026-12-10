@@ -163,7 +163,7 @@ public final class JobScheduleController {
             if (!scheduler.checkExists(jobDetail.getKey())) {
                 scheduler.scheduleJob(jobDetail, createOneOffTrigger());
             } else {
-                scheduler.triggerJob(jobDetail.getKey());
+                scheduler.scheduleJob(createManualTrigger());
             }
             if (!scheduler.isStarted()) {
                 scheduler.start();
@@ -174,7 +174,13 @@ public final class JobScheduleController {
     }
     
     private Trigger createOneOffTrigger() {
-        return TriggerBuilder.newTrigger().withIdentity(triggerIdentity).withSchedule(SimpleScheduleBuilder.simpleSchedule()).build();
+        return TriggerBuilder.newTrigger().withIdentity(triggerIdentity).withSchedule(SimpleScheduleBuilder.simpleSchedule().withMisfireHandlingInstructionIgnoreMisfires()).build();
+    }
+    
+    private Trigger createManualTrigger() {
+        // Manual triggers are usually queued while the only worker thread is busy, so they always misfire with the 1 ms misfire threshold.
+        // With the default smart policy, RAMJobStore keeps re-applying the misfire to them while holding its lock and never fires them once there are enough of them.
+        return TriggerBuilder.newTrigger().forJob(jobDetail).withSchedule(SimpleScheduleBuilder.simpleSchedule().withMisfireHandlingInstructionIgnoreMisfires()).build();
     }
     
     /**
