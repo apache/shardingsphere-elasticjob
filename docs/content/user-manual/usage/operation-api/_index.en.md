@@ -22,7 +22,7 @@ Class name: `org.apache.shardingsphere.elasticjob.lifecycle.api.JobConfiguration
 
 ### Get job configuration
 
-Method signature：`JobConfigurationPOJO getJobConfiguration(String jobName)`
+Method signature: `JobConfigurationPOJO getJobConfiguration(String jobName)`
 
 * **Parameters:** 
   * jobName — Job name
@@ -31,27 +31,27 @@ Method signature：`JobConfigurationPOJO getJobConfiguration(String jobName)`
 
 ### Update job configuration
 
-Method signature：`void updateJobConfiguration(JobConfigurationPOJO jobConfig)`
+Method signature: `void updateJobConfiguration(JobConfigurationPOJO jobConfig)`
 
 * **Parameters:** 
   * jobConfig — Job configuration object
 
 ### Remove job configuration 
 
-Method signature：`void removeJobConfiguration(String jobName)`
+Method signature: `void removeJobConfiguration(String jobName)`
 
 * **Parameters:** 
   * jobName — Job name
 
 ## Operation API
 
-Class name：`org.apache.shardingsphere.elasticjob.lifecycle.api.JobOperateAPI`
+Class name: `org.apache.shardingsphere.elasticjob.lifecycle.api.JobOperateAPI`
 
 ### Trigger job execution
 
 The job will only trigger execution if it does not conflict with the currently running job, and this flag will be automatically cleared after it is started.
 
-Method signature：`void trigger(String jobName)`
+Method signature: `void trigger(String jobName)`
 
 * **Parameters:**
   * jobName — Job name
@@ -60,7 +60,7 @@ Method signature：`void trigger(String jobName)`
 
 Disabling a job will cause other distributed jobs to trigger resharding.
 
-Method signature：`void disable(String jobName, String serverIp)`
+Method signature: `void disable(String jobName, String serverIp)`
 
 * **Parameters:**
   * jobName — Job name
@@ -68,7 +68,7 @@ Method signature：`void disable(String jobName, String serverIp)`
 
 ### Enable job
 
-Method signature：`void enable(String jobName, String serverIp)`
+Method signature: `void enable(String jobName, String serverIp)`
 
 * **Parameters:**
   * jobName — Job name
@@ -76,7 +76,7 @@ Method signature：`void enable(String jobName, String serverIp)`
 
 ### Shutdown scheduling job
 
-Method signature：`void shutdown(String jobName, String serverIp)`
+Method signature: `void shutdown(String jobName, String serverIp)`
 
 * **Parameters:**
   * jobName — Job name
@@ -84,7 +84,7 @@ Method signature：`void shutdown(String jobName, String serverIp)`
 
 ### Remove job
 
-Method signature：`void remove(String jobName, String serverIp)`
+Method signature: `void remove(String jobName, String serverIp)`
 
 * **Parameters:**
   * jobName — Job name
@@ -92,7 +92,7 @@ Method signature：`void remove(String jobName, String serverIp)`
 
 ### Dump job
 
-Method signature：`String dump(String jobName, String instanceIp, int dumpPort) throws IOException`
+Method signature: `String dump(String jobName, String instanceIp, int dumpPort) throws IOException`
 
 * **Parameters:**
   * jobName — Job name
@@ -101,11 +101,11 @@ Method signature：`String dump(String jobName, String instanceIp, int dumpPort)
 
 ## Operate sharding API
 
-Class name：`org.apache.shardingsphere.elasticjob.lifecycle.api.ShardingOperateAPI`
+Class name: `org.apache.shardingsphere.elasticjob.lifecycle.api.ShardingOperateAPI`
 
 ### Disable job sharding
 
-Method signature：`void disable(String jobName, String item)`
+Method signature: `void disable(String jobName, String item)`
 
 * **Parameters:**
   * jobName — Job name
@@ -113,7 +113,7 @@ Method signature：`void disable(String jobName, String item)`
 
 ### Enable job sharding
 
-Method signature：`void enable(String jobName, String item)`
+Method signature: `void enable(String jobName, String item)`
 
 * **Parameters:**
   * jobName — Job name
@@ -121,17 +121,17 @@ Method signature：`void enable(String jobName, String item)`
 
 ## Job statistics API
 
-Class name：`org.apache.shardingsphere.elasticjob.lifecycle.api.JobStatisticsAPI`
+Class name: `org.apache.shardingsphere.elasticjob.lifecycle.api.JobStatisticsAPI`
 
 ### Get the total count of jobs
 
-Method signature：`int getJobsTotalCount()`
+Method signature: `int getJobsTotalCount()`
 
 * **Returns:** the total count of jobs
 
 ### Get brief job information
 
-Method signature：`JobBriefInfo getJobBriefInfo(String jobName)`
+Method signature: `JobBriefInfo getJobBriefInfo(String jobName)`
 
 * **Parameters:**
   * jobName — Job name
@@ -140,13 +140,13 @@ Method signature：`JobBriefInfo getJobBriefInfo(String jobName)`
 
 ### Get brief information about all jobs.
 
-Method signature：`Collection<JobBriefInfo> getAllJobsBriefInfo()`
+Method signature: `Collection<JobBriefInfo> getAllJobsBriefInfo()`
 
 * **Returns:** Brief collection of all job information
 
 ### Get brief information of all jobs under this IP
 
-Method signature：`Collection<JobBriefInfo> getJobsBriefInfo(String ip)`
+Method signature: `Collection<JobBriefInfo> getJobsBriefInfo(String ip)`
 
 * **Parameters:**
   * ip — server IP
@@ -155,27 +155,27 @@ Method signature：`Collection<JobBriefInfo> getJobsBriefInfo(String ip)`
 
 ## Job server status display API
 
-Class name：`org.apache.shardingsphere.elasticjob.lifecycle.api.ServerStatisticsAPI`
+Class name: `org.apache.shardingsphere.elasticjob.lifecycle.api.ServerStatisticsAPI`
 
 ### Total count of job servers
 
-Method signature：`int getServersTotalCount()`
+Method signature: `int getServersTotalCount()`
 
 * **Returns:** Get the total count of job servers
 
 ### Get brief information about all job servers
 
-Method signature：`Collection<ServerBriefInfo> getAllServersBriefInfo()`
+Method signature: `Collection<ServerBriefInfo> getAllServersBriefInfo()`
 
 * **Returns:** Brief collection of job information
 
 ## Job sharding status display API
 
-Class name：`org.apache.shardingsphere.elasticjob.lifecycle.api.ShardingStatisticsAPI`
+Class name: `org.apache.shardingsphere.elasticjob.lifecycle.api.ShardingStatisticsAPI`
 
 ### Get job sharding information collection
 
-Method signature：`Collection<ShardingInfo> getShardingInfo(String jobName)`
+Method signature: `Collection<ShardingInfo> getShardingInfo(String jobName)`
 
 * **Parameters:**
   * jobName — Job name

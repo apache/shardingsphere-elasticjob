@@ -78,7 +78,7 @@ ElasticJob 已将 IP 地址等敏感信息过滤，导出的信息可在公网�
 ElasticJob 执行任务会获取本机IP，首次可能存在获取IP较慢的情况。尝试设置 `-Djava.net.preferIPv4Stack=true`.
 
 
-## 10. Windows环境下，运行ShardingSphere-ElasticJob-UI，找不到或无法加载主类 org.apache.shardingsphere.elasticjob.kernel.ui.Bootstrap，如何解决？
+## 10. Windows环境下，运行ShardingSphere-ElasticJob-UI，找不到或无法加载主类 org.apache.shardingsphere.elasticjob.lite.ui.Bootstrap，如何解决？
 
 回答：
 
@@ -92,17 +92,7 @@ ElasticJob 执行任务会获取本机IP，首次可能存在获取IP较慢的�
 tar zxvf apache-shardingsphere-elasticjob-${RELEASE.VERSION}-lite-ui-bin.tar.gz
 ```
 
-## 11. 运行 Cloud Scheduler 持续输出日志 "Elastic job: IP:PORT has leadership"，不能正常运行
-
-回答：
-
-Cloud Scheduler 依赖 Mesos 库，启动时需要通过 `-Djava.library.path` 指定 Mesos 库所在目录。
-
-例如，Mesos 库位于 `/usr/local/lib`，启动 Cloud Scheduler 前需要设置 `-Djava.library.path=/usr/local/lib`。
-
-Mesos 相关请参考 [Apache Mesos](https://mesos.apache.org/)。
-
-## 12. 在多网卡的情况下无法获取到合适的 IP
+## 11. 在多网卡的情况下无法获取到合适的 IP
 
 回答：
 
@@ -114,7 +104,7 @@ Mesos 相关请参考 [Apache Mesos](https://mesos.apache.org/)。
 1. 指定IP地址 192.168.0.100：`-Delasticjob.preferred.network.ip=192.168.0.100`。
 1. 泛指IP地址(正则表达式) 192.168.*：`-Delasticjob.preferred.network.ip=192.168.*`。
 
-## 13. zk授权升级,在滚动部署过程中出现实例假死,回退到历史版本也依然存在假死。
+## 12. zk授权升级,在滚动部署过程中出现实例假死,回退到历史版本也依然存在假死。
 
 回答:
 
@@ -132,3 +122,76 @@ xxxx-07-27 22:33:55.224 [DEBUG] [localhost-startStop-1-EventThread] [] [] [] - o
 
 1.如果您在升级的过程中出现回退历史版本也依然假死的问题,建议删除zk上所有作业目录,之后再重启历史版本。
 2.计算出合理的作业执行间隙,比如晚上21:00-21:30作业不会触发,在此期间先将实例全部停止,然后将带密码的版本全部部署上线。
+
+## 13. 如何汇总所有分片的执行结果？
+
+回答：
+
+ElasticJob 不会收集各分片的执行结果，需要将结果保存到外部存储，再通过分布式监听器汇总：
+
+1. 在 `execute()` 中将当前分片的结果写入 Redis、数据库等外部存储，以作业名称、轮次标识和分片项作为 key。
+1. 实现一个继承 `AbstractDistributeOnceElasticJobListener` 的监听器。
+   作业的所有分片项都登记完成后，它的 `doAfterJobExecutedAtLastCompleted` 方法只会在其中一个作业实例上执行一次。
+   传入的 `ShardingContexts` 只包含该实例自己的分片项，因此需要从外部存储读取分片项 `0` 到 `shardingTotalCount - 1` 的结果，汇总后再删除。
+1. 通过 SPI 注册监听器，并将其类型加入作业的 `jobListenerTypes`。
+
+每次执行都需要自己的轮次标识，避免不同轮次的结果混在一起。
+同一轮次的所有分片和监听器必须能得出相同的标识，例如根据本次执行的计划触发时间，或本次处理的业务日期。
+不要用任务 ID（task ID）作为轮次标识。它由作业名称、分片项、执行类型和作业实例 ID 组成，
+不包含时间，只要分片结果不变，每次执行的任务 ID 都相同。
+
+```java
+public class MyJob implements SimpleJob {
+    
+    @Override
+    public void execute(final ShardingContext shardingContext) {
+        // 处理 shardingContext.getShardingItem() 对应的数据，
+        // 然后以 (shardingContext.getJobName(), 轮次标识, shardingContext.getShardingItem()) 为 key 保存结果
+    }
+}
+```
+
+```java
+public class MyResultAggregationListener extends AbstractDistributeOnceElasticJobListener {
+    
+    private static final long STARTED_TIMEOUT_MILLISECONDS = 60_000L;
+    
+    private static final long COMPLETED_TIMEOUT_MILLISECONDS = 600_000L;
+    
+    public MyResultAggregationListener() {
+        super(STARTED_TIMEOUT_MILLISECONDS, COMPLETED_TIMEOUT_MILLISECONDS);
+    }
+    
+    @Override
+    public void doBeforeJobExecutedAtLastStarted(final ShardingContexts shardingContexts) {
+    }
+    
+    @Override
+    public void doAfterJobExecutedAtLastCompleted(final ShardingContexts shardingContexts) {
+        for (int item = 0; item < shardingContexts.getShardingTotalCount(); item++) {
+            // 读取以 (shardingContexts.getJobName(), 轮次标识, item) 为 key 保存的结果
+            // 缺少结果说明该分片项没有成功执行完
+        }
+        // 汇总结果，然后删除
+    }
+    
+    @Override
+    public String getType() {
+        return "RESULT_AGGREGATION";
+    }
+}
+```
+
+将监听器的类名写入 `META-INF/services/org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener`：
+
+```
+com.example.MyResultAggregationListener
+```
+
+再将监听器类型加入作业配置，如 `JobConfiguration.newBuilder("myJob", 3).jobListenerTypes("RESULT_AGGREGATION")`。
+
+监听器由 SPI 通过无参构造器创建，不由 Spring 管理，需要自行创建或获取访问外部存储的客户端。
+构造器的两个参数分别是等待所有分片开始、等待所有分片完成的超时时间（毫秒）。
+请使用有限值，并让完成超时长于单个分片项的最长执行时间。
+如果所有分片项没有在超时前完成（例如某个作业实例宕机），等待会以异常结束并交由作业错误处理策略处理，本轮不会调用 `doAfterJobExecutedAtLastCompleted`。
+详情请参见[分布式监听器配置项](/cn/user-manual/configuration/#分布式监听器配置项)。

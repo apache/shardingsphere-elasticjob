@@ -58,11 +58,13 @@ ElasticJob 支持 `ZooKeeper`（默认）、`etcd`、`Nacos` 和内存注册中�
 | maxTimeDiffSeconds                | 否     |
 | reconcileIntervalMinutes          | 否     |
 | jobShardingStrategyType           | 否     |
-| jobExecutorThreadPoolSizeProvider | 否     |
+| jobExecutorThreadPoolSizeProviderType | 否 |
 | jobErrorHandlerType               | 否     |
 | jobListenerTypes                  | 否     |
 | description                       | 否     |
 | props                             | 否     |
 | disabled                          | 否     |
 | overwrite                         | 否     |
+| label                             | 否     |
+| staticSharding                    | 否     |
 | maxWaitMillis                     | 否     |

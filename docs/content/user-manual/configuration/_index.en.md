@@ -21,6 +21,8 @@ ElasticJob supports multiple types of registry centers. For detailed configurati
 |---------------------|-------------|
 | [ZooKeeper](/en/user-manual/configuration/registry-center/zookeeper) | Apache ZooKeeper, distributed coordination service |
 | [etcd](/en/user-manual/configuration/registry-center/etcd) | etcd3, distributed key-value store |
+| [Nacos](/en/user-manual/configuration/registry-center/nacos) | Nacos 3.x, dynamic service discovery and configuration management |
+| [Memory](/en/user-manual/configuration/registry-center/memory) | Built-in in-process implementation, for unit tests and local development only |
 
 ### Common Configuration Properties
 
@@ -56,12 +58,15 @@ Include IP and port, multiple addresses are separated by commas.
 | maxTimeDiffSeconds                | int        | -1(no check)   | The maximum value for time difference between server and registry center in seconds |
 | reconcileIntervalMinutes          | int        | 10             | Service scheduling interval in minutes for repairing job server inconsistent state  |
 | jobShardingStrategyType           | String     | AVG_ALLOCATION | Job sharding strategy type                                                          |
-| jobExecutorThreadPoolSizeProvider | String     | CPU            | Job thread pool handler type                                                        |
+| jobExecutorThreadPoolSizeProviderType | String | CPU            | Job thread pool handler type                                                        |
 | jobErrorHandlerType               | String     |                | Job error handler type                                                              |
+| jobListenerTypes                  | `Collection<String>` | empty (no listener) | Job listener types                                                     |
 | description                       | String     |                | Job description                                                                     |
 | props                             | Properties |                | Job properties                                                                      |
 | disabled                          | boolean    | false          | Enable or disable start the job                                                     |
 | overwrite                         | boolean    | false          | Enable or disable local configuration override registry center configuration        |
+| label                             | String     |                | Job label, not used for scheduling at present                                       |
+| staticSharding                    | boolean    | false          | Keep the sharding result once the job has been sharded                              |
 | maxWaitMillis                     | long       | 60000          | Maximum time in milliseconds that the sharding and leader election wait loops block before giving up |
 
 ### Core Configuration Description
@@ -83,6 +88,14 @@ When the execution time and interval of each job are very short, it is recommend
 There is no need to monitor because it is a transient state. User can add data accumulation monitoring by self. And there is no guarantee that the data will be selected repeatedly, idempotency should be achieved in the job.
 If the job execution time and interval time are longer, it is recommended to monitor the job status, and it can guarantee that the data will not be selected repeatedly.
 
+When `monitorExecution` is `false`, the job does not write the `running` node of its sharding items to the registry center. As a result:
+
+- Failover does not work. When a job instance crashes, the sharding items to take over are found through their `running` nodes, so nothing is failed over. Keep `monitorExecution` enabled if `failover` is enabled.
+- A job instance no longer skips the sharding items that are still running on another instance, for example after resharding, so the same sharding item can run on two instances at the same time. Resharding no longer waits for running sharding items to finish either.
+
+Misfire on a single job instance does not depend on the `running` node.
+If a trigger is missed because the previous execution on the same instance is still running, the sharding items are still marked as misfired and, when `misfire` is enabled, executed again after the current execution.
+
 **maxTimeDiffSeconds:**
 
 If the time error exceeds the configured seconds, an exception will be thrown when the job starts.
@@ -96,19 +109,23 @@ Less than `1` means no repair is performed.
 
 **jobShardingStrategyType:**
 
-For details, see[Job Sharding Strategy](/en/user-manual/configuration/built-in-strategy/sharding)。
+For details, see [Job Sharding Strategy](/en/user-manual/configuration/built-in-strategy/sharding).
 
 **jobExecutorThreadPoolSizeProviderType:**
 
-For details, see[Thread Pool Strategy](/en/user-manual/configuration/built-in-strategy/thread-pool)。
+For details, see [Thread Pool Strategy](/en/user-manual/configuration/built-in-strategy/thread-pool).
 
 **jobErrorHandlerType:**
 
-For details, see[Error Handler Strategy](/en/user-manual/configuration/built-in-strategy/error-handler)。
+For details, see [Error Handler Strategy](/en/user-manual/configuration/built-in-strategy/error-handler).
+
+**jobListenerTypes:**
+
+For details, see [Job Listener](/en/user-manual/usage/job-listener).
 
 **props:**
 
-For details, see[Job Properties](/en/user-manual/configuration/props)。
+For details, see [Job Properties](/en/user-manual/configuration/props).
 
 **disabled:**
 
@@ -117,6 +134,19 @@ It can be used for deployment, forbid jobs to start, and then start them uniform
 **overwrite:**
 
 If the value is `true`, local configuration override registry center configuration every time the job is started.
+
+**label:**
+
+The label is saved with the job configuration in the registry center. It is not used for scheduling or sharding at present.
+
+**staticSharding:**
+
+If the value is `true`, the sharding result is kept once the job has been sharded.
+From then on, job instances going online or offline and the reconcile task no longer trigger resharding,
+so instances that start later get no sharding items, and the sharding items of an instance that goes offline are not given to other instances.
+If that instance goes offline while running its sharding items, failover can run those items once more on another instance, which requires both `failover` and `monitorExecution`.
+After that, the items are not executed until an instance with the same job instance ID, made of the IP address and the process ID, is online again, or until the job is resharded.
+A change of `shardingTotalCount` still triggers resharding.
 
 **maxWaitMillis:**
 

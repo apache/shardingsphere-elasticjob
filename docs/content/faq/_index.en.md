@@ -79,7 +79,7 @@ Answer:
 ElasticJob will obtain the local IP when performing task scheduling, and it may be slow to obtain the IP for the first time. Try to set `-Djava.net.preferIPv4Stack=true`.
 
 
-## 10. In Windows env, run ShardingSphere-ElasticJob-UI, could not find or load main class org.apache.shardingsphere.elasticjob.kernel.ui.Bootstrap. Why?
+## 10. In Windows env, run ShardingSphere-ElasticJob-UI, could not find or load main class org.apache.shardingsphere.elasticjob.lite.ui.Bootstrap. Why?
 
 Answer:
 
@@ -91,17 +91,7 @@ Open cmd.exe and execute the following command:
 tar zxvf apache-shardingsphere-elasticjob-${RELEASE.VERSION}-lite-ui-bin.tar.gz
 ```
 
-## 11. Unable to startup Cloud Scheduler. Continuously output "Elastic job: IP:PORT has leadership"
-
-Answer: 
-
-Cloud Scheduler required Mesos native library. Specify Mesos native library path by property `-Djava.library.path`.
-
-For instance, Mesos native libraries are under `/usr/local/lib`, so the property `-Djava.library.path=/usr/local/lib` need to be set to start the Cloud Scheduler.
-
-About Apache Mesos, please refer to [Apache Mesos](https://mesos.apache.org/).
-
-## 12. Unable to obtain a suitable IP in the case of multiple network interfaces
+## 11. Unable to obtain a suitable IP in the case of multiple network interfaces
 
 Answer: 
 
@@ -113,7 +103,7 @@ For example
 1. specify network addresses, 192.168.0.100: `-Delasticjob.preferred.network.ip=192.168.0.100`.
 1. specify network addresses for regular expressions, 192.168.*: `-Delasticjob.preferred.network.ip=192.168.*`.
 
-## 13. During the zk authorization upgrade process, there was a false death of the instance during the rolling deployment process, and even if the historical version was rolled back, there was still false death.
+## 12. During the zk authorization upgrade process, there was a false death of the instance during the rolling deployment process, and even if the historical version was rolled back, there was still false death.
 
 Answer:
 
@@ -129,3 +119,77 @@ xxxx-07-27 22:33:55.224 [DEBUG] [localhost-startStop-1-EventThread] [] [] [] - o
 
 1. If you encounter the issue of returning to the historical version and still pretending to be dead during the upgrade process, it is recommended to delete all job directories on zk and restart the historical version afterwards.
 2. Calculate a reasonable job execution gap, such as when the job will not trigger from 21:00 to 21:30 in the evening. During this period, first stop all instances, and then deploy all versions with passwords online.
+
+## 13. How to aggregate the results of all sharding items?
+
+Answer:
+
+ElasticJob does not collect the results of sharding items. Save them in external storage and aggregate them in a distributed listener:
+
+1. In `execute()`, save the result of the sharding item to external storage, such as Redis or a database. Use the job name, a run key and the sharding item as the key.
+1. Implement a listener that extends `AbstractDistributeOnceElasticJobListener`.
+   After all sharding items of the job have registered as completed, its `doAfterJobExecutedAtLastCompleted` method is called once, on one of the job instances.
+   The `ShardingContexts` passed to it only contains the sharding items of that instance, so read the results of items `0` to `shardingTotalCount - 1` from the storage, aggregate them and then delete them.
+1. Register the listener through SPI and add its type to `jobListenerTypes` of the job.
+
+Each run needs its own run key, so that the results of different runs are not mixed up.
+All sharding items of a run and the listener must be able to work out the same key, for example from the scheduled time of the run or from the business date that the run processes.
+Do not use the task ID as the run key. It is made of the job name, the sharding items, the execution type and the job instance ID.
+It contains no time, so it stays the same from run to run as long as the sharding does not change.
+
+```java
+public class MyJob implements SimpleJob {
+    
+    @Override
+    public void execute(final ShardingContext shardingContext) {
+        // Process the data of shardingContext.getShardingItem(), then save the result
+        // under (shardingContext.getJobName(), runKey, shardingContext.getShardingItem()).
+    }
+}
+```
+
+```java
+public class MyResultAggregationListener extends AbstractDistributeOnceElasticJobListener {
+    
+    private static final long STARTED_TIMEOUT_MILLISECONDS = 60_000L;
+    
+    private static final long COMPLETED_TIMEOUT_MILLISECONDS = 600_000L;
+    
+    public MyResultAggregationListener() {
+        super(STARTED_TIMEOUT_MILLISECONDS, COMPLETED_TIMEOUT_MILLISECONDS);
+    }
+    
+    @Override
+    public void doBeforeJobExecutedAtLastStarted(final ShardingContexts shardingContexts) {
+    }
+    
+    @Override
+    public void doAfterJobExecutedAtLastCompleted(final ShardingContexts shardingContexts) {
+        for (int item = 0; item < shardingContexts.getShardingTotalCount(); item++) {
+            // Read the result saved under (shardingContexts.getJobName(), runKey, item).
+            // A missing result means that the sharding item did not finish successfully.
+        }
+        // Aggregate the results, then delete them.
+    }
+    
+    @Override
+    public String getType() {
+        return "RESULT_AGGREGATION";
+    }
+}
+```
+
+Add the class name of the listener to `META-INF/services/org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener`:
+
+```
+com.example.MyResultAggregationListener
+```
+
+Then add the listener type to the job configuration, for example `JobConfiguration.newBuilder("myJob", 3).jobListenerTypes("RESULT_AGGREGATION")`.
+
+The listener is created through SPI with its no-argument constructor, not by Spring, so it has to create or look up its storage client by itself.
+The constructor arguments are the timeouts in milliseconds for waiting until all sharding items have started and completed.
+Use finite values, and make the completed timeout longer than the longest run of a sharding item.
+If not all sharding items complete within the timeout, for example because a job instance went down, the wait ends with an exception that is passed to the job error handler,
+and `doAfterJobExecutedAtLastCompleted` is not called for that run.
+See [Distributed Listener Configuration](/en/user-manual/configuration/#distributed-listener-configuration) for details.

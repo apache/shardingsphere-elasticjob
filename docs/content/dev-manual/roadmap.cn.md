@@ -29,7 +29,9 @@ chapter = true
     - [x] Reconcile
 - [x] Registry Center
     - [x] ZooKeeper
-    - [ ] Other Registry Center Supported
+    - [x] etcd
+    - [x] Nacos
+    - [x] In-memory
 - [x] Lifecycle Management
     - [x] Add/Remove
     - [x] Pause/Resume
