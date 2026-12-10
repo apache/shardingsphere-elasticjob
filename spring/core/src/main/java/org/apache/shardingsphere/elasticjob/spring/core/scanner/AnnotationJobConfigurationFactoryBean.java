@@ -18,13 +18,14 @@
 package org.apache.shardingsphere.elasticjob.spring.core.scanner;
 
 import lombok.Setter;
-import org.apache.shardingsphere.elasticjob.api.ElasticJob;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.internal.annotation.JobAnnotationBuilder;
+import org.springframework.aop.framework.autoproxy.AutoProxyUtils;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.BeanFactoryAware;
 import org.springframework.beans.factory.FactoryBean;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 
 /**
  * Factory bean of {@link JobConfiguration} generated from {@code @ElasticJobConfiguration} of a job bean.
@@ -33,20 +34,27 @@ import org.springframework.beans.factory.FactoryBean;
  * The configuration is generated from the target class of the job bean, which is the class of the job itself if the bean is a Spring AOP proxy.
  * Then it is customized by the {@link JobConfigurationCustomizer} beans of the Spring container.
  * The bean definition of this factory bean only refers to the job bean by name, so that Spring AOT can generate code for it.
+ * The target class of a job bean that is not a singleton, for example of prototype scope, is determined without creating another instance of it.
  * </p>
  */
 @Setter
 public final class AnnotationJobConfigurationFactoryBean implements FactoryBean<JobConfiguration>, BeanFactoryAware {
     
-    private ElasticJob elasticJob;
+    private String jobBeanName;
     
     private BeanFactory beanFactory;
     
     @Override
     public JobConfiguration getObject() {
-        JobConfiguration result = JobAnnotationBuilder.generateJobConfiguration(AopUtils.getTargetClass(elasticJob));
+        JobConfiguration result = JobAnnotationBuilder.generateJobConfiguration(getJobClass());
         beanFactory.getBeanProvider(JobConfigurationCustomizer.class).orderedStream().forEach(each -> each.customize(result));
         return result;
+    }
+    
+    private Class<?> getJobClass() {
+        // The singleton job bean is the instance that the job bootstrap uses, so getting it creates nothing.
+        return beanFactory.isSingleton(jobBeanName) ? AopUtils.getTargetClass(beanFactory.getBean(jobBeanName))
+                : AutoProxyUtils.determineTargetClass((ConfigurableListableBeanFactory) beanFactory, jobBeanName);
     }
     
     @Override

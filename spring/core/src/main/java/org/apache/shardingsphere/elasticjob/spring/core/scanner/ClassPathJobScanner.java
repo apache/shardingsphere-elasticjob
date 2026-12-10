@@ -168,14 +168,15 @@ public class ClassPathJobScanner extends ClassPathBeanDefinitionScanner {
     /**
      * Create the bean definition of job configuration.
      *
-     * <p>The configuration is built by {@link AnnotationJobConfigurationFactoryBean} from a reference to the job bean only,
-     * because Spring AOT cannot process the constructor arguments of {@code JobConfiguration}.</p>
+     * <p>The configuration is built by {@link AnnotationJobConfigurationFactoryBean} from the name of the job bean only,
+     * because Spring AOT cannot process the constructor arguments of {@code JobConfiguration}.
+     * The name is not a bean reference, which would create a second instance of a job bean of prototype scope.</p>
      *
      * @param jobBeanName job bean name
      * @return bean definition of job configuration
      */
     private BeanDefinition createJobConfigurationBeanDefinition(final String jobBeanName) {
-        return BeanDefinitionBuilder.genericBeanDefinition(AnnotationJobConfigurationFactoryBean.class).addPropertyReference("elasticJob", jobBeanName).getBeanDefinition();
+        return BeanDefinitionBuilder.genericBeanDefinition(AnnotationJobConfigurationFactoryBean.class).addPropertyValue("jobBeanName", jobBeanName).getBeanDefinition();
     }
     
     private static ElasticJobConfiguration findAnnotation(final Class<?> jobClass) {

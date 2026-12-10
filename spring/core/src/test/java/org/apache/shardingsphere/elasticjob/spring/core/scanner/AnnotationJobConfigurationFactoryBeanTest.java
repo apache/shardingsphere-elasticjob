@@ -28,7 +28,11 @@ import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
 import org.apache.shardingsphere.elasticjob.spring.core.scanner.fixture.ScannerScheduleJob;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.MethodBeforeAdvice;
 import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.aop.framework.autoproxy.DefaultAdvisorAutoProxyCreator;
+import org.springframework.aop.support.AopUtils;
+import org.springframework.aop.support.DefaultPointcutAdvisor;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.support.BeanDefinitionBuilder;
@@ -39,6 +43,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 import static org.hamcrest.CoreMatchers.is;
@@ -66,7 +71,7 @@ class AnnotationJobConfigurationFactoryBeanTest {
     @Test
     void assertGetObjectWithCustomizersInOrder() {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(CustomizerConfiguration.class)) {
-            JobConfiguration actual = createFactoryBean(new ScannerScheduleJob(), context).getObject();
+            JobConfiguration actual = createFactoryBean(new ScannerScheduleJob(), context.getDefaultListableBeanFactory()).getObject();
             assertThat(actual.getExtraConfigurations().stream().map(each -> ((NamedExtraConfiguration) each).getName()).collect(Collectors.toList()),
                     is(Arrays.asList("first", "second", "unordered")));
         }
@@ -94,6 +99,49 @@ class AnnotationJobConfigurationFactoryBeanTest {
     }
     
     @Test
+    void assertGetObjectDoesNotCreatePrototypeJobBean() {
+        AtomicInteger instances = new AtomicInteger();
+        DefaultListableBeanFactory beanFactory = createPrototypeJobBeanFactory(instances);
+        assertThat(createFactoryBean("prototypeJob", beanFactory).getObject().getJobName(), is("proxiedJob"));
+        assertThat(instances.get(), is(0));
+    }
+    
+    @Test
+    void assertGetObjectOfPrototypeJdkDynamicProxy() {
+        assertGetObjectOfPrototypeAopProxy(false);
+    }
+    
+    @Test
+    void assertGetObjectOfPrototypeCglibProxy() {
+        assertGetObjectOfPrototypeAopProxy(true);
+    }
+    
+    private void assertGetObjectOfPrototypeAopProxy(final boolean proxyTargetClass) {
+        AtomicInteger instances = new AtomicInteger();
+        DefaultListableBeanFactory beanFactory = createPrototypeJobBeanFactory(instances);
+        DefaultAdvisorAutoProxyCreator autoProxyCreator = new DefaultAdvisorAutoProxyCreator();
+        autoProxyCreator.setProxyTargetClass(proxyTargetClass);
+        autoProxyCreator.setBeanFactory(beanFactory);
+        beanFactory.addBeanPostProcessor(autoProxyCreator);
+        beanFactory.registerSingleton("advisor", new DefaultPointcutAdvisor((MethodBeforeAdvice) (method, args, target) -> {
+        }));
+        // The job bootstrap gets the job bean before the job configuration is created.
+        Object jobBean = beanFactory.getBean("prototypeJob");
+        assertTrue(proxyTargetClass ? AopUtils.isCglibProxy(jobBean) : AopUtils.isJdkDynamicProxy(jobBean));
+        assertThat(createFactoryBean("prototypeJob", beanFactory).getObject().getJobName(), is("proxiedJob"));
+        assertThat(instances.get(), is(1));
+    }
+    
+    private DefaultListableBeanFactory createPrototypeJobBeanFactory(final AtomicInteger instances) {
+        DefaultListableBeanFactory result = new DefaultListableBeanFactory();
+        result.registerBeanDefinition("prototypeJob", BeanDefinitionBuilder.genericBeanDefinition(ProxiedJob.class, () -> {
+            instances.incrementAndGet();
+            return new ProxiedJob();
+        }).setScope(BeanDefinition.SCOPE_PROTOTYPE).getBeanDefinition());
+        return result;
+    }
+    
+    @Test
     void assertJobConfigurationBeanDefinitionCreatedByScanner() {
         DefaultListableBeanFactory registry = new DefaultListableBeanFactory();
         new ClassPathJobScanner(registry).scan("org.apache.shardingsphere.elasticjob.spring.core.scanner.fixture");
@@ -108,9 +156,14 @@ class AnnotationJobConfigurationFactoryBeanTest {
         assertThat(actual.getExtraConfigurations().size(), is(1));
     }
     
-    private AnnotationJobConfigurationFactoryBean createFactoryBean(final ElasticJob elasticJob, final BeanFactory beanFactory) {
+    private AnnotationJobConfigurationFactoryBean createFactoryBean(final ElasticJob elasticJob, final DefaultListableBeanFactory beanFactory) {
+        beanFactory.registerSingleton("elasticJob", elasticJob);
+        return createFactoryBean("elasticJob", beanFactory);
+    }
+    
+    private AnnotationJobConfigurationFactoryBean createFactoryBean(final String jobBeanName, final BeanFactory beanFactory) {
         AnnotationJobConfigurationFactoryBean result = new AnnotationJobConfigurationFactoryBean();
-        result.setElasticJob(elasticJob);
+        result.setJobBeanName(jobBeanName);
         result.setBeanFactory(beanFactory);
         return result;
     }

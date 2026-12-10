@@ -121,6 +121,6 @@ class ClassPathJobScannerTest {
         assertInstanceOf(BeanDefinition.class, actual);
         BeanDefinition jobConfigBeanDefinition = (BeanDefinition) actual;
         assertThat(jobConfigBeanDefinition.getBeanClassName(), is(AnnotationJobConfigurationFactoryBean.class.getName()));
-        assertThat(((RuntimeBeanReference) jobConfigBeanDefinition.getPropertyValues().get("elasticJob")).getBeanName(), is(jobBeanName));
+        assertThat(jobConfigBeanDefinition.getPropertyValues().get("jobBeanName"), is(jobBeanName));
     }
 }
