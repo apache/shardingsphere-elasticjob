@@ -216,7 +216,7 @@ public final class ShardingService {
         List<Integer> result = new LinkedList<>();
         int shardingTotalCount = configService.load(true).getShardingTotalCount();
         for (int i = 0; i < shardingTotalCount; i++) {
-            if (jobInstance.getJobInstanceId().equals(jobNodeStorage.getJobNodeData(ShardingNode.getInstanceNode(i)))) {
+            if (jobInstance.getJobInstanceId().equals(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getInstanceNode(i)))) {
                 result.add(i);
             }
         }
@@ -237,7 +237,7 @@ public final class ShardingService {
         List<Integer> result = new LinkedList<>();
         int shardingTotalCount = configService.load(true).getShardingTotalCount();
         for (int i = 0; i < shardingTotalCount; i++) {
-            if (isRunningItem(i) && jobInstanceId.equals(jobNodeStorage.getJobNodeData(ShardingNode.getInstanceNode(i)))) {
+            if (isRunningItem(i) && jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getInstanceNode(i)))) {
                 result.add(i);
             }
         }
@@ -269,7 +269,7 @@ public final class ShardingService {
         List<String> onlineInstances = jobNodeStorage.getJobNodeChildrenKeys(InstanceNode.ROOT);
         int shardingTotalCount = configService.load(true).getShardingTotalCount();
         for (int i = 0; i < shardingTotalCount; i++) {
-            if (!onlineInstances.contains(jobNodeStorage.getJobNodeData(ShardingNode.getInstanceNode(i)))) {
+            if (!onlineInstances.contains(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getInstanceNode(i)))) {
                 return true;
             }
         }
