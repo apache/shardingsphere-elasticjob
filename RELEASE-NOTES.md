@@ -3,6 +3,7 @@
 ### API Changes
 
 1. Spring Boot Starter: The defaults of `monitorExecution`, `misfire` and `reconcileIntervalMinutes` of `elasticjob.jobs.<name>` are `true`, `true` and `10` like those of `JobConfiguration`, they were `false`, `false` and `0` - [#2591](https://github.com/apache/shardingsphere-elasticjob/pull/2591)
+1. Kernel: `AbstractDistributeOnceElasticJobListener` throws an `IllegalArgumentException` for a timeout of 0 or less, which meant no time limit before, pass `Long.MAX_VALUE` instead. A listener registered through SPI which still passes such a value fails the loading of every job listener type, the built-in ones included - [#2580](https://github.com/apache/shardingsphere-elasticjob/pull/2580)
 1. Spring Boot Starter: Rename `ZookeeperProperties` to `RegistryCenterProperties`, the registry center type is selected by the new `elasticjob.reg-center.type` property - [#2554](https://github.com/apache/shardingsphere-elasticjob/pull/2554)
 1. Kernel: Adds the `maxWaitMillis` option, which bounds how long the sharding and leader election wait loops block, to `JobConfiguration` and to the YAML, Spring Boot, Spring Namespace and annotation configurations - [#2546](https://github.com/apache/shardingsphere-elasticjob/pull/2546)
 
