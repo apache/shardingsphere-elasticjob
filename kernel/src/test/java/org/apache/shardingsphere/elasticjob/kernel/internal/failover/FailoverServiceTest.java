@@ -176,7 +176,8 @@ class FailoverServiceTest {
     @Test
     void assertFailoverLeaderExecutionCallbackIfExecutionCannotBeAssigned() {
         JobRegistry.getInstance().setJobRunning("test_job", false);
-        when(jobNodeStorage.isJobNodeExisted("leader/failover/items")).thenReturn(true);
+        // Lenient, as this test does not depend on whether the parent of the items is checked.
+        lenient().when(jobNodeStorage.isJobNodeExisted("leader/failover/items")).thenReturn(true);
         when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2"));
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
