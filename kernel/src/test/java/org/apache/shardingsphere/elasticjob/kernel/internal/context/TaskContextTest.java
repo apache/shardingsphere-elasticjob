@@ -17,6 +17,8 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.context;
 
+import org.apache.shardingsphere.elasticjob.kernel.infra.env.IpUtils;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.kernel.internal.context.TaskContext.MetaInfo;
 import org.apache.shardingsphere.elasticjob.kernel.internal.context.fixture.TaskNode;
@@ -95,6 +97,24 @@ class TaskContextTest {
         assertThat(actual.getMetaInfo().getShardingItems().get(0), is(0));
         assertThat(actual.getType(), CoreMatchers.is(ExecutionType.READY));
         assertThat(actual.getSlaveId(), is("slave-S0"));
+    }
+    
+    @Test
+    void assertTaskContextFromWithJobInstanceId() {
+        TaskContext actual = TaskContext.from("test_job@-@0,1@-@READY@-@172.17.0.2@-@1-3f2a9c1e");
+        assertThat(actual.getMetaInfo().getJobName(), is("test_job"));
+        assertThat(actual.getMetaInfo().getShardingItems(), is(Arrays.asList(0, 1)));
+        assertThat(actual.getType(), is(ExecutionType.READY));
+        assertThat(actual.getSlaveId(), is("172.17.0.2"));
+    }
+    
+    @Test
+    void assertTaskContextFromWithLocalJobInstanceId() {
+        TaskContext actual = TaskContext.from(String.join(JobInstance.DELIMITER, "test_job", "", "READY", new JobInstance().getJobInstanceId()));
+        assertThat(actual.getMetaInfo().getJobName(), is("test_job"));
+        assertTrue(actual.getMetaInfo().getShardingItems().isEmpty());
+        assertThat(actual.getType(), is(ExecutionType.READY));
+        assertThat(actual.getSlaveId(), is(IpUtils.getIp()));
     }
     
     @Test

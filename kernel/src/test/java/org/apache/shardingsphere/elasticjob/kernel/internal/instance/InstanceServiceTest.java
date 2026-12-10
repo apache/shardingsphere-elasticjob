@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.instance;
 
+import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
@@ -30,9 +31,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -65,6 +68,13 @@ class InstanceServiceTest {
     }
     
     @Test
+    void assertPersistOnlineWithLabels() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", "zone-a,gpu", "127.0.0.1"));
+        instanceService.persistOnline();
+        verify(jobNodeStorage).fillEphemeralJobNode("instances/127.0.0.1@-@0", "jobInstanceId: 127.0.0.1@-@0\nlabels: zone-a,gpu\nserverIp: 127.0.0.1\n");
+    }
+    
+    @Test
     void assertRemoveInstance() {
         instanceService.removeInstance();
         verify(jobNodeStorage).removeJobNodeIfExisted("instances/127.0.0.1@-@0");
@@ -77,6 +87,23 @@ class InstanceServiceTest {
         when(jobNodeStorage.getJobNodeData("instances/127.0.0.2@-@0")).thenReturn("jobInstanceId: 127.0.0.2@-@0\nlabels: labels\nserverIp: 127.0.0.2\n");
         when(serverService.isEnableServer("127.0.0.1")).thenReturn(true);
         assertThat(instanceService.getAvailableJobInstances(), is(Collections.singletonList(new JobInstance("127.0.0.1@-@0"))));
+    }
+    
+    @Test
+    void assertGetAvailableJobInstancesWithLabels() {
+        JobInstance labeledJobInstance = new JobInstance("192.0.2.1@-@1-0123abcd", "zone-a,gpu", "192.0.2.1");
+        JobInstance unlabeledJobInstance = new JobInstance("192.0.2.2@-@1-4567cdef", null, "192.0.2.2");
+        when(jobNodeStorage.getJobNodeChildrenKeys(InstanceNode.ROOT)).thenReturn(Arrays.asList(labeledJobInstance.getJobInstanceId(), unlabeledJobInstance.getJobInstanceId()));
+        when(jobNodeStorage.getJobNodeData("instances/192.0.2.1@-@1-0123abcd")).thenReturn(YamlEngine.marshal(labeledJobInstance));
+        when(jobNodeStorage.getJobNodeData("instances/192.0.2.2@-@1-4567cdef")).thenReturn(YamlEngine.marshal(unlabeledJobInstance));
+        when(serverService.isEnableServer("192.0.2.1")).thenReturn(true);
+        when(serverService.isEnableServer("192.0.2.2")).thenReturn(true);
+        List<JobInstance> actual = instanceService.getAvailableJobInstances();
+        assertThat(actual, is(Arrays.asList(labeledJobInstance, unlabeledJobInstance)));
+        assertThat(actual.get(0).getServerIp(), is("192.0.2.1"));
+        assertThat(actual.get(0).getLabels(), is("zone-a,gpu"));
+        assertThat(actual.get(1).getServerIp(), is("192.0.2.2"));
+        assertNull(actual.get(1).getLabels());
     }
     
     @Test

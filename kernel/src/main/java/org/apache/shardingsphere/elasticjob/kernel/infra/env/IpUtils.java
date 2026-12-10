@@ -30,6 +30,8 @@ import java.util.Enumeration;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * IP address utility.
@@ -43,6 +45,12 @@ public final class IpUtils {
     
     public static final String PREFERRED_NETWORK_IP = "elasticjob.preferred.network.ip";
     
+    public static final String INSTANCE_IP = "elasticjob.instance.ip";
+    
+    public static final String INSTANCE_IP_ENV = "ELASTICJOB_INSTANCE_IP";
+    
+    private static final Pattern IP_PATTERN = Pattern.compile(IP_REGEX);
+    
     private static volatile String cachedIpAddress;
     
     private static volatile String cachedHostName;
@@ -50,10 +58,19 @@ public final class IpUtils {
     /**
      * Get IP address for localhost.
      * 
+     * <p>The IPv4 address set by system property {@code elasticjob.instance.ip} or environment variable {@code ELASTICJOB_INSTANCE_IP} is used if present,
+     * it does not need to belong to a local network interface. Otherwise, the IP address is detected from the local network interfaces.</p>
+     * 
      * @return IP address for localhost
+     * @throws HostException if the configured IP address is not a valid IPv4 address, or no valid IP address is detected
      */
     public static String getIp() {
         if (null != cachedIpAddress) {
+            return cachedIpAddress;
+        }
+        Optional<String> instanceIp = EnvironmentUtils.findSetting(INSTANCE_IP, INSTANCE_IP_ENV);
+        if (instanceIp.isPresent()) {
+            cachedIpAddress = checkInstanceIp(instanceIp.get());
             return cachedIpAddress;
         }
         NetworkInterface networkInterface = findNetworkInterface();
@@ -68,6 +85,13 @@ public final class IpUtils {
             }
         }
         throw new HostException("ip is null");
+    }
+    
+    private static String checkInstanceIp(final String instanceIp) {
+        if (!IP_PATTERN.matcher(instanceIp).matches()) {
+            throw new HostException(String.format("Invalid IPv4 address `%s` set by system property `%s` or environment variable `%s`.", instanceIp, INSTANCE_IP, INSTANCE_IP_ENV));
+        }
+        return instanceIp;
     }
     
     private static NetworkInterface findNetworkInterface() {

@@ -18,7 +18,11 @@
 package org.apache.shardingsphere.elasticjob.kernel.infra.env;
 
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.lang.reflect.Method;
@@ -29,19 +33,77 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Vector;
 
+import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class IpUtilsTest {
     
+    private Object originalCachedIpAddress;
+    
+    @BeforeEach
+    void setUp() {
+        originalCachedIpAddress = ReflectionUtils.getStaticFieldValue(IpUtils.class, "cachedIpAddress");
+    }
+    
+    @AfterEach
+    void tearDown() {
+        System.clearProperty(IpUtils.INSTANCE_IP);
+        EnvironmentUtils.setEnvironmentVariableReader(System::getenv);
+        ReflectionUtils.setStaticFieldValue(IpUtils.class, "cachedIpAddress", originalCachedIpAddress);
+    }
+    
     @Test
     void assertGetIp() {
         assertNotNull(IpUtils.getIp());
+    }
+    
+    @Test
+    void assertGetIpWithInstanceIpSystemProperty() {
+        ReflectionUtils.setStaticFieldValue(IpUtils.class, "cachedIpAddress", null);
+        System.setProperty(IpUtils.INSTANCE_IP, " 192.0.2.10 ");
+        EnvironmentUtils.setEnvironmentVariableReader(name -> IpUtils.INSTANCE_IP_ENV.equals(name) ? "198.51.100.20" : null);
+        assertThat(IpUtils.getIp(), is("192.0.2.10"));
+        assertThat(ReflectionUtils.getStaticFieldValue(IpUtils.class, "cachedIpAddress"), is("192.0.2.10"));
+    }
+    
+    @Test
+    void assertGetIpWithInstanceIpEnvironmentVariable() {
+        ReflectionUtils.setStaticFieldValue(IpUtils.class, "cachedIpAddress", null);
+        EnvironmentUtils.setEnvironmentVariableReader(name -> IpUtils.INSTANCE_IP_ENV.equals(name) ? "198.51.100.20" : null);
+        assertThat(IpUtils.getIp(), is("198.51.100.20"));
+        assertThat(ReflectionUtils.getStaticFieldValue(IpUtils.class, "cachedIpAddress"), is("198.51.100.20"));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"256.0.0.1", "192.0.2", "192.0.2.1.1", "01.0.2.1", "192.0.2.1/24", "localhost", "example.com", "::1", "2001:db8::1"})
+    void assertGetIpWithInvalidInstanceIp(final String instanceIp) {
+        ReflectionUtils.setStaticFieldValue(IpUtils.class, "cachedIpAddress", null);
+        System.setProperty(IpUtils.INSTANCE_IP, instanceIp);
+        HostException actual = assertThrows(HostException.class, IpUtils::getIp);
+        assertThat(actual.getMessage(), containsString(instanceIp));
+        assertThat(actual.getMessage(), containsString(IpUtils.INSTANCE_IP));
+        assertThat(actual.getMessage(), containsString(IpUtils.INSTANCE_IP_ENV));
+        assertNull(ReflectionUtils.getStaticFieldValue(IpUtils.class, "cachedIpAddress"));
+    }
+    
+    @Test
+    void assertGetIpWithoutInstanceIp() {
+        EnvironmentUtils.setEnvironmentVariableReader(name -> null);
+        ReflectionUtils.setStaticFieldValue(IpUtils.class, "cachedIpAddress", null);
+        String expected = IpUtils.getIp();
+        assertTrue(expected.matches(IpUtils.IP_REGEX));
+        ReflectionUtils.setStaticFieldValue(IpUtils.class, "cachedIpAddress", null);
+        System.setProperty(IpUtils.INSTANCE_IP, " ");
+        EnvironmentUtils.setEnvironmentVariableReader(name -> "");
+        assertThat(IpUtils.getIp(), is(expected));
     }
     
     @Test

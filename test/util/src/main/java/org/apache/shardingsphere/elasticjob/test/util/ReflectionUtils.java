@@ -86,6 +86,24 @@ public final class ReflectionUtils {
     }
     
     /**
+     * Set static field value.
+     *
+     * @param target target class
+     * @param fieldName field name
+     * @param fieldValue field value
+     */
+    @SneakyThrows(ReflectiveOperationException.class)
+    public static void setStaticFieldValue(final Class<?> target, final String fieldName, final Object fieldValue) {
+        Field field = target.getDeclaredField(fieldName);
+        boolean originAccessible = field.isAccessible();
+        if (!originAccessible) {
+            field.setAccessible(true);
+        }
+        field.set(null, fieldValue);
+        field.setAccessible(originAccessible);
+    }
+    
+    /**
      * Set superclass field value.
      *
      * @param target target object
