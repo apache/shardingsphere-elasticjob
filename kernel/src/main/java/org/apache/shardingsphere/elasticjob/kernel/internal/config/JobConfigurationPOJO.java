@@ -111,6 +111,19 @@ public final class JobConfigurationPOJO {
     private Long executionTimeoutMillis;
     
     /**
+     * Get fixed rate in milliseconds.
+     *
+     * <p>
+     * 0 means not set like in {@link JobConfiguration}, so it is returned as null and left out of the YAML too.
+     * </p>
+     *
+     * @return fixed rate in milliseconds, null if not set
+     */
+    public Long getFixedRateMillis() {
+        return Long.valueOf(0L).equals(fixedRateMillis) ? null : fixedRateMillis;
+    }
+    
+    /**
      * Convert to job configuration.
      *
      * @return job configuration

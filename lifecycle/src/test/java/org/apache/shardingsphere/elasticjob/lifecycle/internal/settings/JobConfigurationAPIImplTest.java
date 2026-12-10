@@ -163,6 +163,25 @@ class JobConfigurationAPIImplTest {
     }
     
     @Test
+    void assertUpdateJobConfigWithZeroFixedRate() {
+        JobConfigurationPOJO jobConfig = new JobConfigurationPOJO();
+        jobConfig.setJobName("test_job");
+        jobConfig.setCron("0/1 * * * * ?");
+        jobConfig.setFixedRateMillis(0L);
+        jobConfig.setShardingTotalCount(3);
+        jobConfig.setJobParameter("param");
+        jobConfig.setMonitorExecution(true);
+        jobConfig.setFailover(false);
+        jobConfig.setMisfire(true);
+        jobConfig.setMaxTimeDiffSeconds(-1);
+        jobConfig.setReconcileIntervalMinutes(10);
+        jobConfig.setDescription("");
+        jobConfig.getProps().setProperty(DataflowJobProperties.STREAM_PROCESS_KEY, "true");
+        jobConfigAPI.updateJobConfiguration(jobConfig);
+        verify(regCenter).update("/test_job/config", LifecycleYamlConstants.getDataflowJobYaml());
+    }
+    
+    @Test
     void assertUpdateJobConfigWithCronAndFixedRate() {
         JobConfigurationPOJO jobConfig = new JobConfigurationPOJO();
         jobConfig.setJobName("test_job");
