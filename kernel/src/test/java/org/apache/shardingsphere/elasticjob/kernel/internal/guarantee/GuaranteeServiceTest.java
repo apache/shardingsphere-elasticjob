@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.guarantee;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.listener.AbstractDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
@@ -36,6 +37,7 @@ import java.util.Collections;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -300,5 +302,17 @@ class GuaranteeServiceTest {
         when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/started")).thenReturn(Collections.emptyList());
         guaranteeService.new LeaderExecutionCallbackForLastStarted(listener, shardingContexts).execute();
         verify(listener, never()).doBeforeJobExecutedAtLastStarted(shardingContexts);
+    }
+    
+    @Test
+    void assertClearStartedInfoWhenRecordingCannotReadTheConfiguration() {
+        // The first read is the one of isAllStarted(), the second one is the one of the record, which fails as a read which an unavailable registry center ignores
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build())
+                .thenThrow(new JobConfigurationException("JobConfiguration was not found."));
+        when(jobNodeStorage.isJobRootNodeExisted()).thenReturn(true);
+        when(jobNodeStorage.getJobNodeChildrenKeys("guarantee/started")).thenReturn(Collections.singletonList("0"));
+        assertThrows(JobConfigurationException.class, () -> guaranteeService.new LeaderExecutionCallbackForLastStarted(listener, shardingContexts).execute());
+        verify(listener).doBeforeJobExecutedAtLastStarted(shardingContexts);
+        verify(jobNodeStorage).removeJobNode("guarantee/started");
     }
 }

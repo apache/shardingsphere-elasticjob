@@ -258,8 +258,12 @@ public final class GuaranteeService {
                 }
                 listener.doBeforeJobExecutedAtLastStarted(shardingContexts);
             } finally {
-                recordClearedRegistrations(GuaranteeNode::getStartedNode, GuaranteeNode.STARTED_CLEARED);
-                clearAllStartedInfo();
+                // The record only helps an instance which has not read its registration back, so failing to write it must not keep the registrations
+                try {
+                    recordClearedRegistrations(GuaranteeNode::getStartedNode, GuaranteeNode.STARTED_CLEARED);
+                } finally {
+                    clearAllStartedInfo();
+                }
             }
         }
     }
@@ -282,8 +286,12 @@ public final class GuaranteeService {
                 }
                 listener.doAfterJobExecutedAtLastCompleted(shardingContexts);
             } finally {
-                recordClearedRegistrations(GuaranteeNode::getCompletedNode, GuaranteeNode.COMPLETED_CLEARED);
-                clearAllCompletedInfo();
+                // The record only helps an instance which has not read its registration back, so failing to write it must not keep the registrations
+                try {
+                    recordClearedRegistrations(GuaranteeNode::getCompletedNode, GuaranteeNode.COMPLETED_CLEARED);
+                } finally {
+                    clearAllCompletedInfo();
+                }
             }
         }
     }
