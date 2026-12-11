@@ -21,6 +21,9 @@ import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -73,6 +76,18 @@ class ExecutorServiceReloaderTest {
             ExecutorService actual = executorServiceReloader.getExecutorService();
             assertThat(actual, is(expected));
             actual.shutdown();
+        }
+    }
+    
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "cpu")
+    void assertUnnecessaryToReloadWhenTypeIsNotWrittenAsResolved(final String type) {
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("job", 1).jobExecutorThreadPoolSizeProviderType(type).build();
+        try (ExecutorServiceReloader executorServiceReloader = new ExecutorServiceReloader(jobConfig)) {
+            ExecutorService expected = executorServiceReloader.getExecutorService();
+            executorServiceReloader.reloadIfNecessary(jobConfig);
+            assertThat(executorServiceReloader.getExecutorService(), is(expected));
         }
     }
     
