@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.internal.configuration.plugins.Plugins;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Arrays;
@@ -160,6 +161,24 @@ class NacosRegistryCenterTest {
     }
     
     @Test
+    void assertRemoveSubtreeKeepsKeysWithSamePrefix() throws Exception {
+        String dataId = NacosRegistryCenter.toDataId("/job");
+        Set<String> groupKeys = new HashSet<>(Arrays.asList(
+                GroupKey.getKey(NacosRegistryCenter.toDataId("/job/config"), GROUP),
+                GroupKey.getKey(NacosRegistryCenter.toDataId("/job/servers/192.168.0.1"), GROUP),
+                GroupKey.getKey(NacosRegistryCenter.toDataId("/job2/config"), GROUP)));
+        when(configService.fuzzyWatchWithGroupKeys(eq(dataId + ".*"), eq(GROUP), any(FuzzyWatchEventWatcher.class)))
+                .thenReturn(CompletableFuture.completedFuture(groupKeys));
+        doNothing().when(configService).cancelFuzzyWatch(anyString(), anyString(), any(FuzzyWatchEventWatcher.class));
+        when(configService.removeConfig(anyString(), eq(GROUP))).thenReturn(true);
+        registryCenter.remove("/job");
+        verify(configService).removeConfig(eq(NacosRegistryCenter.toDataId("/job/config")), eq(GROUP));
+        verify(configService).removeConfig(eq(NacosRegistryCenter.toDataId("/job/servers/192.168.0.1")), eq(GROUP));
+        verify(configService).removeConfig(eq(dataId), eq(GROUP));
+        verify(configService, never()).removeConfig(eq(NacosRegistryCenter.toDataId("/job2/config")), eq(GROUP));
+    }
+    
+    @Test
     void assertPersistEphemeralAndClose() throws Exception {
         when(configService.removeConfig(anyString(), eq(GROUP))).thenReturn(true);
         when(configService.fuzzyWatchWithGroupKeys(anyString(), eq(GROUP), any(FuzzyWatchEventWatcher.class)))
@@ -253,8 +272,8 @@ class NacosRegistryCenterTest {
         when(configService.getConfig(eq(dataId), eq(GROUP), anyLong())).thenReturn("cached");
         registryCenter.addCacheData("/job");
         assertThat(registryCenter.get(KEY), is("cached"));
-        Map<?, ?> rawCache = (Map<?, ?>) registryCenter.getRawCache("/job");
-        assertThat(rawCache.get(KEY), is("cached"));
+        Map<?, ?> cache = (Map<?, ?>) Plugins.getMemberAccessor().get(NacosRegistryCenter.class.getDeclaredField("cache"), registryCenter);
+        assertThat(cache.get(KEY), is("cached"));
         ArgumentCaptor<Listener> listenerCaptor = ArgumentCaptor.forClass(Listener.class);
         verify(configService).addListener(eq(dataId), eq(GROUP), listenerCaptor.capture());
         listenerCaptor.getValue().receiveConfigInfo("updated");
@@ -337,11 +356,6 @@ class NacosRegistryCenterTest {
         verify(configService, times(1)).addListener(eq(childDataId), eq(GROUP), any(Listener.class));
         assertThat(registryCenter.get(KEY), is("v1"));
         registryCenter.evictCacheData("/job");
-    }
-    
-    @Test
-    void assertGetRawClient() {
-        assertThat(registryCenter.getRawClient(), is(configService));
     }
     
     @Test

@@ -47,6 +47,12 @@ chapter = true
 </beans>
 ```
 
+## Annotation Jobs
+
+`<elasticjob:job-scanner />` has no `tracing-ref` attribute.
+To record trace events of the jobs defined by `@ElasticJobConfiguration`, declare a `JobConfigurationCustomizer` bean that adds the tracing configuration to them,
+see [Use Spring Namespace](/en/user-manual/usage/job-api/spring-namespace/#configure-jobs-with-annotation-scanning).
+
 ## Job Start
 
 If the Spring container start, the `XML` that configures the Spring namespace will be loaded, and the job will be automatically started.

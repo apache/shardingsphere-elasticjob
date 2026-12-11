@@ -65,4 +65,9 @@ public class OneOffJobBootstrap implements JobBootstrap {
     public void shutdown() {
         jobScheduler.shutdown();
     }
+    
+    @Override
+    public void remove() {
+        jobScheduler.remove();
+    }
 }

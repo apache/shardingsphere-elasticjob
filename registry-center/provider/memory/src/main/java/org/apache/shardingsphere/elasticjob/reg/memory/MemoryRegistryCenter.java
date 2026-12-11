@@ -215,11 +215,6 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     }
     
     @Override
-    public Object getRawClient() {
-        return getDataMap();
-    }
-    
-    @Override
     public void executeInLeader(final String key, final LeaderExecutionCallback callback) {
         ReentrantLock lock = LEADER_LOCKS.computeIfAbsent(memoryConfig.getNamespace() + key, ignored -> new ReentrantLock());
         lock.lock();
@@ -270,11 +265,6 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
         String prefix = cachePath.endsWith("/") ? cachePath : cachePath + "/";
         cachedPrefixes.remove(prefix);
         cache.keySet().removeIf(each -> each.startsWith(prefix));
-    }
-    
-    @Override
-    public Object getRawCache(final String cachePath) {
-        return cache;
     }
     
     @Override

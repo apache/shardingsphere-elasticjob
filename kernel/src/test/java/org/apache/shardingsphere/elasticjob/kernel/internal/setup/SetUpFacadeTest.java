@@ -29,11 +29,13 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Collections;
 
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -77,6 +79,16 @@ class SetUpFacadeTest {
         verify(listenerManager).startAllListeners();
         verify(leaderService).electLeader();
         verify(serverService).persistOnline(true);
+    }
+    
+    @Test
+    void assertRegisterStartUpInfoRestoreServerNodeAfterInstanceNode() {
+        setUpFacade.registerStartUpInfo(false);
+        InOrder inOrder = inOrder(serverService, instanceService);
+        inOrder.verify(serverService).persistOnline(false);
+        inOrder.verify(instanceService).persistOnline();
+        inOrder.verify(serverService).persistOnlineIfAbsent(false);
+        inOrder.verify(serverService).removeOfflineServers();
     }
     
     @Test

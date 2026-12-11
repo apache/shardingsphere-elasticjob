@@ -128,4 +128,16 @@ class ZookeeperRegistryCenterModifyTest {
         zkRegCenter.remove("/test");
         assertFalse(zkRegCenter.isExisted("/test"));
     }
+    
+    @Test
+    void assertRemoveSubtreeKeepsKeysWithSamePrefix() {
+        zkRegCenter.persist("/removeJob/config", "config");
+        zkRegCenter.persist("/removeJob/instances/instance", "instance");
+        zkRegCenter.persist("/removeJob2/config", "config2");
+        zkRegCenter.remove("/removeJob");
+        assertFalse(zkRegCenter.isExisted("/removeJob"));
+        assertFalse(zkRegCenter.isExisted("/removeJob/config"));
+        assertFalse(zkRegCenter.isExisted("/removeJob/instances/instance"));
+        assertTrue(zkRegCenter.isExisted("/removeJob2/config"));
+    }
 }

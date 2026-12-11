@@ -361,11 +361,6 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     }
     
     @Override
-    public Object getRawClient() {
-        return client;
-    }
-    
-    @Override
     public void addConnectionStateChangedEventListener(final String key,
                                                        final ConnectionStateChangedEventListener listener) {
         CoordinatorRegistryCenter coordinatorRegistryCenter = this;
@@ -446,11 +441,6 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         if (null != cache) {
             cache.close();
         }
-    }
-    
-    @Override
-    public Object getRawCache(final String cachePath) {
-        return caches.get(cachePath + "/");
     }
     
     @Override

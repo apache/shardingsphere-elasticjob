@@ -37,7 +37,8 @@ class SnapshotServiceDisableE2ETest extends BaseSnapshotServiceE2ETest {
     
     @Test
     void assertMonitorWithDumpCommand() {
-        assertThrows(IOException.class, () -> SocketUtils.sendCommand(SnapshotService.DUMP_COMMAND, DUMP_PORT - 1));
+        // A port next to another random port may well be taken, while a port which has just been handed out has no listener.
+        assertThrows(IOException.class, () -> SocketUtils.sendCommand(SnapshotService.DUMP_COMMAND, InstanceSpec.getRandomPort()));
     }
     
     @Test

@@ -349,11 +349,6 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     }
     
     @Override
-    public Object getRawClient() {
-        return configService;
-    }
-    
-    @Override
     public void executeInLeader(final String key, final LeaderExecutionCallback callback) {
         ReentrantLock lock = LEADER_LOCKS.computeIfAbsent(getGroup() + key, ignored -> new ReentrantLock());
         lock.lock();
@@ -432,11 +427,6 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
             watch.close();
         }
         cache.keySet().removeIf(each -> "/".equals(prefix) || each.startsWith(prefix));
-    }
-    
-    @Override
-    public Object getRawCache(final String cachePath) {
-        return cache;
     }
     
     @Override

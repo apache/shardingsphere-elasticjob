@@ -17,6 +17,9 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.listener;
 
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
@@ -30,6 +33,7 @@ import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedE
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -39,6 +43,10 @@ import java.util.OptionalLong;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -48,6 +56,9 @@ class RegistryCenterConnectionStateListenerTest {
     
     @Mock
     private CoordinatorRegistryCenter regCenter;
+    
+    @Mock
+    private ConfigurationService configService;
     
     @Mock
     private ServerService serverService;
@@ -70,6 +81,7 @@ class RegistryCenterConnectionStateListenerTest {
     void setUp() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", null, "127.0.0.1"));
         regCenterConnectionStateListener = new RegistryCenterConnectionStateListener(null, "test_job");
+        ReflectionUtils.setFieldValue(regCenterConnectionStateListener, "configService", configService);
         ReflectionUtils.setFieldValue(regCenterConnectionStateListener, "serverService", serverService);
         ReflectionUtils.setFieldValue(regCenterConnectionStateListener, "instanceService", instanceService);
         ReflectionUtils.setFieldValue(regCenterConnectionStateListener, "shardingService", shardingService);
@@ -99,9 +111,37 @@ class RegistryCenterConnectionStateListenerTest {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         when(shardingService.getLocalShardingItems()).thenReturn(Arrays.asList(0, 1));
-        when(serverService.isEnableServer("127.0.0.1")).thenReturn(true);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
         regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
-        verify(serverService).persistOnline(true);
+        InOrder inOrder = inOrder(instanceService, serverService);
+        inOrder.verify(instanceService).persistOnline();
+        inOrder.verify(serverService).persistOnlineIfAbsent(true);
+        verify(serverService, never()).isEnableServer(anyString());
+        verify(executionService).clearRunningInfo(Arrays.asList(0, 1));
+        verify(jobScheduleController).resumeJob();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertConnectionLostListenerWhenConnectionStateIsReconnectedAndJobIsDisabled() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).disabled(true).build());
+        regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        verify(serverService).persistOnlineIfAbsent(false);
+        verify(jobScheduleController).resumeJob();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertConnectionLostListenerWhenConnectionStateIsReconnectedButJobConfigurationIsRemoved() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(shardingService.getLocalShardingItems()).thenReturn(Arrays.asList(0, 1));
+        when(configService.load(true)).thenThrow(new JobConfigurationException("JobConfiguration was not found."));
+        regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        verify(instanceService).persistOnline();
+        verify(serverService, never()).persistOnlineIfAbsent(anyBoolean());
         verify(executionService).clearRunningInfo(Arrays.asList(0, 1));
         verify(jobScheduleController).resumeJob();
         assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job"), is(OptionalLong.of(1L)));

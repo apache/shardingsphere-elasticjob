@@ -26,4 +26,26 @@ public interface JobBootstrap {
      * Shutdown job.
      */
     void shutdown();
+    
+    /**
+     * Remove job.
+     *
+     * <p>
+     * Disable the job on all its servers, so that no instance takes new items of it, shutdown the job of this instance like {@link #shutdown()},
+     * wait for the running items of the job to finish, shutdown the other instances, and then remove all the data of the job from the registry center,
+     * including its configuration.
+     * </p>
+     *
+     * <p>
+     * It waits for the running items at most {@code maxWaitMillis} of the job configuration, and then removes the data anyway.
+     * The items of the other instances are only waited for if {@code monitorExecution} is enabled. The job may call this method from its own execution.
+     * An instance which is slow to shut down may write the data of the job again, so a few nodes of the job may be left in the registry center.
+     * Once the job is removed, calling this method again does nothing.
+     * </p>
+     *
+     * <p>
+     * The registry center has to be open and available, otherwise this method throws an exception and the data of the job may be left, call it again.
+     * </p>
+     */
+    void remove();
 }

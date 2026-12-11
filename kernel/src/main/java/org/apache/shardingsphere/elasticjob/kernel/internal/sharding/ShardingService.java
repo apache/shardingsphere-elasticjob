@@ -44,6 +44,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Optional;
 
 /**
  * Sharding service.
@@ -88,6 +89,13 @@ public final class ShardingService {
         if (!leaderService.isLeaderUntilBlock()) {
             return;
         }
+        jobNodeStorage.createJobNodeIfNeeded(ShardingNode.NECESSARY);
+    }
+    
+    /**
+     * Set resharding flag, even if the current server is not the leader.
+     */
+    public void setReshardingFlagDirectly() {
         jobNodeStorage.createJobNodeIfNeeded(ShardingNode.NECESSARY);
     }
     
@@ -230,8 +238,8 @@ public final class ShardingService {
      * @return crashed sharding items
      */
     public List<Integer> getCrashedShardingItems(final String jobInstanceId) {
-        String serverIp = jobInstanceId.substring(0, jobInstanceId.indexOf(JobInstance.DELIMITER));
-        if (!serverService.isEnableServer(serverIp)) {
+        Optional<String> serverIp = JobInstance.parseServerIp(jobInstanceId);
+        if (!serverIp.isPresent() || !serverService.isEnableServer(serverIp.get())) {
             return Collections.emptyList();
         }
         List<Integer> result = new LinkedList<>();

@@ -178,6 +178,56 @@ public class JobMain {
 }
 ```
 
+## Shutdown and remove a job
+
+A job bootstrap has two methods to stop a job.
+
+- `shutdown()` stops the job in the current process. The configuration of the job in the registry center and the other instances of the job are not affected.
+- `remove()` shuts down the job on all its instances, and then removes all the data of the job from the registry center, including its configuration.
+
+```java
+public class JobDemo {
+    
+    public static void main(String[] args) {
+        ScheduleJobBootstrap jobBootstrap = new ScheduleJobBootstrap(createRegistryCenter(), new MyJob(), createJobConfiguration());
+        jobBootstrap.schedule();
+        // Stop the job in the current process, and keep the job in the registry center
+        jobBootstrap.shutdown();
+        // Or stop the job, and remove it from the registry center
+        jobBootstrap.remove();
+    }
+    
+    private static CoordinatorRegistryCenter createRegistryCenter() {
+        // create registry center
+        ...
+    }
+    
+    private static JobConfiguration createJobConfiguration() {
+        // Create job configuration
+        ...
+    }
+}
+```
+
+`remove()` does the following.
+
+1. Disables the job on all its servers, so that no instance takes new sharding items of it.
+2. Shuts down the job in the current process like `shutdown()`, which interrupts the running sharding items of the process.
+3. Waits for the running sharding items to finish, at most `maxWaitMillis` of the job configuration, 60 seconds by default, and then continues anyway.
+4. Removes the instances of the job, so that the other instances shut down by themselves. If there are other instances, it waits about 4 seconds for them to do so.
+5. Removes all the data of the job.
+
+The sharding items of the other instances are only waited for if `monitorExecution` is `true`, which is the default.
+With `monitorExecution` set to `false` the registry center does not know whether they are running, so the other instances may be shut down while their sharding items run.
+The sharding items of the current process are always waited for.
+
+A job can call `remove()` itself while it is running, the sharding item which calls it is not waited for.
+The registry center has to be open and available. Otherwise `remove()` throws an exception, data of the job may be left, and the job may stay disabled; call the method again once the registry center is available.
+Calling `remove()` again after the job is removed does nothing.
+
+An instance which is slow to shut down may still write data of the job after it has been removed. In rare cases a few nodes of the job are left in the registry center.
+Call `removeJobConfiguration` of the [Operation API](/en/user-manual/usage/operation-api/#remove-job-configuration) to clear them.
+
 ## Configuration error handler strategy
 
 In the process of using ElasticJob, when the job is abnormal, the following error handling strategies can be used.

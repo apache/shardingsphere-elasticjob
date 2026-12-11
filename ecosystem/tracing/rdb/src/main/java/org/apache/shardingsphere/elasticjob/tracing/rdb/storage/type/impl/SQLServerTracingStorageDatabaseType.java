@@ -19,10 +19,14 @@ package org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.impl;
 
 import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.TracingStorageDatabaseType;
 
+import java.sql.SQLException;
+
 /**
  * Tracing storage database type for SQLServer.
  */
 public final class SQLServerTracingStorageDatabaseType implements TracingStorageDatabaseType {
+    
+    private static final int DUPLICATE_UNIQUE_INDEX_KEY_ERROR_CODE = 2601;
     
     @Override
     public String getType() {
@@ -36,6 +40,11 @@ public final class SQLServerTracingStorageDatabaseType implements TracingStorage
     
     @Override
     public int getDuplicateRecordErrorCode() {
-        return 1;
+        return 2627;
+    }
+    
+    @Override
+    public boolean isDuplicateRecord(final SQLException ex) {
+        return getDuplicateRecordErrorCode() == ex.getErrorCode() || DUPLICATE_UNIQUE_INDEX_KEY_ERROR_CODE == ex.getErrorCode();
     }
 }

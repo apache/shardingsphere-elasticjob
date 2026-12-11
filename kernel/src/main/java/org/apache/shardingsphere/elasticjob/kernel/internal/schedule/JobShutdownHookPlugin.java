@@ -77,11 +77,18 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
         if (null == regCenter) {
             return;
         }
-        LeaderService leaderService = new LeaderService(regCenter, jobName);
-        if (leaderService.isLeader()) {
-            leaderService.removeLeader();
+        try {
+            LeaderService leaderService = new LeaderService(regCenter, jobName);
+            if (leaderService.isLeader()) {
+                leaderService.removeLeader();
+            }
+            new InstanceService(regCenter, jobName).removeInstance();
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            // Quartz stops shutting the scheduler down if a plugin of it fails, and its listeners are not notified. The nodes are ephemeral.
+            log.error("Failed to remove the leader and the instance of job '{}' from the registry center.", jobName, ex);
         }
-        new InstanceService(regCenter, jobName).removeInstance();
     }
     
     private void registerShutdownHook() {

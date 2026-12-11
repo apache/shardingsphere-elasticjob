@@ -123,6 +123,11 @@ public class ElasticJobConfig {
   `jobExecutorThreadPoolSizeProviderType`、`jobErrorHandlerType`、`jobListenerTypes`、
   `extraConfigurations`、`description`、`props`、`disabled`、`overwrite`、`label`、`staticSharding`、`maxWaitMillis`。
 - 注解属性 `shutdownAfterLastFire` 用于在 CRON 表达式最后一次触发后关闭本实例上的作业，详见[作业配置](/cn/user-manual/configuration)。
+- 容器中存在 `TracingConfiguration` Bean 时（例如将 `elasticjob.tracing.type` 设为 `RDB`），注解作业同样会记录事件追踪，
+  `elasticjob.tracing.includeJobNames` 和 `elasticjob.tracing.excludeJobNames` 匹配的是注解中的 `jobName`，
+  详见[事件追踪](/cn/user-manual/usage/tracing/spring-boot-starter/#注解作业)。
+  其他需要 Spring Bean 的额外配置，可以通过声明 `JobConfigurationCustomizer` Bean 添加到注解作业，
+  它们会按 `@Order` 的顺序作用于每个被扫描到的作业。
 
 ## 作业启动
 

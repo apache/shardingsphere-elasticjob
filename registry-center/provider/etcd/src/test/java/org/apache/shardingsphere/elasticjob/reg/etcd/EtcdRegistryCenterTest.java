@@ -192,8 +192,7 @@ class EtcdRegistryCenterTest {
             completionTask.get(5L, TimeUnit.SECONDS);
             registrationTask.get(5L, TimeUnit.SECONDS);
         }
-        Map<String, ByteSequence> actualCache = (Map<String, ByteSequence>) registryCenter.getRawCache(CACHE_PATH);
-        assertThat(actualCache.get(CACHE_KEY), is(toByteSequence("value-1")));
+        assertThat(cachedValues.get(CACHE_KEY), is(toByteSequence("value-1")));
     }
     
     @Test

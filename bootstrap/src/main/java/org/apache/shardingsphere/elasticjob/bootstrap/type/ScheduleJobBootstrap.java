@@ -72,4 +72,9 @@ public final class ScheduleJobBootstrap implements JobBootstrap {
     public void shutdown() {
         jobScheduler.shutdown();
     }
+    
+    @Override
+    public void remove() {
+        jobScheduler.remove();
+    }
 }

@@ -179,6 +179,56 @@ public class JobMain {
 ```
 
 
+## 关闭和删除作业
+
+作业启动器提供两个方法来停止作业。
+
+- `shutdown()` 停止当前进程中的作业。注册中心中的作业配置以及作业的其他实例不受影响。
+- `remove()` 关闭该作业的所有实例，然后从注册中心删除该作业的全部数据，包括作业配置。
+
+```java
+public class JobDemo {
+    
+    public static void main(String[] args) {
+        ScheduleJobBootstrap jobBootstrap = new ScheduleJobBootstrap(createRegistryCenter(), new MyJob(), createJobConfiguration());
+        jobBootstrap.schedule();
+        // 停止当前进程中的作业，作业仍保留在注册中心
+        jobBootstrap.shutdown();
+        // 或者停止作业，并将它从注册中心删除
+        jobBootstrap.remove();
+    }
+    
+    private static CoordinatorRegistryCenter createRegistryCenter() {
+        // 创建注册中心
+        ...
+    }
+    
+    private static JobConfiguration createJobConfiguration() {
+        // 创建作业配置
+        ...
+    }
+}
+```
+
+`remove()` 依次执行以下步骤。
+
+1. 在作业的所有服务器上禁用作业，使各个实例不再获取新的分片项。
+2. 像 `shutdown()` 一样关闭当前进程中的作业，当前进程中正在运行的分片项会被中断。
+3. 等待正在运行的分片项结束，最长等待作业配置中的 `maxWaitMillis`，默认 60 秒，超时后继续执行下一步。
+4. 删除作业的实例，使其他实例自行关闭。如果存在其他实例，会再等待约 4 秒让它们完成关闭。
+5. 删除作业的全部数据。
+
+只有当 `monitorExecution` 为 `true`（默认值）时，才会等待其他实例的分片项。
+`monitorExecution` 为 `false` 时，注册中心无法得知它们是否在运行，因此其他实例可能在分片项仍在运行时就被关闭。
+当前进程中的分片项总是会被等待。
+
+作业运行时可以由作业自身调用 `remove()`，调用方所在的分片项不会被等待。
+调用时注册中心必须处于打开且可用的状态，否则 `remove()` 会抛出异常，注册中心中可能残留作业数据，作业也可能保持禁用状态；请在注册中心可用后再次调用。
+作业删除后，再次调用 `remove()` 不做任何事。
+
+关闭较慢的实例可能在作业数据被删除后又写入作业数据。极少数情况下，注册中心里会留下少量该作业的节点。
+可以调用[运维 API](/cn/user-manual/usage/operation-api/#删除作业设置) 的 `removeJobConfiguration` 清理它们。
+
 ## 配置错误处理策略
 
 使用 ElasticJob 过程中当作业发生异常后，可采用以下错误处理策略。

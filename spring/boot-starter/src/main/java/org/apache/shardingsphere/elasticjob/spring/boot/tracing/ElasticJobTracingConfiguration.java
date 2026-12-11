@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.spring.boot.tracing;
 
 import com.zaxxer.hikari.HikariDataSource;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
+import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -34,6 +35,18 @@ import javax.sql.DataSource;
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(TracingProperties.class)
 public class ElasticJobTracingConfiguration {
+    
+    /**
+     * Create a bean of job configuration customizer, which adds the tracing configuration bean to jobs.
+     *
+     * @param beanFactory bean factory to find the tracing configuration bean
+     * @param tracingProperties tracing properties
+     * @return job configuration customizer
+     */
+    @Bean
+    public TracingJobConfigurationCustomizer tracingJobConfigurationCustomizer(final ListableBeanFactory beanFactory, final TracingProperties tracingProperties) {
+        return new TracingJobConfigurationCustomizer(beanFactory, tracingProperties);
+    }
     
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnProperty(name = "elasticjob.tracing.type", havingValue = "RDB")

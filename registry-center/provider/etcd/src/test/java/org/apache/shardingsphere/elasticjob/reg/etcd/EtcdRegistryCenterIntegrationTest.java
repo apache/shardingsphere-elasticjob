@@ -23,6 +23,7 @@ import io.etcd.jetcd.KeyValue;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -41,6 +42,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -121,10 +123,18 @@ class EtcdRegistryCenterIntegrationTest {
         EtcdRegistryCenter registryCenter = newRegistryCenter(SESSION_TIMEOUT_MILLISECONDS);
         EtcdRegistryCenter observer = newRegistryCenter(60000L);
         registryCenter.persistEphemeral("/crash/ephemeral", "value");
-        registryCenter.getClient().close();
+        crash(registryCenter);
         assertThat(observer.getDirectly("/crash/ephemeral"), is("value"));
         Awaitility.await().atMost(3L * SESSION_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS).pollInterval(200L, TimeUnit.MILLISECONDS)
                 .until(() -> null == observer.getDirectly("/crash/ephemeral"));
+    }
+    
+    private void crash(final EtcdRegistryCenter registryCenter) {
+        // A crashed process neither renews nor revokes its leases. Stop the session first, because it revokes a lease whose keep alive fails,
+        // and closing the client fails the keep alive while a request can still be sent.
+        Object session = ReflectionUtils.getFieldValue(registryCenter, "session");
+        ((ExecutorService) ReflectionUtils.getFieldValue(session, "executor")).shutdownNow();
+        registryCenter.getClient().close();
     }
     
     @Test
@@ -154,6 +164,19 @@ class EtcdRegistryCenterIntegrationTest {
         Awaitility.await().during(SESSION_TIMEOUT_MILLISECONDS + 1500L, TimeUnit.MILLISECONDS).atMost(3L * SESSION_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS)
                 .pollInterval(500L, TimeUnit.MILLISECONDS).until(() -> "after".equals(registryCenter.getDirectly("/recover/ephemeral")));
         assertThat(listener.getStates(), is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+    }
+    
+    @Test
+    void assertRevokedLeaseIsDetectedBeforeNextKeepAlive() throws Exception {
+        // The lease is renewed only every 10 seconds with this session timeout
+        EtcdRegistryCenter registryCenter = newRegistryCenter(30000L);
+        RecordingListener listener = new RecordingListener();
+        registryCenter.addConnectionStateChangedEventListener("/revoke", listener);
+        registryCenter.persistEphemeral("/revoke/ephemeral", "before");
+        // Let the first renewal of the lease pass
+        Awaitility.await().pollDelay(2L, TimeUnit.SECONDS).until(() -> true);
+        revokeLeaseOf(registryCenter, "/revoke/ephemeral");
+        Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.UNAVAILABLE, State.RECONNECTED).equals(listener.getStates()));
     }
     
     @Test

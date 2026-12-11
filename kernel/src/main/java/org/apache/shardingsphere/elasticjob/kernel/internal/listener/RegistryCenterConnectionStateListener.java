@@ -17,6 +17,9 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.listener;
 
+import lombok.extern.slf4j.Slf4j;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
@@ -29,9 +32,12 @@ import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedE
 /**
  * Registry center connection state listener.
  */
+@Slf4j
 public final class RegistryCenterConnectionStateListener implements ConnectionStateChangedEventListener {
     
     private final String jobName;
+    
+    private final ConfigurationService configService;
     
     private final ServerService serverService;
     
@@ -43,6 +49,7 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     
     public RegistryCenterConnectionStateListener(final CoordinatorRegistryCenter regCenter, final String jobName) {
         this.jobName = jobName;
+        configService = new ConfigurationService(regCenter, jobName);
         serverService = new ServerService(regCenter, jobName);
         instanceService = new InstanceService(regCenter, jobName);
         shardingService = new ShardingService(regCenter, jobName);
@@ -60,10 +67,18 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
             jobScheduleController.pauseJob();
         } else if (State.RECONNECTED == newState) {
             JobRegistry.getInstance().markRegistryCenterReconnected(jobName);
-            serverService.persistOnline(serverService.isEnableServer(JobRegistry.getInstance().getJobInstance(jobName).getServerIp()));
             instanceService.persistOnline();
+            restoreServerNode();
             executionService.clearRunningInfo(shardingService.getLocalShardingItems());
             jobScheduleController.resumeJob();
+        }
+    }
+    
+    private void restoreServerNode() {
+        try {
+            serverService.persistOnlineIfAbsent(!configService.load(true).isDisabled());
+        } catch (final JobConfigurationException ex) {
+            log.warn("Elastic Job: job configuration of `{}` was not found, skip restoring server node.", jobName);
         }
     }
 }

@@ -72,6 +72,8 @@ public final class SetUpFacade {
         leaderService.electLeader();
         serverService.persistOnline(enabled);
         instanceService.persistOnline();
+        // Other instances may have removed the server node as an offline one before the instance node was persisted
+        serverService.persistOnlineIfAbsent(enabled);
         if (!reconcileService.isRunning()) {
             reconcileService.startAsync();
         }

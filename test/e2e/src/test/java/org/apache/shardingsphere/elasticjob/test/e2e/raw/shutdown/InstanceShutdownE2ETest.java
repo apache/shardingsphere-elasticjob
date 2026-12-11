@@ -17,10 +17,10 @@
 
 package org.apache.shardingsphere.elasticjob.test.e2e.raw.shutdown;
 
-import org.apache.curator.framework.CuratorFramework;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.ShutdownListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.lifecycle.internal.operate.JobOperateAPIImpl;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 import org.apache.shardingsphere.elasticjob.test.e2e.raw.BaseE2ETest;
 import org.apache.shardingsphere.elasticjob.test.e2e.raw.fixture.job.E2EFixtureJobImpl;
 import org.awaitility.Awaitility;
@@ -69,7 +69,7 @@ public abstract class InstanceShutdownE2ETest extends BaseE2ETest {
     }
     
     private long getSessionId() throws Exception {
-        return ((CuratorFramework) getRegistryCenter().getRawClient()).getZookeeperClient().getZooKeeper().getSessionId();
+        return ((ZookeeperRegistryCenter) getRegistryCenter()).getClient().getZookeeperClient().getZooKeeper().getSessionId();
     }
     
     private void terminateSession(final long sessionId) throws JMException {

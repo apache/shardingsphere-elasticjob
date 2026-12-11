@@ -17,53 +17,16 @@
 
 package org.apache.shardingsphere.elasticjob.reg.zookeeper;
 
-import org.apache.curator.framework.CuratorFramework;
-import org.apache.curator.framework.recipes.cache.CuratorCache;
-import org.apache.shardingsphere.elasticjob.test.util.EmbedTestingServer;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 
 class ZookeeperRegistryCenterMiscellaneousTest {
     
-    private static final EmbedTestingServer EMBED_TESTING_SERVER = new EmbedTestingServer();
-    
-    private static ZookeeperConfiguration zookeeperConfiguration;
-    
-    private static ZookeeperRegistryCenter zkRegCenter;
-    
-    @BeforeAll
-    static void setUp() {
-        EMBED_TESTING_SERVER.start();
-        zookeeperConfiguration = new ZookeeperConfiguration(EMBED_TESTING_SERVER.getConnectionString(), ZookeeperRegistryCenterMiscellaneousTest.class.getName());
-        zookeeperConfiguration.setConnectionTimeoutMilliseconds(30000);
-        zkRegCenter = new ZookeeperRegistryCenter(zookeeperConfiguration);
-        zkRegCenter.init();
-        zkRegCenter.addCacheData("/test");
-    }
-    
-    @AfterAll
-    static void tearDown() {
-        zkRegCenter.close();
-    }
-    
-    @Test
-    void assertGetRawClient() {
-        assertThat(zkRegCenter.getRawClient(), instanceOf(CuratorFramework.class));
-        assertThat(((CuratorFramework) zkRegCenter.getRawClient()).getNamespace(), is(ZookeeperRegistryCenterMiscellaneousTest.class.getName()));
-    }
-    
-    @Test
-    void assertGetRawCache() {
-        assertThat(zkRegCenter.getRawCache("/test"), instanceOf(CuratorCache.class));
-    }
-    
     @Test
     void assertGetZkConfig() {
+        ZookeeperConfiguration zookeeperConfiguration = new ZookeeperConfiguration("localhost:2181", ZookeeperRegistryCenterMiscellaneousTest.class.getName());
         ZookeeperRegistryCenter zkRegCenter = new ZookeeperRegistryCenter(zookeeperConfiguration);
         assertThat(zkRegCenter.getZkConfig(), is(zookeeperConfiguration));
     }
