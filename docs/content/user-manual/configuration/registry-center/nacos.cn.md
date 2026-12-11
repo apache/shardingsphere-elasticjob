@@ -6,8 +6,10 @@ weight = 3
 
 Nacos 是一个动态服务发现、配置和服务管理平台，ElasticJob 支持使用 Nacos 3.x 作为注册中心。
 
-每个 ElasticJob 键（如 `/my-job/config`）对应一条 Nacos 配置，ElasticJob 的 namespace 映射为 Nacos 配置的 group。
-由于 Nacos `dataId` 只允许字母、数字和 `_-.:`，每个路径段会用 Base64URL 编码后以 `.` 连接。
+每个作业的所有节点保存在一条 Nacos 配置中，`dataId` 为 `elasticjob.job.` 加上 Base64URL 编码的作业名，另有一条 `elasticjob.jobs` 记录作业名。
+ElasticJob 的 namespace 映射为 Nacos 配置的 group。
+节点变化以 CAS 方式发布整条配置，同一作业的多个操作可以一次完成。
+每次变化都会重写这条配置，因此 Nacos 的配置历史会随作业执行增长，执行间隔很短的作业建议关闭 `monitorExecution`。
 
 > 需要 `com.alibaba.nacos:nacos-client:3.2.4`（下面的构件会自动引入）。
 

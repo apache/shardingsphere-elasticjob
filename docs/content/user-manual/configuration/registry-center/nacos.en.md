@@ -6,8 +6,10 @@ weight = 3
 
 Nacos is a dynamic service discovery, configuration and service management platform. ElasticJob supports using Nacos 3.x as a registry center.
 
-Each ElasticJob key (for example `/my-job/config`) is stored as one Nacos config. The ElasticJob namespace is mapped to the Nacos config group.
-Because a Nacos `dataId` only accepts letters, digits and `_-.:`, every path segment is encoded with Base64URL and joined with `.`.
+The nodes of each job are stored together in one Nacos config, whose `dataId` is `elasticjob.job.` followed by the job name in Base64URL, and `elasticjob.jobs` holds the job names.
+The ElasticJob namespace is mapped to the Nacos config group.
+Every change publishes the whole config with compare-and-set, so several changes of one job are made at once.
+As each change writes the config again, the config history of Nacos grows while jobs run, turn off `monitorExecution` for jobs which run at short intervals.
 
 > Requires `com.alibaba.nacos:nacos-client:3.2.4` (pulled in automatically by the artifact below).
 
