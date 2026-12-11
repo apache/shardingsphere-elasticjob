@@ -23,6 +23,8 @@ import io.etcd.jetcd.KeyValue;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
+import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
+import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent.Type;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
@@ -45,6 +47,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.nullValue;
@@ -135,6 +138,25 @@ class EtcdRegistryCenterIntegrationTest {
         Object session = ReflectionUtils.getFieldValue(registryCenter, "session");
         ((ExecutorService) ReflectionUtils.getFieldValue(session, "executor")).shutdownNow();
         registryCenter.getClient().close();
+    }
+    
+    @Test
+    void assertWatchTellsUpdatedNodesFromAddedOnes() {
+        EtcdRegistryCenter registryCenter = newRegistryCenter(60000L);
+        List<DataChangedEvent> events = new CopyOnWriteArrayList<>();
+        registryCenter.watch("/watch", events::add, null);
+        // The watch is created asynchronously, so write until it reports something.
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).pollInterval(100L, TimeUnit.MILLISECONDS).until(() -> {
+            registryCenter.persist("/watch/probe", "value");
+            return !events.isEmpty();
+        });
+        registryCenter.persist("/watch/node", "");
+        registryCenter.persist("/watch/node", "value");
+        registryCenter.update("/watch/node", "changed");
+        registryCenter.remove("/watch/node");
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertThat(
+                events.stream().filter(each -> each.getKey().endsWith("/watch/node")).map(DataChangedEvent::getType).collect(Collectors.toList()),
+                is(Arrays.asList(Type.ADDED, Type.UPDATED, Type.UPDATED, Type.DELETED))));
     }
     
     @Test
