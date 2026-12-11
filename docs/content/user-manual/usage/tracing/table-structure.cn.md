@@ -62,6 +62,8 @@ JOB_STATUS_TRACE_LOG 的 sharding_item 字段使用相同的分片项格式。
 内置分片策略分配给每个作业实例的分片项是一段连续区间，至多再加 1 个余数分片项，因此 task_id 和 sharding_item 的长度基本不随分片总数增长。
 旧版本写入的记录会列出每个分片项，例如 task_id 中的 `0,1,2` 和 sharding_item 中的 `[0, 1, 2]`。
 
+Oracle、DB2、SQL Server 和 GaussDB（PG 兼容模式除外）按字节计算 `VARCHAR` 的长度。job_name 不会被截断，超过 100 字节时（例如 UTF-8 编码下超过 33 个汉字），事件追踪数据写入失败，请缩短作业名称或加宽该字段。
+
 如果自定义分片策略给作业实例分配了大量不连续的分片项，task_id 和 sharding_item 仍可能超出上述字段长度，导致事件追踪数据写入失败。
 由于已有的表不会被修改，此时需要手动加宽相关字段，例如 MySQL：
 
