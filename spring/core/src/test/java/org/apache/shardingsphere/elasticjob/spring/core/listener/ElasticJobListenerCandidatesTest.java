@@ -175,6 +175,13 @@ class ElasticJobListenerCandidatesTest {
     }
     
     @Test
+    void assertGetCandidatesUnwrapsNestedJdkProxiesOfDistributeOnceListener() {
+        DistributeOnceListener target = new DistributeOnceListener();
+        ElasticJobListener proxy = createProxy(createProxy(target, false), false);
+        assertThat(getFirst(createBeanFactory(proxy)), sameInstance(target));
+    }
+    
+    @Test
     void assertGetCandidatesWithProxyOfDistributeOnceListenerWithoutSingletonTarget() {
         ProxyFactory proxyFactory = new ProxyFactory();
         proxyFactory.setTargetSource(new NewTargetEachTimeSource());

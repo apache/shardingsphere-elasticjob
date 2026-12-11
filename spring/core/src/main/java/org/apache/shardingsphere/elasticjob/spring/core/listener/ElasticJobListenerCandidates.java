@@ -91,7 +91,7 @@ public final class ElasticJobListenerCandidates {
     }
     
     private static ElasticJobListener getCandidate(final ElasticJobListener listener) {
-        if (!AopUtils.isAopProxy(listener) || !AbstractDistributeOnceElasticJobListener.class.isAssignableFrom(AopUtils.getTargetClass(listener))) {
+        if (!AopUtils.isAopProxy(listener) || !AbstractDistributeOnceElasticJobListener.class.isAssignableFrom(AopProxyUtils.ultimateTargetClass(listener))) {
             return listener;
         }
         Object result = listener;
@@ -100,7 +100,7 @@ public final class ElasticJobListenerCandidates {
             if (null == target) {
                 return new UnusableElasticJobListener(listener, String.format("The distribute once listener `%s` is wrapped by an AOP proxy whose target is not a singleton, "
                         + "for example a scoped proxy, so the job cannot use it. Do not proxy the listener bean, or create a bean of the listener for each job.",
-                        AopUtils.getTargetClass(listener).getName()));
+                        AopProxyUtils.ultimateTargetClass(listener).getName()));
             }
             result = target;
         }

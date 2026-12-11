@@ -43,10 +43,6 @@ import static org.hamcrest.Matchers.is;
 
 /**
  * Verifies that a distribute once listener passed in to the bootstrap is given the guarantee service, and works with the jobs it serves.
- *
- * <p>
- * It runs with ZooKeeper because the guarantee nodes of a distribute once listener need the parent nodes that are created implicitly by ZooKeeper.
- * </p>
  */
 class DistributeOnceListenerCandidateBootstrapTest {
     
