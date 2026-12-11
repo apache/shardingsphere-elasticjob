@@ -28,8 +28,11 @@ import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.ElasticJobListenerCaller;
 import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.TestDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -45,6 +48,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
@@ -53,6 +57,7 @@ import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -83,6 +88,12 @@ class DistributeOnceElasticJobListenerTest {
         map.put(0, "");
         map.put(1, "");
         shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", map);
+    }
+    
+    @AfterEach
+    void tearDown() {
+        // drops the registry center connection state which a test has recorded
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     private TestDistributeOnceElasticJobListener createDistributeOnceElasticJobListener(final long startedTimeoutMilliseconds, final long completedTimeoutMilliseconds) {
@@ -146,6 +157,7 @@ class DistributeOnceElasticJobListenerTest {
     
     @Test
     void assertBeforeJobExecutedWhenStartedInfoIsClearedBeforeWaiting() {
+        when(guaranteeService.isJobRootNodeExisted()).thenReturn(true);
         when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenReturn(true, false);
         when(guaranteeService.isAllStarted()).thenReturn(false);
         TestDistributeOnceElasticJobListener listener = createDistributeOnceElasticJobListener(60000L, 60000L);
@@ -157,11 +169,12 @@ class DistributeOnceElasticJobListenerTest {
     
     @Test
     void assertBeforeJobExecutedKeepsWaitingUntilStartedInfoIsCleared() {
+        when(guaranteeService.isJobRootNodeExisted()).thenReturn(true);
         when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenReturn(true, true, true, false);
         when(guaranteeService.isAllStarted()).thenReturn(false);
         when(timeService.getCurrentMillis()).thenReturn(0L);
         distributeOnceElasticJobListener.beforeJobExecuted(shardingContexts);
-        verify(guaranteeService, times(4)).isRegisterStartSuccess(Sets.newHashSet(0, 1));
+        verify(guaranteeService, times(5)).isRegisterStartSuccess(Sets.newHashSet(0, 1));
         verify(guaranteeService, never()).clearAllStartedInfo();
     }
     
@@ -245,6 +258,112 @@ class DistributeOnceElasticJobListenerTest {
     }
     
     @Test
+    void assertBeforeJobExecutedWhenStartedInfoIsClearedBeforeRegistrationIsRead() {
+        when(guaranteeService.isGuaranteeRootNodeExisted()).thenReturn(true);
+        when(guaranteeService.isJobRootNodeExisted()).thenReturn(true);
+        when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenReturn(false);
+        when(guaranteeService.isAllStarted()).thenReturn(false);
+        when(timeService.getCurrentMillis()).thenReturn(0L, 2L);
+        distributeOnceElasticJobListener.beforeJobExecuted(shardingContexts);
+        verify(guaranteeService).registerStart(Sets.newHashSet(0, 1));
+        verify(guaranteeService, never()).executeInLeaderForLastStarted(distributeOnceElasticJobListener, shardingContexts);
+        verify(guaranteeService, never()).clearAllStartedInfo();
+    }
+    
+    @Test
+    void assertBeforeJobExecutedWaitsForRegistrationWhenConnectionChangedWhileRegistering() {
+        doAnswer(invocation -> {
+            reestablishRegistryCenterConnection();
+            return null;
+        }).when(guaranteeService).registerStart(Sets.newHashSet(0, 1));
+        when(guaranteeService.isGuaranteeRootNodeExisted()).thenReturn(true);
+        when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenReturn(false);
+        when(timeService.getCurrentMillis()).thenReturn(0L, 2L);
+        assertThrows(JobSystemException.class, () -> distributeOnceElasticJobListener.beforeJobExecuted(shardingContexts));
+        verify(guaranteeService, never()).isAllStarted();
+        verify(guaranteeService).clearAllStartedInfo();
+    }
+    
+    @Test
+    void assertBeforeJobExecutedKeepsWaitingWhenConnectionIsLost() {
+        AtomicInteger reads = new AtomicInteger();
+        when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenAnswer(invocation -> {
+            if (0 == reads.getAndIncrement()) {
+                return true;
+            }
+            JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+            return false;
+        });
+        when(guaranteeService.isAllStarted()).thenReturn(false);
+        when(guaranteeService.isJobRootNodeExisted()).thenReturn(true);
+        when(timeService.getCurrentMillis()).thenReturn(0L, 2L);
+        assertThrows(JobSystemException.class, () -> distributeOnceElasticJobListener.beforeJobExecuted(shardingContexts));
+        verify(guaranteeService).clearAllStartedInfo();
+    }
+    
+    @Test
+    void assertBeforeJobExecutedReadsAgainWhenConnectionChangedWhileReading() {
+        AtomicInteger reads = new AtomicInteger();
+        when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenAnswer(invocation -> {
+            int read = reads.getAndIncrement();
+            if (1 == read) {
+                reestablishRegistryCenterConnection();
+            }
+            return 0 == read;
+        });
+        when(guaranteeService.isAllStarted()).thenReturn(false);
+        when(guaranteeService.isJobRootNodeExisted()).thenReturn(true);
+        distributeOnceElasticJobListener.beforeJobExecuted(shardingContexts);
+        verify(guaranteeService, times(5)).isRegisterStartSuccess(Sets.newHashSet(0, 1));
+        verify(guaranteeService, never()).clearAllStartedInfo();
+    }
+    
+    @Test
+    void assertBeforeJobExecutedKeepsWaitingWhenJobRootNodeCannotBeRead() {
+        when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenReturn(true, false);
+        when(guaranteeService.isAllStarted()).thenReturn(false);
+        when(guaranteeService.isJobRootNodeExisted()).thenReturn(false);
+        when(timeService.getCurrentMillis()).thenReturn(0L, 2L);
+        assertThrows(JobSystemException.class, () -> distributeOnceElasticJobListener.beforeJobExecuted(shardingContexts));
+        verify(guaranteeService).clearAllStartedInfo();
+    }
+    
+    @Test
+    void assertBeforeJobExecutedKeepsWaitingWhenStartedInfoIsFoundAgain() {
+        when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenReturn(true, false, true);
+        when(guaranteeService.isAllStarted()).thenReturn(false);
+        when(guaranteeService.isJobRootNodeExisted()).thenReturn(true);
+        when(timeService.getCurrentMillis()).thenReturn(0L, 2L);
+        assertThrows(JobSystemException.class, () -> distributeOnceElasticJobListener.beforeJobExecuted(shardingContexts));
+        verify(guaranteeService).clearAllStartedInfo();
+    }
+    
+    @Test
+    void assertBeforeJobExecutedKeepsWaitingWhenRegistryCenterFails() {
+        when(guaranteeService.isGuaranteeRootNodeExisted()).thenThrow(new RegException(new IllegalStateException("Session expired")));
+        when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1)))
+                .thenReturn(true).thenThrow(new RegException(new IllegalStateException("Session expired"))).thenReturn(false);
+        when(guaranteeService.isAllStarted()).thenReturn(false);
+        when(guaranteeService.isJobRootNodeExisted()).thenReturn(true);
+        distributeOnceElasticJobListener.beforeJobExecuted(shardingContexts);
+        verify(guaranteeService, times(4)).isRegisterStartSuccess(Sets.newHashSet(0, 1));
+        verify(guaranteeService, never()).clearAllStartedInfo();
+    }
+    
+    @Test
+    void assertBeforeJobExecutedWarnsWhenStartedCountCannotBeRead() {
+        when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenReturn(false, true);
+        when(guaranteeService.isAllStarted()).thenReturn(true);
+        when(guaranteeService.getStartedCount()).thenThrow(new RegException(new IllegalStateException("Session expired")));
+        when(timeService.getCurrentMillis()).thenReturn(0L, 60000L);
+        TestDistributeOnceElasticJobListener listener = createDistributeOnceElasticJobListener(600000L, 600000L);
+        List<String> actual = collectWarnings(() -> listener.beforeJobExecuted(shardingContexts));
+        assertThat(actual, is(Collections.singletonList(
+                "Job 'test_job' has been waiting 60000 ms in distributed once listener 'DISTRIBUTE' for all sharding items to be started, unknown/10 sharding items started, timeout is 600000 ms.")));
+        verify(guaranteeService).executeInLeaderForLastStarted(listener, shardingContexts);
+    }
+    
+    @Test
     void assertAfterJobExecutedWhenIsAllCompleted() {
         when(guaranteeService.isRegisterCompleteSuccess(Sets.newHashSet(0, 1))).thenReturn(true);
         when(guaranteeService.isAllCompleted()).thenReturn(true);
@@ -255,6 +374,7 @@ class DistributeOnceElasticJobListenerTest {
     
     @Test
     void assertAfterJobExecutedWhenCompletedInfoIsClearedBeforeWaiting() {
+        when(guaranteeService.isJobRootNodeExisted()).thenReturn(true);
         when(guaranteeService.isRegisterCompleteSuccess(Sets.newHashSet(0, 1))).thenReturn(true, false);
         when(guaranteeService.isAllCompleted()).thenReturn(false);
         TestDistributeOnceElasticJobListener listener = createDistributeOnceElasticJobListener(60000L, 60000L);
@@ -266,11 +386,12 @@ class DistributeOnceElasticJobListenerTest {
     
     @Test
     void assertAfterJobExecutedKeepsWaitingUntilCompletedInfoIsCleared() {
+        when(guaranteeService.isJobRootNodeExisted()).thenReturn(true);
         when(guaranteeService.isRegisterCompleteSuccess(Sets.newHashSet(0, 1))).thenReturn(true, true, true, false);
         when(guaranteeService.isAllCompleted()).thenReturn(false);
         when(timeService.getCurrentMillis()).thenReturn(0L);
         distributeOnceElasticJobListener.afterJobExecuted(shardingContexts);
-        verify(guaranteeService, times(4)).isRegisterCompleteSuccess(Sets.newHashSet(0, 1));
+        verify(guaranteeService, times(5)).isRegisterCompleteSuccess(Sets.newHashSet(0, 1));
         verify(guaranteeService, never()).clearAllCompletedInfo();
     }
     
@@ -351,6 +472,41 @@ class DistributeOnceElasticJobListenerTest {
                 "Job 'test_job' has been waiting 60000 ms in distributed once listener 'DISTRIBUTE' for all sharding items to be completed, 1/10 sharding items completed, timeout is 600000 ms.",
                 "Job 'test_job' has been waiting 185000 ms in distributed once listener 'DISTRIBUTE' for all sharding items to be completed, 1/10 sharding items completed, timeout is 600000 ms.")));
         verify(guaranteeService).executeInLeaderForLastCompleted(listener, shardingContexts);
+    }
+    
+    @Test
+    void assertAfterJobExecutedWhenCompletedInfoIsClearedBeforeRegistrationIsRead() {
+        when(guaranteeService.isGuaranteeRootNodeExisted()).thenReturn(true);
+        when(guaranteeService.isJobRootNodeExisted()).thenReturn(true);
+        when(guaranteeService.isRegisterCompleteSuccess(Sets.newHashSet(0, 1))).thenReturn(false);
+        when(guaranteeService.isAllCompleted()).thenReturn(false);
+        when(timeService.getCurrentMillis()).thenReturn(0L, 2L);
+        distributeOnceElasticJobListener.afterJobExecuted(shardingContexts);
+        verify(guaranteeService).registerComplete(Sets.newHashSet(0, 1));
+        verify(guaranteeService, never()).executeInLeaderForLastCompleted(distributeOnceElasticJobListener, shardingContexts);
+        verify(guaranteeService, never()).clearAllCompletedInfo();
+    }
+    
+    @Test
+    void assertAfterJobExecutedKeepsWaitingWhenConnectionIsLost() {
+        AtomicInteger reads = new AtomicInteger();
+        when(guaranteeService.isRegisterCompleteSuccess(Sets.newHashSet(0, 1))).thenAnswer(invocation -> {
+            if (0 == reads.getAndIncrement()) {
+                return true;
+            }
+            JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+            return false;
+        });
+        when(guaranteeService.isAllCompleted()).thenReturn(false);
+        when(guaranteeService.isJobRootNodeExisted()).thenReturn(true);
+        when(timeService.getCurrentMillis()).thenReturn(0L, 2L);
+        assertThrows(JobSystemException.class, () -> distributeOnceElasticJobListener.afterJobExecuted(shardingContexts));
+        verify(guaranteeService).clearAllCompletedInfo();
+    }
+    
+    private void reestablishRegistryCenterConnection() {
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
     }
     
     private void assertWaitingStopsWhenInterrupted(final Runnable waitingAction) throws InterruptedException {

@@ -24,7 +24,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
  */
 public final class GuaranteeNode {
     
-    private static final String ROOT = "guarantee";
+    static final String ROOT = "guarantee";
     
     static final String STARTED_ROOT = ROOT + "/started";
     
