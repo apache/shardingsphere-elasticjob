@@ -18,6 +18,8 @@
 package org.apache.shardingsphere.elasticjob.tracing.rdb.storage.repository;
 
 import com.google.common.base.Strings;
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
@@ -39,7 +41,9 @@ import java.sql.Timestamp;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * RDB job event repository.
@@ -53,6 +57,8 @@ public final class RDBJobEventRepository {
     
     private static final String TASK_ID_STATE_INDEX = "TASK_ID_STATE_INDEX";
     
+    private static final int JOB_EXECUTION_EVENT_LOCK_COUNT = 64;
+    
     private static final Map<DataSource, RDBJobEventRepository> STORAGE_MAP = new ConcurrentHashMap<>();
     
     private final DataSource dataSource;
@@ -60,6 +66,10 @@ public final class RDBJobEventRepository {
     private final TracingStorageDatabaseType tracingStorageDatabaseType;
     
     private final RDBStorageSQLMapper sqlMapper;
+    
+    private final Object[] jobExecutionEventLocks = Stream.generate(Object::new).limit(JOB_EXECUTION_EVENT_LOCK_COUNT).toArray();
+    
+    private final Cache<String, Boolean> completedBeforeStartIds = CacheBuilder.newBuilder().maximumSize(10000L).expireAfterWrite(10L, TimeUnit.MINUTES).build();
     
     private RDBJobEventRepository(final DataSource dataSource) throws SQLException {
         this.dataSource = dataSource;
@@ -177,23 +187,28 @@ public final class RDBJobEventRepository {
     /**
      * Add job execution event.
      * 
+     * <p>
+     * The start and complete events of the same job execution may arrive concurrently and out of order, so they are serialized by job execution ID.
+     * If the complete event arrives first, it inserts the whole record, and the start event arriving later is skipped.
+     * </p>
+     * 
      * @param event job execution event
      * @return add success or not
      */
     public boolean addJobExecutionEvent(final JobExecutionEvent event) {
-        if (null == event.getCompleteTime()) {
-            return insertJobExecutionEvent(event);
-        } else {
-            if (event.isSuccess()) {
-                return updateJobExecutionEventWhenSuccess(event);
-            } else {
-                return updateJobExecutionEventFailure(event);
-            }
+        synchronized (getJobExecutionEventLock(event.getId())) {
+            return null == event.getCompleteTime() ? addJobExecutionStartEvent(event) : addJobExecutionCompleteEvent(event);
         }
     }
     
-    private boolean insertJobExecutionEvent(final JobExecutionEvent event) {
-        boolean result = false;
+    private Object getJobExecutionEventLock(final String jobExecutionId) {
+        return jobExecutionEventLocks[Math.floorMod(jobExecutionId.hashCode(), jobExecutionEventLocks.length)];
+    }
+    
+    private boolean addJobExecutionStartEvent(final JobExecutionEvent event) {
+        if (null != completedBeforeStartIds.asMap().remove(event.getId())) {
+            return true;
+        }
         try (
                 Connection connection = dataSource.getConnection();
                 PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getInsertForJobExecutionLog())) {
@@ -207,40 +222,75 @@ public final class RDBJobEventRepository {
             preparedStatement.setBoolean(8, event.isSuccess());
             preparedStatement.setTimestamp(9, new Timestamp(event.getStartTime().getTime()));
             preparedStatement.execute();
-            result = true;
+            return true;
         } catch (final SQLException ex) {
-            if (!isDuplicateRecord(ex)) {
-                // TODO log failure directly to output log, consider to be configurable in the future
-                log.error(ex.getMessage());
+            if (tracingStorageDatabaseType.isDuplicateRecord(ex)) {
+                return true;
             }
+            // TODO log failure directly to output log, consider to be configurable in the future
+            log.error(ex.getMessage());
+            return false;
         }
-        return result;
     }
     
-    private boolean updateJobExecutionEventWhenSuccess(final JobExecutionEvent event) {
-        boolean result = false;
-        try (
-                Connection connection = dataSource.getConnection();
-                PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getUpdateForJobExecutionLog())) {
-            preparedStatement.setBoolean(1, event.isSuccess());
-            preparedStatement.setTimestamp(2, new Timestamp(event.getCompleteTime().getTime()));
-            preparedStatement.setString(3, event.getId());
-            if (0 == preparedStatement.executeUpdate()) {
-                return insertJobExecutionEventWhenSuccess(event);
+    private boolean addJobExecutionCompleteEvent(final JobExecutionEvent event) {
+        try (Connection connection = dataSource.getConnection()) {
+            if (updateJobExecutionCompleteEvent(connection, event)) {
+                return true;
             }
-            result = true;
+            if (insertJobExecutionCompleteEventIfAbsent(connection, event)) {
+                completedBeforeStartIds.put(event.getId(), true);
+                return true;
+            }
+            return updateJobExecutionCompleteEvent(connection, event);
         } catch (final SQLException ex) {
             // TODO log failure directly to output log, consider to be configurable in the future
             log.error(ex.getMessage());
+            return false;
         }
-        return result;
     }
     
-    private boolean insertJobExecutionEventWhenSuccess(final JobExecutionEvent event) {
-        boolean result = false;
-        try (
-                Connection connection = dataSource.getConnection();
-                PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getInsertForJobExecutionLogForComplete())) {
+    private boolean updateJobExecutionCompleteEvent(final Connection connection, final JobExecutionEvent event) throws SQLException {
+        return event.isSuccess() ? updateJobExecutionEventWhenSuccess(connection, event) : updateJobExecutionEventWhenFailure(connection, event);
+    }
+    
+    private boolean updateJobExecutionEventWhenSuccess(final Connection connection, final JobExecutionEvent event) throws SQLException {
+        try (PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getUpdateForJobExecutionLog())) {
+            preparedStatement.setBoolean(1, event.isSuccess());
+            preparedStatement.setTimestamp(2, new Timestamp(event.getCompleteTime().getTime()));
+            preparedStatement.setString(3, event.getId());
+            return preparedStatement.executeUpdate() > 0;
+        }
+    }
+    
+    private boolean updateJobExecutionEventWhenFailure(final Connection connection, final JobExecutionEvent event) throws SQLException {
+        try (PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getUpdateForJobExecutionLogForFailure())) {
+            preparedStatement.setBoolean(1, event.isSuccess());
+            preparedStatement.setTimestamp(2, new Timestamp(event.getCompleteTime().getTime()));
+            preparedStatement.setString(3, truncateString(event.getFailureCause()));
+            preparedStatement.setString(4, event.getId());
+            return preparedStatement.executeUpdate() > 0;
+        }
+    }
+    
+    private boolean insertJobExecutionCompleteEventIfAbsent(final Connection connection, final JobExecutionEvent event) throws SQLException {
+        try {
+            if (event.isSuccess()) {
+                insertJobExecutionEventWhenSuccess(connection, event);
+            } else {
+                insertJobExecutionEventWhenFailure(connection, event);
+            }
+            return true;
+        } catch (final SQLException ex) {
+            if (tracingStorageDatabaseType.isDuplicateRecord(ex)) {
+                return false;
+            }
+            throw ex;
+        }
+    }
+    
+    private void insertJobExecutionEventWhenSuccess(final Connection connection, final JobExecutionEvent event) throws SQLException {
+        try (PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getInsertForJobExecutionLogForComplete())) {
             preparedStatement.setString(1, event.getId());
             preparedStatement.setString(2, event.getJobName());
             preparedStatement.setString(3, event.getTaskId());
@@ -252,42 +302,11 @@ public final class RDBJobEventRepository {
             preparedStatement.setTimestamp(9, new Timestamp(event.getStartTime().getTime()));
             preparedStatement.setTimestamp(10, new Timestamp(event.getCompleteTime().getTime()));
             preparedStatement.execute();
-            result = true;
-        } catch (final SQLException ex) {
-            if (isDuplicateRecord(ex)) {
-                return updateJobExecutionEventWhenSuccess(event);
-            }
-            // TODO log failure directly to output log, consider to be configurable in the future
-            log.error(ex.getMessage());
         }
-        return result;
     }
     
-    private boolean updateJobExecutionEventFailure(final JobExecutionEvent event) {
-        boolean result = false;
-        try (
-                Connection connection = dataSource.getConnection();
-                PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getUpdateForJobExecutionLogForFailure())) {
-            preparedStatement.setBoolean(1, event.isSuccess());
-            preparedStatement.setTimestamp(2, new Timestamp(event.getCompleteTime().getTime()));
-            preparedStatement.setString(3, truncateString(event.getFailureCause()));
-            preparedStatement.setString(4, event.getId());
-            if (0 == preparedStatement.executeUpdate()) {
-                return insertJobExecutionEventWhenFailure(event);
-            }
-            result = true;
-        } catch (final SQLException ex) {
-            // TODO log failure directly to output log, consider to be configurable in the future
-            log.error(ex.getMessage());
-        }
-        return result;
-    }
-    
-    private boolean insertJobExecutionEventWhenFailure(final JobExecutionEvent event) {
-        boolean result = false;
-        try (
-                Connection connection = dataSource.getConnection();
-                PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getInsertForJobExecutionLogForFailure())) {
+    private void insertJobExecutionEventWhenFailure(final Connection connection, final JobExecutionEvent event) throws SQLException {
+        try (PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getInsertForJobExecutionLogForFailure())) {
             preparedStatement.setString(1, event.getId());
             preparedStatement.setString(2, event.getJobName());
             preparedStatement.setString(3, event.getTaskId());
@@ -299,19 +318,9 @@ public final class RDBJobEventRepository {
             preparedStatement.setBoolean(9, event.isSuccess());
             preparedStatement.setTimestamp(10, new Timestamp(event.getStartTime().getTime()));
             preparedStatement.execute();
-            result = true;
-        } catch (final SQLException ex) {
-            if (isDuplicateRecord(ex)) {
-                return updateJobExecutionEventFailure(event);
-            }
-            // TODO log failure directly to output log, consider to be configurable in the future
-            log.error(ex.getMessage());
         }
-        return result;
-    }
-    
-    private boolean isDuplicateRecord(final SQLException ex) {
-        return null != tracingStorageDatabaseType && tracingStorageDatabaseType.getDuplicateRecordErrorCode() == ex.getErrorCode();
+        // The insert statement of a failure has no complete time, set it afterwards to keep the SQL files of other database types working.
+        updateJobExecutionEventWhenFailure(connection, event);
     }
     
     /**

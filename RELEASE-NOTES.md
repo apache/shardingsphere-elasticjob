@@ -37,6 +37,7 @@
 1. Registry Center: Fixes the issue that the etcd registry center returns incorrect child keys under a nested path - [#2538](https://github.com/apache/shardingsphere-elasticjob/issues/2538)
 1. Kernel: Fixes the issue that a job instance shuts itself down when its instance node is removed by an expired session, the removal is confirmed before the job is shut down - [#2587](https://github.com/apache/shardingsphere-elasticjob/pull/2587)
 1. Registry Center: Fixes the issue that the etcd registry center does not report the root path as existed - [#2538](https://github.com/apache/shardingsphere-elasticjob/issues/2538)
+1. Tracing: Fixes the issue that the start and the completion event of a job execution are written in the wrong order - [#2588](https://github.com/apache/shardingsphere-elasticjob/pull/2588)
 1. Registry Center: Fixes the issue that the etcd registry center does not revoke the lease created by leader execution - [#2538](https://github.com/apache/shardingsphere-elasticjob/issues/2538)
 1. Kernel: Fixes the issue that a burst of manual triggers makes the scheduler thread loop on misfires - [#2589](https://github.com/apache/shardingsphere-elasticjob/pull/2589)
 1. Registry Center: Fixes the issue that a closed `ZookeeperRegistryCenter` throws an exception instead of returning the not found value on read - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)

@@ -27,8 +27,25 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import javax.sql.DataSource;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -38,8 +55,19 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class RDBJobEventRepositoryTest {
+    
+    private static final int CONCURRENT_EXECUTION_COUNT = 1000;
+    
+    private final Collection<SQLException> thrownSQLExceptions = new CopyOnWriteArrayList<>();
     
     private RDBJobEventRepository repository;
     
@@ -47,12 +75,35 @@ class RDBJobEventRepositoryTest {
     
     @BeforeEach
     void setup() throws SQLException {
-        dataSource = new HikariDataSource();
-        dataSource.setDriverClassName(org.h2.Driver.class.getName());
-        dataSource.setJdbcUrl("jdbc:h2:mem:job_event_storage");
-        dataSource.setUsername("sa");
-        dataSource.setPassword("");
-        repository = RDBJobEventRepository.getInstance(dataSource);
+        dataSource = createDataSource();
+        repository = RDBJobEventRepository.getInstance(recordSQLExceptions(dataSource, DataSource.class));
+    }
+    
+    private HikariDataSource createDataSource() {
+        HikariDataSource result = new HikariDataSource();
+        result.setDriverClassName(org.h2.Driver.class.getName());
+        result.setJdbcUrl("jdbc:h2:mem:job_event_storage");
+        result.setUsername("sa");
+        result.setPassword("");
+        return result;
+    }
+    
+    private <T> T recordSQLExceptions(final T target, final Class<T> targetType) {
+        return targetType.cast(Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{targetType}, (proxy, method, args) -> {
+            Object result;
+            try {
+                result = method.invoke(target, args);
+            } catch (final InvocationTargetException ex) {
+                if (ex.getCause() instanceof SQLException) {
+                    thrownSQLExceptions.add((SQLException) ex.getCause());
+                }
+                throw ex.getCause();
+            }
+            if (result instanceof Connection) {
+                return recordSQLExceptions((Connection) result, Connection.class);
+            }
+            return result instanceof PreparedStatement ? recordSQLExceptions((PreparedStatement) result, PreparedStatement.class) : result;
+        }));
     }
     
     @AfterEach
@@ -83,38 +134,143 @@ class RDBJobEventRepositoryTest {
     }
     
     @Test
-    void assertUpdateJobExecutionEventWhenSuccess() {
+    void assertUpdateJobExecutionEventWhenSuccess() throws SQLException {
         JobExecutionEvent startEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0);
         assertTrue(repository.addJobExecutionEvent(startEvent));
         JobExecutionEvent successEvent = startEvent.executionSuccess();
         assertTrue(repository.addJobExecutionEvent(successEvent));
+        assertJobExecutionLog(successEvent);
+    }
+    
+    private void assertJobExecutionLog(final JobExecutionEvent expected) throws SQLException {
+        try (
+                Connection connection = dataSource.getConnection();
+                PreparedStatement preparedStatement = connection.prepareStatement("SELECT * FROM JOB_EXECUTION_LOG WHERE id = ?")) {
+            preparedStatement.setString(1, expected.getId());
+            try (ResultSet resultSet = preparedStatement.executeQuery()) {
+                assertTrue(resultSet.next());
+                assertThat(resultSet.getString("job_name"), is(expected.getJobName()));
+                assertThat(resultSet.getString("task_id"), is(expected.getTaskId()));
+                assertThat(resultSet.getString("hostname"), is(expected.getHostname()));
+                assertThat(resultSet.getString("ip"), is(expected.getIp()));
+                assertThat(resultSet.getInt("sharding_item"), is(expected.getShardingItem()));
+                assertThat(resultSet.getString("execution_source"), is(expected.getSource().name()));
+                assertThat(resultSet.getString("failure_cause"), is(expected.getFailureCause()));
+                assertThat(resultSet.getBoolean("is_success"), is(expected.isSuccess()));
+                assertThat(resultSet.getTimestamp("start_time"), is(new Timestamp(expected.getStartTime().getTime())));
+                assertThat(resultSet.getTimestamp("complete_time"), is(new Timestamp(expected.getCompleteTime().getTime())));
+            }
+        }
     }
     
     @Test
-    void assertUpdateJobExecutionEventWhenFailure() {
+    void assertUpdateJobExecutionEventWhenFailure() throws SQLException {
         JobExecutionEvent startEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0);
         assertTrue(repository.addJobExecutionEvent(startEvent));
         JobExecutionEvent failureEvent = startEvent.executionFailure("java.lang.RuntimeException: failure");
         assertTrue(repository.addJobExecutionEvent(failureEvent));
         assertThat(failureEvent.getFailureCause(), is("java.lang.RuntimeException: failure"));
         assertNotNull(failureEvent.getCompleteTime());
+        assertJobExecutionLog(failureEvent);
     }
     
     @Test
-    void assertUpdateJobExecutionEventWhenSuccessAndConflict() {
+    void assertUpdateJobExecutionEventWhenSuccessAndConflict() throws SQLException {
         JobExecutionEvent startEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0);
         JobExecutionEvent successEvent = startEvent.executionSuccess();
         assertTrue(repository.addJobExecutionEvent(successEvent));
-        assertFalse(repository.addJobExecutionEvent(startEvent));
+        assertTrue(repository.addJobExecutionEvent(startEvent));
+        assertNoSQLExceptionThrown();
+        assertJobExecutionLog(successEvent);
+    }
+    
+    private void assertNoSQLExceptionThrown() {
+        assertTrue(thrownSQLExceptions.isEmpty(),
+                () -> String.format("%d SQL exceptions thrown when accessing database, the first one is: %s", thrownSQLExceptions.size(), thrownSQLExceptions.iterator().next()));
     }
     
     @Test
-    void assertUpdateJobExecutionEventWhenFailureAndConflict() {
+    void assertUpdateJobExecutionEventWhenFailureAndConflict() throws SQLException {
         JobExecutionEvent startEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0);
         JobExecutionEvent failureEvent = startEvent.executionFailure("java.lang.RuntimeException: failure");
         assertTrue(repository.addJobExecutionEvent(failureEvent));
         assertThat(failureEvent.getFailureCause(), is("java.lang.RuntimeException: failure"));
-        assertFalse(repository.addJobExecutionEvent(startEvent));
+        assertTrue(repository.addJobExecutionEvent(startEvent));
+        assertNoSQLExceptionThrown();
+        assertJobExecutionLog(failureEvent);
+    }
+    
+    @Test
+    void assertAddJobExecutionEventWhenStartEventConflictsWithExistingRecord() throws SQLException {
+        JobExecutionEvent startEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0);
+        JobExecutionEvent successEvent = startEvent.executionSuccess();
+        try (HikariDataSource anotherDataSource = createDataSource()) {
+            assertTrue(RDBJobEventRepository.getInstance(anotherDataSource).addJobExecutionEvent(successEvent));
+        }
+        assertTrue(repository.addJobExecutionEvent(startEvent));
+        assertJobExecutionLog(successEvent);
+    }
+    
+    @Test
+    void assertAddJobExecutionEventConcurrentlyInRandomOrder() throws InterruptedException, ExecutionException, SQLException {
+        List<JobExecutionEvent> completeEvents = new ArrayList<>(CONCURRENT_EXECUTION_COUNT);
+        List<Callable<Boolean>> tasks = new ArrayList<>(CONCURRENT_EXECUTION_COUNT * 2);
+        for (int i = 0; i < CONCURRENT_EXECUTION_COUNT; i++) {
+            JobExecutionEvent startEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id_" + i, "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, i);
+            JobExecutionEvent completeEvent = 0 == i % 2 ? startEvent.executionSuccess() : startEvent.executionFailure("java.lang.RuntimeException: failure_" + i);
+            completeEvents.add(completeEvent);
+            List<Callable<Boolean>> eventTasks = Arrays.asList(() -> repository.addJobExecutionEvent(startEvent), () -> repository.addJobExecutionEvent(completeEvent));
+            Collections.shuffle(eventTasks);
+            tasks.addAll(eventTasks);
+        }
+        List<Future<Boolean>> actualResults = invokeConcurrently(tasks);
+        assertNoSQLExceptionThrown();
+        for (Future<Boolean> each : actualResults) {
+            assertTrue(each.get());
+        }
+        for (JobExecutionEvent each : completeEvents) {
+            assertJobExecutionLog(each);
+        }
+    }
+    
+    private List<Future<Boolean>> invokeConcurrently(final List<Callable<Boolean>> tasks) throws InterruptedException {
+        ExecutorService executorService = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors() * 2);
+        try {
+            return executorService.invokeAll(tasks);
+        } finally {
+            executorService.shutdown();
+        }
+    }
+    
+    @Test
+    void assertAddJobExecutionEventWhenInsertFailsOnPostgreSQL() throws SQLException {
+        PreparedStatement preparedStatement = mock(PreparedStatement.class);
+        when(preparedStatement.execute()).thenThrow(new SQLException("ERROR: value too long for type character varying(255)", "22001", 0));
+        JobExecutionEvent successEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0).executionSuccess();
+        assertFalse(RDBJobEventRepository.getInstance(mockPostgreSQLDataSource(preparedStatement)).addJobExecutionEvent(successEvent));
+        verify(preparedStatement).executeUpdate();
+        verify(preparedStatement).execute();
+    }
+    
+    private DataSource mockPostgreSQLDataSource(final PreparedStatement preparedStatement) throws SQLException {
+        Connection connection = mock(Connection.class, RETURNS_DEEP_STUBS);
+        when(connection.getMetaData().getDatabaseProductName()).thenReturn("PostgreSQL");
+        when(connection.getMetaData().getTables(any(), any(), any(), any()).next()).thenReturn(true);
+        when(connection.prepareStatement(anyString())).thenReturn(preparedStatement);
+        DataSource result = mock(DataSource.class);
+        when(result.getConnection()).thenReturn(connection);
+        return result;
+    }
+    
+    @Test
+    void assertAddJobExecutionEventWhenInsertConflictsOnPostgreSQL() throws SQLException {
+        PreparedStatement preparedStatement = mock(PreparedStatement.class);
+        when(preparedStatement.executeUpdate()).thenReturn(0, 1);
+        when(preparedStatement.execute()).thenThrow(new SQLException("ERROR: duplicate key value violates unique constraint \"job_execution_log_pkey\"", "23505", 0));
+        JobExecutionEvent successEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0).executionSuccess();
+        assertTrue(RDBJobEventRepository.getInstance(mockPostgreSQLDataSource(preparedStatement)).addJobExecutionEvent(successEvent));
+        verify(preparedStatement, times(2)).executeUpdate();
+        verify(preparedStatement).execute();
     }
     
     @Test

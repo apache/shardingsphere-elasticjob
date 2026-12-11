@@ -19,10 +19,14 @@ package org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.impl;
 
 import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.TracingStorageDatabaseType;
 
+import java.sql.SQLException;
+
 /**
  * Tracing storage database type for PostgreSQL.
  */
 public final class PostgreSQLTracingStorageDatabaseType implements TracingStorageDatabaseType {
+    
+    private static final String UNIQUE_VIOLATION_SQL_STATE = "23505";
     
     @Override
     public String getType() {
@@ -32,5 +36,10 @@ public final class PostgreSQLTracingStorageDatabaseType implements TracingStorag
     @Override
     public int getDuplicateRecordErrorCode() {
         return 0;
+    }
+    
+    @Override
+    public boolean isDuplicateRecord(final SQLException ex) {
+        return UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState());
     }
 }
