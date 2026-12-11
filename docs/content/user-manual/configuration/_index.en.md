@@ -90,7 +90,7 @@ It covers the intervals that a CRON expression cannot express, such as 90 second
 - For an interval shorter than 1 second, the registry center round-trips of each execution are a significant overhead. It is recommended to set `monitorExecution` and `misfire` to `false`,
   and to keep the execution time shorter than the interval. Otherwise, the job keeps missing triggers.
 - Fixed delay, which counts the interval from the completion of the previous execution, is not supported. The completion time is different on each job instance, so the instances would be triggered at different moments.
-- Removing both `cron` and `fixedRateMillis` of a running job stops its periodic triggering without executing it. It can still be triggered manually.
+- Removing both `cron` and `fixedRateMillis` of a running job stops its periodic triggering without executing it. It can still be triggered manually. An instance which restarts with `overwrite` `false` reads this configuration, and `ScheduleJobBootstrap#schedule` throws `IllegalArgumentException`.
 - Earlier versions of ElasticJob cannot read a job configuration which sets `fixedRateMillis`. Upgrade all the instances of a job, and any other client that reads its configuration from the registry center, before setting it.
 
 Note that the CRON expression `30 1/3 * * * ?` does not trigger a job every 90 seconds. It triggers a job at second 30 of every third minute, which is every 180 seconds.
