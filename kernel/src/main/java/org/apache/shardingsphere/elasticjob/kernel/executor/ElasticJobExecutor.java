@@ -92,6 +92,10 @@ public final class ElasticJobExecutor {
         executorServiceReloader.reloadIfNecessary(jobConfig);
         jobErrorHandlerReloader.reloadIfNecessary(jobConfig);
         JobErrorHandler jobErrorHandler = jobErrorHandlerReloader.getJobErrorHandler();
+        if (!jobFacade.isJobEnabled()) {
+            log.debug("Job '{}' is not executed because server is disabled.", jobConfig.getJobName());
+            return;
+        }
         try {
             jobFacade.checkJobExecutionEnvironment();
         } catch (final JobExecutionEnvironmentException cause) {
