@@ -226,7 +226,7 @@ class ServerServiceTest {
     void assertRemoveOfflineServers() {
         when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Arrays.asList("127.0.0.10@-@0", "invalid_instance"));
         when(jobNodeStorage.getJobNodeChildrenKeys("servers")).thenReturn(Arrays.asList("127.0.0.1", "127.0.0.10"));
-        when(jobNodeStorage.getJobNodeData("servers/127.0.0.1")).thenReturn(ServerStatus.ENABLED.name());
+        when(jobNodeStorage.getJobNodeDataDirectly("servers/127.0.0.1")).thenReturn(ServerStatus.ENABLED.name());
         assertThat(serverService.removeOfflineServers(), is(1));
         verify(jobNodeStorage).removeJobNodeIfExisted("servers/127.0.0.1");
         verify(jobNodeStorage, times(0)).removeJobNodeIfExisted("servers/127.0.0.10");
