@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.bootstrap.type;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduler;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
@@ -36,6 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -83,6 +85,27 @@ class OneOffJobBootstrapTest {
         }, JobConfiguration.newBuilder("test_one_off_job_shutdown", SHARDING_TOTAL_COUNT).build());
         oneOffJobBootstrap.shutdown();
         assertTrue(getScheduler(oneOffJobBootstrap).isShutdown());
+    }
+    
+    @Test
+    void assertRemove() throws SchedulerException {
+        AtomicInteger counter = new AtomicInteger(0);
+        String jobName = "test_one_off_job_remove";
+        OneOffJobBootstrap oneOffJobBootstrap = new OneOffJobBootstrap(zkRegCenter,
+                (SimpleJob) shardingContext -> counter.incrementAndGet(), JobConfiguration.newBuilder(jobName, SHARDING_TOTAL_COUNT).build());
+        oneOffJobBootstrap.execute();
+        blockUtilFinish(oneOffJobBootstrap, counter);
+        assertThat(counter.get(), is(SHARDING_TOTAL_COUNT));
+        assertTrue(zkRegCenter.isExisted("/" + jobName));
+        oneOffJobBootstrap.remove();
+        assertTrue(getScheduler(oneOffJobBootstrap).isShutdown());
+        assertTrue(JobRegistry.getInstance().isShutdown(jobName));
+        assertFalse(zkRegCenter.isExisted("/" + jobName));
+        oneOffJobBootstrap.execute();
+        Awaitility.await().during(2L, TimeUnit.SECONDS).atMost(5L, TimeUnit.SECONDS).untilAsserted(() -> {
+            assertThat(counter.get(), is(SHARDING_TOTAL_COUNT));
+            assertFalse(zkRegCenter.isExisted("/" + jobName));
+        });
     }
     
     private Scheduler getScheduler(final OneOffJobBootstrap oneOffJobBootstrap) {

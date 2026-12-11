@@ -43,6 +43,9 @@ ElasticJob 提供了 Java API，可以通过直接对注册中心进行操作的
 * **Parameters:** 
   * jobName — 作业名称
 
+从注册中心删除该作业的全部数据，包括作业配置。作业的所有在线实例都会关闭，因为它们的作业实例被删除了。
+作业实例会延迟关闭，因此关闭较慢的实例可能在作业数据被删除后又写入作业数据。此时再次调用该方法即可清理。
+
 ## 操作类 API
 
 类名称：`org.apache.shardingsphere.elasticjob.lifecycle.api.JobOperateAPI`
