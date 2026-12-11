@@ -44,7 +44,8 @@ import java.util.Set;
  * Both are registered with destroy method {@code shutdown}, because Spring does not infer the destroy method of a bean definition registered here.
  * They reference the registry center, so Spring shuts the jobs down before it closes the registry center when the application context is closed.
  * Only bean references are registered in the bean definition so that Spring AOT native images can generate code for them.
- * Job configuration is resolved at runtime from {@link ElasticJobConfiguration} (with superclass fallback for CGLIB proxies).
+ * Job configuration is generated at runtime from {@link ElasticJobConfiguration} of the job bean by {@link AnnotationJobConfigurationFactoryBean}
+ * (with superclass fallback for CGLIB proxies), and customized by the {@link JobConfigurationCustomizer} beans of the container.
  * Registration is idempotent: a bootstrap whose {@code jobName} is already taken (e.g. equal to the scanned job bean name,
  * or already registered by AOT generated code at native runtime) is skipped. Therefore the {@code jobName} must differ
  * from the scanned job bean name.
@@ -157,10 +158,25 @@ public class ClassPathJobScanner extends ClassPathBeanDefinitionScanner {
             factory.addConstructorArgValue(new RuntimeBeanReference(CoordinatorRegistryCenter.class));
         }
         factory.addConstructorArgReference(Objects.requireNonNull(jobBeanName));
+        factory.addConstructorArgValue(createJobConfigurationBeanDefinition(jobBeanName));
         BeanDefinitionRegistry registry = getRegistry();
         if (!registry.containsBeanDefinition(jobAnnotation.jobName())) {
             registry.registerBeanDefinition(jobAnnotation.jobName(), factory.getBeanDefinition());
         }
+    }
+    
+    /**
+     * Create the bean definition of job configuration.
+     *
+     * <p>The configuration is built by {@link AnnotationJobConfigurationFactoryBean} from the name of the job bean only,
+     * because Spring AOT cannot process the constructor arguments of {@code JobConfiguration}.
+     * The name is not a bean reference, which would create a second instance of a job bean of prototype scope.</p>
+     *
+     * @param jobBeanName job bean name
+     * @return bean definition of job configuration
+     */
+    private BeanDefinition createJobConfigurationBeanDefinition(final String jobBeanName) {
+        return BeanDefinitionBuilder.genericBeanDefinition(AnnotationJobConfigurationFactoryBean.class).addPropertyValue("jobBeanName", jobBeanName).getBeanDefinition();
     }
     
     private static ElasticJobConfiguration findAnnotation(final Class<?> jobClass) {

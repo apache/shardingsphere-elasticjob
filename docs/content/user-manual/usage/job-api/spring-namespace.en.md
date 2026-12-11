@@ -72,6 +72,38 @@ Notes:
   `CoordinatorRegistryCenter` bean is injected by type.
 - Job configuration is resolved at runtime from the annotation (with superclass fallback for CGLIB proxies). Only bean references are registered so bean definitions stay Spring AOT friendly, and the annotation types are covered by GraalVM reachability metadata for native images.
 
+`<elasticjob:job-scanner />` has no attribute such as `tracing-ref` of `<elasticjob:job />`. To add extra configurations that need Spring beans to the scanned jobs,
+for example the tracing configuration, declare `JobConfigurationCustomizer` beans in the Spring container.
+They are applied to every scanned job in the order of `@Order`.
+
+```java
+public final class RdbTracingJobConfigurationCustomizer implements JobConfigurationCustomizer {
+    
+    private final TracingConfiguration<?> tracingConfig;
+    
+    public RdbTracingJobConfigurationCustomizer(final TracingConfiguration<?> tracingConfig) {
+        this.tracingConfig = tracingConfig;
+    }
+    
+    @Override
+    public void customize(final JobConfiguration jobConfig) {
+        jobConfig.getExtraConfigurations().add(tracingConfig);
+    }
+}
+```
+
+```xml
+<elasticjob:rdb-tracing id="elasticJobTrace" data-source-ref="tracingDataSource" />
+<bean class="org.example.RdbTracingJobConfigurationCustomizer">
+    <constructor-arg ref="elasticJobTrace" />
+</bean>
+<elasticjob:job-scanner id="jobScanner" base-package="org.example.job" />
+```
+
+The extra configurations are saved in the registry center as part of the job configuration.
+When `overwrite` of the annotation is `false`, which is the default, and the registry center already has the configuration of the job,
+the job keeps using the saved configuration, so a customizer added later has no effect on it until the job is started once with `overwrite = true`.
+
 ## Job Start
 
 ### Schedule Job

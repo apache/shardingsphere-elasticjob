@@ -20,10 +20,14 @@ package org.apache.shardingsphere.elasticjob.spring.boot.job;
 import org.apache.curator.CuratorZookeeperClient;
 import org.apache.curator.retry.ExponentialBackoffRetry;
 import org.apache.curator.test.TestingServer;
+import org.apache.shardingsphere.elasticjob.api.JobExtraConfiguration;
 import org.apache.shardingsphere.elasticjob.bootstrap.JobBootstrap;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduler;
+import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.apache.shardingsphere.elasticjob.spring.boot.job.fixture.job.impl.AnnotationCustomJob;
 import org.apache.shardingsphere.elasticjob.spring.core.scanner.ElasticJobScan;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -32,15 +36,21 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import javax.sql.DataSource;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Collection;
 import java.util.concurrent.TimeUnit;
 
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -56,6 +66,9 @@ class ElasticJobSpringBootScannerTest {
     
     @Autowired
     private ApplicationContext applicationContext;
+    
+    @Autowired
+    private DataSource dataSource;
     
     @DynamicPropertySource
     static void elasticjobProperties(final DynamicPropertyRegistry registry) {
@@ -96,5 +109,19 @@ class ElasticJobSpringBootScannerTest {
         assertTrue(AnnotationCustomJob.isCompleted());
         assertNotNull(applicationContext);
         assertNotNull(applicationContext.getBean("annotationCustomJobSchedule", ScheduleJobBootstrap.class));
+    }
+    
+    @Test
+    void assertAnnotationJobHasTracingConfiguration() {
+        ScheduleJobBootstrap jobBootstrap = applicationContext.getBean("annotationCustomJobSchedule", ScheduleJobBootstrap.class);
+        Collection<JobExtraConfiguration> extraConfigs = ((JobScheduler) ReflectionUtils.getFieldValue(jobBootstrap, "jobScheduler")).getJobConfig().getExtraConfigurations();
+        assertThat(extraConfigs.stream().filter(TracingConfiguration.class::isInstance).count(), is(1L));
+    }
+    
+    @Test
+    void assertAnnotationJobWritesTracingRecords() {
+        JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+        Awaitility.await().atMost(1L, TimeUnit.MINUTES).ignoreExceptions().untilAsserted(
+                () -> assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM JOB_EXECUTION_LOG WHERE job_name = ?", Integer.class, "annotationCustomJobSchedule"), greaterThan(0)));
     }
 }

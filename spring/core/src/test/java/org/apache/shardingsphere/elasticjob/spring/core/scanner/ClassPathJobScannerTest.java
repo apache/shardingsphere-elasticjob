@@ -23,11 +23,13 @@ import org.apache.shardingsphere.elasticjob.spring.core.scanner.fixture.ScannerS
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.ConstructorArgumentValues;
+import org.springframework.beans.factory.config.RuntimeBeanReference;
 import org.springframework.beans.factory.support.BeanDefinitionBuilder;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -44,7 +46,9 @@ class ClassPathJobScannerTest {
         assertThat(scheduleJobBootstrap.getInitMethodName(), is("schedule"));
         assertThat(scheduleJobBootstrap.getDestroyMethodName(), is("shutdown"));
         ConstructorArgumentValues args = scheduleJobBootstrap.getConstructorArgumentValues();
-        assertThat(args.getArgumentCount(), is(2));
+        assertThat(args.getArgumentCount(), is(3));
+        assertJobBeanReference(args, "scannerScheduleJob");
+        assertJobConfigurationBeanDefinition(args, "scannerScheduleJob");
     }
     
     @Test
@@ -57,7 +61,9 @@ class ClassPathJobScannerTest {
         assertNull(oneOffJobBootstrap.getInitMethodName());
         assertThat(oneOffJobBootstrap.getDestroyMethodName(), is("shutdown"));
         ConstructorArgumentValues args = oneOffJobBootstrap.getConstructorArgumentValues();
-        assertThat(args.getArgumentCount(), is(2));
+        assertThat(args.getArgumentCount(), is(3));
+        assertJobBeanReference(args, "scannerOneOffJob");
+        assertJobConfigurationBeanDefinition(args, "scannerOneOffJob");
     }
     
     @Test
@@ -70,7 +76,11 @@ class ClassPathJobScannerTest {
         assertThat(customJobBootstrap.getBeanClassName(), is(ScheduleJobBootstrap.class.getName()));
         assertThat(customJobBootstrap.getInitMethodName(), is("schedule"));
         assertThat(customJobBootstrap.getDestroyMethodName(), is("shutdown"));
-        assertThat(customJobBootstrap.getConstructorArgumentValues().getArgumentCount(), is(2));
+        ConstructorArgumentValues args = customJobBootstrap.getConstructorArgumentValues();
+        assertThat(args.getArgumentCount(), is(3));
+        assertThat(((RuntimeBeanReference) args.getIndexedArgumentValue(0, null).getValue()).getBeanName(), is("testRegistryCenter"));
+        assertJobBeanReference(args, "scannerCustomRegistryJob");
+        assertJobConfigurationBeanDefinition(args, "scannerCustomRegistryJob");
     }
     
     @Test
@@ -96,6 +106,21 @@ class ClassPathJobScannerTest {
         assertThat(scheduleJobBootstrap.getBeanClassName(), is(ScheduleJobBootstrap.class.getName()));
         assertThat(scheduleJobBootstrap.getInitMethodName(), is("schedule"));
         assertThat(scheduleJobBootstrap.getDestroyMethodName(), is("shutdown"));
-        assertThat(scheduleJobBootstrap.getConstructorArgumentValues().getArgumentCount(), is(2));
+        ConstructorArgumentValues args = scheduleJobBootstrap.getConstructorArgumentValues();
+        assertThat(args.getArgumentCount(), is(3));
+        assertJobBeanReference(args, "scannerScheduleJob");
+        assertJobConfigurationBeanDefinition(args, "scannerScheduleJob");
+    }
+    
+    private void assertJobBeanReference(final ConstructorArgumentValues args, final String jobBeanName) {
+        assertThat(((RuntimeBeanReference) args.getIndexedArgumentValue(1, null).getValue()).getBeanName(), is(jobBeanName));
+    }
+    
+    private void assertJobConfigurationBeanDefinition(final ConstructorArgumentValues args, final String jobBeanName) {
+        Object actual = args.getIndexedArgumentValue(2, null).getValue();
+        assertInstanceOf(BeanDefinition.class, actual);
+        BeanDefinition jobConfigBeanDefinition = (BeanDefinition) actual;
+        assertThat(jobConfigBeanDefinition.getBeanClassName(), is(AnnotationJobConfigurationFactoryBean.class.getName()));
+        assertThat(jobConfigBeanDefinition.getPropertyValues().get("jobBeanName"), is(jobBeanName));
     }
 }

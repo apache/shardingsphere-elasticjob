@@ -35,6 +35,17 @@ elasticjob:
     type: RDB
 ```
 
+## 注解作业
+
+使用 `@ElasticJobConfiguration` 声明并由 `@ElasticJobScan` 注册的作业，与 `elasticjob.jobs` 中配置的作业一样会记录事件追踪。
+`includeJobNames` 和 `excludeJobNames` 匹配的是注解中的 `jobName`。
+如果注解已经通过 `extraConfigurations` 指定了事件追踪配置，Starter 会保留它，不会再添加容器中的 `TracingConfiguration`。
+
+事件追踪配置会作为作业配置的一部分保存到注册中心。
+注解的 `overwrite` 为 `false`（默认值）且注册中心中已有该作业的配置时，作业会继续使用注册中心中保存的配置，
+此时开启事件追踪，或修改 `includeJobNames`、`excludeJobNames`，都不会对该作业生效，
+需要将 `overwrite` 设为 `true` 并启动一次作业。
+
 ## 作业启动
 
 指定事件追踪数据源类型为 RDB，TracingConfiguration 会自动注册到容器中，如果与 elasticjob-spring-boot-starter 配合使用，

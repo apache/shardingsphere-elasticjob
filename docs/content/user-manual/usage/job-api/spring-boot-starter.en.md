@@ -124,6 +124,11 @@ Notes:
   `jobExecutorThreadPoolSizeProviderType`, `jobErrorHandlerType`, `jobListenerTypes`,
   `extraConfigurations`, `description`, `props`, `disabled`, `overwrite`, `label`, `staticSharding`, `maxWaitMillis`.
 - The attribute `shutdownAfterLastFire` shuts the job down on the local instance after its CRON expression has fired for the last time, see [Job Configuration](/en/user-manual/configuration).
+- Annotation jobs record trace events too when the container has a `TracingConfiguration` bean, for example after setting `elasticjob.tracing.type` to `RDB`.
+  `elasticjob.tracing.includeJobNames` and `elasticjob.tracing.excludeJobNames` match the `jobName` of the annotation.
+  See [Tracing](/en/user-manual/usage/tracing/spring-boot-starter/#annotation-jobs).
+  Other extra configurations that need Spring beans can be added to annotation jobs by declaring `JobConfigurationCustomizer` beans,
+  which are applied to every scanned job in the order of `@Order`.
 
 ## Job Start
 

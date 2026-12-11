@@ -33,6 +33,7 @@ import java.lang.annotation.RetentionPolicy;
  * Only bean references are registered by the backing scanner, so generated bean definitions stay
  * compatible with Spring AOT native images. Annotation introspection at native runtime is covered by
  * GraalVM reachability metadata, see {@code elasticjob-reachability-metadata}.
+ * The job configuration generated from the annotation can be customized by {@link JobConfigurationCustomizer} beans.
  * </p>
  */
 @Documented
