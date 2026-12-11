@@ -55,4 +55,13 @@ public final class GuaranteeNode {
     boolean isCompletedRootNode(final String path) {
         return jobNodePath.getFullPath(COMPLETED_ROOT).equals(path);
     }
+    
+    // Registry centers without a node for the parent only report the removal of the nodes under it.
+    boolean isStartedItemNode(final String path) {
+        return path.startsWith(jobNodePath.getFullPath(STARTED_ROOT) + "/");
+    }
+    
+    boolean isCompletedItemNode(final String path) {
+        return path.startsWith(jobNodePath.getFullPath(COMPLETED_ROOT) + "/");
+    }
 }

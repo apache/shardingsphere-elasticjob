@@ -92,8 +92,8 @@ public final class GuaranteeService {
      * @return job's sharding items are all started or not
      */
     public boolean isAllStarted() {
-        return jobNodeStorage.isJobNodeExisted(GuaranteeNode.STARTED_ROOT)
-                && configService.load(false).getShardingTotalCount() == jobNodeStorage.getJobNodeChildrenKeys(GuaranteeNode.STARTED_ROOT).size();
+        int startedCount = getStartedCount();
+        return 0 < startedCount && configService.load(false).getShardingTotalCount() == startedCount;
     }
     
     /**
@@ -109,7 +109,7 @@ public final class GuaranteeService {
      * Clear all started job's info.
      */
     public void clearAllStartedInfo() {
-        jobNodeStorage.removeJobNodeIfExisted(GuaranteeNode.STARTED_ROOT);
+        jobNodeStorage.removeJobNode(GuaranteeNode.STARTED_ROOT);
     }
     
     /**
@@ -144,8 +144,8 @@ public final class GuaranteeService {
      * @return job's sharding items are all completed or not
      */
     public boolean isAllCompleted() {
-        return jobNodeStorage.isJobNodeExisted(GuaranteeNode.COMPLETED_ROOT)
-                && configService.load(false).getShardingTotalCount() <= jobNodeStorage.getJobNodeChildrenKeys(GuaranteeNode.COMPLETED_ROOT).size();
+        int completedCount = getCompletedCount();
+        return 0 < completedCount && configService.load(false).getShardingTotalCount() <= completedCount;
     }
     
     /**
@@ -161,7 +161,7 @@ public final class GuaranteeService {
      * Clear all completed job's info.
      */
     public void clearAllCompletedInfo() {
-        jobNodeStorage.removeJobNodeIfExisted(GuaranteeNode.COMPLETED_ROOT);
+        jobNodeStorage.removeJobNode(GuaranteeNode.COMPLETED_ROOT);
     }
     
     /**

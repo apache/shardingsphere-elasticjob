@@ -129,6 +129,20 @@ public final class JobNodeStorage {
     }
     
     /**
+     * Remove job node and the nodes under it, without judging whether it is existed.
+     *
+     * <p>
+     * Use it for a node which is only the parent of other nodes. Registry centers other than ZooKeeper have no node for such a parent,
+     * so they do not report it as existed, although there are nodes under it.
+     * </p>
+     * 
+     * @param node node
+     */
+    public void removeJobNode(final String node) {
+        regCenter.remove(jobNodePath.getFullPath(node));
+    }
+    
+    /**
      * Fill job node.
      *
      * @param node node
