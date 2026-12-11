@@ -146,8 +146,8 @@ class SingleShardingJobFacadeTest {
     void assertRegisterJobCompletedWhenFailoverDisabled() {
         ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap());
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").failover(false).build());
-        singleShardingJobFacade.registerJobCompleted(shardingContexts, Collections.emptySet());
-        verify(executionService).registerJobCompleted(shardingContexts, Collections.emptySet());
+        singleShardingJobFacade.registerJobCompleted(shardingContexts);
+        verify(executionService).registerJobCompleted(shardingContexts);
         verify(failoverService, times(0)).updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
     }
     
@@ -155,8 +155,8 @@ class SingleShardingJobFacadeTest {
     void assertRegisterJobCompletedWhenFailoverEnabled() {
         ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap());
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").failover(true).monitorExecution(true).build());
-        singleShardingJobFacade.registerJobCompleted(shardingContexts, Collections.emptySet());
-        verify(executionService).registerJobCompleted(shardingContexts, Collections.emptySet());
+        singleShardingJobFacade.registerJobCompleted(shardingContexts);
+        verify(executionService).registerJobCompleted(shardingContexts);
         verify(failoverService).updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
     }
     
@@ -175,8 +175,9 @@ class SingleShardingJobFacadeTest {
         availJobInst.add(jobInstance2);
         when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
         
-        singleShardingJobFacade.registerJobCompleted(shardingContexts, Collections.emptySet());
-        verify(executionService).registerJobCompleted(shardingContexts, Collections.emptySet());
+        singleShardingJobFacade.registerJobCompleted(shardingContexts);
+        
+        verify(executionService).registerJobCompleted(shardingContexts);
         verify(failoverService).updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
         verify(jobNodeStorage).fillEphemeralJobNode("next-job-instance-ip", availJobInst.get(1).getServerIp());
     }
@@ -195,9 +196,9 @@ class SingleShardingJobFacadeTest {
         availJobInst.add(jobInstance2);
         when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
         
-        singleShardingJobFacade.registerJobCompleted(shardingContexts, Collections.emptySet());
+        singleShardingJobFacade.registerJobCompleted(shardingContexts);
         
-        verify(executionService).registerJobCompleted(shardingContexts, Collections.emptySet());
+        verify(executionService).registerJobCompleted(shardingContexts);
         verify(failoverService).updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
         verify(jobNodeStorage, times(0)).fillEphemeralJobNode("next-job-instance-ip", availJobInst.get(0).getServerIp());
     }

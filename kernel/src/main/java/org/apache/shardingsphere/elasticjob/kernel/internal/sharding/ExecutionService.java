@@ -78,17 +78,14 @@ public final class ExecutionService {
      * Register job completed.
      * 
      * @param shardingContexts sharding contexts
-     * @param failedItems failed sharding items
      */
-    public void registerJobCompleted(final ShardingContexts shardingContexts, final Collection<Integer> failedItems) {
+    public void registerJobCompleted(final ShardingContexts shardingContexts) {
         JobRegistry.getInstance().setJobRunning(jobName, false);
         if (!configService.load(true).isMonitorExecution()) {
             return;
         }
         for (int each : shardingContexts.getShardingItemParameters().keySet()) {
-            if (!failedItems.contains(each)) {
-                jobNodeStorage.removeJobNodeIfExisted(ShardingNode.getRunningNode(each));
-            }
+            jobNodeStorage.removeJobNodeIfExisted(ShardingNode.getRunningNode(each));
         }
     }
     
