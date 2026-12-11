@@ -36,6 +36,11 @@ public final class DB2TracingStorageDatabaseType implements TracingStorageDataba
     }
     
     @Override
+    public boolean isTextLengthInBytes() {
+        return true;
+    }
+    
+    @Override
     public int getDuplicateRecordErrorCode() {
         return -803;
     }

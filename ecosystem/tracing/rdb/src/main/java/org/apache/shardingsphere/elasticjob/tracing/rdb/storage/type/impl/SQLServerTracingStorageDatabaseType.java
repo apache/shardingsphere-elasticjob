@@ -39,6 +39,11 @@ public final class SQLServerTracingStorageDatabaseType implements TracingStorage
     }
     
     @Override
+    public boolean isTextLengthInBytes() {
+        return true;
+    }
+    
+    @Override
     public int getDuplicateRecordErrorCode() {
         return 2627;
     }

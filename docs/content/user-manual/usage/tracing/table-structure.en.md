@@ -22,7 +22,7 @@ In MySQL, both tables use the auto increment column `auto_id` as the primary key
 | ip               | VARCHAR(50)   | Yes      | IP                                                                                      |
 | sharding_item    | INT           | Yes      | Sharding item                                                                           |
 | execution_source | VARCHAR(20)   | Yes      | Source of job execution. The value options are `NORMAL_TRIGGER`, `MISFIRE`, `FAILOVER`. |
-| failure_cause    | VARCHAR(4000) | No       | The reason for execution failure, truncated to 4000 characters.                         |
+| failure_cause    | VARCHAR(4000) | No       | The reason for execution failure, truncated to 4000 characters, or to 4000 bytes of UTF-8 on Oracle, DB2, SQL Server and GaussDB.                         |
 | is_success       | INT           | Yes      | Execute successfully or not                                                             |
 | start_time       | TIMESTAMP     | No       | Job start time                                                                          |
 | complete_time    | TIMESTAMP     | No       | Job end time                                                                            |
@@ -39,13 +39,13 @@ There are two steps:
 |------------------|:--------------|:---------|:---------------------------------------------------------------------------------------------------------------|
 | id               | VARCHAR(40)   | Yes      | Primary key                                                                                                    |
 | job_name         | VARCHAR(100)  | Yes      | Job name                                                                                                       |
-| original_task_id | VARCHAR(255)  | Yes      | Original task name. It is not used by ElasticJob currently.                    |
+| original_task_id | VARCHAR(255)  | Yes      | Original task name, the same as task_id if there is no original task.                    |
 | task_id          | VARCHAR(255)  | Yes      | Task name, see below for the format.                                                                           |
 | slave_id         | VARCHAR(50)   | Yes      | IP address of the server executing the job                                                                     |
 | execution_type   | VARCHAR(20)   | Yes      | Type of job execution, the value options are `READY`, `FAILOVER`.                                              |
-| sharding_item    | VARCHAR(100)  | Yes      | Collection of sharding items, see below for the format.                                                        |
+| sharding_item    | VARCHAR(100)  | Yes      | Collection of sharding items, see below for the format, `[]` if there is none.                                                        |
 | state            | VARCHAR(20)   | Yes      | State of job execution, the values written by ElasticJob are `TASK_STAGING`, `TASK_RUNNING`, `TASK_FINISHED`, `TASK_ERROR`. |
-| message          | VARCHAR(4000) | No       | Message, truncated to 4000 characters.                                                                         |
+| message          | VARCHAR(4000) | No       | Message, truncated to 4000 characters, or to 4000 bytes of UTF-8 on Oracle, DB2, SQL Server and GaussDB.                                                                         |
 | creation_time    | TIMESTAMP     | No       | Create time                                                                                                    |
 
 `JOB_STATUS_TRACE_LOG` record the job status changes.

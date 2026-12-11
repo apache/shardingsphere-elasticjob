@@ -371,6 +371,26 @@ public final class RDBJobEventRepository {
     }
     
     private String truncateString(final String str) {
-        return !Strings.isNullOrEmpty(str) && str.length() > 4000 ? str.substring(0, 4000) : str;
+        if (Strings.isNullOrEmpty(str)) {
+            return str;
+        }
+        if (tracingStorageDatabaseType.isTextLengthInBytes()) {
+            return truncateByUtf8Bytes(str, 4000);
+        }
+        return str.length() > 4000 ? str.substring(0, 4000) : str;
+    }
+    
+    private String truncateByUtf8Bytes(final String str, final int maxBytes) {
+        int bytes = 0;
+        int index = 0;
+        while (index < str.length()) {
+            int codePoint = str.codePointAt(index);
+            bytes += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
+            if (bytes > maxBytes) {
+                return str.substring(0, index);
+            }
+            index += Character.charCount(codePoint);
+        }
+        return str;
     }
 }

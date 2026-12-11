@@ -30,6 +30,11 @@ public final class OracleTracingStorageDatabaseType implements TracingStorageDat
     }
     
     @Override
+    public boolean isTextLengthInBytes() {
+        return true;
+    }
+    
+    @Override
     public int getDuplicateRecordErrorCode() {
         return 1;
     }

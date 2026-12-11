@@ -48,6 +48,15 @@ public interface TracingStorageDatabaseType extends TypedSPI {
     }
     
     /**
+     * Judge whether the length of a character column is counted in bytes instead of characters by default.
+     *
+     * @return length counted in bytes or not
+     */
+    default boolean isTextLengthInBytes() {
+        return false;
+    }
+    
+    /**
      * Get duplicate record error code.
      * 
      * @return duplicate record error code

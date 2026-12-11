@@ -34,6 +34,11 @@ public final class GaussDBTracingStorageDatabaseType implements TracingStorageDa
     }
     
     @Override
+    public boolean isTextLengthInBytes() {
+        return true;
+    }
+    
+    @Override
     public int getDuplicateRecordErrorCode() {
         return 0;
     }

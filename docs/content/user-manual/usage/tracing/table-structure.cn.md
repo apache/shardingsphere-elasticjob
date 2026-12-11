@@ -22,7 +22,7 @@ chapter = true
 | ip               | VARCHAR(50)   | 是    | 主机IP                                         |
 | sharding_item    | INT           | 是    | 分片项                                          |
 | execution_source | VARCHAR(20)   | 是    | 作业执行来源。可选值为NORMAL_TRIGGER, MISFIRE, FAILOVER |
-| failure_cause    | VARCHAR(4000) | 否    | 执行失败原因，超过 4000 个字符的部分会被截断                    |
+| failure_cause    | VARCHAR(4000) | 否    | 执行失败原因，超过 4000 个字符（Oracle、DB2、SQL Server 和 GaussDB 上为 4000 字节的 UTF-8 编码）的部分会被截断                    |
 | is_success       | INT           | 是    | 是否执行成功                                       |
 | start_time       | TIMESTAMP     | 否    | 作业开始执行时间                                     |
 | complete_time    | TIMESTAMP     | 否    | 作业结束执行时间                                     |
@@ -39,13 +39,13 @@ JOB_EXECUTION_LOG 记录作业每次执行时每个分片项的执行历史。
 |------------------|:--------------|:-----|:---------------------------------------------------------------------------|
 | id               | VARCHAR(40)   | 是    | 主键                                                                         |
 | job_name         | VARCHAR(100)  | 是    | 作业名称                                                                       |
-| original_task_id | VARCHAR(255)  | 是    | 原任务名称，目前 ElasticJob 不使用该字段                                         |
+| original_task_id | VARCHAR(255)  | 是    | 原任务名称，没有原任务时与 task_id 相同                                         |
 | task_id          | VARCHAR(255)  | 是    | 任务名称，格式见下文                                                                 |
 | slave_id         | VARCHAR(50)   | 是    | 执行作业服务器的 IP 地址                                                             |
 | execution_type   | VARCHAR(20)   | 是    | 任务执行类型，可选值为READY, FAILOVER                                                 |
-| sharding_item    | VARCHAR(100)  | 是    | 分片项集合，格式见下文                                                                |
+| sharding_item    | VARCHAR(100)  | 是    | 分片项集合，格式见下文，没有分片项时为 `[]`                                                                |
 | state            | VARCHAR(20)   | 是    | 任务执行状态，ElasticJob 写入的值为TASK_STAGING, TASK_RUNNING, TASK_FINISHED, TASK_ERROR |
-| message          | VARCHAR(4000) | 否    | 相关信息，超过 4000 个字符的部分会被截断                                                    |
+| message          | VARCHAR(4000) | 否    | 相关信息，超过 4000 个字符（Oracle、DB2、SQL Server 和 GaussDB 上为 4000 字节的 UTF-8 编码）的部分会被截断                                                    |
 | creation_time    | TIMESTAMP     | 否    | 记录创建时间                                                                     |
 
 JOB_STATUS_TRACE_LOG 记录作业状态变更痕迹表。
