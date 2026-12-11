@@ -66,6 +66,27 @@ public final class ShardingListenerManager extends AbstractListenerManager {
     public void start() {
         addDataListener(new ShardingTotalCountChangedJobListener());
         addDataListener(new ListenServersChangedJobListener());
+        addDataListener(new CronChangedAfterFinishedJobListener());
+    }
+    
+    private boolean isStaticallySharded() {
+        try {
+            return configService.load(true).isStaticSharding() && !JobRegistry.getInstance().getRegCenter(jobName).getChildrenKeys(jobNodePath.getShardingNodePath()).isEmpty();
+        } catch (final JobConfigurationException ignored) {
+            // The job configuration has been removed, so there is nothing to reshard.
+            return false;
+        }
+    }
+    
+    class CronChangedAfterFinishedJobListener implements DataChangedEventListener {
+        
+        @Override
+        public void onChange(final DataChangedEvent event) {
+            if (configNode.isConfigPath(event.getKey()) && Type.UPDATED == event.getType() && !JobRegistry.getInstance().isShutdown(jobName)
+                    && !isStaticallySharded() && shardingService.hasObsoleteFinishedInstance()) {
+                shardingService.setReshardingFlag();
+            }
+        }
     }
     
     class ShardingTotalCountChangedJobListener implements DataChangedEventListener {
@@ -92,7 +113,7 @@ public final class ShardingListenerManager extends AbstractListenerManager {
         @Override
         public void onChange(final DataChangedEvent event) {
             if (!JobRegistry.getInstance().isShutdown(jobName) && (isInstanceChange(event.getType(), event.getKey()) || isServerChange(event.getKey()))
-                    && !(isStaticSharding() && hasShardingInfo()) && !isFinishedInstanceRemoval(event.getType(), event.getKey())) {
+                    && !isStaticallySharded() && !isFinishedInstanceRemoval(event.getType(), event.getKey())) {
                 shardingService.setReshardingFlag();
             }
         }
@@ -101,19 +122,6 @@ public final class ShardingListenerManager extends AbstractListenerManager {
         private boolean isFinishedInstanceRemoval(final Type eventType, final String path) {
             String instancePathPrefix = instanceNode.getInstanceFullPath() + "/";
             return Type.DELETED == eventType && path.startsWith(instancePathPrefix) && shardingService.isFinished(path.substring(instancePathPrefix.length()));
-        }
-        
-        private boolean isStaticSharding() {
-            try {
-                return configService.load(true).isStaticSharding();
-            } catch (final JobConfigurationException ignored) {
-                // The job configuration has been removed, so there is nothing to reshard.
-                return false;
-            }
-        }
-        
-        private boolean hasShardingInfo() {
-            return !JobRegistry.getInstance().getRegCenter(jobName).getChildrenKeys(jobNodePath.getShardingNodePath()).isEmpty();
         }
         
         private boolean isInstanceChange(final Type eventType, final String path) {

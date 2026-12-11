@@ -138,6 +138,16 @@ public final class ShardingService {
     }
     
     /**
+     * Judge whether an instance which has left without resharding is no longer finished, because the CRON expression has changed since.
+     *
+     * @return whether the sharding items of such an instance have to be assigned again
+     */
+    public boolean hasObsoleteFinishedInstance() {
+        List<String> onlineInstances = jobNodeStorage.getJobNodeChildrenKeys(InstanceNode.ROOT);
+        return jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.FINISHED_ROOT).stream().anyMatch(each -> !onlineInstances.contains(each) && !isFinished(each));
+    }
+    
+    /**
      * Judge is need resharding or not.
      * 
      * @return is need resharding or not
