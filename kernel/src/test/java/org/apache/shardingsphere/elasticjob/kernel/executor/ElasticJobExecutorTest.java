@@ -85,6 +85,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -542,6 +543,36 @@ class ElasticJobExecutorTest {
         Map<Integer, JobExecutionEvent> completeEvents = getPostedCompleteEvents().stream().collect(Collectors.toMap(JobExecutionEvent::getShardingItem, each -> each));
         assertFalse(completeEvents.get(0).isSuccess());
         assertTrue(completeEvents.get(1).isSuccess());
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertHandleTimeoutWhileStuckShardingItemKeepsOtherItemsQueued() throws InterruptedException, ExecutionException, TimeoutException {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        StuckJob stuckJob = new StuckJob(false, 0);
+        doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
+        ElasticJobExecutor executor = createExecutorWithTimeout(50L, "SINGLE_THREAD");
+        CompletableFuture<Void> round = CompletableFuture.runAsync(executor::execute);
+        try {
+            verify(jobErrorHandler, timeout(5000L)).handleException(eq("test_job"), any(JobExecutionTimeoutException.class));
+        } finally {
+            stuckJob.release();
+        }
+        round.get(5L, TimeUnit.SECONDS);
+        verify(jobErrorHandler, times(1)).handleException(any(), any());
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertExecuteSingleShardingItemWhenExecutorServiceIsShutDownByJvmExit() {
+        ShardingContexts shardingContexts = createSingleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        // The pool is only kept between executions if the configuration names its type.
+        ElasticJobExecutor executor = createExecutorWithTimeout(60_000L, "SINGLE_THREAD");
+        ((ExecutorServiceReloader) ReflectionUtils.getFieldValue(executor, "executorServiceReloader")).getExecutorService().shutdown();
+        executor.execute();
+        verify(jobItemExecutor).process(any(), any(), any(), any());
     }
     
     @Test

@@ -77,6 +77,8 @@ public final class ElasticJobExecutor {
     
     private final Set<Thread> itemProcessingThreads = ConcurrentHashMap.newKeySet();
     
+    private volatile Thread shuttingDownThread;
+    
     public ElasticJobExecutor(final ElasticJob elasticJob, final JobConfiguration jobConfig, final JobFacade jobFacade) {
         this(elasticJob, jobFacade, JobItemExecutorFactory.getExecutor(elasticJob.getClass()));
     }
@@ -150,11 +152,19 @@ public final class ElasticJobExecutor {
             process(jobConfig, shardingContexts, executionSource, itemErrorMessages);
         } finally {
             // TODO Consider increasing the status of job failure, and how to handle the overall loop of job failure
-            jobFacade.registerJobCompleted(shardingContexts);
-            if (itemErrorMessages.isEmpty()) {
-                jobFacade.postJobStatusTraceEvent(taskId, State.TASK_FINISHED, "");
-            } else {
-                jobFacade.postJobStatusTraceEvent(taskId, State.TASK_ERROR, itemErrorMessages.toString());
+            // The registry center ignores the calls of an interrupted thread, which would leave the running nodes behind.
+            boolean interrupted = Thread.interrupted();
+            try {
+                jobFacade.registerJobCompleted(shardingContexts);
+                if (itemErrorMessages.isEmpty()) {
+                    jobFacade.postJobStatusTraceEvent(taskId, State.TASK_FINISHED, "");
+                } else {
+                    jobFacade.postJobStatusTraceEvent(taskId, State.TASK_ERROR, itemErrorMessages.toString());
+                }
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
             }
         }
     }
@@ -209,6 +219,10 @@ public final class ElasticJobExecutor {
             ShardingItemExecution execution = createExecution(jobConfig, shardingContexts, executionSource, each);
             ExecutorService executorService = executorServiceReloader.getExecutorService();
             if (executorService.isShutdown()) {
+                // The pool is also shut down by its JVM shutdown hook, while the job may still run. As without timeout, an only sharding item is executed all the same.
+                if (1 == shardingContexts.getShardingItemParameters().size()) {
+                    processItem(jobConfig, shardingContexts, execution, itemErrorMessages);
+                }
                 return;
             }
             execution.setFuture(executorService.submit(() -> {
@@ -218,14 +232,15 @@ public final class ElasticJobExecutor {
             submittedExecutions.add(execution);
         }
         Collection<JobExecutionTimeoutException> timeoutExceptions = new LinkedList<>();
+        Map<Integer, Throwable> thrown = new LinkedHashMap<>();
         try {
-            awaitDeadlines(jobConfig, startedExecutions, submittedExecutions.size(), itemErrorMessages, timeoutExceptions);
+            awaitDeadlines(jobConfig, startedExecutions, submittedExecutions.size(), itemErrorMessages, timeoutExceptions, thrown);
         } catch (final InterruptedException ex) {
             cancelUnfinished(jobConfig, submittedExecutions, itemErrorMessages);
             Thread.currentThread().interrupt();
         }
         // The error handler is called once all deadlines have been checked, so that a slow or throwing error handler cannot delay the timeouts of the other sharding items.
-        Map<Integer, Throwable> thrown = handleTimeouts(jobConfig, timeoutExceptions);
+        handleTimeouts(jobConfig, timeoutExceptions, thrown);
         awaitReturns(submittedExecutions, thrown);
         // As without execution timeout, an exception thrown by the error handler only reaches the caller if the job has a single sharding item.
         if (1 == submittedExecutions.size()) {
@@ -235,11 +250,12 @@ public final class ElasticJobExecutor {
     }
     
     private void awaitDeadlines(final JobConfiguration jobConfig, final BlockingQueue<ShardingItemExecution> startedExecutions, final int executionCount,
-                                final Map<Integer, String> itemErrorMessages, final Collection<JobExecutionTimeoutException> timeoutExceptions) throws InterruptedException {
+                                final Map<Integer, String> itemErrorMessages, final Collection<JobExecutionTimeoutException> timeoutExceptions,
+                                final Map<Integer, Throwable> thrown) throws InterruptedException {
         long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(jobConfig.getExecutionTimeoutMillis());
         // The timeout is counted from the moment a sharding item starts, so sharding items are waited for in the order they start, which is also the order of their deadlines.
         for (int i = 0; i < executionCount; i++) {
-            ShardingItemExecution execution = startedExecutions.take();
+            ShardingItemExecution execution = takeStartedExecution(jobConfig, startedExecutions, timeoutNanos, timeoutExceptions, thrown);
             if (!isReturnedBeforeDeadline(execution, timeoutNanos)) {
                 JobExecutionTimeoutException cause = new JobExecutionTimeoutException(jobConfig.getJobName(), execution.getItem(), jobConfig.getExecutionTimeoutMillis());
                 // A sharding item which has completed by itself, and is only still in the error handler, has not timed out.
@@ -248,6 +264,17 @@ public final class ElasticJobExecutor {
                 }
             }
         }
+    }
+    
+    private ShardingItemExecution takeStartedExecution(final JobConfiguration jobConfig, final BlockingQueue<ShardingItemExecution> startedExecutions, final long timeoutNanos,
+                                                       final Collection<JobExecutionTimeoutException> timeoutExceptions, final Map<Integer, Throwable> thrown) throws InterruptedException {
+        ShardingItemExecution result = startedExecutions.poll(timeoutNanos, TimeUnit.NANOSECONDS);
+        if (null != result) {
+            return result;
+        }
+        // No sharding item has started for a whole timeout, which may stay so if the threads are kept by items ignoring their interruption.
+        handleTimeouts(jobConfig, timeoutExceptions, thrown);
+        return startedExecutions.take();
     }
     
     private boolean isReturnedBeforeDeadline(final ShardingItemExecution execution, final long timeoutNanos) throws InterruptedException {
@@ -271,15 +298,15 @@ public final class ElasticJobExecutor {
         // The last submitted are cancelled first, so that those still queued cannot take over the threads which the cancellation of the running ones frees.
         for (ShardingItemExecution each : Lists.reverse(executions)) {
             each.complete(() -> {
-                each.getFuture().cancel(true);
+                // The job may be shut down by one of its own sharding items, which is only to be interrupted once it has finished doing so.
+                each.getFuture().cancel(null == shuttingDownThread || shuttingDownThread != each.getThread());
                 reportFailure(each, new InterruptedException(String.format("Execution of sharding item %d of job '%s' was cancelled, as the thread waiting for it was interrupted.",
                         each.getItem(), jobConfig.getJobName())), itemErrorMessages);
             });
         }
     }
     
-    private Map<Integer, Throwable> handleTimeouts(final JobConfiguration jobConfig, final Collection<JobExecutionTimeoutException> timeoutExceptions) {
-        Map<Integer, Throwable> result = new LinkedHashMap<>();
+    private void handleTimeouts(final JobConfiguration jobConfig, final Collection<JobExecutionTimeoutException> timeoutExceptions, final Map<Integer, Throwable> thrown) {
         JobErrorHandler jobErrorHandler = jobErrorHandlerReloader.getJobErrorHandler();
         for (JobExecutionTimeoutException each : timeoutExceptions) {
             try {
@@ -287,10 +314,10 @@ public final class ElasticJobExecutor {
                 // CHECKSTYLE:OFF
             } catch (final Throwable cause) {
                 // CHECKSTYLE:ON
-                result.put(each.getShardingItem(), cause);
+                thrown.put(each.getShardingItem(), cause);
             }
         }
-        return result;
+        timeoutExceptions.clear();
     }
     
     private void awaitReturns(final Collection<ShardingItemExecution> executions, final Map<Integer, Throwable> thrown) {
@@ -371,6 +398,17 @@ public final class ElasticJobExecutor {
      */
     public boolean isProcessingItems(final Collection<Thread> excludedThreads) {
         return itemProcessingThreads.stream().anyMatch(each -> !excludedThreads.contains(each));
+    }
+    
+    /**
+     * Tell the executor that the current thread is shutting down the job.
+     *
+     * <p>
+     * If the current thread is executing a sharding item, it is not interrupted until it shuts the executor down.
+     * </p>
+     */
+    public void prepareShutdown() {
+        shuttingDownThread = Thread.currentThread();
     }
     
     /**
