@@ -33,10 +33,11 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverSer
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerNode;
+import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerStatus;
-import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionContextService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
@@ -80,7 +81,9 @@ abstract class AbstractJobFacade implements JobFacade {
     private final Collection<ElasticJobListener> elasticJobListeners;
     
     private final JobTracingEventBus jobTracingEventBus;
-    
+
+    private final ServerService serverService;
+
     AbstractJobFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
                       final TracingConfiguration<?> tracingConfig) {
         this(regCenter, jobName, elasticJobListeners, null == tracingConfig ? Collections.emptyList() : Collections.singletonList(tracingConfig));
@@ -88,6 +91,7 @@ abstract class AbstractJobFacade implements JobFacade {
     
     AbstractJobFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
                       final Collection<TracingConfiguration<?>> tracingConfigs) {
+        serverService = new ServerService(regCenter, jobName);
         configService = new ConfigurationService(regCenter, jobName);
         shardingService = new ShardingService(regCenter, jobName);
         executionContextService = new ExecutionContextService(regCenter, jobName);
@@ -245,6 +249,26 @@ abstract class AbstractJobFacade implements JobFacade {
         }
     }
     
+    /**
+     * Judge if the job is enabled.
+     *
+     * @return true if the job is enabled, false otherwise
+     */
+    @Override
+    public boolean isJobEnabled() {
+        // Check if job is shutdown
+        if (JobRegistry.getInstance().isShutdown(jobName)) {
+            return false;
+        }
+        // Get job instance, return false if null
+        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+        if (null == jobInstance) {
+            return false;
+        }
+        // Check server status in ZooKeeper
+        return serverService.isEnableServer(jobInstance.getServerIp());
+    }
+
     /**
      * Get job tracing event bus.
      *

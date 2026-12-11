@@ -22,8 +22,12 @@ import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionEnvironmentException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
+import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionContextService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.ElasticJobListenerCaller;
 import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.TestElasticJobListener;
@@ -36,11 +40,10 @@ import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobFailoverEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobMisfireEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobShardingEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStateEvent;
-import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
-import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobEvent;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -55,6 +58,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -87,6 +91,9 @@ class ShardingJobFacadeTest {
     @Mock
     private ElasticJobListenerCaller caller;
     
+    @Mock
+    private ServerService serverService;
+    
     private ShardingJobFacade shardingJobFacade;
     
     private StringBuilder orderResult;
@@ -108,6 +115,12 @@ class ShardingJobFacadeTest {
         ReflectionUtils.setFieldValue(shardingJobFacade, "executionContextService", executionContextService);
         ReflectionUtils.setFieldValue(shardingJobFacade, "executionService", executionService);
         ReflectionUtils.setFieldValue(shardingJobFacade, "failoverService", failoverService);
+        ReflectionUtils.setSuperclassFieldValue(shardingJobFacade, "serverService", serverService);
+    }
+    
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -390,6 +403,40 @@ class ShardingJobFacadeTest {
         verify(jobTracingEventBus).post(captor.capture());
         assertThat(captor.getValue(), instanceOf(eventClass));
         return eventClass.cast(captor.getValue());
+    }
+
+    @Test
+    void assertIsJobEnabledWhenJobIsNotRegistered() {
+        assertThat(shardingJobFacade.isJobEnabled(), is(false));
+        verify(serverService, times(0)).isEnableServer(any());
+    }
+    
+    @Test
+    void assertIsJobEnabledWhenJobInstanceIsMissing() {
+        JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+        assertThat(shardingJobFacade.isJobEnabled(), is(false));
+        verify(serverService, times(0)).isEnableServer(any());
+    }
+    
+    @Test
+    void assertIsJobEnabledWhenServerIsDisabled() {
+        JobInstance jobInstance = registerJobAndInstance();
+        when(serverService.isEnableServer(jobInstance.getServerIp())).thenReturn(false);
+        assertThat(shardingJobFacade.isJobEnabled(), is(false));
+    }
+    
+    @Test
+    void assertIsJobEnabledWhenServerIsEnabled() {
+        JobInstance jobInstance = registerJobAndInstance();
+        when(serverService.isEnableServer(jobInstance.getServerIp())).thenReturn(true);
+        assertThat(shardingJobFacade.isJobEnabled(), is(true));
+    }
+    
+    private JobInstance registerJobAndInstance() {
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@1");
+        JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+        JobRegistry.getInstance().addJobInstance("test_job", jobInstance);
+        return jobInstance;
     }
     
     private JobStatusTraceEvent getPostedJobStatusTraceEvent() {

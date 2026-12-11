@@ -133,6 +133,7 @@ class ElasticJobExecutorTest {
         jobConfig = createJobConfiguration();
         when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(jobConfig);
         when(jobFacade.getJobRuntimeService()).thenReturn(jobRuntimeService);
+        when(jobFacade.isJobEnabled()).thenReturn(true);
         elasticJobExecutor = new ElasticJobExecutor(fooJob, jobConfig, jobFacade);
         ReflectionUtils.setFieldValue(elasticJobExecutor, "jobItemExecutor", jobItemExecutor);
     }
@@ -406,6 +407,19 @@ class ElasticJobExecutorTest {
                 verify(jobItemExecutor, times(2)).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
             }
         });
+    }
+    
+    @Test
+    void assertExecuteWhenJobIsDisabled() throws JobExecutionEnvironmentException {
+        when(jobFacade.isJobEnabled()).thenReturn(false);
+        elasticJobExecutor.execute();
+        verify(jobFacade, never()).checkJobExecutionEnvironment();
+        verify(jobFacade, never()).getShardingContexts();
+        verify(jobFacade, never()).postJobStatusTraceEvent(any(), any(), any());
+        verify(jobFacade, never()).beforeJobExecuted(any());
+        verify(jobFacade, never()).failoverIfNecessary();
+        verify(jobFacade, never()).afterJobExecuted(any());
+        verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
     }
     
     @Test
