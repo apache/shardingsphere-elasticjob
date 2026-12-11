@@ -296,6 +296,29 @@ class NacosRegistryCenterTest {
         assertFalse(paused.isExisted("/job/instances/paused"));
     }
     
+    @Test
+    void assertReportSessionExpiryWhenTheNewSessionCannotBeRegisteredAtOnce() throws InterruptedException {
+        NamingService pausedNamingClient = server.createNamingClient();
+        NacosRegistryCenter paused = createRegistryCenter(server.createClient(), pausedNamingClient);
+        List<State> states = new LinkedList<>();
+        paused.addConnectionStateChangedEventListener("/job", (registryCenter, state) -> states.add(state));
+        expire(paused, pausedNamingClient, "/job/instances/paused");
+        server.setRejectingRegistrations(true);
+        paused.checkSession();
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+    }
+    
+    @Test
+    void assertForgetClientsWhenTheServerCannotBeConnected() {
+        server.setAvailable(false);
+        NacosConfiguration config = new NacosConfiguration("nacos://127.0.0.1:8848", GROUP);
+        config.setTimeoutMs(100L);
+        NacosRegistryCenter unreachable = new NacosRegistryCenter(config, server.createClient(), server.createNamingClient());
+        assertThrows(RegException.class, unreachable::awaitConnection);
+        // So that init does not return as if the registry center was initialized.
+        assertNull(unreachable.getConfigService());
+    }
+    
     // Lets the other registry center remove the ephemeral node of one whose session went missing.
     private void expire(final NacosRegistryCenter paused, final NamingService pausedNamingClient, final String key) throws InterruptedException {
         paused.persistEphemeral(key, "");
@@ -401,6 +424,17 @@ class NacosRegistryCenterTest {
             assertTrue(Thread.interrupted());
             server.setRejectingChanges(false);
         }
+    }
+    
+    @Test
+    void assertKeepChangeMadeWhileTheConnectionIsLostForAMoment() throws InterruptedException, ExecutionException, TimeoutException {
+        registryCenter.persist("/job/config", "yaml");
+        server.setAvailable(false);
+        CompletableFuture<Void> change = CompletableFuture.runAsync(() -> registryCenter.persist("/job/config", "changed"));
+        Thread.sleep(300L);
+        server.setAvailable(true);
+        change.get(5L, TimeUnit.SECONDS);
+        assertThat(registryCenter.getDirectly("/job/config"), is("changed"));
     }
     
     @Test

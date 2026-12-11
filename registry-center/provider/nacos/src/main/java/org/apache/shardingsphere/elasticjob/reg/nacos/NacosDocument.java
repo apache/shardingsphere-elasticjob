@@ -48,6 +48,9 @@ final class NacosDocument {
     
     private static final int MAX_CHANGE_TIMEOUTS = 6;
     
+    // Twice the interval at which the connection is checked, so that a loss which outlasts it has been reported.
+    private static final long MAX_UNREPORTED_CONNECTION_LOSS_MILLISECONDS = 2000L;
+    
     private final ConfigService configService;
     
     private final String dataId;
@@ -118,6 +121,7 @@ final class NacosDocument {
             long deadline = System.currentTimeMillis() + timeout;
             long lastDeadline = deadline + timeout * (MAX_CHANGE_TIMEOUTS - 1);
             NacosDocumentContent base = getContent();
+            long disconnectedSince = 0L;
             while (true) {
                 NacosDocumentDraft draft = new NacosDocumentDraft(base);
                 try {
@@ -142,12 +146,18 @@ final class NacosDocument {
                     return true;
                 }
                 if (!"UP".equals(configService.getServerStatus())) {
-                    // The connection state is reported to the job, as with the other registry centers.
-                    log.warn("Elastic job: cannot reach nacos to change config {} in group {}.", dataId, group);
-                    return false;
-                }
-                if (System.currentTimeMillis() >= deadline || Thread.currentThread().isInterrupted()) {
-                    throw new RegException(new IllegalStateException(String.format("Cannot change nacos config %s in group %s.", dataId, group)));
+                    // A short loss of the connection goes unnoticed by the check of it, and giving up at once would lose the change without anybody knowing.
+                    disconnectedSince = 0L == disconnectedSince ? System.currentTimeMillis() : disconnectedSince;
+                    if (System.currentTimeMillis() - disconnectedSince >= MAX_UNREPORTED_CONNECTION_LOSS_MILLISECONDS || Thread.currentThread().isInterrupted()) {
+                        // The connection state is reported to the job, as with the other registry centers.
+                        log.warn("Elastic job: cannot reach nacos to change config {} in group {}.", dataId, group);
+                        return false;
+                    }
+                } else {
+                    disconnectedSince = 0L;
+                    if (System.currentTimeMillis() >= deadline || Thread.currentThread().isInterrupted()) {
+                        throw new RegException(new IllegalStateException(String.format("Cannot change nacos config %s in group %s.", dataId, group)));
+                    }
                 }
                 NacosDocumentContent newer = awaitNewerContent(base);
                 if (newer != base) {

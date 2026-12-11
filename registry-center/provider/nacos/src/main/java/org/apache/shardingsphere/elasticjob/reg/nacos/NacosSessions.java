@@ -22,6 +22,7 @@ import com.alibaba.nacos.api.naming.NamingService;
 import com.alibaba.nacos.api.naming.pojo.Instance;
 import com.alibaba.nacos.api.utils.NetUtils;
 import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegExceptionHandler;
 
@@ -40,6 +41,7 @@ import java.util.stream.Collectors;
  * once the process is gone or its connection is lost. Another client removes the ephemeral nodes of a session which has been
  * missing for the session timeout, as ZooKeeper does when a session expires.</p>
  */
+@Slf4j
 final class NacosSessions {
     
     static final String SERVICE_NAME = "elasticjob-session";
@@ -76,7 +78,12 @@ final class NacosSessions {
         }
         id = UUID.randomUUID().toString();
         if (registered) {
-            registerInstance();
+            try {
+                registerInstance();
+            } catch (final RegException ex) {
+                // The jobs must register again nevertheless, and the check of the session registers it once it is missed.
+                log.warn("Elastic job: cannot register the new nacos session yet.", ex);
+            }
         }
     }
     

@@ -120,6 +120,7 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         if (null != configService) {
             return;
         }
+        closed = false;
         try {
             Properties props = new Properties();
             props.setProperty(PropertyKeyConst.SERVER_ADDR, resolveServerAddr(nacosConfig.getServerLists()));
@@ -150,30 +151,30 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     // As with ZooKeeper, init only returns once the server is connected, as changes made before that would be lost.
     void awaitConnection() {
         long deadline = System.currentTimeMillis() + nacosConfig.getTimeoutMs() * 3L;
-        while (!isServerConnected()) {
+        NacosException failure = null;
+        while (true) {
+            try {
+                if ("UP".equals(configService.getServerStatus())) {
+                    // The naming client reports UP while it is still connecting, so ask the server.
+                    namingService.getAllInstances(NacosSessions.SERVICE_NAME, getGroup(), false);
+                    return;
+                }
+            } catch (final NacosException ex) {
+                failure = ex;
+            }
             if (System.currentTimeMillis() >= deadline || Thread.currentThread().isInterrupted()) {
-                close();
-                throw new RegException(new IllegalStateException("Cannot connect to the nacos server " + nacosConfig.getServerLists()));
+                // Leave the registry center as before init, so that init can be tried again.
+                closed = true;
+                shutDownClients();
+                configService = null;
+                namingService = null;
+                throw new RegException(new IllegalStateException("Cannot connect to the nacos server " + nacosConfig.getServerLists(), failure));
             }
             try {
                 Thread.sleep(CONNECTION_CHECK_INTERVAL_MILLISECONDS);
             } catch (final InterruptedException ex) {
                 Thread.currentThread().interrupt();
             }
-        }
-    }
-    
-    private boolean isServerConnected() {
-        if (!"UP".equals(configService.getServerStatus())) {
-            return false;
-        }
-        try {
-            // The naming client reports UP while it is still connecting, so ask the server.
-            namingService.getAllInstances(NacosSessions.SERVICE_NAME, getGroup(), false);
-            return true;
-        } catch (final NacosException ex) {
-            log.debug("Elastic job: the nacos server is not connected yet.", ex);
-            return false;
         }
     }
     
@@ -188,6 +189,10 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         if (null != sessions) {
             sessions.deregister();
         }
+        shutDownClients();
+    }
+    
+    private void shutDownClients() {
         if (null != namingService) {
             try {
                 namingService.shutDown();
