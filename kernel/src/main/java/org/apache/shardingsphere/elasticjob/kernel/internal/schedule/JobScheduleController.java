@@ -158,7 +158,8 @@ public final class JobScheduleController {
     }
     
     private boolean isSameCronTrigger(final CronTrigger trigger, final String cron, final String timeZoneString) {
-        return cron.equals(trigger.getCronExpression()) && parseTimeZoneString(timeZoneString).equals(trigger.getTimeZone());
+        // Quartz keeps the CRON expression in upper case.
+        return cron.equalsIgnoreCase(trigger.getCronExpression()) && parseTimeZoneString(timeZoneString).equals(trigger.getTimeZone());
     }
     
     private boolean isSameFixedRateTrigger(final SimpleTrigger trigger, final long fixedRateMillis) {

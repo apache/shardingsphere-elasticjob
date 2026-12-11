@@ -80,6 +80,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -581,6 +582,13 @@ class JobScheduleControllerTest {
         assertThat(actual.getCronExpression(), is("0/1 * * * * ?"));
         assertThat(actual.getTimeZone(), is(TimeZone.getTimeZone("GMT+08:00")));
         assertThat(actual.getMisfireInstruction(), is(CronTrigger.MISFIRE_INSTRUCTION_DO_NOTHING));
+    }
+    
+    @Test
+    void assertRescheduleJobWithSameCronInLowerCase() throws SchedulerException {
+        when(scheduler.getTrigger(TRIGGER_KEY)).thenReturn(createCronTrigger("0 0 0 ? * mon-fri", null));
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0 0 0 ? * mon-fri").build());
+        verify(scheduler, never()).rescheduleJob(eq(TRIGGER_KEY), any(Trigger.class));
     }
     
     @Test

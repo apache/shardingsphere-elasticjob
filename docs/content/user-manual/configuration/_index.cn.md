@@ -88,7 +88,7 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
   如果 `misfire` 为 `true`，被错过的触发会在这次后续执行之后补跑一次。
 - 间隔小于 1 秒时，每次执行与注册中心的交互开销不可忽略。建议将 `monitorExecution` 和 `misfire` 设置为 `false`，并保证单次执行耗时小于间隔，否则作业会持续错过触发。
 - 不支持固定延迟（fixed delay，即从上一次执行结束后开始计算间隔）。各作业实例的结束时间不同，会导致实例在不同的时刻触发。
-- 运行中的作业同时删除 `cron` 与 `fixedRateMillis` 后，不再周期触发，删除时也不会执行一次，仍可手动触发。
+- 运行中的作业同时删除 `cron` 与 `fixedRateMillis` 后，不再周期触发，删除时也不会执行一次，仍可手动触发。之后以 `overwrite` 为 `false` 重启的实例会读到这份配置，`ScheduleJobBootstrap#schedule` 抛出 `IllegalArgumentException`。
 - 早期版本的 ElasticJob 无法读取设置了 `fixedRateMillis` 的作业配置。设置该项之前，请先升级该作业的全部实例，以及其他从注册中心读取该作业配置的客户端。
 
 注意，CRON 表达式 `30 1/3 * * * ?` 并不是每 90 秒触发一次，它在每隔 3 分钟的第 30 秒触发，即每 180 秒一次。
