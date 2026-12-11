@@ -68,4 +68,9 @@ public final class NacosConfiguration {
      * Timeout milliseconds of config operations.
      */
     private long timeoutMs = 3000L;
+    
+    /**
+     * Milliseconds a session may be missing before others remove its ephemeral nodes.
+     */
+    private long sessionTimeoutMilliseconds = 30000L;
 }

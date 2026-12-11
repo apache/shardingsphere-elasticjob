@@ -17,7 +17,10 @@
 
 package org.apache.shardingsphere.elasticjob.reg.nacos;
 
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.NavigableMap;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 
@@ -26,11 +29,15 @@ import java.util.UUID;
  */
 final class NacosDocumentDraft {
     
+    private static final int MAX_REAPED_SESSIONS = 100;
+    
     private final NacosDocumentContent base;
     
     private final long revision;
     
     private final NavigableMap<String, NacosNode> nodes;
+    
+    private final Set<String> reaped;
     
     private long sequence;
     
@@ -38,6 +45,7 @@ final class NacosDocumentDraft {
         this.base = base;
         revision = base.getRevision() + 1L;
         nodes = new TreeMap<>(base.getNodes());
+        reaped = new LinkedHashSet<>(base.getReaped());
         sequence = base.getSequence();
     }
     
@@ -45,15 +53,36 @@ final class NacosDocumentDraft {
         return nodes.containsKey(key);
     }
     
+    // A node keeps its owner when it is written again, as a ZooKeeper node stays ephemeral.
     void put(final String key, final String value) {
         NacosNode previous = nodes.get(key);
-        nodes.put(key, new NacosNode(value, null == previous ? revision : previous.getCreated(), revision));
+        put(key, value, null == previous ? null : previous.getOwner());
     }
     
-    String putSequential(final String keyPrefix, final String value) {
+    void put(final String key, final String value, final String owner) {
+        NacosNode previous = nodes.get(key);
+        nodes.put(key, new NacosNode(value, null == previous ? revision : previous.getCreated(), revision, owner));
+    }
+    
+    String putSequential(final String keyPrefix, final String value, final String owner) {
         String result = keyPrefix + String.format("%010d", ++sequence);
-        put(result, value);
+        put(result, value, owner);
         return result;
+    }
+    
+    void removeOwnedBy(final String session) {
+        nodes.values().removeIf(each -> session.equals(each.getOwner()));
+    }
+    
+    // Removes the ephemeral nodes of expired sessions and records the sessions, so that a client which is still alive learns about it.
+    void expire(final Set<String> sessions) {
+        sessions.forEach(this::removeOwnedBy);
+        reaped.addAll(sessions);
+        Iterator<String> oldest = reaped.iterator();
+        while (reaped.size() > MAX_REAPED_SESSIONS) {
+            oldest.next();
+            oldest.remove();
+        }
     }
     
     // Removes the node and all nodes under it.
@@ -63,6 +92,6 @@ final class NacosDocumentDraft {
     }
     
     NacosDocumentContent build() {
-        return NacosDocumentContent.create(null == base.getEpoch() ? UUID.randomUUID().toString() : base.getEpoch(), revision, sequence, nodes);
+        return NacosDocumentContent.create(null == base.getEpoch() ? UUID.randomUUID().toString() : base.getEpoch(), revision, sequence, nodes, reaped);
     }
 }

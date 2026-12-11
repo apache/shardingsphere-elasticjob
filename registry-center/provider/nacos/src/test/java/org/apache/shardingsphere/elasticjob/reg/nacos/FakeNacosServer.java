@@ -19,6 +19,9 @@ package org.apache.shardingsphere.elasticjob.reg.nacos;
 
 import com.alibaba.nacos.api.config.ConfigService;
 import com.alibaba.nacos.api.config.listener.Listener;
+import com.alibaba.nacos.api.exception.NacosException;
+import com.alibaba.nacos.api.naming.NamingService;
+import com.alibaba.nacos.api.naming.pojo.Instance;
 import com.alibaba.nacos.common.utils.MD5Utils;
 import lombok.Setter;
 import org.mockito.Mockito;
@@ -33,7 +36,7 @@ import java.util.Map.Entry;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * In-memory stand-in for a Nacos config server, shared by the clients of a test.
+ * In-memory stand-in for a Nacos server with its config and naming services, shared by the clients of a test.
  */
 final class FakeNacosServer {
     
@@ -45,14 +48,60 @@ final class FakeNacosServer {
     
     private final List<ConfigService> pausedClients = new CopyOnWriteArrayList<>();
     
+    // As over gRPC, one client has at most one instance of a service.
+    private final Map<NamingService, Instance> instances = new LinkedHashMap<>();
+    
     @Setter
     private boolean available = true;
     
     @Setter
     private boolean rejectingChanges;
     
+    @Setter
+    private boolean rejectingRegistrations;
+    
     ConfigService createClient() {
         return Mockito.mock(ConfigService.class, this::answer);
+    }
+    
+    NamingService createNamingClient() {
+        return Mockito.mock(NamingService.class, this::answerNaming);
+    }
+    
+    // Drop what the server holds for a client, as when its process is gone.
+    synchronized void disconnect(final NamingService client) {
+        instances.remove(client);
+    }
+    
+    synchronized int countInstances() {
+        return instances.size();
+    }
+    
+    private synchronized Object answerNaming(final InvocationOnMock invocation) throws NacosException {
+        NamingService client = (NamingService) invocation.getMock();
+        switch (invocation.getMethod().getName()) {
+            case "registerInstance":
+                if (rejectingRegistrations) {
+                    throw new NacosException(NacosException.NO_RIGHT, "Rejected");
+                }
+                if (!available) {
+                    throw new NacosException(NacosException.CLIENT_DISCONNECT, "Client not connected");
+                }
+                instances.put(client, invocation.getArgument(2));
+                return null;
+            case "deregisterInstance":
+                instances.remove(client);
+                return null;
+            case "getAllInstances":
+                if (!available) {
+                    throw new NacosException(NacosException.CLIENT_DISCONNECT, "Client not connected");
+                }
+                return new ArrayList<>(instances.values());
+            case "getServerStatus":
+                return available ? "UP" : "DOWN";
+            default:
+                return null;
+        }
     }
     
     // Stop notifying the listeners of a client, as when the notification is on its way.

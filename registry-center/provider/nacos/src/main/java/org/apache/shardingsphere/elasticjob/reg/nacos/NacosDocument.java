@@ -80,6 +80,11 @@ final class NacosDocument {
         return content;
     }
     
+    // The content known, without reading anything.
+    synchronized NacosDocumentContent getKnownContent() {
+        return content;
+    }
+    
     // The content from the server, unless it was read just before.
     synchronized NacosDocumentContent getLatestContent() {
         subscribe();

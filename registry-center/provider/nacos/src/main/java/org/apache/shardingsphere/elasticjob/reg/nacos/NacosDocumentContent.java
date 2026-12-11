@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.reg.nacos;
 
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -28,13 +29,17 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map.Entry;
 import java.util.NavigableMap;
+import java.util.Objects;
+import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /**
  * Content of a {@link NacosDocument}, which is never changed once created.
@@ -43,7 +48,7 @@ import java.util.TreeSet;
 @Getter
 final class NacosDocumentContent {
     
-    private static final NacosDocumentContent MISSING = new NacosDocumentContent(null, null, 0L, 0L, Collections.emptyNavigableMap());
+    private static final NacosDocumentContent MISSING = new NacosDocumentContent(null, null, 0L, 0L, Collections.emptyNavigableMap(), Collections.emptySet());
     
     /**
      * Content as stored on the server, {@code null} if the config does not exist.
@@ -64,6 +69,11 @@ final class NacosDocumentContent {
     
     private final NavigableMap<String, NacosNode> nodes;
     
+    /**
+     * Sessions whose ephemeral nodes were removed as they expired, the oldest first.
+     */
+    private final Set<String> reaped;
+    
     static NacosDocumentContent missing() {
         return MISSING;
     }
@@ -75,12 +85,16 @@ final class NacosDocumentContent {
         for (Iterator<String> iterator = nodesNode.fieldNames(); iterator.hasNext();) {
             String key = iterator.next();
             JsonNode node = nodesNode.get(key);
-            nodes.put(key, new NacosNode(node.get("value").asText(), node.get("created").asLong(), node.get("modified").asLong()));
+            String owner = node.has("owner") ? node.get("owner").asText() : null;
+            nodes.put(key, new NacosNode(node.get("value").asText(), node.get("created").asLong(), node.get("modified").asLong(), owner));
         }
-        return new NacosDocumentContent(raw, root.get("epoch").asText(), root.get("revision").asLong(), root.get("sequence").asLong(), Collections.unmodifiableNavigableMap(nodes));
+        Set<String> reaped = new LinkedHashSet<>();
+        root.get("reaped").forEach(each -> reaped.add(each.asText()));
+        return new NacosDocumentContent(raw, root.get("epoch").asText(), root.get("revision").asLong(), root.get("sequence").asLong(),
+                Collections.unmodifiableNavigableMap(nodes), Collections.unmodifiableSet(reaped));
     }
     
-    static NacosDocumentContent create(final String epoch, final long revision, final long sequence, final NavigableMap<String, NacosNode> nodes) {
+    static NacosDocumentContent create(final String epoch, final long revision, final long sequence, final NavigableMap<String, NacosNode> nodes, final Set<String> reaped) {
         ObjectNode root = JacksonUtils.createEmptyJsonNode();
         root.put("epoch", epoch);
         root.put("revision", revision);
@@ -91,8 +105,13 @@ final class NacosDocumentContent {
             node.put("value", entry.getValue().getValue());
             node.put("created", entry.getValue().getCreated());
             node.put("modified", entry.getValue().getModified());
+            if (null != entry.getValue().getOwner()) {
+                node.put("owner", entry.getValue().getOwner());
+            }
         }
-        return new NacosDocumentContent(root.toString(), epoch, revision, sequence, Collections.unmodifiableNavigableMap(nodes));
+        ArrayNode reapedNode = root.putArray("reaped");
+        reaped.forEach(reapedNode::add);
+        return new NacosDocumentContent(root.toString(), epoch, revision, sequence, Collections.unmodifiableNavigableMap(nodes), Collections.unmodifiableSet(reaped));
     }
     
     /**
@@ -103,6 +122,10 @@ final class NacosDocumentContent {
      */
     boolean isNewerThan(final NacosDocumentContent other) {
         return null != raw && (null == other.raw || !epoch.equals(other.epoch) || revision > other.revision);
+    }
+    
+    Set<String> findOwners() {
+        return nodes.values().stream().map(NacosNode::getOwner).filter(Objects::nonNull).collect(Collectors.toSet());
     }
     
     String findValue(final String key) {

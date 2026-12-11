@@ -112,6 +112,7 @@ class RegistryCenterPropertiesTest {
         assertThat(actual.getUsername(), is(nullValue()));
         assertThat(actual.getPassword(), is(nullValue()));
         assertThat(actual.getTimeoutMs(), is(3000L));
+        assertThat(actual.getSessionTimeoutMilliseconds(), is(30000L));
     }
     
     @Test
@@ -123,6 +124,7 @@ class RegistryCenterPropertiesTest {
         assertThat(actual.getUsername(), is("root"));
         assertThat(actual.getPassword(), is("password"));
         assertThat(actual.getTimeoutMs(), is(5000L));
+        assertThat(actual.getSessionTimeoutMilliseconds(), is(5000L));
     }
     
     @Test

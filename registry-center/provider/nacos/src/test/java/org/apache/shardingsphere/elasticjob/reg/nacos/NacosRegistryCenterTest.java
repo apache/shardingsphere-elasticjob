@@ -19,8 +19,10 @@ package org.apache.shardingsphere.elasticjob.reg.nacos;
 
 import com.alibaba.nacos.api.config.ConfigService;
 import com.alibaba.nacos.api.exception.NacosException;
+import com.alibaba.nacos.api.naming.NamingService;
 import org.apache.shardingsphere.elasticjob.reg.base.transaction.TransactionOperation;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
+import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -53,6 +55,8 @@ class NacosRegistryCenterTest {
     
     private static final String GROUP = "test-namespace";
     
+    private static final long SESSION_TIMEOUT_MILLISECONDS = 200L;
+    
     private final FakeNacosServer server = new FakeNacosServer();
     
     private final List<NacosRegistryCenter> registryCenters = new LinkedList<>();
@@ -62,7 +66,13 @@ class NacosRegistryCenterTest {
     private final NacosRegistryCenter registryCenter = createRegistryCenter(configService);
     
     private NacosRegistryCenter createRegistryCenter(final ConfigService client) {
-        NacosRegistryCenter result = new NacosRegistryCenter(new NacosConfiguration("nacos://127.0.0.1:8848", GROUP), client);
+        return createRegistryCenter(client, server.createNamingClient());
+    }
+    
+    private NacosRegistryCenter createRegistryCenter(final ConfigService client, final NamingService namingClient) {
+        NacosConfiguration config = new NacosConfiguration("nacos://127.0.0.1:8848", GROUP);
+        config.setSessionTimeoutMilliseconds(SESSION_TIMEOUT_MILLISECONDS);
+        NacosRegistryCenter result = new NacosRegistryCenter(config, client, namingClient);
         registryCenters.add(result);
         return result;
     }
@@ -168,6 +178,164 @@ class NacosRegistryCenterTest {
         assertFalse(other.isExisted("/job/instances/1"));
         assertThat(other.getNumChildren("/job/sequence"), is(0));
         assertThat(other.get("/job/config"), is("yaml"));
+    }
+    
+    @Test
+    void assertKeepEphemeralNodesWrittenByAnotherSessionWhenClosed() {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        registryCenter.persistEphemeral("/job/leader/election/instance", "first");
+        other.persistEphemeral("/job/leader/election/instance", "second");
+        registryCenter.close();
+        assertThat(other.get("/job/leader/election/instance"), is("second"));
+    }
+    
+    @Test
+    void assertRegisterNoSessionWithoutEphemeralNodes() {
+        registryCenter.persist("/job/config", "yaml");
+        registryCenter.checkSession();
+        assertThat(server.countInstances(), is(0));
+        registryCenter.persistEphemeral("/job/instances/1", "");
+        assertThat(server.countInstances(), is(1));
+        registryCenter.close();
+        assertThat(server.countInstances(), is(0));
+    }
+    
+    @Test
+    void assertFailToPersistEphemeralNodeWhenSessionIsRefused() {
+        server.setRejectingRegistrations(true);
+        assertThrows(RegException.class, () -> registryCenter.persistEphemeral("/job/instances/1", ""));
+        assertFalse(registryCenter.isExisted("/job/instances/1"));
+    }
+    
+    @Test
+    void assertRemoveEphemeralNodesOfSessionWhichIsGone() throws InterruptedException {
+        NamingService crashedNamingClient = server.createNamingClient();
+        NacosRegistryCenter crashed = createRegistryCenter(server.createClient(), crashedNamingClient);
+        registryCenter.persistEphemeral("/job/instances/alive", "");
+        crashed.persistEphemeral("/job/instances/crashed", "");
+        crashed.persist("/job/servers/crashed", "");
+        List<String> events = new LinkedList<>();
+        registryCenter.watch("/job/instances", createRecordingListener(events), Runnable::run);
+        server.disconnect(crashedNamingClient);
+        registryCenter.checkSession();
+        assertTrue(registryCenter.isExisted("/job/instances/crashed"));
+        Thread.sleep(SESSION_TIMEOUT_MILLISECONDS);
+        registryCenter.checkSession();
+        assertThat(registryCenter.getChildrenKeys("/job/instances"), is(Collections.singletonList("alive")));
+        assertTrue(registryCenter.isExisted("/job/servers/crashed"));
+        assertThat(events, is(Collections.singletonList("DELETED /job/instances/crashed=")));
+    }
+    
+    @Test
+    void assertKeepEphemeralNodesWhileOwnSessionIsNotListed() throws InterruptedException {
+        NamingService namingClient = server.createNamingClient();
+        NacosRegistryCenter observer = createRegistryCenter(server.createClient(), namingClient);
+        NamingService crashedNamingClient = server.createNamingClient();
+        createRegistryCenter(server.createClient(), crashedNamingClient).persistEphemeral("/job/instances/crashed", "");
+        observer.persistEphemeral("/job/instances/observer", "");
+        server.disconnect(crashedNamingClient);
+        server.disconnect(namingClient);
+        observer.checkSession();
+        assertThat(server.countInstances(), is(1));
+        Thread.sleep(SESSION_TIMEOUT_MILLISECONDS);
+        server.disconnect(namingClient);
+        observer.checkSession();
+        assertTrue(observer.isExisted("/job/instances/crashed"));
+    }
+    
+    @Test
+    void assertWaitForTheTimeoutAgainAfterReconnected() throws InterruptedException {
+        NamingService crashedNamingClient = server.createNamingClient();
+        createRegistryCenter(server.createClient(), crashedNamingClient).persistEphemeral("/job/instances/crashed", "");
+        registryCenter.persistEphemeral("/job/instances/alive", "");
+        server.disconnect(crashedNamingClient);
+        registryCenter.checkSession();
+        server.setAvailable(false);
+        registryCenter.checkSession();
+        server.setAvailable(true);
+        registryCenter.checkSession();
+        Thread.sleep(SESSION_TIMEOUT_MILLISECONDS);
+        registryCenter.checkSession();
+        assertTrue(registryCenter.isExisted("/job/instances/crashed"));
+        Thread.sleep(SESSION_TIMEOUT_MILLISECONDS);
+        registryCenter.checkSession();
+        assertFalse(registryCenter.isExisted("/job/instances/crashed"));
+    }
+    
+    @Test
+    void assertRegisterAgainBeforeReadingAfterOthersRemovedItsNodes() throws InterruptedException {
+        NamingService pausedNamingClient = server.createNamingClient();
+        NacosRegistryCenter paused = createRegistryCenter(server.createClient(), pausedNamingClient);
+        List<State> states = new LinkedList<>();
+        paused.addConnectionStateChangedEventListener("/job", (registryCenter, state) -> {
+            states.add(state);
+            if (State.RECONNECTED == state) {
+                paused.persistEphemeral("/job/instances/paused", "");
+            }
+        });
+        expire(paused, pausedNamingClient, "/job/instances/paused");
+        assertTrue(paused.isExisted("/job/instances/paused"));
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        paused.checkSession();
+        assertThat(states.size(), is(2));
+        registryCenter.checkSession();
+        Thread.sleep(SESSION_TIMEOUT_MILLISECONDS);
+        registryCenter.checkSession();
+        assertTrue(registryCenter.isExisted("/job/instances/paused"));
+    }
+    
+    @Test
+    void assertRenewExpiredSessionWhenChecked() throws InterruptedException {
+        NamingService pausedNamingClient = server.createNamingClient();
+        NacosRegistryCenter paused = createRegistryCenter(server.createClient(), pausedNamingClient);
+        List<State> states = new LinkedList<>();
+        paused.addConnectionStateChangedEventListener("/job", (registryCenter, state) -> states.add(state));
+        expire(paused, pausedNamingClient, "/job/instances/paused");
+        paused.checkSession();
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        assertFalse(paused.isExisted("/job/instances/paused"));
+    }
+    
+    // Lets the other registry center remove the ephemeral node of one whose session went missing.
+    private void expire(final NacosRegistryCenter paused, final NamingService pausedNamingClient, final String key) throws InterruptedException {
+        paused.persistEphemeral(key, "");
+        registryCenter.persistEphemeral("/job/instances/alive", "");
+        server.disconnect(pausedNamingClient);
+        registryCenter.checkSession();
+        Thread.sleep(SESSION_TIMEOUT_MILLISECONDS);
+        registryCenter.checkSession();
+        assertFalse(registryCenter.isExisted(key));
+    }
+    
+    @Test
+    void assertWaitForTheConnection() {
+        registryCenter.awaitConnection();
+        server.setAvailable(false);
+        NacosConfiguration config = new NacosConfiguration("nacos://127.0.0.1:8848", GROUP);
+        config.setTimeoutMs(100L);
+        NacosRegistryCenter unreachable = new NacosRegistryCenter(config, server.createClient(), server.createNamingClient());
+        assertThrows(RegException.class, unreachable::awaitConnection);
+    }
+    
+    @Test
+    void assertIgnoreEphemeralNodeWhenTheServerCannotBeReached() {
+        server.setAvailable(false);
+        registryCenter.persistEphemeral("/job/instances/1", "");
+        server.setAvailable(true);
+        assertFalse(registryCenter.isExisted("/job/instances/1"));
+    }
+    
+    @Test
+    void assertReportConnectionState() {
+        List<State> states = new LinkedList<>();
+        registryCenter.addConnectionStateChangedEventListener("/job", (registryCenter, state) -> states.add(state));
+        registryCenter.checkSession();
+        server.setAvailable(false);
+        registryCenter.checkSession();
+        registryCenter.checkSession();
+        server.setAvailable(true);
+        registryCenter.checkSession();
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
     }
     
     @Test

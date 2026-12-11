@@ -35,6 +35,7 @@ As each change writes the config again, the config history of Nacos grows while 
 | username        | String    |                | Authentication username                                  |
 | password        | String    |                | Authentication password                                  |
 | timeoutMs       | long      | 3000           | Timeout of config operations in milliseconds             |
+| sessionTimeoutMilliseconds | long | 30000 | Milliseconds a session may be missing before its ephemeral nodes are removed |
 
 ### Core Configuration Description
 
@@ -60,7 +61,10 @@ Nacos authentication information. They can also be passed as the `digest` argume
 
 **Notes and limitations:**
 
-- Ephemeral nodes are emulated: they behave like persistent configs and are removed when the current registry center instance is closed.
+- Nacos has no ephemeral configs, so each registry center registers an ephemeral instance of the service `elasticjob-session` as its session.
+  An ephemeral node belongs to the session which wrote it, and is removed when the registry center is closed.
+  Once a session has been missing for `sessionTimeoutMilliseconds`, the other instances of a job remove its ephemeral nodes, or the next one which starts when none is left.
+  The naming service of Nacos must therefore be enabled, with permission for the account to register instances.
 - Leader election is JVM-local. In a multi-node deployment only one thread per JVM is guaranteed to execute the callback.
 
 ## Usage Examples
@@ -79,6 +83,7 @@ public class NacosRegistryCenterExample {
         nacosConfig.setUsername("nacos");
         nacosConfig.setPassword("nacos");
         nacosConfig.setTimeoutMs(3000L);
+        nacosConfig.setSessionTimeoutMilliseconds(30000L);
         
         CoordinatorRegistryCenter registryCenter = new NacosRegistryCenter(nacosConfig);
         registryCenter.init();
@@ -102,6 +107,7 @@ elasticjob:
     username: nacos
     password: nacos
     timeout-ms: 3000
+    session-timeout-milliseconds: 30000
 ```
 
 ### Spring Namespace
@@ -113,7 +119,8 @@ elasticjob:
     tenant=""
     username="nacos"
     password="nacos"
-    timeout-ms="3000" />
+    timeout-ms="3000"
+    session-timeout-milliseconds="30000" />
 ```
 
 ### RegistryCenterFactory (SPI)

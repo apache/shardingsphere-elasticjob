@@ -21,6 +21,7 @@ import com.alibaba.nacos.api.NacosFactory;
 import com.alibaba.nacos.api.PropertyKeyConst;
 import com.alibaba.nacos.api.config.ConfigService;
 import com.alibaba.nacos.api.exception.NacosException;
+import com.alibaba.nacos.api.naming.NamingService;
 import com.google.common.base.Strings;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -29,12 +30,11 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.base.LeaderExecutionCallback;
 import org.apache.shardingsphere.elasticjob.reg.base.transaction.TransactionOperation;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
-import org.apache.shardingsphere.elasticjob.reg.exception.RegExceptionHandler;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
+import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
 
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -44,9 +44,12 @@ import java.util.Map.Entry;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
@@ -55,7 +58,8 @@ import java.util.stream.Collectors;
  * Nacos registry center for ElasticJob.
  *
  * <p>The ElasticJob {@code namespace} is mapped to the Nacos config group. The nodes of each job are stored together in one config,
- * which is changed with compare-and-set, and one more config holds the job names.</p>
+ * which is changed with compare-and-set, and one more config holds the job names. Ephemeral nodes belong to the session of the
+ * registry center which wrote them, and are removed once it is closed or its session expires.</p>
  */
 @Slf4j
 public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
@@ -63,6 +67,10 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     private static final String JOB_DATA_ID_PREFIX = "elasticjob.job.";
     
     private static final String JOBS_DATA_ID = "elasticjob.jobs";
+    
+    private static final long SESSION_CHECK_INTERVAL_MILLISECONDS = 1000L;
+    
+    private static final long CONNECTION_CHECK_INTERVAL_MILLISECONDS = 100L;
     
     private static final Map<String, ReentrantLock> LEADER_LOCKS = new ConcurrentHashMap<>();
     
@@ -84,15 +92,26 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     @Getter
     private ConfigService configService;
     
+    private NamingService namingService;
+    
+    private NacosSessions sessions;
+    
+    private ScheduledExecutorService sessionChecker;
+    
+    // Unknown until the first check.
+    private Boolean connected;
+    
     private volatile boolean closed;
     
     public NacosRegistryCenter(final NacosConfiguration nacosConfig) {
         this.nacosConfig = nacosConfig;
     }
     
-    NacosRegistryCenter(final NacosConfiguration nacosConfig, final ConfigService configService) {
+    NacosRegistryCenter(final NacosConfiguration nacosConfig, final ConfigService configService, final NamingService namingService) {
         this.nacosConfig = nacosConfig;
         this.configService = configService;
+        this.namingService = namingService;
+        sessions = new NacosSessions(namingService, getGroup());
     }
     
     @Override
@@ -114,29 +133,70 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
                 props.setProperty(PropertyKeyConst.PASSWORD, nacosConfig.getPassword());
             }
             configService = NacosFactory.createConfigService(props);
-            // CHECKSTYLE:OFF
-        } catch (final Exception ex) {
-            // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
+            namingService = NacosFactory.createNamingService(props);
+        } catch (final NacosException ex) {
+            throw new RegException(ex);
+        }
+        awaitConnection();
+        sessions = new NacosSessions(namingService, getGroup());
+        sessionChecker = Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread result = new Thread(runnable, "elasticjob-nacos-session");
+            result.setDaemon(true);
+            return result;
+        });
+        sessionChecker.scheduleWithFixedDelay(this::checkSession, SESSION_CHECK_INTERVAL_MILLISECONDS, SESSION_CHECK_INTERVAL_MILLISECONDS, TimeUnit.MILLISECONDS);
+    }
+    
+    // As with ZooKeeper, init only returns once the server is connected, as changes made before that would be lost.
+    void awaitConnection() {
+        long deadline = System.currentTimeMillis() + nacosConfig.getTimeoutMs() * 3L;
+        while (!isServerConnected()) {
+            if (System.currentTimeMillis() >= deadline || Thread.currentThread().isInterrupted()) {
+                close();
+                throw new RegException(new IllegalStateException("Cannot connect to the nacos server " + nacosConfig.getServerLists()));
+            }
+            try {
+                Thread.sleep(CONNECTION_CHECK_INTERVAL_MILLISECONDS);
+            } catch (final InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+    
+    private boolean isServerConnected() {
+        if (!"UP".equals(configService.getServerStatus())) {
+            return false;
+        }
+        try {
+            // The naming client reports UP while it is still connecting, so ask the server.
+            namingService.getAllInstances(NacosSessions.SERVICE_NAME, getGroup(), false);
+            return true;
+        } catch (final NacosException ex) {
+            log.debug("Elastic job: the nacos server is not connected yet.", ex);
+            return false;
         }
     }
     
     @Override
     public void close() {
-        for (String each : new ArrayList<>(ephemeralKeys)) {
-            try {
-                remove(each);
-                // CHECKSTYLE:OFF
-            } catch (final Exception ex) {
-                // CHECKSTYLE:ON
-                log.warn("Failed to remove ephemeral key: {}", each, ex);
-            }
-        }
-        ephemeralKeys.clear();
+        stopSessionChecker();
+        removeOwnEphemeralNodes();
         closed = true;
         documents.values().forEach(NacosDocument::close);
         documents.clear();
         defaultWatchExecutor.shutdown();
+        if (null != sessions) {
+            sessions.deregister();
+        }
+        if (null != namingService) {
+            try {
+                namingService.shutDown();
+                // CHECKSTYLE:OFF
+            } catch (final Exception ex) {
+                // CHECKSTYLE:ON
+                log.warn("Failed to shutdown nacos naming service.", ex);
+            }
+        }
         if (null != configService) {
             try {
                 configService.shutDown();
@@ -148,22 +208,49 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         }
     }
     
+    private void stopSessionChecker() {
+        if (null == sessionChecker) {
+            return;
+        }
+        sessionChecker.shutdown();
+        try {
+            if (!sessionChecker.awaitTermination(nacosConfig.getTimeoutMs(), TimeUnit.MILLISECONDS)) {
+                sessionChecker.shutdownNow();
+            }
+        } catch (final InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+    
+    private void removeOwnEphemeralNodes() {
+        ephemeralKeys.stream().collect(Collectors.toMap(NacosRegistryCenter::toDataId, each -> each, (first, second) -> first)).values().forEach(each -> {
+            try {
+                findDocument(each).change(draft -> draft.removeOwnedBy(sessions.getId()));
+                // CHECKSTYLE:OFF
+            } catch (final Exception ex) {
+                // CHECKSTYLE:ON
+                log.warn("Failed to remove the ephemeral nodes of the job of key: {}", each, ex);
+            }
+        });
+        ephemeralKeys.clear();
+    }
+    
     @Override
     public String get(final String key) {
         String normalized = normalizeKey(key);
-        return closed || "/".equals(normalized) ? null : findDocument(normalized).getContent().findValue(normalized);
+        return closed || "/".equals(normalized) ? null : read(findDocument(normalized).getContent(), normalized).findValue(normalized);
     }
     
     @Override
     public String getDirectly(final String key) {
         String normalized = normalizeKey(key);
-        return closed || "/".equals(normalized) ? null : findDocument(normalized).getLatestContent().findValue(normalized);
+        return closed || "/".equals(normalized) ? null : read(findDocument(normalized).getLatestContent(), normalized).findValue(normalized);
     }
     
     @Override
     public List<String> getChildrenKeys(final String key) {
         String normalized = normalizeKey(key);
-        return closed ? Collections.emptyList() : findDocument(normalized).getLatestContent().getChildrenKeys(normalized);
+        return closed ? Collections.emptyList() : read(findDocument(normalized).getLatestContent(), normalized).getChildrenKeys(normalized);
     }
     
     @Override
@@ -177,7 +264,12 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
             return false;
         }
         String normalized = normalizeKey(key);
-        return "/".equals(normalized) || findDocument(normalized).getLatestContent().getNodes().containsKey(normalized);
+        return "/".equals(normalized) || read(findDocument(normalized).getLatestContent(), normalized).getNodes().containsKey(normalized);
+    }
+    
+    // Anything read after others removed the ephemeral nodes of this session is only returned once the jobs have registered again.
+    private NacosDocumentContent read(final NacosDocumentContent content, final String key) {
+        return content.getReaped().contains(sessions.getId()) && renewExpiredSession(sessions.getId()) ? findDocument(key).getContent() : content;
     }
     
     @Override
@@ -197,8 +289,14 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     
     @Override
     public void persistEphemeral(final String key, final String value) {
-        persist(key, value);
-        ephemeralKeys.add(normalizeKey(key));
+        String normalized = normalizeKey(key);
+        if (closed || "/".equals(normalized)) {
+            return;
+        }
+        sessions.register();
+        addJob(getJobPath(normalized));
+        findDocument(normalized).change(draft -> draft.put(normalized, null == value ? "" : value, sessions.getId()));
+        ephemeralKeys.add(normalized);
     }
     
     @Override
@@ -209,16 +307,21 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         }
         addJob(getJobPath(normalized));
         AtomicReference<String> result = new AtomicReference<>();
-        findDocument(normalized).change(draft -> result.set(draft.putSequential(normalized, null == value ? "" : value)));
+        findDocument(normalized).change(draft -> result.set(draft.putSequential(normalized, null == value ? "" : value, null)));
         return result.get();
     }
     
     @Override
     public void persistEphemeralSequential(final String key) {
-        String sequentialKey = persistSequential(key, "");
-        if (null != sequentialKey) {
-            ephemeralKeys.add(sequentialKey);
+        String normalized = normalizeKey(key);
+        if (closed || "/".equals(normalized)) {
+            return;
         }
+        sessions.register();
+        addJob(getJobPath(normalized));
+        AtomicReference<String> result = new AtomicReference<>();
+        findDocument(normalized).change(draft -> result.set(draft.putSequential(normalized, "", sessions.getId())));
+        ephemeralKeys.add(result.get());
     }
     
     @Override
@@ -331,12 +434,86 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     
     @Override
     public void addConnectionStateChangedEventListener(final String key, final ConnectionStateChangedEventListener listener) {
-        connStateListeners.computeIfAbsent(key, ignored -> new ArrayList<>()).add(listener);
+        connStateListeners.computeIfAbsent(key, ignored -> new CopyOnWriteArrayList<>()).add(listener);
     }
     
     @Override
     public void removeConnStateListener(final String key) {
         connStateListeners.remove(key);
+    }
+    
+    // Reports changes of the connection, and removes the ephemeral nodes of expired sessions.
+    void checkSession() {
+        if (closed) {
+            return;
+        }
+        try {
+            if (!"UP".equals(configService.getServerStatus()) || !"UP".equals(namingService.getServerStatus())) {
+                if (Boolean.TRUE.equals(connected)) {
+                    fireConnectionStateChanged(State.UNAVAILABLE);
+                }
+                connected = false;
+                // The others may need as long as this client to connect again.
+                sessions.forgetMissingSessions();
+                return;
+            }
+            if (Boolean.FALSE.equals(connected)) {
+                connected = true;
+                fireConnectionStateChanged(State.RECONNECTED);
+                return;
+            }
+            connected = true;
+            String sessionId = sessions.getId();
+            if (documents.values().stream().anyMatch(each -> each.getKnownContent().getReaped().contains(sessionId))) {
+                renewExpiredSession(sessionId);
+                return;
+            }
+            removeNodesOfExpiredSessions();
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            log.warn("Elastic job: failed to check the nacos session.", ex);
+        }
+    }
+    
+    // Another client removed the ephemeral nodes of this one, for example after a long pause of the process.
+    private synchronized boolean renewExpiredSession(final String expiredSessionId) {
+        if (!expiredSessionId.equals(sessions.getId())) {
+            return false;
+        }
+        log.warn("Elastic job: the nacos session expired, others removed its ephemeral nodes.");
+        sessions.renew();
+        // The jobs register their instances again, as after a ZooKeeper session expired.
+        fireConnectionStateChanged(State.UNAVAILABLE);
+        fireConnectionStateChanged(State.RECONNECTED);
+        return true;
+    }
+    
+    private void removeNodesOfExpiredSessions() {
+        Set<String> owners = documents.values().stream().flatMap(each -> each.getKnownContent().findOwners().stream()).collect(Collectors.toSet());
+        owners.remove(sessions.getId());
+        if (owners.isEmpty()) {
+            sessions.forgetMissingSessions();
+            return;
+        }
+        Set<String> expired = sessions.findExpiredSessions(owners, nacosConfig.getSessionTimeoutMilliseconds());
+        if (!expired.isEmpty()) {
+            log.info("Elastic job: removing the ephemeral nodes of the expired nacos sessions {}.", expired);
+            documents.values().stream().filter(each -> !Collections.disjoint(each.getKnownContent().findOwners(), expired))
+                    .forEach(each -> each.change(draft -> draft.expire(expired)));
+        }
+    }
+    
+    private void fireConnectionStateChanged(final State state) {
+        connStateListeners.values().forEach(listeners -> listeners.forEach(each -> {
+            try {
+                each.onStateChanged(this, state);
+                // CHECKSTYLE:OFF
+            } catch (final Exception ex) {
+                // CHECKSTYLE:ON
+                log.error("Elastic job: connection state listener failed for state {}.", state, ex);
+            }
+        }));
     }
     
     private void addJob(final String jobPath) {
