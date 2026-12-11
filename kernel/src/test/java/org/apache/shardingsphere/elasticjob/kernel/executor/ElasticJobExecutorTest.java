@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.executor;
 
+import com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErrorHandlerReloader;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.JobFacade;
@@ -564,11 +565,76 @@ class ElasticJobExecutorTest {
     }
     
     @Test
+    @Timeout(20)
+    void assertSlowErrorHandlerDoesNotDelayTimeoutOfShardingItemStartedLater() throws InterruptedException, ExecutionException, TimeoutException {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        CountDownLatch releaseHandler = new CountDownLatch(1);
+        CountDownLatch secondInterrupted = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            ShardingContext shardingContext = invocation.getArgument(3);
+            if (0 == shardingContext.getShardingItem()) {
+                // Ignores the interruption for a while, long enough for the second sharding item to stay queued for a whole timeout.
+                Uninterruptibles.sleepUninterruptibly(600L, TimeUnit.MILLISECONDS);
+                return null;
+            }
+            try {
+                Thread.sleep(60_000L);
+            } catch (final InterruptedException ex) {
+                secondInterrupted.countDown();
+            }
+            return null;
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
+        doAnswer(invocation -> {
+            releaseHandler.await();
+            return null;
+        }).when(jobErrorHandler).handleException(any(), any());
+        ElasticJobExecutor executor = createExecutorWithTimeout(200L, "SINGLE_THREAD");
+        CompletableFuture<Void> round = CompletableFuture.runAsync(executor::execute);
+        try {
+            assertTrue(secondInterrupted.await(3L, TimeUnit.SECONDS), "the second sharding item was not interrupted at its deadline, the error handler delays it");
+        } finally {
+            releaseHandler.countDown();
+        }
+        round.get(10L, TimeUnit.SECONDS);
+    }
+    
+    @Test
+    @Timeout(20)
+    void assertShutdownWhileErrorHandlerSwallowsInterruption() throws InterruptedException {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        StuckJob stuckJob = new StuckJob(false, 0);
+        doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
+        CountDownLatch handlerEntered = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            handlerEntered.countDown();
+            try {
+                Thread.sleep(500L);
+            } catch (final InterruptedException ignored) {
+            }
+            return null;
+        }).when(jobErrorHandler).handleException(any(), any());
+        ElasticJobExecutor executor = createExecutorWithTimeout(50L, "SINGLE_THREAD");
+        Thread schedulerThread = new Thread(executor::execute);
+        schedulerThread.setDaemon(true);
+        schedulerThread.start();
+        assertTrue(handlerEntered.await(5L, TimeUnit.SECONDS));
+        // As the shutdown of a job does: the scheduler thread is interrupted, then the executor is shut down.
+        schedulerThread.interrupt();
+        Thread.sleep(100L);
+        executor.shutdown();
+        stuckJob.release();
+        schedulerThread.join(5000L);
+        assertFalse(schedulerThread.isAlive(), "the execution never ends");
+    }
+    
+    @Test
     @Timeout(10)
     void assertExecuteSingleShardingItemWhenExecutorServiceIsShutDownByJvmExit() {
         ShardingContexts shardingContexts = createSingleShardingContexts();
         prepareForIsNotMisfire(jobFacade, shardingContexts);
-        // The pool is only kept between executions if the configuration names its type.
+        // Name the type of the pool, so that the pool shut down here is not replaced at the next execution.
         ElasticJobExecutor executor = createExecutorWithTimeout(60_000L, "SINGLE_THREAD");
         ((ExecutorServiceReloader) ReflectionUtils.getFieldValue(executor, "executorServiceReloader")).getExecutorService().shutdown();
         executor.execute();

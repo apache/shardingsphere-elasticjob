@@ -86,37 +86,39 @@ class OneOffJobBootstrapShutdownTest {
     }
     
     @Test
-    void assertShutdownClearsRunningNodeWithExecutionTimeout() throws InterruptedException {
-        String jobName = "test_one_off_job_shutdown_with_timeout";
-        CountDownLatch started = new CountDownLatch(1);
+    void assertShutdownKeepsRunningNodesWhileShardingItemsAreStillExecuting() throws InterruptedException {
+        String jobName = "test_one_off_job_shutdown_with_items_still_executing";
+        CountDownLatch started = new CountDownLatch(2);
+        CountDownLatch release = new CountDownLatch(1);
         OneOffJobBootstrap bootstrap = new OneOffJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
             started.countDown();
-            try {
-                Thread.sleep(60_000L);
-            } catch (final InterruptedException ex) {
-                throw new IllegalStateException(ex);
-            }
-        }, JobConfiguration.newBuilder(jobName, 1).executionTimeoutMillis(60_000L).failover(true).build());
+            Uninterruptibles.awaitUninterruptibly(release);
+        }, JobConfiguration.newBuilder(jobName, 2).build());
         bootstrap.execute();
         assertTrue(started.await(30L, TimeUnit.SECONDS));
         bootstrap.shutdown();
-        Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/0/running")));
+        Uninterruptibles.sleepUninterruptibly(1L, TimeUnit.SECONDS);
+        try {
+            assertTrue(zkRegCenter.isExisted("/" + jobName + "/sharding/0/running"), "item 0 is still executing, its running node has to be kept");
+        } finally {
+            release.countDown();
+        }
     }
     
     @Test
-    void assertShutdownClearsRunningNodesOfSeveralShardingItems() throws InterruptedException {
-        String jobName = "test_one_off_job_shutdown_with_several_items";
-        CountDownLatch started = new CountDownLatch(2);
+    void assertInterruptionByJobDoesNotLeaveRunningNode() throws InterruptedException {
+        String jobName = "test_one_off_job_interrupted_by_itself";
+        CountDownLatch executed = new CountDownLatch(1);
         OneOffJobBootstrap bootstrap = new OneOffJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
-            started.countDown();
-            Uninterruptibles.sleepUninterruptibly(1L, TimeUnit.SECONDS);
-        }, JobConfiguration.newBuilder(jobName, 2).failover(true).build());
-        bootstrap.execute();
-        assertTrue(started.await(30L, TimeUnit.SECONDS));
-        bootstrap.shutdown();
-        Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> {
-            assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/0/running"));
-            assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/1/running"));
-        });
+            Thread.currentThread().interrupt();
+            executed.countDown();
+        }, JobConfiguration.newBuilder(jobName, 1).build());
+        try {
+            bootstrap.execute();
+            assertTrue(executed.await(30L, TimeUnit.SECONDS));
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/0/running")));
+        } finally {
+            bootstrap.shutdown();
+        }
     }
 }
