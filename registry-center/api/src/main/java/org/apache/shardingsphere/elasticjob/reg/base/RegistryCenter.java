@@ -78,11 +78,4 @@ public interface RegistryCenter {
      * @return current time from registry center
      */
     long getRegistryCenterTime(String key);
-    
-    /**
-     * Get raw client for registry center client.
-     ** 
-     * @return registry center raw client
-     */
-    Object getRawClient();
 }

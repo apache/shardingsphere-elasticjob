@@ -31,3 +31,10 @@ echo "dump@jobName" | nc <job server IP address> 9888
 ```bash
 echo "dump@jobName" | nc <job server IP address> 9888 > job_debug.txt
 ```
+
+## Dump Content
+
+Each line of the dump is a node of the job in the registry center, in the format of `path | value`. The value is read from the registry center directly.
+
+If the value read through the cache of the registry center is different from the value read directly, the line is in the format of `path | value | path | cache value`.
+It may indicate that the cache is not in sync with the registry center.

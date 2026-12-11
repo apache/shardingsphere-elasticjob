@@ -19,11 +19,8 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.snapshot;
 
 import com.google.common.base.Preconditions;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.curator.framework.recipes.cache.ChildData;
-import org.apache.curator.framework.recipes.cache.CuratorCache;
 import org.apache.shardingsphere.elasticjob.kernel.infra.util.SensitiveInfoUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
-import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -107,39 +104,33 @@ public final class SnapshotService {
         }
     }
     
-    private void dumpDirectly(final String path, final String jobName, final List<String> result) {
+    private void dumpDirectly(final String path, final List<String> result) {
         for (String each : regCenter.getChildrenKeys(path)) {
-            String zkPath = path + "/" + each;
-            String zkValue = Optional.ofNullable(regCenter.get(zkPath)).orElse("");
-            String cachePath = zkPath;
-            String cacheValue = zkValue;
-            // TODO Decoupling ZooKeeper
-            if (regCenter instanceof ZookeeperRegistryCenter) {
-                CuratorCache cache = (CuratorCache) regCenter.getRawCache("/" + jobName);
-                if (null != cache) {
-                    Optional<ChildData> cacheData = cache.get(zkPath);
-                    cachePath = cacheData.map(ChildData::getPath).orElse("");
-                    cacheValue = cacheData.map(ChildData::getData).map(String::new).orElse("");
-                }
-            }
-            if (zkValue.equals(cacheValue) && zkPath.equals(cachePath)) {
-                result.add(String.join(" | ", zkPath, zkValue));
+            String nodePath = path + "/" + each;
+            String value = Optional.ofNullable(regCenter.getDirectly(nodePath)).orElse("");
+            String cacheValue = Optional.ofNullable(regCenter.get(nodePath)).orElse("");
+            if (value.equals(cacheValue)) {
+                result.add(String.join(" | ", nodePath, value));
             } else {
-                result.add(String.join(" | ", zkPath, zkValue, cachePath, cacheValue));
+                result.add(String.join(" | ", nodePath, value, nodePath, cacheValue));
             }
-            dumpDirectly(zkPath, jobName, result);
+            dumpDirectly(nodePath, result);
         }
     }
     
     /**
      * Dump job.
+     * 
+     * <p>Every node is dumped as {@code path | value}, with the value read from the registry center directly.
+     * If the value read through the cache is different, the node is dumped as {@code path | value | path | cache value}.</p>
+     * 
      * @param jobName job's name
      * @return dump job's info
      */
     public String dumpJobDirectly(final String jobName) {
         String path = "/" + jobName;
         final List<String> result = new ArrayList<>();
-        dumpDirectly(path, jobName, result);
+        dumpDirectly(path, result);
         return String.join("\n", SensitiveInfoUtils.filterSensitiveIps(result)) + "\n";
     }
     

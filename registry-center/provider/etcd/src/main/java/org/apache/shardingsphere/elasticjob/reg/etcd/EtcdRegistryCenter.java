@@ -395,11 +395,6 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     }
     
     @Override
-    public Object getRawClient() {
-        return client;
-    }
-    
-    @Override
     public void executeInLeader(final String key, final LeaderExecutionCallback callback) {
         long leaseId = 0L;
         CloseableClient keepAliveClient = null;
@@ -525,11 +520,6 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     
     private Object getCacheLock(final String prefix) {
         return cacheLocks[Math.floorMod(prefix.hashCode(), cacheLocks.length)];
-    }
-    
-    @Override
-    public Object getRawCache(final String cachePath) {
-        return cache;
     }
     
     @Override

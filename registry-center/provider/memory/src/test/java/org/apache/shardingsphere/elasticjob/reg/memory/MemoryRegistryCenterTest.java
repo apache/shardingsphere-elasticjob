@@ -23,6 +23,7 @@ import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.internal.configuration.plugins.Plugins;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -211,20 +212,15 @@ class MemoryRegistryCenterTest {
     }
     
     @Test
-    void assertCache() {
+    void assertCache() throws ReflectiveOperationException {
         registryCenter.persist("/job/config", "cached");
         registryCenter.addCacheData("/job");
         assertThat(registryCenter.get("/job/config"), is("cached"));
-        Map<?, ?> rawCache = (Map<?, ?>) registryCenter.getRawCache("/job");
-        assertThat(rawCache.get("/job/config"), is("cached"));
+        Map<?, ?> cache = (Map<?, ?>) Plugins.getMemberAccessor().get(MemoryRegistryCenter.class.getDeclaredField("cache"), registryCenter);
+        assertThat(cache.get("/job/config"), is("cached"));
         registryCenter.persist("/job/servers/1", "s");
         assertThat(registryCenter.get("/job/servers/1"), is("s"));
         registryCenter.evictCacheData("/job");
         assertThat(registryCenter.get("/job/config"), is("cached"));
-    }
-    
-    @Test
-    void assertGetRawClient() {
-        assertThat(registryCenter.getRawClient(), is(notNullValue()));
     }
 }
