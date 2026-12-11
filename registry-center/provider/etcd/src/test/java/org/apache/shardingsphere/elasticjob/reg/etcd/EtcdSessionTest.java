@@ -21,6 +21,7 @@ import io.etcd.jetcd.Lease;
 import io.etcd.jetcd.lease.LeaseGrantResponse;
 import io.etcd.jetcd.lease.LeaseKeepAliveResponse;
 import io.etcd.jetcd.lease.LeaseRevokeResponse;
+import io.etcd.jetcd.lease.LeaseTimeToLiveResponse;
 import io.etcd.jetcd.support.CloseableClient;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
@@ -195,6 +196,35 @@ class EtcdSessionTest {
     }
     
     @Test
+    void assertLeaseUnknownToEtcdIsReplacedWithoutWaitingForKeepAlive() {
+        stubGrant(1L, 2L);
+        stubKeepAlive(1L);
+        stubKeepAlive(2L);
+        LeaseTimeToLiveResponse unknownLeaseResponse = timeToLiveResponse(-1L);
+        LeaseTimeToLiveResponse aliveLeaseResponse = timeToLiveResponse(TTL_SECONDS);
+        when(leaseClient.timeToLive(eq(1L), any())).thenReturn(CompletableFuture.completedFuture(unknownLeaseResponse));
+        lenient().when(leaseClient.timeToLive(eq(2L), any())).thenReturn(CompletableFuture.completedFuture(aliveLeaseResponse));
+        session.start();
+        awaitEvents("UNAVAILABLE@grant1", "RECONNECTED@grant2");
+        assertThat(session.getLeaseId(), is(2L));
+    }
+    
+    @Test
+    void assertLeaseIsKeptIfItCannotBeChecked() {
+        stubGrant(1L);
+        stubKeepAlive(1L);
+        AtomicInteger checkCount = new AtomicInteger();
+        when(leaseClient.timeToLive(eq(1L), any())).thenAnswer(invocation -> {
+            checkCount.incrementAndGet();
+            return failedFuture(new StatusRuntimeException(Status.UNAVAILABLE));
+        });
+        session.start();
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> 3 <= checkCount.get());
+        assertThat(events, is(Collections.<String>emptyList()));
+        assertThat(session.getLeaseId(), is(1L));
+    }
+    
+    @Test
     void assertNewLeaseIsGrantedAgainUntilItSucceeds() {
         stubGrant(1L, new StatusRuntimeException(Status.UNAVAILABLE), new StatusRuntimeException(Status.DEADLINE_EXCEEDED), 2L);
         stubKeepAlive(1L);
@@ -311,6 +341,12 @@ class EtcdSessionTest {
         assertDoesNotThrow(observer::onCompleted);
         assertThat(events, is(Collections.<String>emptyList()));
         verify(leaseClient, times(1)).grant(TTL_SECONDS, TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS);
+    }
+    
+    private LeaseTimeToLiveResponse timeToLiveResponse(final long ttl) {
+        LeaseTimeToLiveResponse result = mock(LeaseTimeToLiveResponse.class);
+        lenient().when(result.getTTL()).thenReturn(ttl);
+        return result;
     }
     
     private LeaseGrantResponse grantResponse(final long leaseId) {
