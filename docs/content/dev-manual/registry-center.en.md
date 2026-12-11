@@ -1,6 +1,7 @@
 +++
 pre = "<b>5.5. </b>"
 title = "Registry Center"
+since = "3.0.6"
 weight = 5
 +++
 

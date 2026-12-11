@@ -53,11 +53,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -84,6 +80,7 @@ class ElasticJobExecutorTest {
         jobConfig = createJobConfiguration();
         when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(jobConfig);
         when(jobFacade.getJobRuntimeService()).thenReturn(jobRuntimeService);
+        when(jobFacade.isJobEnabled()).thenReturn(true);
         elasticJobExecutor = new ElasticJobExecutor(fooJob, jobConfig, jobFacade);
         ReflectionUtils.setFieldValue(elasticJobExecutor, "jobItemExecutor", jobItemExecutor);
     }
@@ -269,6 +266,19 @@ class ElasticJobExecutorTest {
                 verify(jobItemExecutor, times(2)).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
             }
         });
+    }
+
+    @Test
+    void assertExecuteWhenJobIsDisabled() throws JobExecutionEnvironmentException {
+        when(jobFacade.isJobEnabled()).thenReturn(false);
+        elasticJobExecutor.execute();
+        verify(jobFacade, never()).checkJobExecutionEnvironment();
+        verify(jobFacade, never()).getShardingContexts();
+        verify(jobFacade, never()).postJobStatusTraceEvent(any(), any(), any());
+        verify(jobFacade, never()).beforeJobExecuted(any());
+        verify(jobFacade, never()).failoverIfNecessary();
+        verify(jobFacade, never()).afterJobExecuted(any());
+        verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
     }
     
     private ShardingContexts createSingleShardingContexts() {
