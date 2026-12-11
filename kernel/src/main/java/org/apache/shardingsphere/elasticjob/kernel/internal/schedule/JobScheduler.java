@@ -101,6 +101,9 @@ public final class JobScheduler {
     
     private volatile boolean shutdownStarted;
     
+    // Set before the scheduler is shut down after the last fire, which is followed by shutdown().
+    private volatile boolean shuttingDownAfterLastFire;
+    
     private final Set<Thread> removingThreads = ConcurrentHashMap.newKeySet();
     
     private final Object removeLock = new Object();
@@ -222,13 +225,18 @@ public final class JobScheduler {
     // Wait for the queued and running executions, such as a failover taken over during the last fire, or the one still running when the last fire is missed.
     private void shutdownAfterLastFire(final CronTrigger lastTrigger) {
         while (!jobScheduleController.hasFireTimeLeft()) {
-            if (jobScheduleController.shutdownIfIdle(() -> setFinishedFlag(lastTrigger))) {
+            if (jobScheduleController.shutdownIfIdle(() -> prepareShutdownAfterLastFire(lastTrigger))) {
                 shutdown();
                 return;
             }
             BlockUtils.waitingShortTime();
         }
         log.info("Job '{}' has fire times again, keep it running.", jobConfig.getJobName());
+    }
+    
+    private void prepareShutdownAfterLastFire(final CronTrigger lastTrigger) {
+        setFinishedFlag(lastTrigger);
+        shuttingDownAfterLastFire = true;
     }
     
     private void setFinishedFlag(final CronTrigger lastTrigger) {
@@ -300,7 +308,7 @@ public final class JobScheduler {
     private void releaseResourcesOfRemoteShutdown() {
         // This runs while the lock of the schedule controller is held, which shutdown() acquires while holding the lock of this object,
         // so it must not lock this object.
-        if (shutdownStarted) {
+        if (shutdownStarted || shuttingDownAfterLastFire) {
             return;
         }
         setUpFacade.tearDown();
