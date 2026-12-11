@@ -44,6 +44,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Optional;
 
 /**
  * Sharding service.
@@ -230,8 +231,8 @@ public final class ShardingService {
      * @return crashed sharding items
      */
     public List<Integer> getCrashedShardingItems(final String jobInstanceId) {
-        String serverIp = jobInstanceId.substring(0, jobInstanceId.indexOf(JobInstance.DELIMITER));
-        if (!serverService.isEnableServer(serverIp)) {
+        Optional<String> serverIp = JobInstance.parseServerIp(jobInstanceId);
+        if (!serverIp.isPresent() || !serverService.isEnableServer(serverIp.get())) {
             return Collections.emptyList();
         }
         List<Integer> result = new LinkedList<>();

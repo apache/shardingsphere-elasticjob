@@ -24,6 +24,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.management.ManagementFactory;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 import static org.hamcrest.CoreMatchers.containsString;
@@ -100,6 +101,16 @@ class JobInstanceTest {
     void assertNewJobInstanceWithoutLoadingLabels() {
         System.setProperty(JobInstance.INSTANCE_LABELS, "zone-a");
         assertNull(new JobInstance().getLabels());
+    }
+    
+    @Test
+    void assertParseServerIp() {
+        assertThat(JobInstance.parseServerIp("127.0.0.1@-@0"), is(Optional.of("127.0.0.1")));
+    }
+    
+    @Test
+    void assertParseServerIpWithoutDelimiter() {
+        assertThat(JobInstance.parseServerIp("127.0.0.1"), is(Optional.empty()));
     }
     
     @Test

@@ -110,4 +110,19 @@ public final class JobInstance {
         List<String> result = Splitter.on(LABEL_DELIMITER).trimResults().omitEmptyStrings().splitToList(configuredLabels.get());
         return result.isEmpty() ? null : String.join(LABEL_DELIMITER, result);
     }
+    
+    /**
+     * Parse server IP from job instance ID.
+     *
+     * <p>
+     * The server IP is the part of job instance ID before the first delimiter.
+     * </p>
+     *
+     * @param jobInstanceId job instance ID
+     * @return server IP, empty if job instance ID does not contain the delimiter
+     */
+    public static Optional<String> parseServerIp(final String jobInstanceId) {
+        int delimiterIndex = jobInstanceId.indexOf(DELIMITER);
+        return delimiterIndex < 0 ? Optional.empty() : Optional.of(jobInstanceId.substring(0, delimiterIndex));
+    }
 }
