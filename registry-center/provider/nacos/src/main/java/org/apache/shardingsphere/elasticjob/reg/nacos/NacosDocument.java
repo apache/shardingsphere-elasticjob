@@ -46,6 +46,8 @@ final class NacosDocument {
     
     private static final long MIN_CHANGE_TIMEOUT_MILLISECONDS = 10000L;
     
+    private static final int MAX_CHANGE_TIMEOUTS = 6;
+    
     private final ConfigService configService;
     
     private final String dataId;
@@ -107,11 +109,24 @@ final class NacosDocument {
      */
     boolean change(final Consumer<NacosDocumentDraft> change) {
         synchronized (changeMonitor) {
-            long deadline = System.currentTimeMillis() + Math.max(MIN_CHANGE_TIMEOUT_MILLISECONDS, timeoutMilliseconds * 3L);
+            long timeout = Math.max(MIN_CHANGE_TIMEOUT_MILLISECONDS, timeoutMilliseconds * 3L);
+            long deadline = System.currentTimeMillis() + timeout;
+            long lastDeadline = deadline + timeout * (MAX_CHANGE_TIMEOUTS - 1);
             NacosDocumentContent base = getContent();
             while (true) {
                 NacosDocumentDraft draft = new NacosDocumentDraft(base);
-                change.accept(draft);
+                try {
+                    change.accept(draft);
+                } catch (final RegException ex) {
+                    // A check may only fail because the cached content is not the latest one.
+                    NacosDocumentContent latest = readContent();
+                    // Other clients may keep changing the content, so a check which fails is only tried again until the deadline.
+                    if (latest == base || System.currentTimeMillis() >= deadline) {
+                        throw ex;
+                    }
+                    base = latest;
+                    continue;
+                }
                 // A change which does nothing is published too, which confirms that it started from the latest content.
                 NacosDocumentContent next = draft.build();
                 if (publish(base, next)) {
@@ -129,7 +144,12 @@ final class NacosDocument {
                 if (System.currentTimeMillis() >= deadline || Thread.currentThread().isInterrupted()) {
                     throw new RegException(new IllegalStateException(String.format("Cannot change nacos config %s in group %s.", dataId, group)));
                 }
-                base = awaitNewerContent(base);
+                NacosDocumentContent newer = awaitNewerContent(base);
+                if (newer != base) {
+                    // Another client changed it first, which is no reason to give up.
+                    deadline = Math.min(System.currentTimeMillis() + timeout, lastDeadline);
+                }
+                base = newer;
             }
         }
     }
@@ -141,6 +161,12 @@ final class NacosDocument {
             RegExceptionHandler.handleException(ex);
             return false;
         }
+    }
+    
+    // The content from the server, however recently it was read.
+    private synchronized NacosDocumentContent readContent() {
+        read(0L);
+        return content;
     }
     
     private synchronized NacosDocumentContent awaitNewerContent(final NacosDocumentContent base) {
@@ -196,7 +222,7 @@ final class NacosDocument {
     
     private void read(final long minInterval) {
         long now = System.currentTimeMillis();
-        if (closed || now - lastReadMilliseconds < minInterval) {
+        if (now - lastReadMilliseconds < minInterval) {
             return;
         }
         lastReadMilliseconds = now;
@@ -224,14 +250,19 @@ final class NacosDocument {
         notifyAll();
     }
     
-    synchronized void close() {
-        closed = true;
-        watches.clear();
-        if (null != listener) {
-            configService.removeListener(dataId, group, listener);
+    // The content is kept, as another thread may still be changing it.
+    void close() {
+        Listener removed;
+        synchronized (this) {
+            closed = true;
+            watches.clear();
+            removed = listener;
             listener = null;
+            notifyAll();
         }
-        content = NacosDocumentContent.missing();
-        notifyAll();
+        // Outside the monitor, as the Nacos client may call the listener while holding the lock which removing it needs.
+        if (null != removed) {
+            configService.removeListener(dataId, group, removed);
+        }
     }
 }

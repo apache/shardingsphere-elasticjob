@@ -24,6 +24,8 @@ import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.AdditionalAnswers;
+import org.mockito.Mockito;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -45,6 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
 
 class NacosRegistryCenterTest {
     
@@ -248,6 +251,37 @@ class NacosRegistryCenterTest {
         assertThrows(RegException.class, () -> registryCenter.executeInTransaction(
                 Arrays.asList(TransactionOperation.opAdd("/job/sharding/0/instance", "a"), TransactionOperation.opCheckExists("/job/missing"))));
         assertFalse(registryCenter.isExisted("/job/sharding/0/instance"));
+    }
+    
+    @Test
+    void assertFinishChangeWhenTheDocumentIsEvictedMeanwhile() throws NacosException {
+        ConfigService delegate = server.createClient();
+        ConfigService client = Mockito.mock(ConfigService.class, AdditionalAnswers.delegatesTo(delegate));
+        NacosRegistryCenter writer = createRegistryCenter(client);
+        writer.addCacheData("/job");
+        server.pauseNotifications(client);
+        AtomicBoolean evicted = new AtomicBoolean();
+        Mockito.doAnswer(invocation -> {
+            if (invocation.<String>getArgument(0).startsWith("elasticjob.job.") && evicted.compareAndSet(false, true)) {
+                // Another client writes first, then the job is shut down on this instance.
+                registryCenter.persist("/job/other", "");
+                writer.evictCacheData("/job");
+            }
+            return delegate.publishConfigCas(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3));
+        }).when(client).publishConfigCas(anyString(), anyString(), anyString(), anyString());
+        writer.persist("/job/mine", "");
+        assertTrue(registryCenter.isExisted("/job/mine"));
+    }
+    
+    @Test
+    void assertExecuteTransactionWhoseCheckedNodeIsNotNotifiedYet() throws Exception {
+        ConfigService client = server.createClient();
+        NacosRegistryCenter lagging = createRegistryCenter(client);
+        lagging.persist("/job", "");
+        server.pauseNotifications(client);
+        registryCenter.persist("/job/created", "");
+        lagging.executeInTransaction(Arrays.asList(TransactionOperation.opCheckExists("/job/created"), TransactionOperation.opAdd("/job/mine", "")));
+        assertTrue(registryCenter.isExisted("/job/mine"));
     }
     
     @Test
