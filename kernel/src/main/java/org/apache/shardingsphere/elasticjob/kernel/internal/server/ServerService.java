@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.server;
 
 import com.google.common.base.Strings;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.shardingsphere.elasticjob.kernel.infra.util.BlockUtils;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceNode;
@@ -35,6 +36,7 @@ import java.util.stream.Collectors;
 /**
  * Server service.
  */
+@Slf4j
 public final class ServerService {
     
     private final String jobName;
@@ -57,6 +59,28 @@ public final class ServerService {
     public void persistOnline(final boolean enabled) {
         if (!JobRegistry.getInstance().isShutdown(jobName)) {
             jobNodeStorage.fillJobNode(serverNode.getServerNode(JobRegistry.getInstance().getJobInstance(jobName).getServerIp()), enabled ? ServerStatus.ENABLED.name() : ServerStatus.DISABLED.name());
+        }
+    }
+    
+    /**
+     * Persist online status of job server only if the server node is absent.
+     *
+     * <p>
+     * The server node of an online instance is expected to exist, but it is removed if other instances consider this server offline,
+     * for example by {@link #removeOfflineServers()} while this instance is disconnected or starting up.
+     * An existing server node is never changed, because it may have been enabled or disabled by operators.
+     * </p>
+     *
+     * @param enabled enable server or not if the server node is absent
+     */
+    public void persistOnlineIfAbsent(final boolean enabled) {
+        if (JobRegistry.getInstance().isShutdown(jobName)) {
+            return;
+        }
+        String serverIp = JobRegistry.getInstance().getJobInstance(jobName).getServerIp();
+        if (Strings.isNullOrEmpty(jobNodeStorage.getJobNodeDataDirectly(serverNode.getServerNode(serverIp)))) {
+            log.warn("Elastic Job: server node of `{}` is absent for job `{}`, restore it as {}.", serverIp, jobName, enabled ? ServerStatus.ENABLED : ServerStatus.DISABLED);
+            persistOnline(enabled);
         }
     }
     
@@ -133,13 +157,22 @@ public final class ServerService {
             if (instanceIps.contains(serverIp)) {
                 return;
             }
-            String status = jobNodeStorage.getJobNodeData(serverNode.getServerNode(serverIp));
+            String status = jobNodeStorage.getJobNodeDataDirectly(serverNode.getServerNode(serverIp));
             if (StringUtils.isBlank(status)) {
                 return;
             }
             jobNodeStorage.removeJobNodeIfExisted(serverNode.getServerNode(serverIp));
+            // An instance of the server may have come online after the instance nodes were read, and found its server node still present
+            if (hasInstanceOfServer(serverIp)) {
+                jobNodeStorage.fillJobNode(serverNode.getServerNode(serverIp), status);
+                return;
+            }
             affectNums.getAndIncrement();
         });
         return affectNums.get();
+    }
+    
+    private boolean hasInstanceOfServer(final String serverIp) {
+        return jobNodeStorage.getJobNodeChildrenKeys(InstanceNode.ROOT).stream().anyMatch(each -> serverIp.equals(each.split("@-@")[0]));
     }
 }
