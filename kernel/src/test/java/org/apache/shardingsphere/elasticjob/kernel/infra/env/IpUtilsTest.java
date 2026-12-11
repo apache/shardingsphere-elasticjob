@@ -359,7 +359,8 @@ class IpUtilsTest {
     }
     
     @ParameterizedTest
-    @CsvSource({"2001:DB8:0:0:0:0:0:1,2001:db8::1", "2001:db8::1,2001:db8::1", "192.168.0.1,192.168.0.1", "localhost,localhost", "not:an:address,not:an:address"})
+    @CsvSource({"2001:DB8:0:0:0:0:0:1,2001:db8::1", "2001:db8::1,2001:db8::1", "192.168.0.1,192.168.0.1", "localhost,localhost", "not:an:address,not:an:address",
+            "2001:DB8:0:0:0:0:0:1%nonexistent0,2001:db8::1", "[2001:DB8::1],2001:db8::1"})
     void assertToCanonicalIp(final String ip, final String expected) {
         assertThat(IpUtils.toCanonicalIp(ip), is(expected));
     }

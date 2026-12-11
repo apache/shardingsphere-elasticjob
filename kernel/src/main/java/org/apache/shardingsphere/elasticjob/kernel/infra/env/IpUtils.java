@@ -101,10 +101,15 @@ public final class IpUtils {
      * Convert an IP address given by a caller to the text in which servers are stored.
      *
      * @param ip IP address, which may be {@code null}
-     * @return canonical compressed form of an IPv6 address, anything else unchanged
+     * @return canonical compressed form without zone ID and brackets of an IPv6 address, anything else unchanged
      */
     public static String toCanonicalIp(final String ip) {
-        return null != ip && ip.contains(":") && InetAddresses.isInetAddress(ip) ? InetAddresses.toAddrString(InetAddresses.forString(ip)) : ip;
+        if (null == ip || !ip.contains(":")) {
+            return ip;
+        }
+        // Servers are stored without zone ID, and the zone ID of a caller may not name a network interface of this host. Brackets are taken from URLs.
+        String address = removeZoneId(ip.startsWith("[") && ip.endsWith("]") ? ip.substring(1, ip.length() - 1) : ip);
+        return InetAddresses.isInetAddress(address) ? InetAddresses.toAddrString(InetAddresses.forString(address)) : ip;
     }
     
     private static String checkInstanceIp(final String instanceIp) {
@@ -219,8 +224,12 @@ public final class IpUtils {
         if (!isIp6Address(inetAddress)) {
             return result;
         }
-        int zoneIdIndex = result.indexOf('%');
-        return InetAddresses.toAddrString(InetAddresses.forString(-1 == zoneIdIndex ? result : result.substring(0, zoneIdIndex)));
+        return InetAddresses.toAddrString(InetAddresses.forString(removeZoneId(result)));
+    }
+    
+    private static String removeZoneId(final String ip) {
+        int zoneIdIndex = ip.indexOf('%');
+        return -1 == zoneIdIndex ? ip : ip.substring(0, zoneIdIndex);
     }
     
     /**
