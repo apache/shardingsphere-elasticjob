@@ -97,6 +97,16 @@ public final class IpUtils {
         return cachedIpAddress;
     }
     
+    /**
+     * Convert an IP address given by a caller to the text in which servers are stored.
+     *
+     * @param ip IP address, which may be {@code null}
+     * @return canonical compressed form of an IPv6 address, anything else unchanged
+     */
+    public static String toCanonicalIp(final String ip) {
+        return null != ip && ip.contains(":") && InetAddresses.isInetAddress(ip) ? InetAddresses.toAddrString(InetAddresses.forString(ip)) : ip;
+    }
+    
     private static String checkInstanceIp(final String instanceIp) {
         if (!InetAddresses.isInetAddress(instanceIp) || instanceIp.contains("%")) {
             throw new HostException(String.format("Invalid IP address `%s` set by system property `%s` or environment variable `%s`. It must be an IPv4 address or an IPv6 address without zone ID.",

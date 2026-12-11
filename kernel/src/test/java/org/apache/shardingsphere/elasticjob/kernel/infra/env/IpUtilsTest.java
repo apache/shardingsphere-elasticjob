@@ -358,6 +358,12 @@ class IpUtilsTest {
         System.clearProperty(IpUtils.PREFERRED_NETWORK_IP);
     }
     
+    @ParameterizedTest
+    @CsvSource({"2001:DB8:0:0:0:0:0:1,2001:db8::1", "2001:db8::1,2001:db8::1", "192.168.0.1,192.168.0.1", "localhost,localhost", "not:an:address,not:an:address"})
+    void assertToCanonicalIp(final String ip, final String expected) {
+        assertThat(IpUtils.toCanonicalIp(ip), is(expected));
+    }
+    
     @Test
     void assertGetHostName() {
         assertNotNull(IpUtils.getHostName());

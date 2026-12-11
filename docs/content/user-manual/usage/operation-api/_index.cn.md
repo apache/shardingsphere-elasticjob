@@ -50,7 +50,7 @@ ElasticJob 提供了 Java API，可以通过直接对注册中心进行操作的
 
 类名称：`org.apache.shardingsphere.elasticjob.lifecycle.api.JobOperateAPI`
 
-`serverIp` 是作业服务器的 IP 地址，即 `servers` 节点的子节点名称。IPv6 地址必须使用规范压缩写法，例如 `2001:db8::1`。
+`serverIp` 是作业服务器的 IP 地址，即 `servers` 节点的子节点名称。IPv6 地址可以用任意写法，会被转换为规范压缩写法，例如 `2001:db8::1`。
 
 ### 触发作业执行
 
@@ -156,7 +156,7 @@ ElasticJob 提供了 Java API，可以通过直接对注册中心进行操作的
 
 ### 获取该 IP 下所有作业简明信息
 
-IPv6 地址必须使用规范压缩写法，例如 `2001:db8::1`。
+IPv6 地址可以用任意写法，会被转换为规范压缩写法，例如 `2001:db8::1`。
 
 方法签名：`Collection<JobBriefInfo> getJobsBriefInfo(String ip)`
 

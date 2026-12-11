@@ -34,9 +34,9 @@ ElasticJob works on job servers with IPv6 addresses. The IP address of the job s
 
 When ElasticJob detects the IP address of the job server from the network cards:
 
-1. An available IPv4 address is used first, which is the same as before. If there is no available IPv4 address, an available IPv6 address is used instead, so a job server which only has IPv6 addresses starts without any setting.
+1. An available IPv4 address is used first. If there is no available IPv4 address, an available IPv6 address is used instead, so a job server which only has IPv6 addresses starts without any setting.
 1. If the system property `elasticjob.preferred.network.ipv6` is `true`, an available IPv6 address is used first, and an IPv4 address is used only if there is no available IPv6 address. Set it on a dual stack host which should register with its IPv6 address.
-1. IPv6 loopback addresses, link-local addresses (`fe80::/10`) and multicast addresses are never used. Unique local addresses (`fc00::/7`), which are common in containers and Kubernetes, and global unicast addresses can be used. IPv4 link-local addresses (`169.254.0.0/16`) are used only if there is no other available address.
+1. IPv6 loopback addresses, link-local addresses (`fe80::/10`) and multicast addresses are never used. Unique local addresses (`fc00::/7`), which are common in containers and Kubernetes, and global unicast addresses can be used. IPv4 link-local addresses (`169.254.0.0/16`) are used only if there is no other available address. Earlier versions selected them in the order of the network cards, so such a host gets another job server IP when it is upgraded, and the disabled state of its old `servers` node is not carried over.
 1. An IPv6 address is written in the canonical compressed form of RFC 5952, in lower case and without the zone ID (the part after `%`, such as `%eth0`). The same address always has the same text, no matter how the operating system prints it.
 
 `elasticjob.preferred.network.interface` limits the network card in both cases. `elasticjob.preferred.network.ip` is matched against the canonical text and applies to IPv4 and IPv6 addresses alike. Use a prefix such as `2001:db8:` or a regular expression such as `2001:db8:.*`, and not `2001:0db8:`. A prefix such as `192.168.` never selects an IPv6 address.
@@ -45,7 +45,8 @@ When ElasticJob detects the IP address of the job server from the network cards:
 
 Please also note the following:
 
-- When calling `JobOperateAPI` or `JobStatisticsAPI` with an IPv6 address, use the canonical form, which is the text shown in the `servers` node and returned by `ServerStatisticsAPI`.
+- `JobOperateAPI` and `JobStatisticsAPI` accept an IPv6 address in any form, and convert it to the canonical form used in the `servers` node.
+- A virtual network card with an IPv4 address, such as `docker0` of Docker (`172.17.0.1`), makes a host which only has IPv6 addresses register with that address, which several hosts share. Set `elasticjob.preferred.network.ipv6` or `elasticjob.instance.ip` on such a host.
 - `-Djava.net.preferIPv4Stack=true` hides IPv6 addresses from the JVM. Do not use it on a host that has no IPv4 address.
 - A dual stack host whose IPv4 address is not ready yet when the job starts registers with its IPv6 address, because there is no available IPv4 address at that moment, and the job then has another `servers` node than after a restart with IPv4. Specify `elasticjob.instance.ip` or `elasticjob.preferred.network.ip` where this can happen.
 - A host with IPv6 privacy extensions (temporary addresses) may have more than one global address, and the temporary ones change over time. Specify `elasticjob.preferred.network.ip` or `elasticjob.instance.ip` to use a stable address.

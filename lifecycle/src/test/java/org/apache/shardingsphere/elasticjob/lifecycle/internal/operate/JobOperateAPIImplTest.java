@@ -67,6 +67,18 @@ class JobOperateAPIImplTest {
     }
     
     @Test
+    void assertDisableWithIpv6ServerIpInAnotherForm() {
+        jobOperateAPI.disable("test_job", "2001:DB8:0:0:0:0:0:1");
+        verify(regCenter).persist("/test_job/servers/2001:db8::1", "DISABLED");
+    }
+    
+    @Test
+    void assertRemoveWithIpv6ServerIpInAnotherForm() {
+        jobOperateAPI.remove("test_job", "2001:db8:0:0:0:0:0:1");
+        verify(regCenter).remove("/test_job/servers/2001:db8::1");
+    }
+    
+    @Test
     void assertDisableWithJobName() {
         when(regCenter.getChildrenKeys("/test_job/servers")).thenReturn(Arrays.asList("ip1", "ip2"));
         jobOperateAPI.disable("test_job", null);

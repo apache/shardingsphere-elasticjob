@@ -50,7 +50,7 @@ The instances shut down after a delay, so an instance which is slow to shut down
 
 Class name: `org.apache.shardingsphere.elasticjob.lifecycle.api.JobOperateAPI`
 
-`serverIp` is the IP address of the job server, which is the name of the child node of the `servers` node. An IPv6 address must be written in the canonical compressed form, such as `2001:db8::1`.
+`serverIp` is the IP address of the job server, which is the name of the child node of the `servers` node. An IPv6 address may be written in any form, it is converted to the canonical compressed form, such as `2001:db8::1`.
 
 ### Trigger job execution
 
@@ -156,7 +156,7 @@ Method signature: `Collection<JobBriefInfo> getAllJobsBriefInfo()`
 
 ### Get brief information of all jobs under this IP
 
-An IPv6 address must be written in the canonical compressed form, such as `2001:db8::1`.
+An IPv6 address may be written in any form, it is converted to the canonical compressed form, such as `2001:db8::1`.
 
 Method signature: `Collection<JobBriefInfo> getJobsBriefInfo(String ip)`
 
