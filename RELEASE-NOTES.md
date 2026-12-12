@@ -46,6 +46,7 @@
 1. Kernel: Fixes the issue that a job server whose server node is missing is written as disabled when the connection to the registry center is re-established - [#2592](https://github.com/apache/shardingsphere-elasticjob/pull/2592)
 1. Registry Center: Fixes the issue that `ZookeeperRegistryCenter` throws a null pointer exception when watching a path without cache - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
 1. Registry Center: Fixes the issue that `EtcdRegistryCenter#remove` also removes the keys with the same prefix, such as `/job2` for `/job` - [#2593](https://github.com/apache/shardingsphere-elasticjob/pull/2593)
+1. Registry Center: Fixes the issue that `EtcdRegistryCenter` reports every write as an added node, so that a job on etcd ignores a changed CRON expression, `failover` and `monitorExecution` - [#2636](https://github.com/apache/shardingsphere-elasticjob/pull/2636)
 1. Registry Center: Fixes registry center closed-client reads and nested interrupts - [#2551](https://github.com/apache/shardingsphere-elasticjob/pull/2551)
 1. Spring: Fixes the issue that the jobs defined by `@ElasticJobConfiguration` do not get the global tracing configuration, and adds `JobConfigurationCustomizer` - [#2595](https://github.com/apache/shardingsphere-elasticjob/pull/2595)
 1. Registry Center: Fixes closed-client reads and listener removal on `NacosRegistryCenter` close - [#2553](https://github.com/apache/shardingsphere-elasticjob/pull/2553)
