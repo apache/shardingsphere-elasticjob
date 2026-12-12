@@ -97,6 +97,7 @@ class NacosRegistryCenterTest {
             assertTrue(each.isExisted("/job/config"));
             assertFalse(each.isExisted("/job/leader"));
             assertNull(each.get("/job/missing"));
+            assertNull(each.getDirectly("/"));
         }
         registryCenter.update("/job/config", "changed");
         assertThat(other.get("/job/config"), is("changed"));
@@ -336,6 +337,8 @@ class NacosRegistryCenterTest {
         registryCenter.addCacheData("/job");
         other.persist("/job/config", "b");
         assertThat(registryCenter.get("/job/config"), is("b"));
+        other.persist("/job/flag", "");
+        assertThat(registryCenter.get("/job/flag"), is(""));
         int listeners = server.countListeners();
         registryCenter.evictCacheData("/job");
         assertThat(server.countListeners(), is(listeners - 1));
@@ -349,6 +352,26 @@ class NacosRegistryCenterTest {
         assertNull(registryCenter.getDirectly("/job/config"));
         assertFalse(registryCenter.isExisted("/job/config"));
         assertThat(registryCenter.getChildrenKeys("/job"), is(Collections.<String>emptyList()));
+    }
+    
+    @Test
+    void assertPersistNonAsciiKeys() {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        registryCenter.persist("/job/中文", "a");
+        registryCenter.persist("/中文 job/config", "yaml");
+        assertThat(other.get("/job/中文"), is("a"));
+        assertThat(other.getChildrenKeys("/job"), is(Collections.singletonList("中文")));
+        assertThat(other.get("/中文 job/config"), is("yaml"));
+        assertThat(other.getNumChildren("/"), is(2));
+    }
+    
+    @Test
+    void assertShutDownConfigServiceWhenClosed() throws NacosException {
+        ConfigService client = Mockito.mock(ConfigService.class, AdditionalAnswers.delegatesTo(server.createClient()));
+        NacosRegistryCenter writer = createRegistryCenter(client);
+        writer.persist("/job/config", "yaml");
+        writer.close();
+        Mockito.verify(client).shutDown();
     }
     
     @Test
