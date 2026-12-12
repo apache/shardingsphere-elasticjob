@@ -167,6 +167,8 @@ public final class JobScheduler {
             if (!created) {
                 // Only release what is bound here, the other listeners can be used by a scheduler of the same job.
                 DistributeOnceListenerBinder.release(this.jobConfig.getJobName(), newlyBoundListeners);
+                // The scheduler is not returned, but its Quartz scheduler stays registered, so shutting it down later must not release the listeners of the job again.
+                distributeOnceListenersReleased.set(true);
             }
         }
     }
@@ -215,6 +217,8 @@ public final class JobScheduler {
             if (!created) {
                 // Only release what is bound here, the other listeners can be used by a scheduler of the same job.
                 DistributeOnceListenerBinder.release(this.jobConfig.getJobName(), newlyBoundListeners);
+                // The scheduler is not returned, but its Quartz scheduler stays registered, so shutting it down later must not release the listeners of the job again.
+                distributeOnceListenersReleased.set(true);
             }
         }
     }
