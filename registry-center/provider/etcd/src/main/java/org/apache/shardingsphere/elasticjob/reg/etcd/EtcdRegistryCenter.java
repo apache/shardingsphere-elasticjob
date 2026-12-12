@@ -600,7 +600,8 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     private Type getTypeFromWatchEvent(final WatchEvent event) {
         switch (event.getEventType()) {
             case PUT:
-                return event.getPrevKV().getValue().isEmpty() ? Type.ADDED : Type.UPDATED;
+                // The version counts the writes of a key since it was created. The previous value is only sent to watches which ask for it.
+                return 1L == event.getKeyValue().getVersion() ? Type.ADDED : Type.UPDATED;
             case DELETE:
                 return Type.DELETED;
             default:

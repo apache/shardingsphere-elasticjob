@@ -23,6 +23,8 @@ import io.etcd.jetcd.KeyValue;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
+import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
+import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent.Type;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
@@ -45,6 +47,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.nullValue;
@@ -135,6 +138,67 @@ class EtcdRegistryCenterIntegrationTest {
         Object session = ReflectionUtils.getFieldValue(registryCenter, "session");
         ((ExecutorService) ReflectionUtils.getFieldValue(session, "executor")).shutdownNow();
         registryCenter.getClient().close();
+    }
+    
+    @Test
+    void assertWatchTellsUpdatedNodesFromAddedOnes() {
+        EtcdRegistryCenter registryCenter = newRegistryCenter(60000L);
+        List<DataChangedEvent> events = new CopyOnWriteArrayList<>();
+        registryCenter.watch("/watch", events::add, null);
+        // The watch is created asynchronously, so write until it reports something.
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).pollInterval(100L, TimeUnit.MILLISECONDS).until(() -> {
+            registryCenter.persist("/watch/probe", "value");
+            return !events.isEmpty();
+        });
+        registryCenter.persist("/watch/node", "");
+        registryCenter.persist("/watch/node", "value");
+        registryCenter.update("/watch/node", "changed");
+        registryCenter.remove("/watch/node");
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertThat(
+                events.stream().filter(each -> each.getKey().endsWith("/watch/node")).map(DataChangedEvent::getType).collect(Collectors.toList()),
+                is(Arrays.asList(Type.ADDED, Type.UPDATED, Type.UPDATED, Type.DELETED))));
+    }
+    
+    @Test
+    void assertWatchTellsRecreatedNodesAsAdded() {
+        EtcdRegistryCenter registryCenter = newRegistryCenter(60000L);
+        final List<DataChangedEvent> events = watchAfterItIsEstablished(registryCenter, "/recreate");
+        registryCenter.persist("/recreate/node", "first");
+        registryCenter.persist("/recreate/node", "second");
+        registryCenter.remove("/recreate/node");
+        registryCenter.persist("/recreate/node", "third");
+        registryCenter.update("/recreate/node", "fourth");
+        assertTypesOf(events, "/recreate/node", Arrays.asList(Type.ADDED, Type.UPDATED, Type.DELETED, Type.ADDED, Type.UPDATED));
+    }
+    
+    @Test
+    void assertWatchTellsEphemeralNodesWrittenAgainAfterSessionRecoveryAsAdded() throws Exception {
+        EtcdRegistryCenter registryCenter = newRegistryCenter(SESSION_TIMEOUT_MILLISECONDS);
+        EtcdRegistryCenter observer = newRegistryCenter(60000L);
+        final List<DataChangedEvent> events = watchAfterItIsEstablished(observer, "/restore");
+        RecordingListener listener = new RecordingListener();
+        registryCenter.addConnectionStateChangedEventListener("/restore", listener);
+        registryCenter.persistEphemeral("/restore/node", "before");
+        revokeLeaseOf(registryCenter, "/restore/node");
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.UNAVAILABLE, State.RECONNECTED).equals(listener.getStates()));
+        registryCenter.persistEphemeral("/restore/node", "after");
+        registryCenter.persistEphemeral("/restore/node", "again");
+        assertTypesOf(events, "/restore/node", Arrays.asList(Type.ADDED, Type.DELETED, Type.ADDED, Type.UPDATED));
+    }
+    
+    private List<DataChangedEvent> watchAfterItIsEstablished(final EtcdRegistryCenter registryCenter, final String prefix) {
+        List<DataChangedEvent> result = new CopyOnWriteArrayList<>();
+        registryCenter.watch(prefix, result::add, null);
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).pollInterval(100L, TimeUnit.MILLISECONDS).until(() -> {
+            registryCenter.persist(prefix + "/probe", "value");
+            return !result.isEmpty();
+        });
+        return result;
+    }
+    
+    private void assertTypesOf(final List<DataChangedEvent> events, final String key, final List<Type> expected) {
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertThat(
+                events.stream().filter(each -> each.getKey().equals(key)).map(DataChangedEvent::getType).collect(Collectors.toList()), is(expected)));
     }
     
     @Test
