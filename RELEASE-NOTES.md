@@ -31,6 +31,7 @@
 
 1. Tracing: Fixes the issue that the status events of a job with many sharding items cannot be written, the sharding items in the task ID are written as ranges - [#2579](https://github.com/apache/shardingsphere-elasticjob/pull/2579)
 1. Kernel: Fixes the issue that the distributed once listener loops forever when the registration is not confirmed by the registry center - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
+1. Kernel: Fixes the issue that the `running` nodes of sharding items which are still executing are removed when the registry center reconnects, and that they depend on the registry center when the job is shut down - [#2642](https://github.com/apache/shardingsphere-elasticjob/pull/2642)
 1. Kernel: Fixes the issue that the distributed once listener waits without a bound, or misses the notification and waits for the whole timeout - [#2580](https://github.com/apache/shardingsphere-elasticjob/pull/2580)
 1. Kernel: Fixes the issue that the distributed once listener times out although the once method ran, when a registration is cleared before it is read back - [#2624](https://github.com/apache/shardingsphere-elasticjob/pull/2624)
 1. Kernel: Fixes the issue that the trigger flag is removed before the job is triggered - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
