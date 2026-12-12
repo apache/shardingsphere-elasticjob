@@ -37,4 +37,6 @@ public final class NacosBeanDefinitionTag {
     public static final String PASSWORD_ATTRIBUTE = "password";
     
     public static final String TIMEOUT_MS_ATTRIBUTE = "timeout-ms";
+    
+    public static final String SESSION_TIMEOUT_MILLISECONDS_ATTRIBUTE = "session-timeout-milliseconds";
 }

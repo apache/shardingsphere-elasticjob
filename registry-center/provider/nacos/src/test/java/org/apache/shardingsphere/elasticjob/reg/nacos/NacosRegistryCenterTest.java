@@ -18,387 +18,573 @@
 package org.apache.shardingsphere.elasticjob.reg.nacos;
 
 import com.alibaba.nacos.api.config.ConfigService;
-import com.alibaba.nacos.api.config.listener.ConfigFuzzyWatchChangeEvent;
-import com.alibaba.nacos.api.config.listener.FuzzyWatchEventWatcher;
-import com.alibaba.nacos.api.config.listener.Listener;
-import com.alibaba.nacos.client.config.common.GroupKey;
+import com.alibaba.nacos.api.exception.NacosException;
+import com.alibaba.nacos.api.naming.NamingService;
 import org.apache.shardingsphere.elasticjob.reg.base.transaction.TransactionOperation;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
-import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
-import org.junit.jupiter.api.BeforeEach;
+import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
+import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
-import org.mockito.Mock;
-import org.mockito.internal.configuration.plugins.Plugins;
-import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.AdditionalAnswers;
+import org.mockito.Mockito;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
+import java.util.LinkedList;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.hamcrest.CoreMatchers.is;
-import static org.hamcrest.CoreMatchers.notNullValue;
-import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.clearInvocations;
-import static org.mockito.Mockito.doNothing;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-@ExtendWith(MockitoExtension.class)
 class NacosRegistryCenterTest {
     
     private static final String GROUP = "test-namespace";
     
-    private static final String KEY = "/job/config";
+    private static final long SESSION_TIMEOUT_MILLISECONDS = 200L;
     
-    @Mock
-    private ConfigService configService;
+    private final FakeNacosServer server = new FakeNacosServer();
     
-    private NacosRegistryCenter registryCenter;
+    private final List<NacosRegistryCenter> registryCenters = new LinkedList<>();
     
-    @BeforeEach
-    void setUp() {
+    private final ConfigService configService = server.createClient();
+    
+    private final NacosRegistryCenter registryCenter = createRegistryCenter(configService);
+    
+    private NacosRegistryCenter createRegistryCenter(final ConfigService client) {
+        return createRegistryCenter(client, server.createNamingClient());
+    }
+    
+    private NacosRegistryCenter createRegistryCenter(final ConfigService client, final NamingService namingClient) {
         NacosConfiguration config = new NacosConfiguration("nacos://127.0.0.1:8848", GROUP);
-        registryCenter = new NacosRegistryCenter(config, configService);
+        config.setSessionTimeoutMilliseconds(SESSION_TIMEOUT_MILLISECONDS);
+        NacosRegistryCenter result = new NacosRegistryCenter(config, client, namingClient);
+        registryCenters.add(result);
+        return result;
+    }
+    
+    @AfterEach
+    void tearDown() {
+        server.setAvailable(true);
+        registryCenters.forEach(NacosRegistryCenter::close);
     }
     
     @Test
-    void assertKeyCodecRoundtrip() {
-        assertThat(NacosRegistryCenter.toOriginalKey(NacosRegistryCenter.toDataId("/job/config")), is("/job/config"));
-        assertThat(NacosRegistryCenter.toOriginalKey(NacosRegistryCenter.toDataId("/job/servers/192.168.0.1@-@1234")), is("/job/servers/192.168.0.1@-@1234"));
-        assertThat(NacosRegistryCenter.toOriginalKey(NacosRegistryCenter.toDataId("/job/中文")), is("/job/中文"));
-        assertThat(NacosRegistryCenter.toOriginalKey(NacosRegistryCenter.toDataId("/job/servers/2001:db8::1")), is("/job/servers/2001:db8::1"));
-        assertThat(NacosRegistryCenter.toOriginalKey(NacosRegistryCenter.toDataId("/job/servers/fd00::")), is("/job/servers/fd00::"));
-        assertThat(NacosRegistryCenter.toOriginalKey(NacosRegistryCenter.toDataId("/job/instances/2001:db8::1@-@1234-0123abcd")), is("/job/instances/2001:db8::1@-@1234-0123abcd"));
-        assertThat(NacosRegistryCenter.toDataId("/job/servers/2001:db8::1").contains(":"), is(false));
+    void assertNormalizeKeys() {
         assertThat(NacosRegistryCenter.normalizeKey("/job/"), is("/job"));
+        assertThat(NacosRegistryCenter.normalizeKey("job"), is("/job"));
         assertThat(NacosRegistryCenter.normalizeKey(""), is("/"));
         assertThat(NacosRegistryCenter.resolveServerAddr("nacos://127.0.0.1:8848"), is("127.0.0.1:8848"));
         assertThat(NacosRegistryCenter.resolveServerAddr("127.0.0.1:8848"), is("127.0.0.1:8848"));
+        assertThat(NacosRegistryCenter.toDataId("/"), is("elasticjob.jobs"));
+        assertThat(NacosRegistryCenter.toDataId("/job/config"), is(NacosRegistryCenter.toDataId("/job/servers/127.0.0.1")));
+        assertTrue(NacosRegistryCenter.toDataId("/中文 job").matches("elasticjob\\.job\\.[A-Za-z0-9_-]+"));
     }
     
     @Test
-    void assertPersistAndGet() throws Exception {
-        String dataId = NacosRegistryCenter.toDataId(KEY);
-        when(configService.getConfig(eq(dataId), eq(GROUP), anyLong())).thenReturn("value");
-        registryCenter.persist(KEY, "value");
-        verify(configService).publishConfig(eq(dataId), eq(GROUP), eq("value"));
-        assertThat(registryCenter.get(KEY), is("value"));
-        assertThat(registryCenter.getDirectly(KEY), is("value"));
+    void assertPersistAndGet() {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        registryCenter.persist("/job/config", "yaml");
+        registryCenter.persist("/job/leader/sharding/necessary", "");
+        for (NacosRegistryCenter each : Arrays.asList(registryCenter, other)) {
+            assertThat(each.get("/job/config"), is("yaml"));
+            assertThat(each.getDirectly("/job/config"), is("yaml"));
+            assertThat(each.get("/job/leader/sharding/necessary"), is(""));
+            assertTrue(each.isExisted("/job/config"));
+            assertFalse(each.isExisted("/job/leader"));
+            assertNull(each.get("/job/missing"));
+            assertNull(each.getDirectly("/"));
+        }
+        registryCenter.update("/job/config", "changed");
+        assertThat(other.get("/job/config"), is("changed"));
+        assertTrue(registryCenter.isExisted("/"));
+        assertNull(registryCenter.get("/"));
     }
     
     @Test
-    void assertUpdate() throws Exception {
-        String dataId = NacosRegistryCenter.toDataId(KEY);
-        when(configService.getConfig(eq(dataId), eq(GROUP), anyLong())).thenReturn("value-1");
-        registryCenter.update(KEY, "value-1");
-        verify(configService).publishConfig(eq(dataId), eq(GROUP), eq("value-1"));
-        assertThat(registryCenter.get(KEY), is("value-1"));
-    }
-    
-    @Test
-    void assertIsExisted() throws Exception {
-        String dataId = NacosRegistryCenter.toDataId(KEY);
-        assertThat(registryCenter.isExisted("/"), is(true));
-        when(configService.getConfig(eq(dataId), eq(GROUP), anyLong())).thenReturn(null);
-        assertThat(registryCenter.isExisted(KEY), is(false));
-        when(configService.getConfig(eq(dataId), eq(GROUP), anyLong())).thenReturn("value");
-        assertThat(registryCenter.isExisted(KEY), is(true));
-    }
-    
-    @Test
-    void assertGetChildrenKeys() throws Exception {
-        String parentDataId = NacosRegistryCenter.toDataId("/job");
-        Set<String> groupKeys = new HashSet<>(Arrays.asList(
-                GroupKey.getKey(NacosRegistryCenter.toDataId("/job/config"), GROUP),
-                GroupKey.getKey(NacosRegistryCenter.toDataId("/job/servers/192.168.0.1"), GROUP),
-                GroupKey.getKey(NacosRegistryCenter.toDataId("/job/servers/192.168.0.2"), GROUP)));
-        when(configService.fuzzyWatchWithGroupKeys(eq(parentDataId + ".*"), eq(GROUP), any(FuzzyWatchEventWatcher.class)))
-                .thenReturn(CompletableFuture.completedFuture(groupKeys));
-        doNothing().when(configService).cancelFuzzyWatch(anyString(), anyString(), any(FuzzyWatchEventWatcher.class));
-        List<String> children = registryCenter.getChildrenKeys("/job");
-        assertThat(children.size(), is(2));
-        assertTrue(children.contains("config"));
-        assertTrue(children.contains("servers"));
+    void assertGetChildrenKeys() {
+        registryCenter.persist("/job/sharding/0/instance", "a");
+        registryCenter.persist("/job/sharding/1/instance", "b");
+        registryCenter.persist("/job/config", "yaml");
+        registryCenter.persist("/other-job", "class");
+        assertThat(registryCenter.getChildrenKeys("/job/sharding"), is(Arrays.asList("1", "0")));
+        assertThat(registryCenter.getChildrenKeys("/job"), is(Arrays.asList("sharding", "config")));
         assertThat(registryCenter.getNumChildren("/job"), is(2));
+        assertThat(registryCenter.getChildrenKeys("/job/missing"), is(Collections.<String>emptyList()));
+        assertThat(createRegistryCenter(server.createClient()).getChildrenKeys("/"), is(Arrays.asList("other-job", "job")));
     }
     
     @Test
-    void assertGetChildrenKeysWithIpv6Servers() throws Exception {
-        String parentDataId = NacosRegistryCenter.toDataId("/job/servers");
-        Set<String> groupKeys = new HashSet<>(Arrays.asList(
-                GroupKey.getKey(NacosRegistryCenter.toDataId("/job/servers/2001:db8::1"), GROUP),
-                GroupKey.getKey(NacosRegistryCenter.toDataId("/job/servers/fd00::"), GROUP),
-                GroupKey.getKey(NacosRegistryCenter.toDataId("/job/servers/192.168.0.1"), GROUP)));
-        when(configService.fuzzyWatchWithGroupKeys(eq(parentDataId + ".*"), eq(GROUP), any(FuzzyWatchEventWatcher.class)))
-                .thenReturn(CompletableFuture.completedFuture(groupKeys));
-        doNothing().when(configService).cancelFuzzyWatch(anyString(), anyString(), any(FuzzyWatchEventWatcher.class));
+    void assertGetChildrenKeysWithIpv6Servers() {
+        registryCenter.persist("/job/servers/2001:db8::1", "ENABLED");
+        registryCenter.persist("/job/servers/fd00::", "DISABLED");
+        registryCenter.persist("/job/servers/192.168.0.1", "ENABLED");
+        registryCenter.persist("/job/instances/2001:db8::1@-@1234-0123abcd", "instance");
         assertThat(registryCenter.getChildrenKeys("/job/servers"), is(Arrays.asList("fd00::", "2001:db8::1", "192.168.0.1")));
+        assertThat(registryCenter.getChildrenKeys("/job/instances"), is(Collections.singletonList("2001:db8::1@-@1234-0123abcd")));
+        assertThat(registryCenter.getDirectly("/job/servers/2001:db8::1"), is("ENABLED"));
     }
     
     @Test
-    void assertGetChildrenKeysOfRoot() throws Exception {
-        Set<String> groupKeys = new HashSet<>(Arrays.asList(
-                GroupKey.getKey(NacosRegistryCenter.toDataId("/job-a/config"), GROUP),
-                GroupKey.getKey(NacosRegistryCenter.toDataId("/job-b/config"), GROUP)));
-        when(configService.fuzzyWatchWithGroupKeys(eq("*"), eq(GROUP), any(FuzzyWatchEventWatcher.class)))
-                .thenReturn(CompletableFuture.completedFuture(groupKeys));
-        doNothing().when(configService).cancelFuzzyWatch(anyString(), anyString(), any(FuzzyWatchEventWatcher.class));
-        List<String> children = registryCenter.getChildrenKeys("/");
-        assertThat(children.size(), is(2));
-        assertTrue(children.contains("job-a"));
-        assertTrue(children.contains("job-b"));
-    }
-    
-    @Test
-    void assertRemove() throws Exception {
-        String dataId = NacosRegistryCenter.toDataId(KEY);
-        when(configService.fuzzyWatchWithGroupKeys(eq(dataId + ".*"), eq(GROUP), any(FuzzyWatchEventWatcher.class)))
-                .thenReturn(CompletableFuture.completedFuture(Collections.emptySet()));
-        doNothing().when(configService).cancelFuzzyWatch(anyString(), anyString(), any(FuzzyWatchEventWatcher.class));
-        when(configService.removeConfig(anyString(), eq(GROUP))).thenReturn(true);
-        registryCenter.remove(KEY);
-        verify(configService).removeConfig(eq(dataId), eq(GROUP));
-    }
-    
-    @Test
-    void assertRemoveSubtreeKeepsKeysWithSamePrefix() throws Exception {
-        String dataId = NacosRegistryCenter.toDataId("/job");
-        Set<String> groupKeys = new HashSet<>(Arrays.asList(
-                GroupKey.getKey(NacosRegistryCenter.toDataId("/job/config"), GROUP),
-                GroupKey.getKey(NacosRegistryCenter.toDataId("/job/servers/192.168.0.1"), GROUP),
-                GroupKey.getKey(NacosRegistryCenter.toDataId("/job2/config"), GROUP)));
-        when(configService.fuzzyWatchWithGroupKeys(eq(dataId + ".*"), eq(GROUP), any(FuzzyWatchEventWatcher.class)))
-                .thenReturn(CompletableFuture.completedFuture(groupKeys));
-        doNothing().when(configService).cancelFuzzyWatch(anyString(), anyString(), any(FuzzyWatchEventWatcher.class));
-        when(configService.removeConfig(anyString(), eq(GROUP))).thenReturn(true);
+    void assertRemove() {
+        registryCenter.persist("/job/sharding/0/instance", "a");
+        registryCenter.persist("/job/sharding/0/running", "a");
+        registryCenter.persist("/job/sharding-other", "b");
+        registryCenter.persist("/other-job/config", "yaml");
+        registryCenter.remove("/job/sharding");
+        assertThat(registryCenter.getChildrenKeys("/job"), is(Collections.singletonList("sharding-other")));
         registryCenter.remove("/job");
-        verify(configService).removeConfig(eq(NacosRegistryCenter.toDataId("/job/config")), eq(GROUP));
-        verify(configService).removeConfig(eq(NacosRegistryCenter.toDataId("/job/servers/192.168.0.1")), eq(GROUP));
-        verify(configService).removeConfig(eq(dataId), eq(GROUP));
-        verify(configService, never()).removeConfig(eq(NacosRegistryCenter.toDataId("/job2/config")), eq(GROUP));
+        assertThat(registryCenter.getChildrenKeys("/"), is(Collections.singletonList("other-job")));
+        assertFalse(registryCenter.isExisted("/job/sharding-other"));
+        registryCenter.remove("/");
+        assertThat(registryCenter.getChildrenKeys("/"), is(Collections.<String>emptyList()));
+        assertFalse(registryCenter.isExisted("/other-job/config"));
     }
     
     @Test
-    void assertPersistEphemeralAndClose() throws Exception {
-        when(configService.removeConfig(anyString(), eq(GROUP))).thenReturn(true);
-        when(configService.fuzzyWatchWithGroupKeys(anyString(), eq(GROUP), any(FuzzyWatchEventWatcher.class)))
-                .thenReturn(CompletableFuture.completedFuture(Collections.emptySet()));
-        doNothing().when(configService).cancelFuzzyWatch(anyString(), anyString(), any(FuzzyWatchEventWatcher.class));
-        doNothing().when(configService).shutDown();
-        String dataId = NacosRegistryCenter.toDataId(KEY);
-        AtomicInteger getCalls = new AtomicInteger();
-        when(configService.getConfig(eq(dataId), eq(GROUP), anyLong())).thenAnswer(invocation -> 0 == getCalls.getAndIncrement() ? "ephemeral" : null);
-        registryCenter.persistEphemeral(KEY, "ephemeral");
-        verify(configService).publishConfig(eq(dataId), eq(GROUP), eq("ephemeral"));
+    void assertRemoveSubtreeKeepsKeysWithSamePrefix() {
+        registryCenter.persist("/job/config", "yaml");
+        registryCenter.persist("/job/servers/192.168.0.1", "");
+        registryCenter.persist("/job2/config", "yaml");
+        registryCenter.remove("/job");
+        assertThat(registryCenter.getChildrenKeys("/"), is(Collections.singletonList("job2")));
+        assertTrue(registryCenter.isExisted("/job2/config"));
+        assertFalse(registryCenter.isExisted("/job/config"));
+        assertFalse(registryCenter.isExisted("/job/servers/192.168.0.1"));
+    }
+    
+    @Test
+    void assertRemoveEphemeralNodesWhenClosed() {
+        registryCenter.persist("/job/config", "yaml");
+        registryCenter.persistEphemeral("/job/instances/1", "instance");
+        registryCenter.persistEphemeralSequential("/job/sequence/node");
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        assertThat(other.getNumChildren("/job/sequence"), is(1));
         registryCenter.close();
-        verify(configService).removeConfig(eq(dataId), eq(GROUP));
+        assertFalse(other.isExisted("/job/instances/1"));
+        assertThat(other.getNumChildren("/job/sequence"), is(0));
+        assertThat(other.get("/job/config"), is("yaml"));
     }
     
     @Test
-    void assertPersistSequential() throws Exception {
-        when(configService.publishConfig(anyString(), eq(GROUP), anyString())).thenReturn(true);
-        when(configService.getConfig(anyString(), eq(GROUP), anyLong())).thenReturn("a", "b");
-        String first = registryCenter.persistSequential("/job/seq-", "a");
-        String second = registryCenter.persistSequential("/job/seq-", "b");
-        assertThat(first, is(notNullValue()));
-        assertThat(second, is(notNullValue()));
-        assertTrue(!first.equals(second));
+    void assertKeepEphemeralNodesWrittenByAnotherSessionWhenClosed() {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        registryCenter.persistEphemeral("/job/leader/election/instance", "first");
+        other.persistEphemeral("/job/leader/election/instance", "second");
+        registryCenter.close();
+        assertThat(other.get("/job/leader/election/instance"), is("second"));
     }
     
     @Test
-    void assertGetRegistryCenterTime() {
-        assertTrue(registryCenter.getRegistryCenterTime("/job") > 0L);
+    void assertRegisterNoSessionWithoutEphemeralNodes() {
+        registryCenter.persist("/job/config", "yaml");
+        registryCenter.checkSession();
+        assertThat(server.countInstances(), is(0));
+        registryCenter.persistEphemeral("/job/instances/1", "");
+        assertThat(server.countInstances(), is(1));
+        registryCenter.close();
+        assertThat(server.countInstances(), is(0));
     }
     
     @Test
-    void assertExecuteInLeader() {
-        AtomicInteger counter = new AtomicInteger();
-        registryCenter.executeInLeader("/job/leader", counter::incrementAndGet);
-        assertThat(counter.get(), is(1));
+    void assertFailToPersistEphemeralNodeWhenSessionIsRefused() {
+        server.setRejectingRegistrations(true);
+        assertThrows(RegException.class, () -> registryCenter.persistEphemeral("/job/instances/1", ""));
+        assertFalse(registryCenter.isExisted("/job/instances/1"));
+    }
+    
+    @Test
+    void assertRemoveEphemeralNodesOfSessionWhichIsGone() throws InterruptedException {
+        NamingService crashedNamingClient = server.createNamingClient();
+        NacosRegistryCenter crashed = createRegistryCenter(server.createClient(), crashedNamingClient);
+        registryCenter.persistEphemeral("/job/instances/alive", "");
+        crashed.persistEphemeral("/job/instances/crashed", "");
+        crashed.persist("/job/servers/crashed", "");
+        List<String> events = new LinkedList<>();
+        registryCenter.watch("/job/instances", createRecordingListener(events), Runnable::run);
+        server.disconnect(crashedNamingClient);
+        registryCenter.checkSession();
+        assertTrue(registryCenter.isExisted("/job/instances/crashed"));
+        Thread.sleep(SESSION_TIMEOUT_MILLISECONDS);
+        registryCenter.checkSession();
+        assertThat(registryCenter.getChildrenKeys("/job/instances"), is(Collections.singletonList("alive")));
+        assertTrue(registryCenter.isExisted("/job/servers/crashed"));
+        assertThat(events, is(Collections.singletonList("DELETED /job/instances/crashed=")));
+    }
+    
+    @Test
+    void assertKeepEphemeralNodesWhileOwnSessionIsNotListed() throws InterruptedException {
+        NamingService namingClient = server.createNamingClient();
+        NacosRegistryCenter observer = createRegistryCenter(server.createClient(), namingClient);
+        NamingService crashedNamingClient = server.createNamingClient();
+        createRegistryCenter(server.createClient(), crashedNamingClient).persistEphemeral("/job/instances/crashed", "");
+        observer.persistEphemeral("/job/instances/observer", "");
+        server.disconnect(crashedNamingClient);
+        server.disconnect(namingClient);
+        observer.checkSession();
+        assertThat(server.countInstances(), is(1));
+        Thread.sleep(SESSION_TIMEOUT_MILLISECONDS);
+        server.disconnect(namingClient);
+        observer.checkSession();
+        assertTrue(observer.isExisted("/job/instances/crashed"));
+    }
+    
+    @Test
+    void assertWaitForTheTimeoutAgainAfterReconnected() throws InterruptedException {
+        NamingService crashedNamingClient = server.createNamingClient();
+        createRegistryCenter(server.createClient(), crashedNamingClient).persistEphemeral("/job/instances/crashed", "");
+        registryCenter.persistEphemeral("/job/instances/alive", "");
+        server.disconnect(crashedNamingClient);
+        registryCenter.checkSession();
+        server.setAvailable(false);
+        registryCenter.checkSession();
+        server.setAvailable(true);
+        registryCenter.checkSession();
+        Thread.sleep(SESSION_TIMEOUT_MILLISECONDS);
+        registryCenter.checkSession();
+        assertTrue(registryCenter.isExisted("/job/instances/crashed"));
+        Thread.sleep(SESSION_TIMEOUT_MILLISECONDS);
+        registryCenter.checkSession();
+        assertFalse(registryCenter.isExisted("/job/instances/crashed"));
+    }
+    
+    @Test
+    void assertRegisterAgainBeforeReadingAfterOthersRemovedItsNodes() throws InterruptedException {
+        NamingService pausedNamingClient = server.createNamingClient();
+        NacosRegistryCenter paused = createRegistryCenter(server.createClient(), pausedNamingClient);
+        List<State> states = new LinkedList<>();
+        paused.addConnectionStateChangedEventListener("/job", (registryCenter, state) -> {
+            states.add(state);
+            if (State.RECONNECTED == state) {
+                paused.persistEphemeral("/job/instances/paused", "");
+            }
+        });
+        expire(paused, pausedNamingClient, "/job/instances/paused");
+        assertTrue(paused.isExisted("/job/instances/paused"));
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        paused.checkSession();
+        assertThat(states.size(), is(2));
+        registryCenter.checkSession();
+        Thread.sleep(SESSION_TIMEOUT_MILLISECONDS);
+        registryCenter.checkSession();
+        assertTrue(registryCenter.isExisted("/job/instances/paused"));
+    }
+    
+    @Test
+    void assertRenewExpiredSessionWhenChecked() throws InterruptedException {
+        NamingService pausedNamingClient = server.createNamingClient();
+        NacosRegistryCenter paused = createRegistryCenter(server.createClient(), pausedNamingClient);
+        List<State> states = new LinkedList<>();
+        paused.addConnectionStateChangedEventListener("/job", (registryCenter, state) -> states.add(state));
+        expire(paused, pausedNamingClient, "/job/instances/paused");
+        paused.checkSession();
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        assertFalse(paused.isExisted("/job/instances/paused"));
+    }
+    
+    @Test
+    void assertReportSessionExpiryWhenTheNewSessionCannotBeRegisteredAtOnce() throws InterruptedException {
+        NamingService pausedNamingClient = server.createNamingClient();
+        NacosRegistryCenter paused = createRegistryCenter(server.createClient(), pausedNamingClient);
+        List<State> states = new LinkedList<>();
+        paused.addConnectionStateChangedEventListener("/job", (registryCenter, state) -> states.add(state));
+        expire(paused, pausedNamingClient, "/job/instances/paused");
+        server.setRejectingRegistrations(true);
+        paused.checkSession();
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+    }
+    
+    @Test
+    void assertForgetClientsWhenTheServerCannotBeConnected() {
+        server.setAvailable(false);
+        NacosConfiguration config = new NacosConfiguration("nacos://127.0.0.1:8848", GROUP);
+        config.setTimeoutMs(100L);
+        NacosRegistryCenter unreachable = new NacosRegistryCenter(config, server.createClient(), server.createNamingClient());
+        assertThrows(RegException.class, unreachable::awaitConnection);
+        // So that init does not return as if the registry center was initialized.
+        assertNull(unreachable.getConfigService());
+    }
+    
+    // Lets the other registry center remove the ephemeral node of one whose session went missing.
+    private void expire(final NacosRegistryCenter paused, final NamingService pausedNamingClient, final String key) throws InterruptedException {
+        paused.persistEphemeral(key, "");
+        registryCenter.persistEphemeral("/job/instances/alive", "");
+        server.disconnect(pausedNamingClient);
+        registryCenter.checkSession();
+        Thread.sleep(SESSION_TIMEOUT_MILLISECONDS);
+        registryCenter.checkSession();
+        assertFalse(registryCenter.isExisted(key));
+    }
+    
+    @Test
+    void assertWaitForTheConnection() {
+        registryCenter.awaitConnection();
+        server.setAvailable(false);
+        NacosConfiguration config = new NacosConfiguration("nacos://127.0.0.1:8848", GROUP);
+        config.setTimeoutMs(100L);
+        NacosRegistryCenter unreachable = new NacosRegistryCenter(config, server.createClient(), server.createNamingClient());
+        assertThrows(RegException.class, unreachable::awaitConnection);
+    }
+    
+    @Test
+    void assertIgnoreEphemeralNodeWhenTheServerCannotBeReached() {
+        server.setAvailable(false);
+        registryCenter.persistEphemeral("/job/instances/1", "");
+        server.setAvailable(true);
+        assertFalse(registryCenter.isExisted("/job/instances/1"));
+    }
+    
+    @Test
+    void assertReportConnectionState() {
+        List<State> states = new LinkedList<>();
+        registryCenter.addConnectionStateChangedEventListener("/job", (registryCenter, state) -> states.add(state));
+        registryCenter.checkSession();
+        server.setAvailable(false);
+        registryCenter.checkSession();
+        registryCenter.checkSession();
+        server.setAvailable(true);
+        registryCenter.checkSession();
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+    }
+    
+    @Test
+    void assertPersistSequential() {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        String first = registryCenter.persistSequential("/job/sequence/node", "1");
+        String second = other.persistSequential("/job/sequence/node", "2");
+        assertNotEquals(first, second);
+        assertTrue(first.matches("/job/sequence/node\\d{10}"));
+        assertThat(registryCenter.get(second), is("2"));
+    }
+    
+    @Test
+    void assertKeepConcurrentChangesOfSeveralClients() throws InterruptedException, ExecutionException, TimeoutException {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        ExecutorService executorService = Executors.newFixedThreadPool(8);
+        try {
+            List<CompletableFuture<Void>> futures = new ArrayList<>();
+            for (int i = 0; i < 50; i++) {
+                NacosRegistryCenter each = 0 == i % 2 ? registryCenter : other;
+                String key = "/job/instances/" + i;
+                futures.add(CompletableFuture.runAsync(() -> each.persist(key, ""), executorService));
+            }
+            CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).get(30L, TimeUnit.SECONDS);
+        } finally {
+            executorService.shutdownNow();
+        }
+        assertThat(registryCenter.getNumChildren("/job/instances"), is(50));
+        assertThat(other.getNumChildren("/job/instances"), is(50));
+    }
+    
+    @Test
+    void assertChangeFromNewerContentWhenAnotherClientChangedItFirst() {
+        ConfigService otherClient = server.createClient();
+        NacosRegistryCenter other = createRegistryCenter(otherClient);
+        other.persist("/job/config", "yaml");
+        server.pauseNotifications(otherClient);
+        registryCenter.persist("/job/instances/1", "");
+        other.persist("/job/instances/2", "");
+        assertThat(registryCenter.getNumChildren("/job/instances"), is(2));
+        assertThat(other.getNumChildren("/job/instances"), is(2));
+    }
+    
+    @Test
+    void assertIgnoreOlderContent() {
+        registryCenter.persist("/job/config", "old");
+        String older = server.read(NacosRegistryCenter.toDataId("/job"), GROUP);
+        registryCenter.persist("/job/config", "new");
+        server.overwrite(NacosRegistryCenter.toDataId("/job"), GROUP, older);
+        server.resumeNotifications(configService);
+        assertThat(registryCenter.get("/job/config"), is("new"));
+    }
+    
+    @Test
+    void assertFailWhenTheServerKeepsRejectingAChange() {
+        registryCenter.persist("/job/config", "yaml");
+        server.setRejectingChanges(true);
+        // An interrupted thread gives up at once instead of retrying until the timeout
+        Thread.currentThread().interrupt();
+        try {
+            assertThrows(RegException.class, () -> registryCenter.persist("/job/config", "changed"));
+        } finally {
+            assertTrue(Thread.interrupted());
+            server.setRejectingChanges(false);
+        }
+    }
+    
+    @Test
+    void assertKeepChangeMadeWhileTheConnectionIsLostForAMoment() throws InterruptedException, ExecutionException, TimeoutException {
+        registryCenter.persist("/job/config", "yaml");
+        server.setAvailable(false);
+        CompletableFuture<Void> change = CompletableFuture.runAsync(() -> registryCenter.persist("/job/config", "changed"));
+        Thread.sleep(300L);
+        server.setAvailable(true);
+        change.get(5L, TimeUnit.SECONDS);
+        assertThat(registryCenter.getDirectly("/job/config"), is("changed"));
+    }
+    
+    @Test
+    void assertIgnoreChangeWhenTheServerCannotBeReached() {
+        registryCenter.persist("/job/config", "yaml");
+        server.setAvailable(false);
+        registryCenter.persist("/job/config", "changed");
+        assertThrows(NacosException.class,
+                () -> registryCenter.executeInTransaction(Collections.singletonList(TransactionOperation.opAdd("/job/sharding/0/instance", "a"))));
+        server.setAvailable(true);
+        assertThat(registryCenter.getDirectly("/job/config"), is("yaml"));
+        assertFalse(registryCenter.isExisted("/job/sharding/0/instance"));
     }
     
     @Test
     void assertExecuteInTransaction() throws Exception {
-        String existedDataId = NacosRegistryCenter.toDataId("/job/existed");
-        String addedDataId = NacosRegistryCenter.toDataId("/job/added");
-        when(configService.getConfig(eq(existedDataId), eq(GROUP), anyLong())).thenReturn("v", "v2");
-        AtomicInteger addedGetCalls = new AtomicInteger();
-        when(configService.getConfig(eq(addedDataId), eq(GROUP), anyLong())).thenAnswer(invocation -> 0 == addedGetCalls.getAndIncrement() ? "a" : null);
-        when(configService.publishConfig(anyString(), eq(GROUP), anyString())).thenReturn(true);
-        when(configService.removeConfig(anyString(), eq(GROUP))).thenReturn(true);
-        when(configService.fuzzyWatchWithGroupKeys(anyString(), eq(GROUP), any(FuzzyWatchEventWatcher.class)))
-                .thenReturn(CompletableFuture.completedFuture(Collections.emptySet()));
-        doNothing().when(configService).cancelFuzzyWatch(anyString(), anyString(), any(FuzzyWatchEventWatcher.class));
-        registryCenter.executeInTransaction(Arrays.asList(
-                TransactionOperation.opCheckExists("/job/existed"),
-                TransactionOperation.opAdd("/job/added", "a"),
-                TransactionOperation.opUpdate("/job/existed", "v2"),
-                TransactionOperation.opDelete("/job/added")));
-        verify(configService).publishConfig(eq(NacosRegistryCenter.toDataId("/job/added")), eq(GROUP), eq("a"));
+        registryCenter.persist("/job/leader/sharding/necessary", "");
+        registryCenter.executeInTransaction(Arrays.asList(TransactionOperation.opCheckExists("/"), TransactionOperation.opAdd("/job/sharding/0/instance", "a"),
+                TransactionOperation.opUpdate("/job/sharding/1/instance", "b"), TransactionOperation.opDelete("/job/leader/sharding/necessary")));
+        assertThat(registryCenter.get("/job/sharding/0/instance"), is("a"));
+        assertThat(registryCenter.get("/job/sharding/1/instance"), is("b"));
+        assertFalse(registryCenter.isExisted("/job/leader/sharding/necessary"));
+        assertThat(registryCenter.getChildrenKeys("/"), is(Collections.singletonList("job")));
     }
     
     @Test
-    void assertExecuteInTransactionCheckExistsFailure() throws Exception {
-        when(configService.getConfig(anyString(), eq(GROUP), anyLong())).thenReturn(null);
+    void assertExecuteNothingOfTransactionWhoseCheckFails() {
         assertThrows(RegException.class, () -> registryCenter.executeInTransaction(
-                Collections.singletonList(TransactionOperation.opCheckExists("/not-existed"))));
+                Arrays.asList(TransactionOperation.opAdd("/job/sharding/0/instance", "a"), TransactionOperation.opCheckExists("/job/missing"))));
+        assertFalse(registryCenter.isExisted("/job/sharding/0/instance"));
     }
     
     @Test
-    void assertWatch() throws Exception {
-        when(configService.fuzzyWatchWithGroupKeys(anyString(), eq(GROUP), any(FuzzyWatchEventWatcher.class)))
-                .thenReturn(CompletableFuture.completedFuture(Collections.emptySet()));
-        doNothing().when(configService).cancelFuzzyWatch(anyString(), anyString(), any(FuzzyWatchEventWatcher.class));
-        List<DataChangedEvent> events = new CopyOnWriteArrayList<>();
-        registryCenter.watch("/job", events::add, null);
-        ArgumentCaptor<FuzzyWatchEventWatcher> watcherCaptor = ArgumentCaptor.forClass(FuzzyWatchEventWatcher.class);
-        verify(configService).fuzzyWatchWithGroupKeys(eq(NacosRegistryCenter.toDataId("/job") + ".*"), eq(GROUP), watcherCaptor.capture());
-        String childDataId = NacosRegistryCenter.toDataId("/job/config");
-        when(configService.getConfig(eq(childDataId), eq(GROUP), anyLong())).thenReturn("v1");
-        watcherCaptor.getValue().onEvent(ConfigFuzzyWatchChangeEvent.build("public", GROUP, childDataId, "ADD_CONFIG", "FUZZY_WATCH_RESOURCE_CHANGED"));
-        assertThat(events.size(), is(1));
-        assertThat(events.get(0).getType(), is(DataChangedEvent.Type.ADDED));
-        assertThat(events.get(0).getKey(), is("/job/config"));
+    void assertFinishChangeWhenTheDocumentIsEvictedMeanwhile() throws NacosException {
+        ConfigService delegate = server.createClient();
+        ConfigService client = Mockito.mock(ConfigService.class, AdditionalAnswers.delegatesTo(delegate));
+        NacosRegistryCenter writer = createRegistryCenter(client);
+        writer.addCacheData("/job");
+        server.pauseNotifications(client);
+        AtomicBoolean evicted = new AtomicBoolean();
+        Mockito.doAnswer(invocation -> {
+            if (invocation.<String>getArgument(0).startsWith("elasticjob.job.") && evicted.compareAndSet(false, true)) {
+                // Another client writes first, then the job is shut down on this instance.
+                registryCenter.persist("/job/other", "");
+                writer.evictCacheData("/job");
+            }
+            return delegate.publishConfigCas(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3));
+        }).when(client).publishConfigCas(anyString(), anyString(), anyString(), anyString());
+        writer.persist("/job/mine", "");
+        assertTrue(registryCenter.isExisted("/job/mine"));
+    }
+    
+    @Test
+    void assertExecuteTransactionWhoseCheckedNodeIsNotNotifiedYet() throws Exception {
+        ConfigService client = server.createClient();
+        NacosRegistryCenter lagging = createRegistryCenter(client);
+        lagging.persist("/job", "");
+        server.pauseNotifications(client);
+        registryCenter.persist("/job/created", "");
+        lagging.executeInTransaction(Arrays.asList(TransactionOperation.opCheckExists("/job/created"), TransactionOperation.opAdd("/job/mine", "")));
+        assertTrue(registryCenter.isExisted("/job/mine"));
+    }
+    
+    @Test
+    void assertWatch() {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        List<String> events = new LinkedList<>();
+        registryCenter.watch("/job", createRecordingListener(events), Runnable::run);
+        other.persist("/job/config", "a");
+        other.persist("/job/config", "a");
+        other.update("/job/config", "b");
+        other.persist("/other-job/config", "c");
+        other.remove("/job/config");
+        assertThat(events, is(Arrays.asList("ADDED /job/config=a", "UPDATED /job/config=a", "UPDATED /job/config=b", "DELETED /job/config=")));
+        events.clear();
         registryCenter.removeDataListeners("/job");
+        other.persist("/job/config", "d");
+        assertThat(events, is(Collections.<String>emptyList()));
     }
     
     @Test
-    void assertCache() throws Exception {
-        String dataId = NacosRegistryCenter.toDataId(KEY);
-        Set<String> groupKeys = new HashSet<>(Collections.singletonList(GroupKey.getKey(dataId, GROUP)));
-        when(configService.fuzzyWatchWithGroupKeys(anyString(), eq(GROUP), any(FuzzyWatchEventWatcher.class)))
-                .thenReturn(CompletableFuture.completedFuture(groupKeys));
-        doNothing().when(configService).cancelFuzzyWatch(anyString(), anyString(), any(FuzzyWatchEventWatcher.class));
-        when(configService.getConfig(eq(dataId), eq(GROUP), anyLong())).thenReturn("cached");
+    void assertReportNodeCreatedAgainWhenChangesAreMerged() {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        other.persist("/job/trigger/1", "");
+        List<String> events = new LinkedList<>();
+        registryCenter.watch("/job", createRecordingListener(events), Runnable::run);
+        server.pauseNotifications(configService);
+        other.remove("/job/trigger/1");
+        other.persist("/job/trigger/1", "");
+        server.resumeNotifications(configService);
+        assertThat(events, is(Arrays.asList("DELETED /job/trigger/1=", "ADDED /job/trigger/1=")));
+    }
+    
+    private DataChangedEventListener createRecordingListener(final List<String> events) {
+        return event -> events.add(event.getType() + " " + event.getKey() + "=" + event.getValue());
+    }
+    
+    @Test
+    void assertCacheData() {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        other.persist("/job/config", "a");
         registryCenter.addCacheData("/job");
-        assertThat(registryCenter.get(KEY), is("cached"));
-        Map<?, ?> cache = (Map<?, ?>) Plugins.getMemberAccessor().get(NacosRegistryCenter.class.getDeclaredField("cache"), registryCenter);
-        assertThat(cache.get(KEY), is("cached"));
-        ArgumentCaptor<Listener> listenerCaptor = ArgumentCaptor.forClass(Listener.class);
-        verify(configService).addListener(eq(dataId), eq(GROUP), listenerCaptor.capture());
-        listenerCaptor.getValue().receiveConfigInfo("updated");
-        assertThat(registryCenter.get(KEY), is("updated"));
+        other.persist("/job/config", "b");
+        assertThat(registryCenter.get("/job/config"), is("b"));
+        other.persist("/job/flag", "");
+        assertThat(registryCenter.get("/job/flag"), is(""));
+        int listeners = server.countListeners();
         registryCenter.evictCacheData("/job");
-        verify(configService).removeListener(eq(dataId), eq(GROUP), any(Listener.class));
+        assertThat(server.countListeners(), is(listeners - 1));
     }
     
     @Test
-    void assertPersistEmptyValue() throws Exception {
-        String dataId = NacosRegistryCenter.toDataId(KEY);
-        when(configService.getConfig(eq(dataId), eq(GROUP), anyLong())).thenReturn(NacosRegistryCenter.EMPTY_VALUE_PLACEHOLDER);
-        registryCenter.persist(KEY, "");
-        verify(configService).publishConfig(eq(dataId), eq(GROUP), eq(NacosRegistryCenter.EMPTY_VALUE_PLACEHOLDER));
-        assertThat(registryCenter.isExisted(KEY), is(true));
-        assertThat(registryCenter.getDirectly(KEY), is(""));
-    }
-    
-    @Test
-    void assertCacheEmptyValue() throws Exception {
-        String dataId = NacosRegistryCenter.toDataId(KEY);
-        Set<String> groupKeys = new HashSet<>(Collections.singletonList(GroupKey.getKey(dataId, GROUP)));
-        when(configService.fuzzyWatchWithGroupKeys(anyString(), eq(GROUP), any(FuzzyWatchEventWatcher.class)))
-                .thenReturn(CompletableFuture.completedFuture(groupKeys));
-        doNothing().when(configService).cancelFuzzyWatch(anyString(), anyString(), any(FuzzyWatchEventWatcher.class));
-        when(configService.getConfig(eq(dataId), eq(GROUP), anyLong())).thenReturn(NacosRegistryCenter.EMPTY_VALUE_PLACEHOLDER);
-        registryCenter.addCacheData("/job");
-        assertThat(registryCenter.get(KEY), is(""));
-        ArgumentCaptor<Listener> listenerCaptor = ArgumentCaptor.forClass(Listener.class);
-        verify(configService).addListener(eq(dataId), eq(GROUP), listenerCaptor.capture());
-        listenerCaptor.getValue().receiveConfigInfo(NacosRegistryCenter.EMPTY_VALUE_PLACEHOLDER);
-        assertThat(registryCenter.get(KEY), is(""));
-        registryCenter.evictCacheData("/job");
-    }
-    
-    @Test
-    void assertWatchEmptyValue() throws Exception {
-        when(configService.fuzzyWatchWithGroupKeys(anyString(), eq(GROUP), any(FuzzyWatchEventWatcher.class)))
-                .thenReturn(CompletableFuture.completedFuture(Collections.emptySet()));
-        doNothing().when(configService).cancelFuzzyWatch(anyString(), anyString(), any(FuzzyWatchEventWatcher.class));
-        List<DataChangedEvent> events = new CopyOnWriteArrayList<>();
-        registryCenter.watch("/job", events::add, null);
-        ArgumentCaptor<FuzzyWatchEventWatcher> watcherCaptor = ArgumentCaptor.forClass(FuzzyWatchEventWatcher.class);
-        verify(configService).fuzzyWatchWithGroupKeys(eq(NacosRegistryCenter.toDataId("/job") + ".*"), eq(GROUP), watcherCaptor.capture());
-        String childDataId = NacosRegistryCenter.toDataId("/job/flag");
-        when(configService.getConfig(eq(childDataId), eq(GROUP), anyLong())).thenReturn(NacosRegistryCenter.EMPTY_VALUE_PLACEHOLDER);
-        watcherCaptor.getValue().onEvent(ConfigFuzzyWatchChangeEvent.build("public", GROUP, childDataId, "ADD_CONFIG", "FUZZY_WATCH_RESOURCE_CHANGED"));
-        assertThat(events.size(), is(1));
-        assertThat(events.get(0).getValue(), is(""));
-        registryCenter.removeDataListeners("/job");
-    }
-    
-    @Test
-    void assertWatchEventBeforeListingAddsContentListenerOnce() throws Exception {
-        String childDataId = NacosRegistryCenter.toDataId("/job/config");
-        when(configService.fuzzyWatchWithGroupKeys(anyString(), eq(GROUP), any(FuzzyWatchEventWatcher.class))).thenAnswer(invocation -> {
-            FuzzyWatchEventWatcher watcher = invocation.getArgument(2);
-            watcher.onEvent(ConfigFuzzyWatchChangeEvent.build("public", GROUP, childDataId, "ADD_CONFIG", "FUZZY_WATCH_RESOURCE_CHANGED"));
-            return CompletableFuture.completedFuture(Collections.singleton(GroupKey.getKey(childDataId, GROUP)));
-        });
-        when(configService.getConfig(eq(childDataId), eq(GROUP), anyLong())).thenReturn("v1");
-        List<DataChangedEvent> events = new CopyOnWriteArrayList<>();
-        registryCenter.watch("/job", events::add, null);
-        verify(configService, times(1)).addListener(eq(childDataId), eq(GROUP), any(Listener.class));
-        assertThat(events.size(), is(1));
-        assertThat(events.get(0).getType(), is(DataChangedEvent.Type.ADDED));
-        registryCenter.removeDataListeners("/job");
-    }
-    
-    @Test
-    void assertCacheEventBeforeListingAddsContentListenerOnce() throws Exception {
-        String childDataId = NacosRegistryCenter.toDataId(KEY);
-        when(configService.fuzzyWatchWithGroupKeys(anyString(), eq(GROUP), any(FuzzyWatchEventWatcher.class))).thenAnswer(invocation -> {
-            FuzzyWatchEventWatcher watcher = invocation.getArgument(2);
-            watcher.onEvent(ConfigFuzzyWatchChangeEvent.build("public", GROUP, childDataId, "ADD_CONFIG", "FUZZY_WATCH_RESOURCE_CHANGED"));
-            return CompletableFuture.completedFuture(Collections.singleton(GroupKey.getKey(childDataId, GROUP)));
-        });
-        when(configService.getConfig(eq(childDataId), eq(GROUP), anyLong())).thenReturn("v1");
-        registryCenter.addCacheData("/job");
-        verify(configService, times(1)).addListener(eq(childDataId), eq(GROUP), any(Listener.class));
-        assertThat(registryCenter.get(KEY), is("v1"));
-        registryCenter.evictCacheData("/job");
-    }
-    
-    @Test
-    void assertGetDirectlyOfRoot() {
-        assertThat(registryCenter.getDirectly("/"), is(nullValue()));
-    }
-    
-    @Test
-    void assertClosedReadsReturnNotFound() {
+    void assertReadNothingAfterClose() {
+        registryCenter.persist("/job/config", "yaml");
         registryCenter.close();
-        assertThat(registryCenter.getDirectly(KEY), is(nullValue()));
-        assertThat(registryCenter.get(KEY), is(nullValue()));
-        assertThat(registryCenter.isExisted(KEY), is(false));
-        assertThat(registryCenter.getChildrenKeys("/job"), is(Collections.emptyList()));
+        assertNull(registryCenter.get("/job/config"));
+        assertNull(registryCenter.getDirectly("/job/config"));
+        assertFalse(registryCenter.isExisted("/job/config"));
+        assertThat(registryCenter.getChildrenKeys("/job"), is(Collections.<String>emptyList()));
     }
     
     @Test
-    void assertCloseSkipsClientListenerRemoval() throws Exception {
-        when(configService.fuzzyWatchWithGroupKeys(anyString(), eq(GROUP), any(FuzzyWatchEventWatcher.class)))
-                .thenReturn(CompletableFuture.completedFuture(Collections.emptySet()));
-        List<DataChangedEvent> events = new CopyOnWriteArrayList<>();
-        registryCenter.watch("/job", events::add, null);
-        clearInvocations(configService);
-        registryCenter.close();
-        verify(configService, never()).removeListener(anyString(), anyString(), any(Listener.class));
-        verify(configService, never()).cancelFuzzyWatch(anyString(), anyString(), any(FuzzyWatchEventWatcher.class));
-        verify(configService).shutDown();
+    void assertPersistNonAsciiKeys() {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        registryCenter.persist("/job/中文", "a");
+        registryCenter.persist("/中文 job/config", "yaml");
+        assertThat(other.get("/job/中文"), is("a"));
+        assertThat(other.getChildrenKeys("/job"), is(Collections.singletonList("中文")));
+        assertThat(other.get("/中文 job/config"), is("yaml"));
+        assertThat(other.getNumChildren("/"), is(2));
+    }
+    
+    @Test
+    void assertShutDownConfigServiceWhenClosed() throws NacosException {
+        ConfigService client = Mockito.mock(ConfigService.class, AdditionalAnswers.delegatesTo(server.createClient()));
+        NacosRegistryCenter writer = createRegistryCenter(client);
+        writer.persist("/job/config", "yaml");
+        writer.close();
+        Mockito.verify(client).shutDown();
+    }
+    
+    @Test
+    void assertExecuteInLeader() {
+        AtomicBoolean executed = new AtomicBoolean();
+        registryCenter.executeInLeader("/job/leader/latch", () -> executed.set(true));
+        assertTrue(executed.get());
+    }
+    
+    @Test
+    void assertGetRegistryCenterTime() {
+        assertTrue(registryCenter.getRegistryCenterTime("/job") <= System.currentTimeMillis());
     }
 }
