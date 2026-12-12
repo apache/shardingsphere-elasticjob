@@ -160,6 +160,48 @@ class EtcdRegistryCenterIntegrationTest {
     }
     
     @Test
+    void assertWatchTellsRecreatedNodesAsAdded() {
+        EtcdRegistryCenter registryCenter = newRegistryCenter(60000L);
+        final List<DataChangedEvent> events = watchAfterItIsEstablished(registryCenter, "/recreate");
+        registryCenter.persist("/recreate/node", "first");
+        registryCenter.persist("/recreate/node", "second");
+        registryCenter.remove("/recreate/node");
+        registryCenter.persist("/recreate/node", "third");
+        registryCenter.update("/recreate/node", "fourth");
+        assertTypesOf(events, "/recreate/node", Arrays.asList(Type.ADDED, Type.UPDATED, Type.DELETED, Type.ADDED, Type.UPDATED));
+    }
+    
+    @Test
+    void assertWatchTellsEphemeralNodesWrittenAgainAfterSessionRecoveryAsAdded() throws Exception {
+        EtcdRegistryCenter registryCenter = newRegistryCenter(SESSION_TIMEOUT_MILLISECONDS);
+        EtcdRegistryCenter observer = newRegistryCenter(60000L);
+        final List<DataChangedEvent> events = watchAfterItIsEstablished(observer, "/restore");
+        RecordingListener listener = new RecordingListener();
+        registryCenter.addConnectionStateChangedEventListener("/restore", listener);
+        registryCenter.persistEphemeral("/restore/node", "before");
+        revokeLeaseOf(registryCenter, "/restore/node");
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.UNAVAILABLE, State.RECONNECTED).equals(listener.getStates()));
+        registryCenter.persistEphemeral("/restore/node", "after");
+        registryCenter.persistEphemeral("/restore/node", "again");
+        assertTypesOf(events, "/restore/node", Arrays.asList(Type.ADDED, Type.DELETED, Type.ADDED, Type.UPDATED));
+    }
+    
+    private List<DataChangedEvent> watchAfterItIsEstablished(final EtcdRegistryCenter registryCenter, final String prefix) {
+        List<DataChangedEvent> result = new CopyOnWriteArrayList<>();
+        registryCenter.watch(prefix, result::add, null);
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).pollInterval(100L, TimeUnit.MILLISECONDS).until(() -> {
+            registryCenter.persist(prefix + "/probe", "value");
+            return !result.isEmpty();
+        });
+        return result;
+    }
+    
+    private void assertTypesOf(final List<DataChangedEvent> events, final String key, final List<Type> expected) {
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertThat(
+                events.stream().filter(each -> each.getKey().equals(key)).map(DataChangedEvent::getType).collect(Collectors.toList()), is(expected)));
+    }
+    
+    @Test
     void assertCloseRemovesEphemeralNodesImmediately() {
         EtcdRegistryCenter registryCenter = newRegistryCenter(60000L);
         registryCenter.persist("/close/persistent", "value");
