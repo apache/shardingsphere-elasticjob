@@ -128,6 +128,30 @@ abstract class AbstractJobFacade implements JobFacade {
         }
     }
     
+    /**
+     * Register sharding items completed, while the job is still running on other sharding items.
+     *
+     * @param shardingContexts sharding contexts of the sharding items which have completed
+     */
+    @Override
+    public void registerShardingItemsCompleted(final ShardingContexts shardingContexts) {
+        executionService.registerShardingItemsCompleted(shardingContexts);
+        if (configService.load(true).isFailover()) {
+            failoverService.updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
+        }
+    }
+    
+    /**
+     * Release the running node of a sharding item, if it still belongs to the job instance.
+     *
+     * @param item sharding item
+     * @param jobInstanceId job instance which had the sharding item running
+     */
+    @Override
+    public void releaseRunningNodeIfOwned(final int item, final String jobInstanceId) {
+        executionService.releaseRunningNodeIfOwned(item, jobInstanceId);
+    }
+    
     public abstract ShardingContexts getShardingContexts();
     
     /**

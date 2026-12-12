@@ -66,6 +66,21 @@ public interface JobFacade {
     void registerJobCompleted(ShardingContexts shardingContexts);
     
     /**
+     * Register sharding items completed, while the job is still running on other sharding items, so the job stays running.
+     *
+     * @param shardingContexts sharding contexts of the sharding items which have completed
+     */
+    void registerShardingItemsCompleted(ShardingContexts shardingContexts);
+    
+    /**
+     * Release the running node of a sharding item, if it still belongs to the job instance.
+     *
+     * @param item sharding item
+     * @param jobInstanceId job instance which had the sharding item running
+     */
+    void releaseRunningNodeIfOwned(int item, String jobInstanceId);
+    
+    /**
      * Get sharding contexts.
      *
      * @return sharding contexts

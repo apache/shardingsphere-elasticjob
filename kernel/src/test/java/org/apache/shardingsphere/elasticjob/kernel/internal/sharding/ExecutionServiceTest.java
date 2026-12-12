@@ -128,6 +128,16 @@ class ExecutionServiceTest {
     }
     
     @Test
+    void assertRegisterShardingItemsCompletedKeepsJobRunning() {
+        JobRegistry.getInstance().setJobRunning("test_job", true);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
+        executionService.registerShardingItemsCompleted(new ShardingContexts("fake_task_id", "test_job", 3, "", Collections.singletonMap(1, "")));
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/running");
+        verify(jobNodeStorage, times(1)).removeJobNodeIfExisted(any());
+        assertTrue(JobRegistry.getInstance().isJobRunning("test_job"));
+    }
+    
+    @Test
     void assertClearAllRunningInfo() {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(false).build());
         executionService.clearAllRunningInfo();
@@ -242,6 +252,20 @@ class ExecutionServiceTest {
         when(jobNodeStorage.isJobNodeExisted("sharding/1/disabled")).thenReturn(true);
         when(jobNodeStorage.isJobNodeExisted("sharding/2/disabled")).thenReturn(false);
         assertThat(executionService.getDisabledItems(Arrays.asList(0, 1, 2)), is(Arrays.asList(0, 1)));
+    }
+    
+    @Test
+    void assertReleaseRunningNodeIfOwnedByJobInstance() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@1");
+        executionService.releaseRunningNodeIfOwned(0, "127.0.0.1@-@1");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/running");
+    }
+    
+    @Test
+    void assertKeepRunningNodeOwnedByOtherJobInstance() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.2@-@1");
+        executionService.releaseRunningNodeIfOwned(0, "127.0.0.1@-@1");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted(any());
     }
     
     private ShardingContexts getShardingContext() {

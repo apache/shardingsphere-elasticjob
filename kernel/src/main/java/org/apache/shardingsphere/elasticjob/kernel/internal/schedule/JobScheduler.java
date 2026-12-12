@@ -309,6 +309,9 @@ public final class JobScheduler {
         if (shutdownStarted || shuttingDownAfterLastFire) {
             return;
         }
+        // Unlike shutdown(), this does not remove the job from JobRegistry, as the scheduler is shut down without JobScheduler#shutdown(), for example by
+        // the JVM shutdown hook. So its running state is reset here, or it would stay set.
+        JobRegistry.getInstance().setJobRunning(jobConfig.getJobName(), false);
         setUpFacade.tearDown();
         jobExecutor.shutdown();
     }
