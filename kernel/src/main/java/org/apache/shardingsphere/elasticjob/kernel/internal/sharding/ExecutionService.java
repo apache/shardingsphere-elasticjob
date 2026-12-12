@@ -81,6 +81,19 @@ public final class ExecutionService {
      */
     public void registerJobCompleted(final ShardingContexts shardingContexts) {
         JobRegistry.getInstance().setJobRunning(jobName, false);
+        removeRunningNodes(shardingContexts);
+    }
+    
+    /**
+     * Register sharding items completed, while the job is still running on other sharding items, so the job stays running.
+     * 
+     * @param shardingContexts sharding contexts of the sharding items which have completed
+     */
+    public void registerShardingItemsCompleted(final ShardingContexts shardingContexts) {
+        removeRunningNodes(shardingContexts);
+    }
+    
+    private void removeRunningNodes(final ShardingContexts shardingContexts) {
         if (!configService.load(true).isMonitorExecution()) {
             return;
         }

@@ -149,6 +149,18 @@ class RegistryCenterConnectionStateListenerTest {
     }
     
     @Test
+    void assertKeepRunningInfoWhenConnectionStateIsReconnectedWhileJobIsRunning() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setJobRunning("test_job", true);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        verify(executionService, never()).clearRunningInfo(Arrays.asList(0, 1));
+        verify(jobScheduleController).resumeJob();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
     void assertConnectionLostListenerWhenConnectionStateIsReconnectedButIsShutdown() {
         regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
         verify(jobScheduleController, times(0)).pauseJob();

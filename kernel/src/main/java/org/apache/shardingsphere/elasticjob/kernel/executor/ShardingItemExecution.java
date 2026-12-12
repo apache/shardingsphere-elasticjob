@@ -46,6 +46,8 @@ final class ShardingItemExecution {
     
     private boolean completed;
     
+    private boolean returned;
+    
     @Getter
     private volatile long startNanos;
     
@@ -91,6 +93,27 @@ final class ShardingItemExecution {
         completed = true;
         report.run();
         return true;
+    }
+    
+    /**
+     * Mark that the job has returned for the sharding item, whether it succeeded or failed.
+     */
+    synchronized void markReturned() {
+        returned = true;
+    }
+    
+    /**
+     * Judge whether the sharding item has finished.
+     *
+     * <p>
+     * A sharding item has finished when the job has returned for it, or when its execution has been completed by the timeout or the cancellation.
+     * A sharding item which has finished may still be running, when it has timed out, but its execution is over for the job.
+     * </p>
+     *
+     * @return whether the sharding item has finished
+     */
+    synchronized boolean isFinished() {
+        return completed || returned;
     }
     
     /**

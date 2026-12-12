@@ -150,16 +150,17 @@ public final class ElasticJobExecutor {
         String taskId = shardingContexts.getTaskId();
         jobFacade.postJobStatusTraceEvent(taskId, State.TASK_RUNNING, "");
         Map<Integer, String> itemErrorMessages = new ConcurrentHashMap<>(shardingContexts.getShardingItemParameters().size(), 1);
+        List<ShardingItemExecution> executions = createExecutions(jobConfig, shardingContexts, executionSource);
         boolean itemsAwaited = true;
         try {
-            itemsAwaited = process(jobConfig, shardingContexts, executionSource, itemErrorMessages);
+            itemsAwaited = process(jobConfig, shardingContexts, executions, itemErrorMessages);
         } finally {
             // TODO Consider increasing the status of job failure, and how to handle the overall loop of job failure
-            // The registry center ignores the calls of an interrupted thread, which would leave the running nodes behind. The flag is kept
-            // if the wait for the sharding items was interrupted: they may still be running, and have to be waited for or failed over by others.
-            boolean interrupted = itemsAwaited && Thread.interrupted();
+            // The registry center is called without the interrupted flag, so that the outcome does not depend on whether it ignores an interrupted thread.
+            // The flag is restored afterwards, as it is for the job.
+            boolean interrupted = Thread.interrupted();
             try {
-                jobFacade.registerJobCompleted(shardingContexts);
+                reportCompletion(shardingContexts, executions, itemsAwaited, itemErrorMessages);
                 if (itemErrorMessages.isEmpty()) {
                     jobFacade.postJobStatusTraceEvent(taskId, State.TASK_FINISHED, "");
                 } else {
@@ -173,30 +174,57 @@ public final class ElasticJobExecutor {
         }
     }
     
+    // When the job stops waiting for its sharding items, the ones which have not finished may still be running, so they keep their running nodes for
+    // other instances to take them over, while the ones which have finished report their completion. The job stays running until the others return.
+    private void reportCompletion(final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions, final boolean itemsAwaited,
+                                  final Map<Integer, String> itemErrorMessages) {
+        if (itemsAwaited) {
+            jobFacade.registerJobCompleted(shardingContexts);
+            return;
+        }
+        Map<Integer, String> finishedItemParameters = new LinkedHashMap<>(executions.size(), 1);
+        List<Integer> unfinishedItems = new ArrayList<>(executions.size());
+        for (ShardingItemExecution each : executions) {
+            if (each.isFinished()) {
+                finishedItemParameters.put(each.getItem(), shardingContexts.getShardingItemParameters().get(each.getItem()));
+            } else {
+                unfinishedItems.add(each.getItem());
+            }
+        }
+        if (unfinishedItems.isEmpty()) {
+            jobFacade.registerJobCompleted(shardingContexts);
+            return;
+        }
+        for (int each : unfinishedItems) {
+            itemErrorMessages.putIfAbsent(each, ExceptionUtils.transform(new InterruptedException(String.format(
+                    "Sharding item %d of job '%s' has not finished when the job was shut down.", each, shardingContexts.getJobName()))));
+        }
+        jobFacade.registerShardingItemsCompleted(new ShardingContexts(shardingContexts.getTaskId(), shardingContexts.getJobName(),
+                shardingContexts.getShardingTotalCount(), shardingContexts.getJobParameter(), finishedItemParameters, shardingContexts.getJobEventSamplingCount()));
+    }
+    
     private ExecutionSource getExecutionSource(final String taskId) {
         return ExecutionType.FAILOVER == TaskContext.from(taskId).getType() ? ExecutionSource.FAILOVER : ExecutionSource.NORMAL_TRIGGER;
     }
     
-    private boolean process(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource, final Map<Integer, String> itemErrorMessages) {
+    private boolean process(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,
+                            final Map<Integer, String> itemErrorMessages) {
         if (jobConfig.getExecutionTimeoutMillis() > 0L) {
-            return processWithTimeout(jobConfig, shardingContexts, executionSource, itemErrorMessages);
+            return processWithTimeout(jobConfig, shardingContexts, executions, itemErrorMessages);
         }
-        Collection<Integer> items = shardingContexts.getShardingItemParameters().keySet();
-        if (1 == items.size()) {
-            int item = items.iterator().next();
-            processItem(jobConfig, shardingContexts, createExecution(jobConfig, shardingContexts, executionSource, item), itemErrorMessages);
+        if (1 == executions.size()) {
+            processItem(jobConfig, shardingContexts, executions.get(0), itemErrorMessages);
             return true;
         }
-        CountDownLatch latch = new CountDownLatch(items.size());
-        for (int each : items) {
-            ShardingItemExecution execution = createExecution(jobConfig, shardingContexts, executionSource, each);
+        CountDownLatch latch = new CountDownLatch(executions.size());
+        for (ShardingItemExecution each : executions) {
             ExecutorService executorService = executorServiceReloader.getExecutorService();
             if (executorService.isShutdown()) {
                 return false;
             }
             executorService.submit(() -> {
                 try {
-                    processItem(jobConfig, shardingContexts, execution, itemErrorMessages);
+                    processItem(jobConfig, shardingContexts, each, itemErrorMessages);
                 } finally {
                     latch.countDown();
                 }
@@ -211,31 +239,39 @@ public final class ElasticJobExecutor {
         }
     }
     
+    private List<ShardingItemExecution> createExecutions(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource) {
+        List<ShardingItemExecution> result = new ArrayList<>(shardingContexts.getShardingItemParameters().size());
+        for (int each : shardingContexts.getShardingItemParameters().keySet()) {
+            result.add(createExecution(jobConfig, shardingContexts, executionSource, each));
+        }
+        return result;
+    }
+    
     private ShardingItemExecution createExecution(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource, final int item) {
         return new ShardingItemExecution(item, new JobExecutionEvent(IpUtils.getHostName(), IpUtils.getIp(), shardingContexts.getTaskId(), jobConfig.getJobName(), executionSource, item));
     }
     
-    private boolean processWithTimeout(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource, final Map<Integer, String> itemErrorMessages) {
+    private boolean processWithTimeout(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,
+                                       final Map<Integer, String> itemErrorMessages) {
         // Every sharding item, even the only one, is executed by the executor service, so that it can be interrupted when it times out.
         // The current thread waits for them instead of any other thread, so no extra thread has to be created, nor to be released on shutdown.
         BlockingQueue<ShardingItemExecution> startedExecutions = new LinkedBlockingQueue<>();
-        List<ShardingItemExecution> submittedExecutions = new ArrayList<>(shardingContexts.getShardingItemParameters().size());
-        for (int each : shardingContexts.getShardingItemParameters().keySet()) {
-            ShardingItemExecution execution = createExecution(jobConfig, shardingContexts, executionSource, each);
+        List<ShardingItemExecution> submittedExecutions = new ArrayList<>(executions.size());
+        for (ShardingItemExecution each : executions) {
             ExecutorService executorService = executorServiceReloader.getExecutorService();
             if (executorService.isShutdown()) {
                 // The pool is also shut down by its JVM shutdown hook, while the job may still run. As without timeout, an only sharding item is executed all the same.
-                if (1 == shardingContexts.getShardingItemParameters().size()) {
-                    processItem(jobConfig, shardingContexts, execution, itemErrorMessages);
+                if (1 == executions.size()) {
+                    processItem(jobConfig, shardingContexts, each, itemErrorMessages);
                     return true;
                 }
                 return false;
             }
-            execution.setFuture(executorService.submit(() -> {
-                execution.start(startedExecutions);
-                processItem(jobConfig, shardingContexts, execution, itemErrorMessages);
+            each.setFuture(executorService.submit(() -> {
+                each.start(startedExecutions);
+                processItem(jobConfig, shardingContexts, each, itemErrorMessages);
             }));
-            submittedExecutions.add(execution);
+            submittedExecutions.add(each);
         }
         Collection<JobExecutionTimeoutException> timeoutExceptions = new LinkedList<>();
         Map<Integer, Throwable> thrown = Collections.synchronizedMap(new LinkedHashMap<>());
@@ -366,6 +402,7 @@ public final class ElasticJobExecutor {
         try {
             doProcessItem(jobConfig, shardingContexts, execution, itemErrorMessages);
         } finally {
+            execution.markReturned();
             itemProcessingThreads.remove(Thread.currentThread());
         }
     }

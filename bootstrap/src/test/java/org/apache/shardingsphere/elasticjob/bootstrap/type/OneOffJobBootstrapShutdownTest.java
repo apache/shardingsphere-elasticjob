@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.bootstrap.type;
 import com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
@@ -100,6 +101,59 @@ class OneOffJobBootstrapShutdownTest {
         Uninterruptibles.sleepUninterruptibly(1L, TimeUnit.SECONDS);
         try {
             assertTrue(zkRegCenter.isExisted("/" + jobName + "/sharding/0/running"), "item 0 is still executing, its running node has to be kept");
+        } finally {
+            release.countDown();
+        }
+    }
+    
+    @Test
+    void assertShutdownKeepsRunningNodesWhenConnectionIsReconnectedWhileShardingItemsAreStillExecuting() throws InterruptedException {
+        String jobName = "test_one_off_job_reconnected_with_items_still_executing";
+        CountDownLatch started = new CountDownLatch(2);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<ConnectionStateChangedEventListener> connectionStateListener = new AtomicReference<>();
+        CoordinatorRegistryCenter regCenter = mock(CoordinatorRegistryCenter.class, invocation -> {
+            if ("addConnectionStateChangedEventListener".equals(invocation.getMethod().getName())) {
+                connectionStateListener.set(invocation.getArgument(1));
+            }
+            return invocation.getMethod().invoke(zkRegCenter, invocation.getArguments());
+        });
+        OneOffJobBootstrap bootstrap = new OneOffJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
+            started.countDown();
+            Uninterruptibles.awaitUninterruptibly(release);
+        }, JobConfiguration.newBuilder(jobName, 2).build());
+        try {
+            bootstrap.execute();
+            assertTrue(started.await(30L, TimeUnit.SECONDS));
+            // The connection is restored while the sharding items are still executing, which must not clear their running nodes.
+            connectionStateListener.get().onStateChanged(regCenter, ConnectionStateChangedEventListener.State.RECONNECTED);
+            bootstrap.shutdown();
+            Uninterruptibles.sleepUninterruptibly(1L, TimeUnit.SECONDS);
+            assertTrue(zkRegCenter.isExisted("/" + jobName + "/sharding/0/running"), "item 0 is still executing, its running node has to be kept");
+            assertTrue(zkRegCenter.isExisted("/" + jobName + "/sharding/1/running"), "item 1 is still executing, its running node has to be kept");
+        } finally {
+            release.countDown();
+        }
+    }
+    
+    @Test
+    void assertShutdownRemovesRunningNodeOfShardingItemWhichHasFinished() throws InterruptedException {
+        String jobName = "test_one_off_job_shutdown_with_item_finished";
+        CountDownLatch started = new CountDownLatch(2);
+        CountDownLatch release = new CountDownLatch(1);
+        OneOffJobBootstrap bootstrap = new OneOffJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
+            started.countDown();
+            // Sharding item 0 returns at once, but the execution still waits for sharding item 1, which is still executing when the job is shut down.
+            if (1 == shardingContext.getShardingItem()) {
+                Uninterruptibles.awaitUninterruptibly(release);
+            }
+        }, JobConfiguration.newBuilder(jobName, 2).build());
+        try {
+            bootstrap.execute();
+            assertTrue(started.await(30L, TimeUnit.SECONDS));
+            bootstrap.shutdown();
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/0/running")));
+            assertTrue(zkRegCenter.isExisted("/" + jobName + "/sharding/1/running"), "item 1 is still executing, its running node has to be kept");
         } finally {
             release.countDown();
         }
