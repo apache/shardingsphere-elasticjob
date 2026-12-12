@@ -27,6 +27,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.quartz.CronScheduleBuilder;
 import org.quartz.Job;
 import org.quartz.JobBuilder;
 import org.quartz.JobDataMap;
@@ -34,9 +35,12 @@ import org.quartz.JobDetail;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
 import org.quartz.JobKey;
+import org.quartz.ScheduleBuilder;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
+import org.quartz.SimpleScheduleBuilder;
 import org.quartz.Trigger;
+import org.quartz.TriggerBuilder;
 import org.quartz.TriggerKey;
 import org.quartz.impl.StdSchedulerFactory;
 import org.quartz.impl.triggers.CronTriggerImpl;
@@ -45,10 +49,12 @@ import org.quartz.listeners.TriggerListenerSupport;
 import org.quartz.simpl.SimpleThreadPool;
 
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.CoreMatchers.is;
@@ -266,6 +272,162 @@ class JobScheduleControllerTest {
         } finally {
             firstExecutionReleaseLatch.countDown();
             realScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertShutdownIfIdleWaitsForRunningExecution() throws SchedulerException, InterruptedException {
+        final CountDownLatch executionStartedLatch = new CountDownLatch(1);
+        final CountDownLatch executionReleaseLatch = new CountDownLatch(1);
+        final Scheduler realScheduler = createRealScheduler();
+        final JobScheduleController realJobScheduleController =
+                new JobScheduleController(realScheduler, createBlockingJobDetail(new AtomicInteger(), executionStartedLatch, executionReleaseLatch), "test_job_Trigger");
+        final AtomicInteger beforeShutdownCount = new AtomicInteger();
+        try {
+            realJobScheduleController.triggerJob();
+            assertTrue(executionStartedLatch.await(10L, TimeUnit.SECONDS));
+            assertFalse(realJobScheduleController.shutdownIfIdle(beforeShutdownCount::incrementAndGet));
+            assertFalse(realScheduler.isShutdown());
+            assertThat(beforeShutdownCount.get(), is(0));
+            executionReleaseLatch.countDown();
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> realJobScheduleController.shutdownIfIdle(beforeShutdownCount::incrementAndGet));
+            assertTrue(realScheduler.isShutdown());
+            assertTrue(realJobScheduleController.shutdownIfIdle(beforeShutdownCount::incrementAndGet));
+            assertThat(beforeShutdownCount.get(), is(1));
+        } finally {
+            executionReleaseLatch.countDown();
+            realScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertShutdownIfIdleWaitsForQueuedExecution() throws SchedulerException {
+        final AtomicInteger executionCount = new AtomicInteger();
+        final Scheduler realScheduler = createRealScheduler();
+        final JobScheduleController realJobScheduleController =
+                new JobScheduleController(realScheduler, createBlockingJobDetail(executionCount, new CountDownLatch(1), new CountDownLatch(0)), "test_job_Trigger");
+        try {
+            realJobScheduleController.pauseJob();
+            realJobScheduleController.triggerJob();
+            assertFalse(realJobScheduleController.shutdownIfIdle(() -> {
+            }));
+            realJobScheduleController.resumeJob();
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> realJobScheduleController.shutdownIfIdle(() -> {
+            }));
+            assertThat(executionCount.get(), is(1));
+        } finally {
+            realScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertShutdownIfIdleWhenLastFireTimeIsMissed() throws SchedulerException {
+        final Scheduler realScheduler = createRealScheduler();
+        final JobDetail realJobDetail = createBlockingJobDetail(new AtomicInteger(), new CountDownLatch(1), new CountDownLatch(0));
+        final JobScheduleController realJobScheduleController = new JobScheduleController(realScheduler, realJobDetail, "test_job_Trigger");
+        try {
+            LocalDateTime fireTime = LocalDateTime.now().plusSeconds(2L);
+            realScheduler.scheduleJob(realJobDetail, createTrigger(CronScheduleBuilder.cronSchedule(String.format("%d %d %d %d %d ? %d",
+                    fireTime.getSecond(), fireTime.getMinute(), fireTime.getHour(), fireTime.getDayOfMonth(), fireTime.getMonthValue(), fireTime.getYear()))
+                    .withMisfireHandlingInstructionDoNothing()));
+            realScheduler.start();
+            realJobScheduleController.pauseJob();
+            assertTrue(realJobScheduleController.hasFireTimeLeft());
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> LocalDateTime.now().isAfter(fireTime.plusSeconds(1L)));
+            realJobScheduleController.resumeJob();
+            assertThat(realScheduler.getTriggerState(TriggerKey.triggerKey("test_job_Trigger")), is(Trigger.TriggerState.COMPLETE));
+            assertFalse(realJobScheduleController.hasFireTimeLeft());
+            assertTrue(realJobScheduleController.shutdownIfIdle(() -> {
+            }));
+        } finally {
+            realScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertHasFireTimeLeftOfRepeatingScheduleOnly() throws SchedulerException {
+        final Scheduler realScheduler = createRealScheduler();
+        final JobDetail realJobDetail = createBlockingJobDetail(new AtomicInteger(), new CountDownLatch(1), new CountDownLatch(0));
+        final JobScheduleController realJobScheduleController = new JobScheduleController(realScheduler, realJobDetail, "test_job_Trigger");
+        final TriggerKey triggerKey = TriggerKey.triggerKey("test_job_Trigger");
+        try {
+            assertFalse(realJobScheduleController.hasFireTimeLeft());
+            realScheduler.scheduleJob(realJobDetail, createTrigger(SimpleScheduleBuilder.simpleSchedule()));
+            assertFalse(realJobScheduleController.hasFireTimeLeft());
+            realScheduler.rescheduleJob(triggerKey, createTrigger(CronScheduleBuilder.cronSchedule("0 0 0 1 1 ? 2099")));
+            assertTrue(realJobScheduleController.hasFireTimeLeft());
+            realScheduler.rescheduleJob(triggerKey, createTrigger(SimpleScheduleBuilder.repeatSecondlyForever()));
+            assertTrue(realJobScheduleController.hasFireTimeLeft());
+            realJobScheduleController.shutdown();
+            assertFalse(realJobScheduleController.hasFireTimeLeft());
+        } finally {
+            realScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertShutdownIfIdleWaitsForExecutionAssignment() throws SchedulerException, InterruptedException {
+        final Scheduler realScheduler = createRealScheduler();
+        final JobScheduleController realJobScheduleController =
+                new JobScheduleController(realScheduler, createBlockingJobDetail(new AtomicInteger(), new CountDownLatch(1), new CountDownLatch(0)), "test_job_Trigger");
+        final CountDownLatch assignmentStartedLatch = new CountDownLatch(1);
+        final CountDownLatch assignmentReleaseLatch = new CountDownLatch(1);
+        final AtomicBoolean shutDown = new AtomicBoolean(true);
+        final Thread assignmentThread = new Thread(() -> realJobScheduleController.assignExecution(() -> {
+            assignmentStartedLatch.countDown();
+            awaitQuietly(assignmentReleaseLatch);
+            realJobScheduleController.pauseJob();
+            realJobScheduleController.triggerJob();
+        }));
+        final Thread shutdownThread = new Thread(() -> shutDown.set(realJobScheduleController.shutdownIfIdle(() -> {
+        })));
+        try {
+            assignmentThread.start();
+            assertTrue(assignmentStartedLatch.await(10L, TimeUnit.SECONDS));
+            shutdownThread.start();
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> Thread.State.BLOCKED == shutdownThread.getState());
+            assignmentReleaseLatch.countDown();
+            shutdownThread.join(10000L);
+            assertFalse(shutDown.get());
+            assertFalse(realScheduler.isShutdown());
+        } finally {
+            assignmentReleaseLatch.countDown();
+            realScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertAssignExecution() {
+        final AtomicInteger assignmentCount = new AtomicInteger();
+        jobScheduleController.assignExecution(assignmentCount::incrementAndGet);
+        assertThat(assignmentCount.get(), is(1));
+    }
+    
+    @Test
+    void assertDoNotAssignExecutionIfShutdown() throws SchedulerException {
+        when(scheduler.isShutdown()).thenReturn(true);
+        final AtomicInteger assignmentCount = new AtomicInteger();
+        jobScheduleController.assignExecution(assignmentCount::incrementAndGet);
+        assertThat(assignmentCount.get(), is(0));
+    }
+    
+    private JobDetail createBlockingJobDetail(final AtomicInteger executionCount, final CountDownLatch executionStartedLatch, final CountDownLatch executionReleaseLatch) {
+        final JobDetail result = JobBuilder.newJob(BlockingFirstExecutionJob.class).withIdentity("test_job").build();
+        result.getJobDataMap().put(EXECUTION_COUNT_KEY, executionCount);
+        result.getJobDataMap().put(FIRST_EXECUTION_STARTED_LATCH_KEY, executionStartedLatch);
+        result.getJobDataMap().put(FIRST_EXECUTION_RELEASE_LATCH_KEY, executionReleaseLatch);
+        return result;
+    }
+    
+    private Trigger createTrigger(final ScheduleBuilder<?> scheduleBuilder) {
+        return TriggerBuilder.newTrigger().withIdentity("test_job_Trigger").withSchedule(scheduleBuilder).build();
+    }
+    
+    private void awaitQuietly(final CountDownLatch latch) {
+        try {
+            latch.await(10L, TimeUnit.SECONDS);
+        } catch (final InterruptedException ex) {
+            Thread.currentThread().interrupt();
         }
     }
     

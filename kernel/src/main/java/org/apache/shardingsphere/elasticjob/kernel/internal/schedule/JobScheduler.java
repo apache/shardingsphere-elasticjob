@@ -47,8 +47,10 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingSer
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
+import org.quartz.CronTrigger;
 import org.quartz.JobBuilder;
 import org.quartz.JobDetail;
 import org.quartz.Scheduler;
@@ -98,6 +100,9 @@ public final class JobScheduler {
     private final JobScheduleController jobScheduleController;
     
     private volatile boolean shutdownStarted;
+    
+    // Set before the scheduler is shut down after the last fire, which is followed by shutdown().
+    private volatile boolean shuttingDownAfterLastFire;
     
     private final Set<Thread> removingThreads = ConcurrentHashMap.newKeySet();
     
@@ -192,7 +197,7 @@ public final class JobScheduler {
             factory.initialize(getQuartzProps());
             result = factory.getScheduler();
             result.getListenerManager().addTriggerListener(schedulerFacade.newJobTriggerListener());
-            result.getListenerManager().addSchedulerListener(new LastFireShutdownListener(getJobConfig().getJobName(), this::isShutdownAfterLastFire, this::shutdown));
+            result.getListenerManager().addSchedulerListener(new LastFireShutdownListener(getJobConfig().getJobName(), this::isShutdownAfterLastFire, this::shutdownAfterLastFire));
             result.getListenerManager().addSchedulerListener(new SchedulerListenerSupport() {
                 
                 @Override
@@ -211,6 +216,35 @@ public final class JobScheduler {
             return jobFacade.loadJobConfiguration(true).isShutdownAfterLastFire();
         } catch (final JobConfigurationException ignored) {
             return jobConfig.isShutdownAfterLastFire();
+        }
+    }
+    
+    // Wait for the queued and running executions, such as a failover taken over during the last fire, or the one still running when the last fire is missed.
+    private void shutdownAfterLastFire(final CronTrigger lastTrigger) {
+        while (!jobScheduleController.hasFireTimeLeft()) {
+            if (jobScheduleController.shutdownIfIdle(() -> prepareShutdownAfterLastFire(lastTrigger))) {
+                shutdown();
+                return;
+            }
+            BlockUtils.waitingShortTime();
+        }
+        log.info("Job '{}' has fire times again, keep it running.", jobConfig.getJobName());
+    }
+    
+    private void prepareShutdownAfterLastFire(final CronTrigger lastTrigger) {
+        setFinishedFlag(lastTrigger);
+        shuttingDownAfterLastFire = true;
+    }
+    
+    private void setFinishedFlag(final CronTrigger lastTrigger) {
+        // If this instance missed the last fire, there is a fire time after its previous one, and the others may still have to take over its sharding items.
+        if (null == lastTrigger.getPreviousFireTime() || null != lastTrigger.getFireTimeAfter(lastTrigger.getPreviousFireTime())) {
+            return;
+        }
+        try {
+            schedulerFacade.setFinishedFlag(lastTrigger.getCronExpression());
+        } catch (final RegException ex) {
+            log.warn("Failed to set the finished flag of job '{}', other instances may execute its sharding items again.", jobConfig.getJobName(), ex);
         }
     }
     
@@ -272,7 +306,7 @@ public final class JobScheduler {
     private void releaseResourcesOfRemoteShutdown() {
         // This runs while the lock of the schedule controller is held, which shutdown() acquires while holding the lock of this object,
         // so it must not lock this object.
-        if (shutdownStarted) {
+        if (shutdownStarted || shuttingDownAfterLastFire) {
             return;
         }
         setUpFacade.tearDown();

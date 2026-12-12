@@ -20,8 +20,10 @@ package org.apache.shardingsphere.elasticjob.test.e2e.raw.lastfire;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.setup.SetUpFacade;
 import org.apache.shardingsphere.elasticjob.test.e2e.raw.BaseE2ETest;
 import org.apache.shardingsphere.elasticjob.test.e2e.raw.fixture.job.E2EFixtureJobImpl;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 
@@ -30,6 +32,8 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 class ShutdownAfterLastFireE2ETest extends BaseE2ETest {
     
@@ -71,6 +75,16 @@ class ShutdownAfterLastFireE2ETest extends BaseE2ETest {
         assertDoesNotThrow(() -> getJobBootstrap().shutdown());
         assertDoesNotThrow(() -> getJobBootstrap().shutdown());
         assertTrue(JobRegistry.getInstance().isShutdown(getJobName()));
+    }
+    
+    @Test
+    void assertReleaseResourcesOnceWhenShutDownAfterLastFire() {
+        Object jobScheduler = ReflectionUtils.getFieldValue(getJobBootstrap(), "jobScheduler");
+        SetUpFacade setUpFacade = spy((SetUpFacade) ReflectionUtils.getFieldValue(jobScheduler, "setUpFacade"));
+        ReflectionUtils.setFieldValue(jobScheduler, "setUpFacade", setUpFacade);
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> JobRegistry.getInstance().isShutdown(getJobName()));
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> !hasLiveThreadOfJob());
+        verify(setUpFacade).tearDown();
     }
     
     private boolean hasLiveThreadOfJob() {

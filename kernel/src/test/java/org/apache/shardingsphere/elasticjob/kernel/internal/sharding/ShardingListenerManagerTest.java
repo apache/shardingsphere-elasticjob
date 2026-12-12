@@ -73,7 +73,7 @@ class ShardingListenerManagerTest {
     @Test
     void assertStart() {
         shardingListenerManager.start();
-        verify(jobNodeStorage, times(2)).addDataListener(any(DataChangedEventListener.class));
+        verify(jobNodeStorage, times(3)).addDataListener(any(DataChangedEventListener.class));
     }
     
     @Test
@@ -131,6 +131,27 @@ class ShardingListenerManagerTest {
     }
     
     @Test
+    void assertListenServersChangedJobListenerWhenFinishedInstanceIsRemoved() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).build());
+        when(shardingService.isFinished("xxx")).thenReturn(true);
+        shardingListenerManager.new ListenServersChangedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/xxx", ""));
+        verify(shardingService, times(0)).setReshardingFlag();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertListenServersChangedJobListenerWhenUnfinishedInstanceIsRemoved() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).build());
+        shardingListenerManager.new ListenServersChangedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/xxx", ""));
+        verify(shardingService).setReshardingFlag();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
     void assertListenServersChangedJobListenerWhenIsInstanceChange() {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
@@ -183,6 +204,28 @@ class ShardingListenerManagerTest {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).staticSharding(true).build());
         when(regCenter.getChildrenKeys("/test_job/sharding")).thenReturn(Lists.newArrayList("0"));
         shardingListenerManager.new ListenServersChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/servers/127.0.0.1", ""));
+        verify(shardingService, times(0)).setReshardingFlag();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertCronChangedAfterFinishedJobListenerWhenFinishedInstanceIsObsolete() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).build());
+        when(shardingService.hasObsoleteFinishedInstance()).thenReturn(true);
+        shardingListenerManager.new CronChangedAfterFinishedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/config", ""));
+        verify(shardingService).setReshardingFlag();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertCronChangedAfterFinishedJobListenerWhenIsStaticSharding() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).staticSharding(true).build());
+        when(regCenter.getChildrenKeys("/test_job/sharding")).thenReturn(Lists.newArrayList("0"));
+        shardingListenerManager.new CronChangedAfterFinishedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/config", ""));
         verify(shardingService, times(0)).setReshardingFlag();
         JobRegistry.getInstance().shutdown("test_job");
     }

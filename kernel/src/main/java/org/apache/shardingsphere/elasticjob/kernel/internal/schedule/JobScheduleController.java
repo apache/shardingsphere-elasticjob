@@ -40,6 +40,8 @@ import java.util.TimeZone;
 @RequiredArgsConstructor
 public final class JobScheduleController {
     
+    private final Object assignmentLock = new Object();
+    
     private final Scheduler scheduler;
     
     private final JobDetail jobDetail;
@@ -181,6 +183,92 @@ public final class JobScheduleController {
         // Manual triggers are usually queued while the only worker thread is busy, so they always misfire with the 1 ms misfire threshold.
         // With the default smart policy, RAMJobStore keeps re-applying the misfire to them while holding its lock and never fires them once there are enough of them.
         return TriggerBuilder.newTrigger().forJob(jobDetail).withSchedule(SimpleScheduleBuilder.simpleSchedule().withMisfireHandlingInstructionIgnoreMisfires()).build();
+    }
+    
+    /**
+     * Run the task which assigns an execution to this instance and triggers it, unless the scheduler is shut down.
+     * 
+     * <p>
+     * {@link #shutdownIfIdle(Runnable)} waits while the task runs, so it never shuts the scheduler down between the assignment and the trigger.
+     * </p>
+     * 
+     * @param assignment task which assigns and triggers the execution
+     */
+    public void assignExecution(final Runnable assignment) {
+        synchronized (assignmentLock) {
+            if (!isSchedulerShutdown()) {
+                assignment.run();
+            }
+        }
+    }
+    
+    /**
+     * Judge whether the repeating schedule of the job, such as its CRON expression, has fire times left.
+     * 
+     * @return whether the schedule fires again
+     */
+    public synchronized boolean hasFireTimeLeft() {
+        try {
+            if (scheduler.isShutdown()) {
+                return false;
+            }
+            Trigger trigger = scheduler.getTrigger(TriggerKey.triggerKey(triggerIdentity));
+            return null != trigger && null != trigger.getNextFireTime() && !isOneOffTrigger(trigger);
+        } catch (final SchedulerException ex) {
+            throw new JobSystemException(ex);
+        }
+    }
+    
+    private boolean isOneOffTrigger(final Trigger trigger) {
+        // Once the CRON trigger is removed, a one-off trigger, such as the one of a failover, takes over its identity.
+        return trigger instanceof SimpleTrigger && 0 == ((SimpleTrigger) trigger).getRepeatCount();
+    }
+    
+    /**
+     * Shut down the scheduler, unless an execution of the job is queued or running.
+     * 
+     * @param beforeShutdown task to run right before shutting down
+     * @return whether the scheduler is shut down
+     */
+    public boolean shutdownIfIdle(final Runnable beforeShutdown) {
+        synchronized (assignmentLock) {
+            synchronized (this) {
+                if (isSchedulerShutdown()) {
+                    return true;
+                }
+                if (hasPendingExecution()) {
+                    return false;
+                }
+                beforeShutdown.run();
+                shutdown(false);
+                return true;
+            }
+        }
+    }
+    
+    private boolean isSchedulerShutdown() {
+        try {
+            return scheduler.isShutdown();
+        } catch (final SchedulerException ex) {
+            throw new JobSystemException(ex);
+        }
+    }
+    
+    private boolean hasPendingExecution() {
+        try {
+            if (!scheduler.getCurrentlyExecutingJobs().isEmpty()) {
+                return true;
+            }
+            // A trigger stays in the scheduler until its execution completes. A complete one is left behind when its last fire time is missed.
+            for (Trigger each : scheduler.getTriggersOfJob(jobDetail.getKey())) {
+                if (Trigger.TriggerState.COMPLETE != scheduler.getTriggerState(each.getKey())) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (final SchedulerException ex) {
+            throw new JobSystemException(ex);
+        }
     }
     
     /**

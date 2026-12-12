@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceNode;
@@ -141,8 +142,11 @@ class ShardingServiceTest {
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
         when(executionService.hasRunningItems()).thenReturn(true, false);
         when(jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.ROOT)).thenReturn(Arrays.asList("0", "1"));
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/sharding/finished")).thenReturn(Arrays.asList("127.0.0.1@-@0", "127.0.0.1@-@gone"));
         when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
         shardingService.shardingIfNecessary();
+        verify(jobNodeStorage).removeJobNodeIfExisted("leader/sharding/finished/127.0.0.1@-@gone");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted("leader/sharding/finished/127.0.0.1@-@0");
         verify(executionService, times(2)).hasRunningItems();
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/instance");
         verify(jobNodeStorage).createJobNodeIfNeeded("sharding/0");
@@ -161,6 +165,7 @@ class ShardingServiceTest {
         when(leaderService.isLeaderUntilBlock()).thenReturn(true);
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(false).build());
         when(jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.ROOT)).thenReturn(Arrays.asList("0", "1", "2", "3"));
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/sharding/finished")).thenReturn(Collections.emptyList());
         when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
         shardingService.shardingIfNecessary();
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/instance");
@@ -266,6 +271,59 @@ class ShardingServiceTest {
         when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getInstanceNode(1))).thenReturn("host0@-@1");
         when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getInstanceNode(2))).thenReturn("host0@-@0");
         assertFalse(shardingService.hasShardingInfoInOfflineServers());
+    }
+    
+    @Test
+    void assertHasNotShardingInfoInOfflineServersWhenOfflineInstanceIsFinished() {
+        when(jobNodeStorage.getJobNodeChildrenKeys(InstanceNode.ROOT)).thenReturn(Collections.singletonList("host0@-@0"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").build());
+        when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getInstanceNode(0))).thenReturn("host0@-@0");
+        when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getInstanceNode(1))).thenReturn("host0@-@1");
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/finished/host0@-@1")).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly("leader/sharding/finished/host0@-@1")).thenReturn("0/1 * * * * ?");
+        assertFalse(shardingService.hasShardingInfoInOfflineServers());
+    }
+    
+    @Test
+    void assertSetFinishedFlag() {
+        when(jobNodeStorage.isJobRootNodeExisted()).thenReturn(true);
+        shardingService.setFinishedFlag("0/1 * * * * ?");
+        verify(jobNodeStorage).fillJobNode("leader/sharding/finished/127.0.0.1@-@0", "0/1 * * * * ?");
+    }
+    
+    @Test
+    void assertSetFinishedFlagWhenJobIsRemoved() {
+        shardingService.setFinishedFlag("0/1 * * * * ?");
+        verify(jobNodeStorage, times(0)).fillJobNode("leader/sharding/finished/127.0.0.1@-@0", "0/1 * * * * ?");
+    }
+    
+    @Test
+    void assertIsFinishedWithoutFlag() {
+        assertFalse(shardingService.isFinished("127.0.0.1@-@1"));
+    }
+    
+    @Test
+    void assertIsFinishedWithFlagOfCurrentCron() {
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/finished/127.0.0.1@-@1")).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly("leader/sharding/finished/127.0.0.1@-@1")).thenReturn("0 0 0 ? * MON 2099");
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0 0 0 ? * mon 2099").build());
+        assertTrue(shardingService.isFinished("127.0.0.1@-@1"));
+    }
+    
+    @Test
+    void assertIsNotFinishedWhenCronIsChanged() {
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/finished/127.0.0.1@-@1")).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly("leader/sharding/finished/127.0.0.1@-@1")).thenReturn("0 0 0 1 1 ? 2099");
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        assertFalse(shardingService.isFinished("127.0.0.1@-@1"));
+    }
+    
+    @Test
+    void assertIsNotFinishedWhenJobConfigurationIsRemoved() {
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/finished/127.0.0.1@-@1")).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly("leader/sharding/finished/127.0.0.1@-@1")).thenReturn("0/1 * * * * ?");
+        when(configService.load(true)).thenThrow(new JobConfigurationException("JobConfiguration was not found."));
+        assertFalse(shardingService.isFinished("127.0.0.1@-@1"));
     }
     
     @Test

@@ -45,6 +45,10 @@ public final class ShardingNode {
     
     static final String PROCESSING = LEADER_ROOT + "/processing";
     
+    static final String FINISHED_ROOT = LEADER_ROOT + "/finished";
+    
+    private static final String FINISHED = FINISHED_ROOT + "/%s";
+    
     private final JobNodePath jobNodePath;
     
     public ShardingNode(final String jobName) {
@@ -69,6 +73,10 @@ public final class ShardingNode {
      */
     public static String getRunningNode(final int item) {
         return String.format(RUNNING, item);
+    }
+    
+    static String getFinishedNode(final String jobInstanceId) {
+        return String.format(FINISHED, jobInstanceId);
     }
     
     static String getMisfireNode(final int item) {

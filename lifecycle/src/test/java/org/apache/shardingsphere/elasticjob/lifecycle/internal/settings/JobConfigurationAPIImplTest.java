@@ -26,15 +26,19 @@ import org.apache.shardingsphere.elasticjob.script.props.ScriptJobProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -109,6 +113,18 @@ class JobConfigurationAPIImplTest {
         jobConfig.getProps().setProperty(DataflowJobProperties.STREAM_PROCESS_KEY, "true");
         jobConfigAPI.updateJobConfiguration(jobConfig);
         verify(regCenter).update("/test_job/config", LifecycleYamlConstants.getDataflowJobYaml());
+    }
+    
+    @Test
+    void assertUpdateJobConfigDoesNotWriteDisabledShutdownAfterLastFire() {
+        JobConfigurationPOJO jobConfig = new JobConfigurationPOJO();
+        jobConfig.setJobName("test_job");
+        jobConfig.setShardingTotalCount(3);
+        jobConfig.setShutdownAfterLastFire(false);
+        jobConfigAPI.updateJobConfiguration(jobConfig);
+        ArgumentCaptor<String> actual = ArgumentCaptor.forClass(String.class);
+        verify(regCenter).update(eq("/test_job/config"), actual.capture());
+        assertThat(actual.getValue(), not(containsString("shutdownAfterLastFire")));
     }
     
     @Test
