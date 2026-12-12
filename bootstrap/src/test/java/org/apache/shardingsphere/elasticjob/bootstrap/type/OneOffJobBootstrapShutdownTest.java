@@ -170,6 +170,31 @@ class OneOffJobBootstrapShutdownTest {
     }
     
     @Test
+    void assertShutdownReleasesRunningNodeOfShardingItemWhichReturnsAfterShutdown() throws InterruptedException {
+        String jobName = "test_one_off_job_shutdown_then_item_returns";
+        CountDownLatch started = new CountDownLatch(2);
+        CountDownLatch release = new CountDownLatch(1);
+        OneOffJobBootstrap bootstrap = new OneOffJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
+            started.countDown();
+            if (1 == shardingContext.getShardingItem()) {
+                Uninterruptibles.awaitUninterruptibly(release);
+            }
+        }, JobConfiguration.newBuilder(jobName, 2).build());
+        try {
+            bootstrap.execute();
+            assertTrue(started.await(30L, TimeUnit.SECONDS));
+            bootstrap.shutdown();
+            // Sharding item 1 is still executing, so its running node is kept for the others.
+            assertTrue(zkRegCenter.isExisted("/" + jobName + "/sharding/1/running"), "item 1 is still executing, its running node has to be kept");
+            release.countDown();
+            // Once it returns on this instance, nobody runs it any more on this instance, so its running node is released.
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/1/running")));
+        } finally {
+            release.countDown();
+        }
+    }
+    
+    @Test
     void assertInterruptionByJobDoesNotLeaveRunningNode() throws InterruptedException {
         String jobName = "test_one_off_job_interrupted_by_itself";
         CountDownLatch executed = new CountDownLatch(1);

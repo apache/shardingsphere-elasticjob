@@ -254,6 +254,20 @@ class ExecutionServiceTest {
         assertThat(executionService.getDisabledItems(Arrays.asList(0, 1, 2)), is(Arrays.asList(0, 1)));
     }
     
+    @Test
+    void assertReleaseRunningNodeIfOwnedByJobInstance() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@1");
+        executionService.releaseRunningNodeIfOwned(0, "127.0.0.1@-@1");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/running");
+    }
+    
+    @Test
+    void assertKeepRunningNodeOwnedByOtherJobInstance() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.2@-@1");
+        executionService.releaseRunningNodeIfOwned(0, "127.0.0.1@-@1");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted(any());
+    }
+    
     private ShardingContexts getShardingContext() {
         Map<Integer, String> map = new HashMap<>(3, 1);
         map.put(0, "");

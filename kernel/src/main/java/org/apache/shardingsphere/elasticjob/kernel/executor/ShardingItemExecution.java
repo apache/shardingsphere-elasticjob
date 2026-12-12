@@ -34,9 +34,27 @@ import java.util.concurrent.TimeUnit;
  * and the thread waiting for it when the timeout elapses or when it is interrupted. Whoever completes the execution first reports the result,
  * the other one discards its own.
  * </p>
+ *
+ * <p>
+ * When the job is shut down while the sharding item is executing, its running node is kept, so that the others do not run it at the same time.
+ * The node is released when the sharding item returns, as the job has then finished it. A sharding item which is abandoned before it starts never runs.
+ * </p>
  */
 @RequiredArgsConstructor
 final class ShardingItemExecution {
+    
+    /**
+     * Outcome of the sharding item when the execution is over, while the job is shut down.
+     */
+    enum Outcome {
+        
+        FINISHED, KEPT, NOT_RUN
+    }
+    
+    private enum State {
+        
+        NEW, STARTED, RETURNED, ABANDONED
+    }
     
     @Getter
     private final int item;
@@ -44,9 +62,15 @@ final class ShardingItemExecution {
     @Getter
     private final JobExecutionEvent startEvent;
     
+    @Getter
+    @Setter
+    private String jobInstanceId;
+    
+    private State state = State.NEW;
+    
     private boolean completed;
     
-    private boolean returned;
+    private boolean keptRunningNode;
     
     @Getter
     private volatile long startNanos;
@@ -96,24 +120,60 @@ final class ShardingItemExecution {
     }
     
     /**
-     * Mark that the job has returned for the sharding item, whether it succeeded or failed.
+     * Start the execution, unless the sharding item has been abandoned before it started.
+     *
+     * @return whether the sharding item may run
      */
-    synchronized void markReturned() {
-        returned = true;
+    synchronized boolean markStarted() {
+        if (State.NEW != state) {
+            return false;
+        }
+        state = State.STARTED;
+        return true;
     }
     
     /**
-     * Judge whether the sharding item has finished.
+     * Abandon the sharding item, if it has not started yet, so that it never runs.
+     *
+     * @return whether the sharding item has been abandoned by this call
+     */
+    synchronized boolean abandonIfNotStarted() {
+        if (State.NEW != state) {
+            return false;
+        }
+        state = State.ABANDONED;
+        return true;
+    }
+    
+    /**
+     * Mark that the job has returned for the sharding item, whether it succeeded or failed.
+     *
+     * @return whether the running node which was kept for the sharding item has to be released now
+     */
+    synchronized boolean markReturned() {
+        state = State.RETURNED;
+        return keptRunningNode;
+    }
+    
+    /**
+     * Decide the outcome of the sharding item when the execution is over, while the job is shut down.
      *
      * <p>
-     * A sharding item has finished when the job has returned for it, or when its execution has been completed by the timeout or the cancellation.
-     * A sharding item which has finished may still be running, when it has timed out, but its execution is over for the job.
+     * A sharding item which has returned is finished. One which has been abandoned before it started does not run. Any other one may still be running,
+     * so its running node is kept, to be released when it returns.
      * </p>
      *
-     * @return whether the sharding item has finished
+     * @return the outcome of the sharding item
      */
-    synchronized boolean isFinished() {
-        return completed || returned;
+    synchronized Outcome decideOutcomeAtCompletion() {
+        if (State.RETURNED == state) {
+            return Outcome.FINISHED;
+        }
+        if (State.ABANDONED == state) {
+            return Outcome.NOT_RUN;
+        }
+        keptRunningNode = true;
+        return Outcome.KEPT;
     }
     
     /**

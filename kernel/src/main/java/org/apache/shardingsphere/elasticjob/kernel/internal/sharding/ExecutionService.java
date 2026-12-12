@@ -93,6 +93,19 @@ public final class ExecutionService {
         removeRunningNodes(shardingContexts);
     }
     
+    /**
+     * Release the running node of a sharding item, if it still belongs to the job instance.
+     * 
+     * @param item sharding item
+     * @param jobInstanceId job instance which had the sharding item running
+     */
+    public void releaseRunningNodeIfOwned(final int item, final String jobInstanceId) {
+        String runningNode = ShardingNode.getRunningNode(item);
+        if (jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(runningNode))) {
+            jobNodeStorage.removeJobNodeIfExisted(runningNode);
+        }
+    }
+    
     private void removeRunningNodes(final ShardingContexts shardingContexts) {
         if (!configService.load(true).isMonitorExecution()) {
             return;
