@@ -159,8 +159,8 @@ final class ShardingItemExecution {
      * Decide the outcome of the sharding item when the execution is over, while the job is shut down.
      *
      * <p>
-     * A sharding item which has returned is finished. One which has been abandoned before it started does not run. Any other one may still be running,
-     * so its running node is kept, to be released when it returns.
+     * A sharding item which has returned is finished. One which has not started is abandoned here, so that it never runs, even if the pool still has
+     * it queued, or it has never been submitted to the pool. Any other one may still be running, so its running node is kept, to be released when it returns.
      * </p>
      *
      * @return the outcome of the sharding item
@@ -168,6 +168,9 @@ final class ShardingItemExecution {
     synchronized Outcome decideOutcomeAtCompletion() {
         if (State.RETURNED == state) {
             return Outcome.FINISHED;
+        }
+        if (State.NEW == state) {
+            state = State.ABANDONED;
         }
         if (State.ABANDONED == state) {
             return Outcome.NOT_RUN;

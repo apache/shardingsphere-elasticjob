@@ -959,6 +959,78 @@ class ElasticJobExecutorTest {
         }
     }
     
+    @Test
+    @Timeout(10)
+    void assertExecuteReleasesRunningNodeOfQueuedShardingItemWhenInterruptedWithoutTimeout() throws InterruptedException, ExecutionException, TimeoutException {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        StuckJob stuckJob = new StuckJob(false, 0);
+        doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
+        String jobInstanceId = addJobInstanceToRegistry();
+        ElasticJobExecutor executor = createExecutorWithTimeout(0L, "SINGLE_THREAD");
+        try {
+            Thread executeThread = new Thread(executor::execute);
+            executeThread.start();
+            try {
+                assertTrue(stuckJob.awaitStarted());
+                executeThread.interrupt();
+                executeThread.join(TimeUnit.SECONDS.toMillis(5L));
+                assertFalse(executeThread.isAlive());
+                // Sharding item 1 is queued behind the stuck sharding item 0, so it is never run by this job instance, and its running node is released at once.
+                verify(jobFacade).releaseRunningNodeIfOwned(1, jobInstanceId);
+                // Sharding item 0 is still executing, so its running node is kept until it returns.
+                verify(jobFacade, never()).releaseRunningNodeIfOwned(eq(0), anyString());
+            } finally {
+                stuckJob.release();
+            }
+            awaitExecutorIdle(executor);
+            verify(jobItemExecutor, times(1)).process(any(), any(), any(), any());
+            // Sharding item 0 returns after the execution has ended, so its running node is released then.
+            Awaitility.await().atMost(5L, TimeUnit.SECONDS).untilAsserted(() -> verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId));
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertExecuteReleasesRunningNodesOfShardingItemsWhenPoolIsShutDownWithoutTimeout() {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        String jobInstanceId = addJobInstanceToRegistry();
+        ElasticJobExecutor executor = createExecutorWithTimeout(0L, null);
+        try {
+            executor.shutdown();
+            executor.execute();
+            verify(jobItemExecutor, never()).process(any(), any(), any(), any());
+            // Neither sharding item is submitted to the shut down pool, so nobody runs them on this job instance, and their running nodes are released.
+            verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId);
+            verify(jobFacade).releaseRunningNodeIfOwned(1, jobInstanceId);
+            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertExecuteReleasesRunningNodesOfShardingItemsWhenPoolIsShutDownWithTimeout() {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        String jobInstanceId = addJobInstanceToRegistry();
+        ElasticJobExecutor executor = createExecutorWithTimeout(60_000L, null);
+        try {
+            executor.shutdown();
+            executor.execute();
+            verify(jobItemExecutor, never()).process(any(), any(), any(), any());
+            verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId);
+            verify(jobFacade).releaseRunningNodeIfOwned(1, jobInstanceId);
+            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+    }
+    
     private String addJobInstanceToRegistry() {
         JobRegistry.getInstance().addJobInstance("test_job", JobInstance.createLocalInstance());
         return JobRegistry.getInstance().getJobInstance("test_job").getJobInstanceId();

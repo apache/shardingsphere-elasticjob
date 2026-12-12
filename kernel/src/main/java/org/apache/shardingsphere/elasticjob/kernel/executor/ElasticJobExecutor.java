@@ -180,8 +180,8 @@ public final class ElasticJobExecutor {
         }
     }
     
-    // The sharding items which have finished report their completion. The ones which have not may still be running on this job instance, so their
-    // running nodes are kept for the others, and released when they return, unless they were abandoned before they started.
+    // The sharding items which have returned report their completion. The ones still executing keep their running nodes, which are released when they
+    // return. The ones which have not started are abandoned, so they never run on this job instance, and their running nodes are released at once.
     private void reportCompletion(final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions, final boolean itemsAwaited,
                                   final Map<Integer, String> itemErrorMessages) {
         if (itemsAwaited) {
@@ -190,9 +190,13 @@ public final class ElasticJobExecutor {
         }
         Map<Integer, String> finishedItemParameters = new LinkedHashMap<>(executions.size(), 1);
         for (ShardingItemExecution each : executions) {
-            if (ShardingItemExecution.Outcome.FINISHED == each.decideOutcomeAtCompletion()) {
+            ShardingItemExecution.Outcome outcome = each.decideOutcomeAtCompletion();
+            if (ShardingItemExecution.Outcome.FINISHED == outcome) {
                 finishedItemParameters.put(each.getItem(), shardingContexts.getShardingItemParameters().get(each.getItem()));
             } else {
+                if (ShardingItemExecution.Outcome.NOT_RUN == outcome) {
+                    releaseRunningNode(each);
+                }
                 itemErrorMessages.putIfAbsent(each.getItem(), ExceptionUtils.transform(new InterruptedException(String.format(
                         "Sharding item %d of job '%s' has not finished when the job was shut down.", each.getItem(), shardingContexts.getJobName()))));
             }
@@ -354,13 +358,10 @@ public final class ElasticJobExecutor {
         // The last submitted are cancelled first, so that those still queued cannot take over the threads which the cancellation of the running ones frees.
         for (ShardingItemExecution each : Lists.reverse(executions)) {
             each.complete(() -> {
-                // A sharding item which has not started is abandoned, so that it never runs, and it does not keep its running node.
+                // A sharding item which has not started is abandoned, so that it never runs. Its running node is released once the execution is over.
                 boolean abandoned = each.abandonIfNotStarted();
                 // The job may be shut down by one of its own sharding items, which is only to be interrupted once it has finished doing so.
                 each.getFuture().cancel(abandoned || null == shuttingDownThread || shuttingDownThread != each.getThread());
-                if (abandoned) {
-                    releaseRunningNode(each);
-                }
                 reportFailure(each, new InterruptedException(String.format("Execution of sharding item %d of job '%s' was cancelled, as the thread waiting for it was interrupted.",
                         each.getItem(), jobConfig.getJobName())), itemErrorMessages);
             });
@@ -419,7 +420,8 @@ public final class ElasticJobExecutor {
     
     // The running node of a sharding item which was kept while it was executing is released once it returns, as nobody runs the sharding item while the
     // node exists. The node is released only if it still belongs to this job instance, as another instance may have taken the item over in the meantime.
-    // The check and the removal are not atomic, as the registry center offers no conditional removal.
+    // The check and the removal are not atomic, as the registry center offers no conditional removal. The job instance ID is the same for a job which is
+    // shut down and created again in the same JVM, so the check cannot tell such a job apart, and it may release a node which that job has just written.
     private void releaseRunningNode(final ShardingItemExecution execution) {
         if (null == execution.getJobInstanceId()) {
             return;
