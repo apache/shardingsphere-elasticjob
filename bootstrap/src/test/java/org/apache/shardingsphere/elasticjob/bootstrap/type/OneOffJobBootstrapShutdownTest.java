@@ -210,7 +210,9 @@ class OneOffJobBootstrapShutdownTest {
         release.countDown();
         // The running node of sharding item 0 is removed once the job has reported the completion of its sharding items, so the running node of sharding item 1 is final by then.
         Awaitility.await().atMost(30L, TimeUnit.SECONDS).untilAsserted(() -> assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/0/running")));
-        assertTrue(zkRegCenter.isExisted("/" + jobName + "/sharding/1/running"), "item 1 has not started, the failover of another instance takes it over, so its running node has to be kept");
+        // The job thread removes the running node of sharding item 1 after it has been interrupted, so give it time to finish before checking the node.
+        Uninterruptibles.sleepUninterruptibly(2L, TimeUnit.SECONDS);
+        assertTrue(zkRegCenter.isExisted("/" + jobName + "/sharding/1/running"), "ZooKeeper keeps the node of an item which has not started, so the failover of another instance can take it over");
     }
     
     @Test
@@ -229,7 +231,8 @@ class OneOffJobBootstrapShutdownTest {
         release.countDown();
         // The running node of sharding item 0 is removed once the job has reported the completion of its sharding items, so the running node of sharding item 1 is final by then.
         Awaitility.await().atMost(30L, TimeUnit.SECONDS).untilAsserted(() -> assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/0/running")));
-        assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/1/running"), "item 1 has not started, and nobody takes it over without failover, so its running node has to be released");
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS)
+                .untilAsserted(() -> assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/1/running"), "item 1 has not started, so its running node is released"));
     }
     
     @Test

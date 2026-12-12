@@ -45,7 +45,7 @@ class JobSchedulerRemoteShutdownTest {
         lenient().when(regCenter.get("/remote_job/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
         JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, jobConfig);
         JobRegistry.getInstance().setJobRunning("remote_job", true);
-        // The scheduler is shut down without JobScheduler#shutdown(), as the other instances do when they remove the job.
+        // The scheduler is shut down without JobScheduler#shutdown(), as the JVM shutdown hook does.
         jobScheduler.getJobScheduleController().shutdown();
         assertFalse(JobRegistry.getInstance().isJobRunning("remote_job"));
         JobRegistry.getInstance().shutdown("remote_job");

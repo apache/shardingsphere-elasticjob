@@ -169,7 +169,7 @@ public final class ElasticJobExecutor {
             // The flag is restored afterwards, as it is for the job.
             boolean interrupted = Thread.interrupted();
             try {
-                reportCompletion(jobConfig, shardingContexts, executions, itemsAwaited, itemErrorMessages);
+                reportCompletion(jobConfig, shardingContexts, executions, itemsAwaited, interrupted, itemErrorMessages);
                 if (itemErrorMessages.isEmpty()) {
                     jobFacade.postJobStatusTraceEvent(taskId, State.TASK_FINISHED, "");
                 } else {
@@ -184,21 +184,24 @@ public final class ElasticJobExecutor {
     }
     
     // The sharding items which have returned report their completion. The ones still executing keep their running nodes, which are released when they
-    // return. The ones which have not started are abandoned, so they never run on this job instance. Their running nodes are released at once, unless
-    // the job has failover: the failover of another instance takes them over, as it takes over the running nodes of an instance which is gone.
+    // return. The ones which have not started are abandoned, so they never run on this job instance, and their running nodes are removed as described in
+    // removeRunningNodesOfNotStartedItems.
     private void reportCompletion(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,
-                                  final boolean itemsAwaited, final Map<Integer, String> itemErrorMessages) {
+                                  final boolean itemsAwaited, final boolean interrupted, final Map<Integer, String> itemErrorMessages) {
         if (itemsAwaited) {
             jobFacade.registerJobCompleted(shardingContexts);
             return;
         }
         Map<Integer, String> finishedItemParameters = new LinkedHashMap<>(executions.size(), 1);
+        Map<Integer, String> notStartedItemParameters = new LinkedHashMap<>(executions.size(), 1);
         for (ShardingItemExecution each : executions) {
             ShardingItemExecution.Outcome outcome = each.decideOutcomeAtCompletion();
             if (ShardingItemExecution.Outcome.FINISHED == outcome) {
                 finishedItemParameters.put(each.getItem(), shardingContexts.getShardingItemParameters().get(each.getItem()));
             } else {
-                if (ShardingItemExecution.Outcome.NOT_RUN == outcome && !jobConfig.isFailover()) {
+                if (ShardingItemExecution.Outcome.NOT_RUN == outcome && jobConfig.isFailover()) {
+                    notStartedItemParameters.put(each.getItem(), shardingContexts.getShardingItemParameters().get(each.getItem()));
+                } else if (ShardingItemExecution.Outcome.NOT_RUN == outcome) {
                     releaseRunningNode(each);
                 }
                 itemErrorMessages.putIfAbsent(each.getItem(), ExceptionUtils.transform(new InterruptedException(String.format(
@@ -210,6 +213,27 @@ public final class ElasticJobExecutor {
         } else if (!finishedItemParameters.isEmpty()) {
             jobFacade.registerShardingItemsCompleted(new ShardingContexts(shardingContexts.getTaskId(), shardingContexts.getJobName(),
                     shardingContexts.getShardingTotalCount(), shardingContexts.getJobParameter(), finishedItemParameters, shardingContexts.getJobEventSamplingCount()));
+        }
+        if (!notStartedItemParameters.isEmpty()) {
+            removeRunningNodesOfNotStartedItems(shardingContexts, notStartedItemParameters, interrupted);
+        }
+    }
+    
+    // Master removes the running nodes of an interrupted job with the interrupted flag still set. The existence check of ZooKeeper and etcd fails under an
+    // interrupted thread, so their removal is skipped, and the nodes stay for the failover of another instance to take the sharding items over. The registry
+    // centers which do not fail the check remove them. The same removal is made here, with the flag in the same state as it was on master, so each registry
+    // center behaves as it does on master.
+    private void removeRunningNodesOfNotStartedItems(final ShardingContexts shardingContexts, final Map<Integer, String> itemParameters, final boolean interrupted) {
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        try {
+            jobFacade.registerShardingItemsCompleted(new ShardingContexts(shardingContexts.getTaskId(), shardingContexts.getJobName(),
+                    shardingContexts.getShardingTotalCount(), shardingContexts.getJobParameter(), itemParameters, shardingContexts.getJobEventSamplingCount()));
+        } finally {
+            if (interrupted) {
+                Thread.interrupted();
+            }
         }
     }
     
