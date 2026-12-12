@@ -66,6 +66,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Job scheduler.
@@ -101,6 +102,8 @@ public final class JobScheduler {
     private final JobScheduleController jobScheduleController;
     
     private volatile boolean shutdownStarted;
+    
+    private final AtomicBoolean distributeOnceListenersReleased = new AtomicBoolean();
     
     // Set before the scheduler is shut down after the last fire, which is followed by shutdown().
     private volatile boolean shuttingDownAfterLastFire;
@@ -239,7 +242,10 @@ public final class JobScheduler {
     }
     
     private void releaseDistributeOnceListeners() {
-        DistributeOnceListenerBinder.release(jobConfig.getJobName(), jobListeners);
+        // Released once only: a second release would unbind the listeners which a new scheduler of the same job has bound in the meantime.
+        if (distributeOnceListenersReleased.compareAndSet(false, true)) {
+            DistributeOnceListenerBinder.release(jobConfig.getJobName(), jobListeners);
+        }
     }
     
     private JobScheduleController createJobScheduleController() {
