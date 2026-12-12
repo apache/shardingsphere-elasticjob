@@ -29,6 +29,7 @@
 
 ### Bug Fixes
 
+1. Registry Center: Removes the fixed 500 ms wait when closing the ZooKeeper Curator caches, and closes each cache before closing the client - [#2545](https://github.com/apache/shardingsphere-elasticjob/issues/2545)
 1. Tracing: Fixes the issue that the status events of a job with many sharding items cannot be written, the sharding items in the task ID are written as ranges - [#2579](https://github.com/apache/shardingsphere-elasticjob/pull/2579)
 1. Kernel: Fixes the issue that the distributed once listener loops forever when the registration is not confirmed by the registry center - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
 1. Kernel: Fixes the issue that the distributed once listener waits without a bound, or misses the notification and waits for the whole timeout - [#2580](https://github.com/apache/shardingsphere-elasticjob/pull/2580)
