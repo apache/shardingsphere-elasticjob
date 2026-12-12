@@ -81,7 +81,7 @@ Job configuration information, stored in YAML format.
 ### instances node
 
 Job running instance information, the child node is the primary key of the current job running instance.
-The primary key of the job running instance is composed of the IP address of the job running server and an instance suffix, separated by `@-@`, such as `172.17.0.2@-@1-3f2a9c1e`.
+The primary key of the job running instance is composed of the IP address of the job running server and an instance suffix, separated by `@-@`, such as `172.17.0.2@-@1-3f2a9c1e`. An IPv6 address is written in the canonical compressed form, such as `2001:db8::1@-@1-3f2a9c1e`.
 The instance suffix is composed of the PID and an 8-digit hexadecimal random number generated once after each JVM process starts, and all jobs in the same JVM share the same instance suffix.
 Therefore, even if Docker containers on different hosts have the same IP address and PID, their primary keys of the job running instance are still different.
 The primary keys of the job running instance are all ephemeral nodes, which are registered when the job instance is online and automatically cleaned up when the job instance is offline. The registry monitors the changes of these nodes to coordinate the sharding and high availability of distributed jobs.
@@ -103,7 +103,7 @@ Node details description:
 
 ### servers node
 
-Job server information, the child node is the IP address of the job server.
+Job server information, the child node is the IP address of the job server. An IPv6 address is written in the canonical compressed form, such as `2001:db8::1`.
 You can write DISABLED in the IP address node to indicate that the server is disabled.
 Under the new cloud-native architecture, the servers node is greatly weakened, only including controlling whether the server can be disabled.
 In order to achieve the core of the job more purely, the server function may be deleted in the future, and the ability to control whether the server is disabled should be delegated to the automated deployment system.

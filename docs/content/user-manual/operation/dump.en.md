@@ -8,7 +8,7 @@ Using ElasticJob may meet some distributed problem which is not easy to observe.
 
 Because of developer cannot debug in production environment, ElasticJob provide `dump` command to export job runtime information for debugging.
 
-For security reason, the information dumped had already mask sensitive information, it instead of real IP address to `ip1`, `ip2` ...  
+For security reason, the information dumped had already mask sensitive information: real IPv4 and IPv6 addresses are replaced with `ip1`, `ip2` ...  
 
 ## Open Listener Port
 

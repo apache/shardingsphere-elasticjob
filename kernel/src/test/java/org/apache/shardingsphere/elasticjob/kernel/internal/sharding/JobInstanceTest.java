@@ -22,6 +22,8 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.management.ManagementFactory;
 import java.util.Optional;
@@ -113,12 +115,60 @@ class JobInstanceTest {
         assertThat(JobInstance.parseServerIp("127.0.0.1"), is(Optional.empty()));
     }
     
+    @ParameterizedTest
+    @ValueSource(strings = {"2001:db8::1", "2001:db8:0:0:1:0:0:1", "fd00::", "::1", "1::", "1:2:3:4:5:6:7:8", "fe80::1", "64:ff9b::c000:201"})
+    void assertParseServerIpWithIpv6(final String ip) {
+        assertThat(JobInstance.parseServerIp(ip + "@-@1234-0123abcd"), is(Optional.of(ip)));
+    }
+    
+    @Test
+    void assertParseServerIpWithIpv6WithoutDelimiter() {
+        assertThat(JobInstance.parseServerIp("2001:db8::1"), is(Optional.empty()));
+    }
+    
     @Test
     void assertYamlConvert() {
         JobInstance actual = YamlEngine.unmarshal(YamlEngine.marshal(new JobInstance("id", "labels")), JobInstance.class);
         assertThat(actual.getJobInstanceId(), is("id"));
         assertThat(actual.getServerIp(), is(IpUtils.getIp()));
         assertThat(actual.getLabels(), is("labels"));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"2001:db8::1", "2001:db8:0:0:1:0:0:1", "fd00::", "::1", "1::", "2001:1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8", "fe80::1", "64:ff9b::c000:201"})
+    void assertYamlConvertWithIpv6(final String ip) {
+        JobInstance expected = new JobInstance(ip + JobInstance.DELIMITER + "1234-0123abcd", "zone-a,gpu", ip);
+        JobInstance actual = YamlEngine.unmarshal(YamlEngine.marshal(expected), JobInstance.class);
+        assertThat(actual.getJobInstanceId(), is(expected.getJobInstanceId()));
+        assertThat(actual.getServerIp(), is(ip));
+        assertThat(actual.getLabels(), is("zone-a,gpu"));
+        assertThat(JobInstance.parseServerIp(actual.getJobInstanceId()), is(Optional.of(ip)));
+    }
+    
+    @Test
+    void assertYamlMarshalWithIpv6() {
+        assertThat(YamlEngine.marshal(new JobInstance("2001:db8::1@-@1234-0123abcd", null, "2001:db8::1")), is("jobInstanceId: 2001:db8::1@-@1234-0123abcd\nserverIp: 2001:db8::1\n"));
+        assertThat(YamlEngine.marshal(new JobInstance("fd00::@-@1234-0123abcd", null, "fd00::")), is("jobInstanceId: fd00::@-@1234-0123abcd\nserverIp: 'fd00::'\n"));
+    }
+    
+    @Test
+    void assertCreateLocalInstanceWithIpv6InstanceIp() {
+        Object originalCachedIpAddress = ReflectionUtils.getStaticFieldValue(IpUtils.class, "cachedIpAddress");
+        ReflectionUtils.setStaticFieldValue(IpUtils.class, "cachedIpAddress", null);
+        System.setProperty(IpUtils.INSTANCE_IP, "2001:DB8:0:0:0:0:0:1");
+        try {
+            JobInstance actual = JobInstance.createLocalInstance();
+            assertThat(actual.getServerIp(), is("2001:db8::1"));
+            assertThat(actual.getJobInstanceId(), startsWith("2001:db8::1" + JobInstance.DELIMITER));
+            assertThat(actual.getJobInstanceId().indexOf(JobInstance.DELIMITER), is(actual.getJobInstanceId().lastIndexOf(JobInstance.DELIMITER)));
+            assertThat(JobInstance.parseServerIp(actual.getJobInstanceId()), is(Optional.of("2001:db8::1")));
+            JobInstance unmarshalled = YamlEngine.unmarshal(YamlEngine.marshal(actual), JobInstance.class);
+            assertThat(unmarshalled.getJobInstanceId(), is(actual.getJobInstanceId()));
+            assertThat(unmarshalled.getServerIp(), is("2001:db8::1"));
+        } finally {
+            System.clearProperty(IpUtils.INSTANCE_IP);
+            ReflectionUtils.setStaticFieldValue(IpUtils.class, "cachedIpAddress", originalCachedIpAddress);
+        }
     }
     
     @Test

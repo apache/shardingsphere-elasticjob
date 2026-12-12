@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.lifecycle.internal.statistics;
 import lombok.RequiredArgsConstructor;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
+import org.apache.shardingsphere.elasticjob.kernel.infra.env.IpUtils;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.lifecycle.api.JobStatisticsAPI;
@@ -122,10 +123,11 @@ public final class JobStatisticsAPIImpl implements JobStatisticsAPI {
     
     @Override
     public Collection<JobBriefInfo> getJobsBriefInfo(final String ip) {
+        String serverIp = IpUtils.toCanonicalIp(ip);
         List<String> jobNames = regCenter.getChildrenKeys("/");
         List<JobBriefInfo> result = new ArrayList<>(jobNames.size());
         for (String each : jobNames) {
-            JobBriefInfo jobBriefInfo = getJobBriefInfoByJobNameAndIp(each, ip);
+            JobBriefInfo jobBriefInfo = getJobBriefInfoByJobNameAndIp(each, serverIp);
             if (null != jobBriefInfo) {
                 result.add(jobBriefInfo);
             }

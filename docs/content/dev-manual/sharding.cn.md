@@ -23,7 +23,7 @@ chapter = true
 `JobShardingStrategy#sharding` 的 `jobInstances` 参数是所有参与分片的作业实例。
 自定义分片策略可以通过 `JobInstance` 识别作业实例，从而将分片项分配给指定的作业实例，例如按机房或单元分片：
 
-- `JobInstance#getServerIp()`：作业实例所在作业服务器的 IP 地址。可通过系统属性 `elasticjob.instance.ip` 或环境变量 `ELASTICJOB_INSTANCE_IP` 指定。
+- `JobInstance#getServerIp()`：作业实例所在作业服务器的 IP 地址，是 IPv4 地址，或规范压缩写法的 IPv6 地址（例如 `2001:db8::1`）。可通过系统属性 `elasticjob.instance.ip` 或环境变量 `ELASTICJOB_INSTANCE_IP` 指定。
 - `JobInstance#getLabels()`：作业实例的标签，多个标签以逗号分隔，没有配置标签时为 `null`。可通过系统属性 `elasticjob.instance.labels` 或环境变量 `ELASTICJOB_INSTANCE_LABELS` 配置。
 
 这些配置的详细说明请参考[部署指南](/cn/user-manual/operation/deploy-guide)。标签在作业实例启动时读取，修改后需要重启作业实例才能生效。

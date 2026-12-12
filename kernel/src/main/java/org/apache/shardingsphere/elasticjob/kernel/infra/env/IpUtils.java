@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.infra.env;
 
+import com.google.common.net.InetAddresses;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
@@ -31,7 +32,6 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.regex.Pattern;
 
 /**
  * IP address utility.
@@ -39,17 +39,20 @@ import java.util.regex.Pattern;
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class IpUtils {
     
+    /**
+     * Regular expression of IPv4 address.
+     */
     public static final String IP_REGEX = "((\\d|[1-9]\\d|1\\d{2}|2[0-4]\\d|25[0-5])(\\.(1\\d{2}|2[0-4]\\d|25[0-5]|[1-9]\\d|\\d)){3})";
     
     public static final String PREFERRED_NETWORK_INTERFACE = "elasticjob.preferred.network.interface";
     
     public static final String PREFERRED_NETWORK_IP = "elasticjob.preferred.network.ip";
     
+    public static final String PREFERRED_NETWORK_IPV6 = "elasticjob.preferred.network.ipv6";
+    
     public static final String INSTANCE_IP = "elasticjob.instance.ip";
     
     public static final String INSTANCE_IP_ENV = "ELASTICJOB_INSTANCE_IP";
-    
-    private static final Pattern IP_PATTERN = Pattern.compile(IP_REGEX);
     
     private static volatile String cachedIpAddress;
     
@@ -58,11 +61,19 @@ public final class IpUtils {
     /**
      * Get IP address for localhost.
      * 
-     * <p>The IPv4 address set by system property {@code elasticjob.instance.ip} or environment variable {@code ELASTICJOB_INSTANCE_IP} is used if present,
+     * <p>The IPv4 or IPv6 address set by system property {@code elasticjob.instance.ip} or environment variable {@code ELASTICJOB_INSTANCE_IP} is used if present,
      * it does not need to belong to a local network interface. Otherwise, the IP address is detected from the local network interfaces.</p>
      * 
+     * <p>An IPv4 address is detected first, and an IPv6 address is detected if there is no available IPv4 address.
+     * If system property {@code elasticjob.preferred.network.ipv6} is {@code true}, an IPv6 address is detected first instead.
+     * Loopback, link-local and multicast IPv6 addresses are never detected.
+     * A link-local IPv4 address is detected only if there is no other available address.</p>
+     * 
+     * <p>An IPv6 address is returned in the canonical compressed form without zone ID, such as {@code 2001:db8::1},
+     * so that the same address always has the same text.</p>
+     * 
      * @return IP address for localhost
-     * @throws HostException if the configured IP address is not a valid IPv4 address, or no valid IP address is detected
+     * @throws HostException if the configured IP address is invalid, or no available IP address is detected
      */
     public static String getIp() {
         if (null != cachedIpAddress) {
@@ -73,28 +84,58 @@ public final class IpUtils {
             cachedIpAddress = checkInstanceIp(instanceIp.get());
             return cachedIpAddress;
         }
-        NetworkInterface networkInterface = findNetworkInterface();
-        if (null != networkInterface) {
-            Enumeration<InetAddress> ipAddresses = networkInterface.getInetAddresses();
-            while (ipAddresses.hasMoreElements()) {
-                InetAddress ipAddress = ipAddresses.nextElement();
-                if (isValidAddress(ipAddress) && isPreferredAddress(ipAddress)) {
-                    cachedIpAddress = ipAddress.getHostAddress();
-                    return cachedIpAddress;
-                }
-            }
+        boolean preferIpv6 = Boolean.getBoolean(PREFERRED_NETWORK_IPV6);
+        Optional<String> result = findIp(preferIpv6, false);
+        if (!result.isPresent()) {
+            result = findIp(!preferIpv6, false);
         }
-        throw new HostException("ip is null");
+        if (!result.isPresent()) {
+            // A link-local IPv4 address, which a host gets without DHCP, is the last resort.
+            result = findIp(false, true);
+        }
+        cachedIpAddress = result.orElseThrow(() -> new HostException("ip is null"));
+        return cachedIpAddress;
+    }
+    
+    /**
+     * Convert an IP address given by a caller to the text in which servers are stored.
+     *
+     * @param ip IP address, which may be {@code null}
+     * @return canonical compressed form without zone ID and brackets of an IPv6 address, anything else unchanged
+     */
+    public static String toCanonicalIp(final String ip) {
+        if (null == ip || !ip.contains(":")) {
+            return ip;
+        }
+        // Servers are stored without zone ID, and the zone ID of a caller may not name a network interface of this host. Brackets are taken from URLs.
+        String address = removeZoneId(ip.startsWith("[") && ip.endsWith("]") ? ip.substring(1, ip.length() - 1) : ip);
+        return InetAddresses.isInetAddress(address) ? InetAddresses.toAddrString(InetAddresses.forString(address)) : ip;
     }
     
     private static String checkInstanceIp(final String instanceIp) {
-        if (!IP_PATTERN.matcher(instanceIp).matches()) {
-            throw new HostException(String.format("Invalid IPv4 address `%s` set by system property `%s` or environment variable `%s`.", instanceIp, INSTANCE_IP, INSTANCE_IP_ENV));
+        if (!InetAddresses.isInetAddress(instanceIp) || instanceIp.contains("%")) {
+            throw new HostException(String.format("Invalid IP address `%s` set by system property `%s` or environment variable `%s`. It must be an IPv4 address or an IPv6 address without zone ID.",
+                    instanceIp, INSTANCE_IP, INSTANCE_IP_ENV));
         }
-        return instanceIp;
+        return InetAddresses.toAddrString(InetAddresses.forString(instanceIp));
     }
     
-    private static NetworkInterface findNetworkInterface() {
+    private static Optional<String> findIp(final boolean ipv6, final boolean linkLocalAllowed) {
+        NetworkInterface networkInterface = findNetworkInterface(ipv6, linkLocalAllowed);
+        if (null == networkInterface) {
+            return Optional.empty();
+        }
+        Enumeration<InetAddress> ipAddresses = networkInterface.getInetAddresses();
+        while (ipAddresses.hasMoreElements()) {
+            InetAddress ipAddress = ipAddresses.nextElement();
+            if (isValidAddress(ipAddress, ipv6, linkLocalAllowed) && isPreferredAddress(ipAddress)) {
+                return Optional.of(getAddressText(ipAddress));
+            }
+        }
+        return Optional.empty();
+    }
+    
+    private static NetworkInterface findNetworkInterface(final boolean ipv6, final boolean linkLocalAllowed) {
         Enumeration<NetworkInterface> interfaces;
         try {
             interfaces = NetworkInterface.getNetworkInterfaces();
@@ -117,18 +158,18 @@ public final class IpUtils {
             }
         }
         if (null == result) {
-            result = getFirstNetworkInterface(validNetworkInterfaces);
+            result = getFirstNetworkInterface(validNetworkInterfaces, ipv6, linkLocalAllowed);
         }
         return result;
     }
     
-    private static NetworkInterface getFirstNetworkInterface(final List<NetworkInterface> validNetworkInterfaces) {
+    private static NetworkInterface getFirstNetworkInterface(final List<NetworkInterface> validNetworkInterfaces, final boolean ipv6, final boolean linkLocalAllowed) {
         NetworkInterface result = null;
         for (NetworkInterface each : validNetworkInterfaces) {
             Enumeration<InetAddress> addresses = each.getInetAddresses();
             while (addresses.hasMoreElements()) {
                 InetAddress inetAddress = addresses.nextElement();
-                if (isValidAddress(inetAddress) && isPreferredAddress(inetAddress)) {
+                if (isValidAddress(inetAddress, ipv6, linkLocalAllowed) && isPreferredAddress(inetAddress)) {
                     result = each;
                     break;
                 }
@@ -161,14 +202,14 @@ public final class IpUtils {
         if (null == preferredNetworkIp) {
             return true;
         }
-        String hostAddress = inetAddress.getHostAddress();
+        String hostAddress = getAddressText(inetAddress);
         return hostAddress.startsWith(preferredNetworkIp) || hostAddress.matches(preferredNetworkIp);
     }
     
-    private static boolean isValidAddress(final InetAddress inetAddress) {
+    private static boolean isValidAddress(final InetAddress inetAddress, final boolean ipv6, final boolean linkLocalAllowed) {
         try {
-            return !inetAddress.isLoopbackAddress() && !inetAddress.isAnyLocalAddress()
-                    && !isIp6Address(inetAddress) && inetAddress.isReachable(100);
+            return ipv6 == isIp6Address(inetAddress) && !inetAddress.isLoopbackAddress() && !inetAddress.isAnyLocalAddress()
+                    && (linkLocalAllowed || !inetAddress.isLinkLocalAddress()) && !(ipv6 && inetAddress.isMulticastAddress()) && inetAddress.isReachable(100);
         } catch (final IOException ex) {
             return false;
         }
@@ -176,6 +217,19 @@ public final class IpUtils {
     
     private static boolean isIp6Address(final InetAddress ipAddress) {
         return ipAddress instanceof Inet6Address;
+    }
+    
+    private static String getAddressText(final InetAddress inetAddress) {
+        String result = inetAddress.getHostAddress();
+        if (!isIp6Address(inetAddress)) {
+            return result;
+        }
+        return InetAddresses.toAddrString(InetAddresses.forString(removeZoneId(result)));
+    }
+    
+    private static String removeZoneId(final String ip) {
+        int zoneIdIndex = ip.indexOf('%');
+        return -1 == zoneIdIndex ? ip : ip.substring(0, zoneIdIndex);
     }
     
     /**

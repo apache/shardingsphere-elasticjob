@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.lifecycle.internal.operate;
 
 import com.google.common.base.Preconditions;
+import org.apache.shardingsphere.elasticjob.kernel.infra.env.IpUtils;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
@@ -49,12 +50,12 @@ public final class JobOperateAPIImpl implements JobOperateAPI {
     
     @Override
     public void disable(final String jobName, final String serverIp) {
-        disableOrEnableJobs(jobName, serverIp, true);
+        disableOrEnableJobs(jobName, IpUtils.toCanonicalIp(serverIp), true);
     }
     
     @Override
     public void enable(final String jobName, final String serverIp) {
-        disableOrEnableJobs(jobName, serverIp, false);
+        disableOrEnableJobs(jobName, IpUtils.toCanonicalIp(serverIp), false);
     }
     
     private void disableOrEnableJobs(final String jobName, final String serverIp, final boolean disabled) {
@@ -92,6 +93,10 @@ public final class JobOperateAPIImpl implements JobOperateAPI {
     
     @Override
     public void shutdown(final String jobName, final String serverIp) {
+        shutdownInstances(jobName, IpUtils.toCanonicalIp(serverIp));
+    }
+    
+    private void shutdownInstances(final String jobName, final String serverIp) {
         Preconditions.checkArgument(null != jobName || null != serverIp, "At least indicate jobName or serverIp.");
         if (null != jobName && null != serverIp) {
             JobNodePath jobNodePath = new JobNodePath(jobName);
@@ -126,7 +131,11 @@ public final class JobOperateAPIImpl implements JobOperateAPI {
     
     @Override
     public void remove(final String jobName, final String serverIp) {
-        shutdown(jobName, serverIp);
+        removeServers(jobName, IpUtils.toCanonicalIp(serverIp));
+    }
+    
+    private void removeServers(final String jobName, final String serverIp) {
+        shutdownInstances(jobName, serverIp);
         if (null != jobName && null != serverIp) {
             regCenter.remove(new JobNodePath(jobName).getServerNodePath(serverIp));
         } else if (null != jobName) {

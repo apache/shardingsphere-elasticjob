@@ -176,6 +176,15 @@ class JobStatisticsAPIImplTest {
     }
     
     @Test
+    void assertGetJobsBriefInfoByIpv6InAnotherForm() {
+        when(regCenter.getChildrenKeys("/")).thenReturn(Collections.singletonList("test_job"));
+        when(regCenter.isExisted("/test_job/servers/2001:db8::1")).thenReturn(true);
+        when(regCenter.getChildrenKeys("/test_job/instances")).thenReturn(Collections.singletonList("2001:db8::1@-@defaultInstance"));
+        when(regCenter.getDirectly("/test_job/instances/2001:db8::1@-@defaultInstance")).thenReturn("jobInstanceId: 2001:db8::1@-@defaultInstance\nserverIp: 2001:db8::1\n");
+        assertThat(jobStatisticsAPI.getJobsBriefInfo("2001:DB8:0:0:0:0:0:1").iterator().next().getInstanceCount(), is(1));
+    }
+    
+    @Test
     void assertGetJobsBriefInfoByIpWhenInstanceDisappears() {
         when(regCenter.getChildrenKeys("/")).thenReturn(Collections.singletonList("test_job"));
         when(regCenter.isExisted("/test_job/servers/ip1")).thenReturn(true);

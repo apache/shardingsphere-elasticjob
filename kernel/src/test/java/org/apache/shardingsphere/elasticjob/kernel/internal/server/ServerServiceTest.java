@@ -138,6 +138,16 @@ class ServerServiceTest {
     }
     
     @Test
+    void assertPersistOnlineForEnabledServerWithIpv6() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("2001:db8::1@-@0", null, "2001:db8::1"));
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        serverService.persistOnline(true);
+        verify(jobNodeStorage).fillJobNode("servers/2001:db8::1", ServerStatus.ENABLED.name());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
     void assertHasAvailableServers() {
         when(jobNodeStorage.getJobNodeChildrenKeys("servers")).thenReturn(Arrays.asList("127.0.0.1", "127.0.0.2", "127.0.0.3"));
         when(jobNodeStorage.getJobNodeData("servers/127.0.0.1")).thenReturn(ServerStatus.DISABLED.name());
@@ -206,6 +216,29 @@ class ServerServiceTest {
     }
     
     @Test
+    void assertIsAvailableServerWithIpv6() {
+        when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Collections.singletonList("2001:db8::1@-@0"));
+        when(jobNodeStorage.getJobNodeData("servers/2001:db8::1")).thenReturn(ServerStatus.ENABLED.name());
+        assertTrue(serverService.isAvailableServer("2001:db8::1"));
+    }
+    
+    @Test
+    void assertIsNotAvailableServerWhenOnlyInstanceOfIpv6ServerWithSameIpPrefixIsOnline() {
+        when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Collections.singletonList("2001:db8::10@-@0"));
+        when(jobNodeStorage.getJobNodeData("servers/2001:db8::1")).thenReturn(ServerStatus.ENABLED.name());
+        assertFalse(serverService.isAvailableServer("2001:db8::1"));
+    }
+    
+    @Test
+    void assertHasAvailableServersWithIpv6() {
+        when(jobNodeStorage.getJobNodeChildrenKeys("servers")).thenReturn(Arrays.asList("2001:db8::1", "fd00::", "192.0.2.1"));
+        when(jobNodeStorage.getJobNodeData("servers/2001:db8::1")).thenReturn(ServerStatus.DISABLED.name());
+        when(jobNodeStorage.getJobNodeData("servers/fd00::")).thenReturn(ServerStatus.ENABLED.name());
+        when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Arrays.asList("2001:db8::1@-@0", "fd00::@-@0"));
+        assertTrue(serverService.hasAvailableServers());
+    }
+    
+    @Test
     void assertIsNotEnableServer() {
         when(jobNodeStorage.getJobNodeData("servers/127.0.0.1")).thenReturn("", ServerStatus.DISABLED.name());
         assertFalse(serverService.isEnableServer("127.0.0.1"));
@@ -230,5 +263,16 @@ class ServerServiceTest {
         assertThat(serverService.removeOfflineServers(), is(1));
         verify(jobNodeStorage).removeJobNodeIfExisted("servers/127.0.0.1");
         verify(jobNodeStorage, times(0)).removeJobNodeIfExisted("servers/127.0.0.10");
+    }
+    
+    @Test
+    void assertRemoveOfflineServersWithIpv6() {
+        when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Arrays.asList("2001:db8::10@-@0", "fd00::@-@0"));
+        when(jobNodeStorage.getJobNodeChildrenKeys("servers")).thenReturn(Arrays.asList("2001:db8::1", "2001:db8::10", "fd00::"));
+        when(jobNodeStorage.getJobNodeDataDirectly("servers/2001:db8::1")).thenReturn(ServerStatus.ENABLED.name());
+        assertThat(serverService.removeOfflineServers(), is(1));
+        verify(jobNodeStorage).removeJobNodeIfExisted("servers/2001:db8::1");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted("servers/2001:db8::10");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted("servers/fd00::");
     }
 }

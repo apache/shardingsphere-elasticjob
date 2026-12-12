@@ -75,6 +75,20 @@ class InstanceServiceTest {
     }
     
     @Test
+    void assertPersistOnlineWithIpv6() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("2001:db8::1@-@0", null, "2001:db8::1"));
+        instanceService.persistOnline();
+        verify(jobNodeStorage).fillEphemeralJobNode("instances/2001:db8::1@-@0", "jobInstanceId: 2001:db8::1@-@0\nserverIp: 2001:db8::1\n");
+    }
+    
+    @Test
+    void assertPersistOnlineWithIpv6EndingWithColons() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("fd00::@-@0", null, "fd00::"));
+        instanceService.persistOnline();
+        verify(jobNodeStorage).fillEphemeralJobNode("instances/fd00::@-@0", "jobInstanceId: fd00::@-@0\nserverIp: 'fd00::'\n");
+    }
+    
+    @Test
     void assertRemoveInstance() {
         instanceService.removeInstance();
         verify(jobNodeStorage).removeJobNodeIfExisted("instances/127.0.0.1@-@0");
@@ -104,6 +118,25 @@ class InstanceServiceTest {
         assertThat(actual.get(0).getLabels(), is("zone-a,gpu"));
         assertThat(actual.get(1).getServerIp(), is("192.0.2.2"));
         assertNull(actual.get(1).getLabels());
+    }
+    
+    @Test
+    void assertGetAvailableJobInstancesWithIpv6() {
+        JobInstance ipv6JobInstance = new JobInstance("2001:db8::1@-@1-0123abcd", "zone-a", "2001:db8::1");
+        JobInstance ipv6EndingWithColonsJobInstance = new JobInstance("fd00::@-@1-4567cdef", null, "fd00::");
+        JobInstance disabledJobInstance = new JobInstance("2001:db8::10@-@1-89ab0123", null, "2001:db8::10");
+        when(jobNodeStorage.getJobNodeChildrenKeys(InstanceNode.ROOT)).thenReturn(
+                Arrays.asList(ipv6JobInstance.getJobInstanceId(), ipv6EndingWithColonsJobInstance.getJobInstanceId(), disabledJobInstance.getJobInstanceId()));
+        when(jobNodeStorage.getJobNodeData("instances/2001:db8::1@-@1-0123abcd")).thenReturn(YamlEngine.marshal(ipv6JobInstance));
+        when(jobNodeStorage.getJobNodeData("instances/fd00::@-@1-4567cdef")).thenReturn(YamlEngine.marshal(ipv6EndingWithColonsJobInstance));
+        when(jobNodeStorage.getJobNodeData("instances/2001:db8::10@-@1-89ab0123")).thenReturn(YamlEngine.marshal(disabledJobInstance));
+        when(serverService.isEnableServer("2001:db8::1")).thenReturn(true);
+        when(serverService.isEnableServer("fd00::")).thenReturn(true);
+        List<JobInstance> actual = instanceService.getAvailableJobInstances();
+        assertThat(actual, is(Arrays.asList(ipv6JobInstance, ipv6EndingWithColonsJobInstance)));
+        assertThat(actual.get(0).getServerIp(), is("2001:db8::1"));
+        assertThat(actual.get(0).getLabels(), is("zone-a"));
+        assertThat(actual.get(1).getServerIp(), is("fd00::"));
     }
     
     @Test
