@@ -118,6 +118,17 @@ class NacosRegistryCenterTest {
     }
     
     @Test
+    void assertGetChildrenKeysWithIpv6Servers() {
+        registryCenter.persist("/job/servers/2001:db8::1", "ENABLED");
+        registryCenter.persist("/job/servers/fd00::", "DISABLED");
+        registryCenter.persist("/job/servers/192.168.0.1", "ENABLED");
+        registryCenter.persist("/job/instances/2001:db8::1@-@1234-0123abcd", "instance");
+        assertThat(registryCenter.getChildrenKeys("/job/servers"), is(Arrays.asList("fd00::", "2001:db8::1", "192.168.0.1")));
+        assertThat(registryCenter.getChildrenKeys("/job/instances"), is(Collections.singletonList("2001:db8::1@-@1234-0123abcd")));
+        assertThat(registryCenter.getDirectly("/job/servers/2001:db8::1"), is("ENABLED"));
+    }
+    
+    @Test
     void assertRemove() {
         registryCenter.persist("/job/sharding/0/instance", "a");
         registryCenter.persist("/job/sharding/0/running", "a");
