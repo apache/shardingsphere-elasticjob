@@ -182,6 +182,23 @@ class DistributeOnceElasticJobListenerTest {
     }
     
     @Test
+    void assertWaitingForClearedCompletedInfoUsesItsOwnGuaranteeService() {
+        when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenReturn(true);
+        when(guaranteeService.isAllStarted()).thenReturn(true);
+        when(guaranteeService.registerComplete(Sets.newHashSet(0, 1))).thenReturn("registration_id");
+        when(guaranteeService.isCompletedRegistrationCleared("registration_id")).thenReturn(true);
+        when(guaranteeService.isRegisterCompleteSuccess(Sets.newHashSet(0, 1))).thenReturn(false);
+        when(guaranteeService.isJobRootNodeExisted()).thenReturn(true);
+        GuaranteeService otherGuaranteeService = mock(GuaranteeService.class);
+        lenient().when(otherGuaranteeService.isJobRootNodeExisted()).thenReturn(true);
+        distributeOnceElasticJobListener.beforeJobExecuted(shardingContexts);
+        distributeOnceElasticJobListener.setGuaranteeService(otherGuaranteeService);
+        distributeOnceElasticJobListener.afterJobExecuted(shardingContexts);
+        verify(guaranteeService).isJobRootNodeExisted();
+        verifyNoInteractions(otherGuaranteeService);
+    }
+    
+    @Test
     void assertNextExecutionUsesTheGuaranteeServiceOfTheNewJob() {
         when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenReturn(true);
         when(guaranteeService.isAllStarted()).thenReturn(true);
