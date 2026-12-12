@@ -62,6 +62,8 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -89,6 +91,7 @@ import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
@@ -985,6 +988,7 @@ class ElasticJobExecutorTest {
             }
             awaitExecutorIdle(executor);
             verify(jobItemExecutor, times(1)).process(any(), any(), any(), any());
+            verify(jobFacade, times(1)).releaseRunningNodeIfOwned(1, jobInstanceId);
             // Sharding item 0 returns after the execution has ended, so its running node is released then.
             Awaitility.await().atMost(5L, TimeUnit.SECONDS).untilAsserted(() -> verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId));
         } finally {
@@ -1031,6 +1035,114 @@ class ElasticJobExecutorTest {
         }
     }
     
+    @Test
+    @Timeout(10)
+    void assertExecuteKeepsRunningNodeOfQueuedShardingItemOfFailoverJobWhenInterrupted() throws InterruptedException, ExecutionException, TimeoutException {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        StuckJob stuckJob = new StuckJob(false, 0);
+        doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
+        String jobInstanceId = addJobInstanceToRegistry();
+        ElasticJobExecutor executor = createExecutorWithTimeout(0L, "SINGLE_THREAD", true);
+        try {
+            Thread executeThread = new Thread(executor::execute);
+            executeThread.start();
+            try {
+                assertTrue(stuckJob.awaitStarted());
+                executeThread.interrupt();
+                executeThread.join(TimeUnit.SECONDS.toMillis(5L));
+                assertFalse(executeThread.isAlive());
+                // Sharding item 1 is queued behind the stuck sharding item 0. It is never run by this job instance, and the failover of another instance takes it
+                // over, so its running node is kept.
+                verify(jobFacade, never()).releaseRunningNodeIfOwned(eq(1), anyString());
+            } finally {
+                stuckJob.release();
+            }
+            awaitExecutorIdle(executor);
+            verify(jobItemExecutor, times(1)).process(any(), any(), any(), any());
+            Awaitility.await().atMost(5L, TimeUnit.SECONDS).untilAsserted(() -> verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId));
+            verify(jobFacade, never()).releaseRunningNodeIfOwned(eq(1), anyString());
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertExecuteKeepsRunningNodesOfShardingItemsOfFailoverJobWhenPoolIsShutDown() {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        addJobInstanceToRegistry();
+        ElasticJobExecutor executor = createExecutorWithTimeout(0L, null, true);
+        try {
+            executor.shutdown();
+            executor.execute();
+            verify(jobItemExecutor, never()).process(any(), any(), any(), any());
+            // Neither sharding item runs on this job instance, but the failover of another instance takes them over, so their running nodes are kept.
+            verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
+            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertExecuteReleasesRunningNodesOfShardingItemsWhenPoolRejectsSubmissionWithoutTimeout() {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        String jobInstanceId = addJobInstanceToRegistry();
+        ElasticJobExecutor executor = createExecutorWithTimeout(0L, null);
+        replaceExecutorService(executor, createRejectingExecutorService());
+        try {
+            executor.execute();
+            verify(jobItemExecutor, never()).process(any(), any(), any(), any());
+            // The pool was shut down after it was checked, so no sharding item is submitted, and nobody runs them on this job instance.
+            verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId);
+            verify(jobFacade).releaseRunningNodeIfOwned(1, jobInstanceId);
+            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertExecuteSingleShardingItemInCallingThreadWhenPoolRejectsSubmissionWithTimeout() {
+        ShardingContexts shardingContexts = createSingleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        ElasticJobExecutor executor = createExecutorWithTimeout(60_000L, null);
+        replaceExecutorService(executor, createRejectingExecutorService());
+        executor.execute();
+        verify(jobItemExecutor).process(any(), any(), any(), any());
+        verify(jobFacade).registerJobCompleted(shardingContexts);
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertExecuteDoesNotStartMisfiredExecutionOnceShutdownIsPrepared() {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true, false);
+        ElasticJobExecutor executor = createExecutorWithTimeout(0L, null);
+        executor.prepareShutdown();
+        executor.execute();
+        // The misfired items are left to the next run of the job, instead of being started again while the job is shut down.
+        verify(jobItemExecutor, times(2)).process(any(), any(), any(), any());
+        verify(jobFacade, never()).clearMisfire(shardingContexts.getShardingItemParameters().keySet());
+    }
+    
+    private ExecutorService createRejectingExecutorService() {
+        ExecutorService result = mock(ExecutorService.class);
+        when(result.submit(any(Runnable.class))).thenThrow(new RejectedExecutionException("The pool has been shut down."));
+        return result;
+    }
+    
+    private void replaceExecutorService(final ElasticJobExecutor executor, final ExecutorService executorService) {
+        ExecutorServiceReloader executorServiceReloader = (ExecutorServiceReloader) ReflectionUtils.getFieldValue(executor, "executorServiceReloader");
+        ReflectionUtils.setFieldValue(executorServiceReloader, "executorService", executorService);
+    }
+    
     private String addJobInstanceToRegistry() {
         JobRegistry.getInstance().addJobInstance("test_job", JobInstance.createLocalInstance());
         return JobRegistry.getInstance().getJobInstance("test_job").getJobInstanceId();
@@ -1060,7 +1172,11 @@ class ElasticJobExecutorTest {
     }
     
     private ElasticJobExecutor createExecutorWithTimeout(final long executionTimeoutMillis, final String threadPoolType) {
-        JobConfiguration timeoutJobConfig = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?")
+        return createExecutorWithTimeout(executionTimeoutMillis, threadPoolType, false);
+    }
+    
+    private ElasticJobExecutor createExecutorWithTimeout(final long executionTimeoutMillis, final String threadPoolType, final boolean failover) {
+        JobConfiguration timeoutJobConfig = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(failover)
                 .jobErrorHandlerType("FOO").jobExecutorThreadPoolSizeProviderType(threadPoolType).executionTimeoutMillis(executionTimeoutMillis).build();
         when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(timeoutJobConfig);
         ElasticJobExecutor result = new ElasticJobExecutor(fooJob, timeoutJobConfig, jobFacade);

@@ -58,7 +58,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -129,7 +131,8 @@ public final class ElasticJobExecutor {
             jobErrorHandler.handleException(jobConfig.getJobName(), cause);
         }
         execute(jobConfig, shardingContexts, getExecutionSource(shardingContexts.getTaskId()));
-        while (jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())) {
+        // Misfired executions are not started once the job is shut down, they are left to the next run of the job.
+        while (!isShuttingDown() && jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())) {
             jobFacade.clearMisfire(shardingContexts.getShardingItemParameters().keySet());
             execute(jobConfig, shardingContexts, ExecutionSource.MISFIRE);
         }
@@ -166,7 +169,7 @@ public final class ElasticJobExecutor {
             // The flag is restored afterwards, as it is for the job.
             boolean interrupted = Thread.interrupted();
             try {
-                reportCompletion(shardingContexts, executions, itemsAwaited, itemErrorMessages);
+                reportCompletion(jobConfig, shardingContexts, executions, itemsAwaited, itemErrorMessages);
                 if (itemErrorMessages.isEmpty()) {
                     jobFacade.postJobStatusTraceEvent(taskId, State.TASK_FINISHED, "");
                 } else {
@@ -181,9 +184,10 @@ public final class ElasticJobExecutor {
     }
     
     // The sharding items which have returned report their completion. The ones still executing keep their running nodes, which are released when they
-    // return. The ones which have not started are abandoned, so they never run on this job instance, and their running nodes are released at once.
-    private void reportCompletion(final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions, final boolean itemsAwaited,
-                                  final Map<Integer, String> itemErrorMessages) {
+    // return. The ones which have not started are abandoned, so they never run on this job instance. Their running nodes are released at once, unless
+    // the job has failover: the failover of another instance takes them over, as it takes over the running nodes of an instance which is gone.
+    private void reportCompletion(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,
+                                  final boolean itemsAwaited, final Map<Integer, String> itemErrorMessages) {
         if (itemsAwaited) {
             jobFacade.registerJobCompleted(shardingContexts);
             return;
@@ -194,7 +198,7 @@ public final class ElasticJobExecutor {
             if (ShardingItemExecution.Outcome.FINISHED == outcome) {
                 finishedItemParameters.put(each.getItem(), shardingContexts.getShardingItemParameters().get(each.getItem()));
             } else {
-                if (ShardingItemExecution.Outcome.NOT_RUN == outcome) {
+                if (ShardingItemExecution.Outcome.NOT_RUN == outcome && !jobConfig.isFailover()) {
                     releaseRunningNode(each);
                 }
                 itemErrorMessages.putIfAbsent(each.getItem(), ExceptionUtils.transform(new InterruptedException(String.format(
@@ -225,16 +229,16 @@ public final class ElasticJobExecutor {
         CountDownLatch latch = new CountDownLatch(executions.size());
         for (ShardingItemExecution each : executions) {
             ExecutorService executorService = executorServiceReloader.getExecutorService();
-            if (executorService.isShutdown()) {
-                return false;
-            }
-            executorService.submit(() -> {
+            Future<?> future = executorService.isShutdown() ? null : trySubmit(executorService, () -> {
                 try {
                     processItem(jobConfig, shardingContexts, each, itemErrorMessages);
                 } finally {
                     latch.countDown();
                 }
             });
+            if (null == future) {
+                return false;
+            }
         }
         try {
             latch.await();
@@ -242,6 +246,15 @@ public final class ElasticJobExecutor {
         } catch (final InterruptedException ex) {
             Thread.currentThread().interrupt();
             return false;
+        }
+    }
+    
+    // The pool may be shut down after it has been checked, in which case the task is not submitted, and null is returned.
+    private Future<?> trySubmit(final ExecutorService executorService, final Runnable task) {
+        try {
+            return executorService.submit(task);
+        } catch (final RejectedExecutionException ignored) {
+            return null;
         }
     }
     
@@ -262,7 +275,11 @@ public final class ElasticJobExecutor {
         List<ShardingItemExecution> submittedExecutions = new ArrayList<>(executions.size());
         for (ShardingItemExecution each : executions) {
             ExecutorService executorService = executorServiceReloader.getExecutorService();
-            if (executorService.isShutdown()) {
+            Future<?> future = executorService.isShutdown() ? null : trySubmit(executorService, () -> {
+                each.start(startedExecutions);
+                processItem(jobConfig, shardingContexts, each, itemErrorMessages);
+            });
+            if (null == future) {
                 // The pool is also shut down by its JVM shutdown hook, while the job may still run. As without timeout, an only sharding item is executed all the same.
                 if (1 == executions.size()) {
                     processItem(jobConfig, shardingContexts, each, itemErrorMessages);
@@ -270,10 +287,7 @@ public final class ElasticJobExecutor {
                 }
                 return false;
             }
-            each.setFuture(executorService.submit(() -> {
-                each.start(startedExecutions);
-                processItem(jobConfig, shardingContexts, each, itemErrorMessages);
-            }));
+            each.setFuture(future);
             submittedExecutions.add(each);
         }
         Collection<JobExecutionTimeoutException> timeoutExceptions = new LinkedList<>();
@@ -500,6 +514,10 @@ public final class ElasticJobExecutor {
      */
     public void prepareShutdown() {
         shuttingDownThread = Thread.currentThread();
+    }
+    
+    private boolean isShuttingDown() {
+        return null != shuttingDownThread;
     }
     
     /**

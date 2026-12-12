@@ -195,6 +195,44 @@ class OneOffJobBootstrapShutdownTest {
     }
     
     @Test
+    void assertShutdownKeepsRunningNodeOfQueuedShardingItemWhenFailoverIsEnabled() throws InterruptedException {
+        String jobName = "test_one_off_job_shutdown_with_queued_item_and_failover";
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        OneOffJobBootstrap bootstrap = new OneOffJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
+            started.countDown();
+            Uninterruptibles.awaitUninterruptibly(release);
+        }, JobConfiguration.newBuilder(jobName, 2).failover(true).jobExecutorThreadPoolSizeProviderType("SINGLE_THREAD").build());
+        bootstrap.execute();
+        assertTrue(started.await(30L, TimeUnit.SECONDS));
+        // Sharding item 1 is queued behind sharding item 0, so the shutdown drops it without running it.
+        bootstrap.shutdown();
+        release.countDown();
+        // The running node of sharding item 0 is removed once the job has reported the completion of its sharding items, so the running node of sharding item 1 is final by then.
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).untilAsserted(() -> assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/0/running")));
+        assertTrue(zkRegCenter.isExisted("/" + jobName + "/sharding/1/running"), "item 1 has not started, the failover of another instance takes it over, so its running node has to be kept");
+    }
+    
+    @Test
+    void assertShutdownReleasesRunningNodeOfQueuedShardingItemWhenFailoverIsDisabled() throws InterruptedException {
+        String jobName = "test_one_off_job_shutdown_with_queued_item_without_failover";
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        OneOffJobBootstrap bootstrap = new OneOffJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
+            started.countDown();
+            Uninterruptibles.awaitUninterruptibly(release);
+        }, JobConfiguration.newBuilder(jobName, 2).jobExecutorThreadPoolSizeProviderType("SINGLE_THREAD").build());
+        bootstrap.execute();
+        assertTrue(started.await(30L, TimeUnit.SECONDS));
+        // Sharding item 1 is queued behind sharding item 0, so the shutdown drops it without running it.
+        bootstrap.shutdown();
+        release.countDown();
+        // The running node of sharding item 0 is removed once the job has reported the completion of its sharding items, so the running node of sharding item 1 is final by then.
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).untilAsserted(() -> assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/0/running")));
+        assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/1/running"), "item 1 has not started, and nobody takes it over without failover, so its running node has to be released");
+    }
+    
+    @Test
     void assertInterruptionByJobDoesNotLeaveRunningNode() throws InterruptedException {
         String jobName = "test_one_off_job_interrupted_by_itself";
         CountDownLatch executed = new CountDownLatch(1);
