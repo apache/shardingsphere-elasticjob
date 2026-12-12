@@ -19,17 +19,20 @@ package org.apache.shardingsphere.elasticjob.bootstrap.type;
 
 import com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
 import org.apache.shardingsphere.elasticjob.test.util.EmbedTestingServer;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -141,16 +144,23 @@ class OneOffJobBootstrapShutdownTest {
         String jobName = "test_one_off_job_shutdown_with_item_finished";
         CountDownLatch started = new CountDownLatch(2);
         CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Thread> blockedItemThread = new AtomicReference<>();
         OneOffJobBootstrap bootstrap = new OneOffJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
-            started.countDown();
             // Sharding item 0 returns at once, but the execution still waits for sharding item 1, which is still executing when the job is shut down.
             if (1 == shardingContext.getShardingItem()) {
+                blockedItemThread.set(Thread.currentThread());
+                started.countDown();
                 Uninterruptibles.awaitUninterruptibly(release);
+            } else {
+                started.countDown();
             }
         }, JobConfiguration.newBuilder(jobName, 2).build());
         try {
             bootstrap.execute();
             assertTrue(started.await(30L, TimeUnit.SECONDS));
+            // Sharding item 0 has finished once no other thread than the one of sharding item 1 is processing sharding items.
+            ElasticJobExecutor executor = getJobExecutor(bootstrap);
+            Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> !executor.isProcessingItems(Collections.singletonList(blockedItemThread.get())));
             bootstrap.shutdown();
             Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/0/running")));
             assertTrue(zkRegCenter.isExisted("/" + jobName + "/sharding/1/running"), "item 1 is still executing, its running node has to be kept");
@@ -174,5 +184,9 @@ class OneOffJobBootstrapShutdownTest {
         } finally {
             bootstrap.shutdown();
         }
+    }
+    
+    private static ElasticJobExecutor getJobExecutor(final OneOffJobBootstrap bootstrap) {
+        return (ElasticJobExecutor) ReflectionUtils.getFieldValue(ReflectionUtils.getFieldValue(bootstrap, "jobScheduler"), "jobExecutor");
     }
 }

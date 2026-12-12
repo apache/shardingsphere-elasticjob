@@ -820,7 +820,13 @@ class ElasticJobExecutorTest {
         ShardingContexts shardingContexts = createMultipleShardingContexts();
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         StuckJob stuckJob = new StuckJob(false, 1);
-        doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
+        CountDownLatch firstItemStarted = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            if (0 == ((ShardingContext) invocation.getArgument(3)).getShardingItem()) {
+                firstItemStarted.countDown();
+            }
+            return stuckJob.answer(invocation);
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
         AtomicBoolean registrationInterrupted = new AtomicBoolean(true);
         doAnswer(invocation -> {
             registrationInterrupted.set(Thread.currentThread().isInterrupted());
@@ -833,6 +839,7 @@ class ElasticJobExecutorTest {
         });
         executeThread.start();
         try {
+            assertTrue(firstItemStarted.await(5L, TimeUnit.SECONDS));
             assertTrue(stuckJob.awaitStarted());
             // Sharding item 0 returns at once, so it has finished once no other thread than the one of sharding item 1 is processing sharding items.
             Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> !elasticJobExecutor.isProcessingItems(Collections.singletonList(stuckJob.getStuckThread())));
