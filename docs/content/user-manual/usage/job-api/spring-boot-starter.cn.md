@@ -79,6 +79,18 @@ elasticjob.jobs.dataflowJob.props.streaming.process=true
 不要写成 `elasticjob.jobs.dataflowJob.streaming-process=true`。
 这不是 Starter 的配置项，会被直接忽略且不会报错，作业仍以非流式方式执行。
 
+如果需要按固定的毫秒频率而不是 CRON 表达式触发作业，请配置 `fixedRateMillis` 代替 `cron`。
+两者互斥，其行为详见 [fixedRateMillis](/cn/user-manual/configuration)。
+
+```yaml
+elasticjob:
+  jobs:
+    fixedRateJob:
+      elasticJobClass: org.apache.shardingsphere.elasticjob.kernel.example.job.SpringBootSimpleJob
+      fixedRateMillis: 90000
+      shardingTotalCount: 3
+```
+
 ### 使用注解配置作业
 
 除了 `elasticjob.jobs` 配置，还可以用 `@ElasticJobConfiguration` 声明作业配置，
@@ -115,6 +127,7 @@ public class ElasticJobConfig {
   即使作业 Bean 已经通过普通组件扫描提前注册，扫描器也会复用它并注册对应的 Bootstrap。
 - Bootstrap Bean 名称默认为 `jobName`，且必须与被扫描的作业 Bean 名称不同。`cron` 非空时创建 `ScheduleJobBootstrap`，
   应用启动后自动调度；`cron` 为空时创建 `OneOffJobBootstrap`，需要手动触发。
+- `fixedRateMillis` 非零时同样创建 `ScheduleJobBootstrap`。`cron` 与 `fixedRateMillis` 互斥。
 - `registryCenter` 可选，用于指定 `CoordinatorRegistryCenter` Bean 名称。
   为空时按类型注入容器中唯一的 `CoordinatorRegistryCenter`。
 - 作业配置在运行时从注解解析（CGLIB 代理走超类回退）。Bean 定义中仅注册 Bean 引用以保持 Spring AOT 友好，注解类型由 GraalVM 可达性元数据覆盖，原生镜像下仍可工作。

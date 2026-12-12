@@ -8,6 +8,7 @@
 1. Bootstrap: Adds the abstract method `JobBootstrap#remove`, which shuts a job down and removes its data from the registry center - [#2600](https://github.com/apache/shardingsphere-elasticjob/pull/2600)
 1. Kernel: Adds the `maxWaitMillis` option, which bounds how long the sharding and leader election wait loops block, to `JobConfiguration` and to the YAML, Spring Boot, Spring Namespace and annotation configurations - [#2546](https://github.com/apache/shardingsphere-elasticjob/pull/2546)
 1. Registry Center: Removes `getRawClient` and `getRawCache` from the registry center API, `elasticjob-kernel` depends on `elasticjob-registry-center-api` instead of the ZooKeeper registry center, and a project that uses the kernel, an executor or tracing without `elasticjob-bootstrap` has to add a registry center provider itself - [#2596](https://github.com/apache/shardingsphere-elasticjob/pull/2596)
+1. Bootstrap: `OneOffJobBootstrap(regCenter, elasticJob)`, which reads the job configuration from `@ElasticJobConfiguration`, throws `IllegalArgumentException` for a job with a `cron` or a `fixedRateMillis`, like the other constructors - [#2598](https://github.com/apache/shardingsphere-elasticjob/pull/2598)
 
 ### Enhancements
 
@@ -16,6 +17,7 @@
 1. Build: Bump the JDK requirement for build time from JDK 8 to JDK 17 - [#2509](https://github.com/apache/shardingsphere-elasticjob/issues/2509)
 1. Kernel: Adds `shutdownAfterLastFire` to shut down a job whose CRON expression has no more fire times - [#2602](https://github.com/apache/shardingsphere-elasticjob/pull/2602)
 1. Build: Supports building ElasticJob GraalVM Native Images via GraalVM CE `25.0.2` - [#2520](https://github.com/apache/shardingsphere-elasticjob/pull/2520)
+1. Kernel: Adds `fixedRateMillis`, an alternative to `cron` to trigger a job at a fixed rate. Earlier versions cannot read a job configuration which sets it, so upgrade all the instances of a job before using it - [#2598](https://github.com/apache/shardingsphere-elasticjob/pull/2598)
 1. Registry Center: Support etcd as a registry center - [#2221](https://github.com/apache/shardingsphere-elasticjob/issues/2221)
 1. Kernel: `jobErrorHandlerType` accepts several types separated by commas - [#2594](https://github.com/apache/shardingsphere-elasticjob/pull/2594)
 1. Registry Center: Supports Nacos and in-memory storage as the registry center - [#2436](https://github.com/apache/shardingsphere-elasticjob/issues/2436)

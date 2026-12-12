@@ -67,6 +67,20 @@ class ClassPathJobScannerTest {
     }
     
     @Test
+    void assertScanFixedRateJob() {
+        DefaultListableBeanFactory registry = new DefaultListableBeanFactory();
+        ClassPathJobScanner scanner = new ClassPathJobScanner(registry);
+        scanner.scan("org.apache.shardingsphere.elasticjob.spring.core.scanner.fixture");
+        BeanDefinition scheduleJobBootstrap = registry.getBeanDefinition("fixedRateScannerJob");
+        assertThat(scheduleJobBootstrap.getBeanClassName(), is(ScheduleJobBootstrap.class.getName()));
+        assertThat(scheduleJobBootstrap.getInitMethodName(), is("schedule"));
+        ConstructorArgumentValues args = scheduleJobBootstrap.getConstructorArgumentValues();
+        assertThat(args.getArgumentCount(), is(3));
+        assertJobBeanReference(args, "scannerFixedRateJob");
+        assertJobConfigurationBeanDefinition(args, "scannerFixedRateJob");
+    }
+    
+    @Test
     void assertScanJobWithCustomRegistryCenterAndLabel() {
         DefaultListableBeanFactory registry = new DefaultListableBeanFactory();
         ClassPathJobScanner scanner = new ClassPathJobScanner(registry);

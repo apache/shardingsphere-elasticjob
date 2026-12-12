@@ -74,6 +74,7 @@ public final class JobStatisticsAPIImpl implements JobStatisticsAPI {
         JobConfiguration jobConfig = YamlEngine.unmarshal(jobConfigYaml, JobConfigurationPOJO.class).toJobConfiguration();
         result.setDescription(jobConfig.getDescription());
         result.setCron(jobConfig.getCron());
+        result.setFixedRateMillis(jobConfig.getFixedRateMillis());
         result.setInstanceCount(getJobInstanceCount(jobName));
         result.setShardingTotalCount(jobConfig.getShardingTotalCount());
         result.setStatus(getJobStatus(jobName));

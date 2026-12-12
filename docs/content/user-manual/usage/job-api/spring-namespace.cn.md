@@ -39,11 +39,19 @@ ElasticJob 提供自定义的 Spring 命名空间，可以与 Spring 容器配�
 </beans>
 ```
 
+也可以按固定的毫秒频率触发作业，请配置 `fixed-rate-millis` 代替 `cron`，两者互斥。
+其行为详见 [fixedRateMillis](/cn/user-manual/configuration)。
+
+```xml
+<elasticjob:job id="${myFixedRateJob.id}" job-ref="myJob" registry-center-ref="regCenter" sharding-total-count="${myFixedRateJob.shardingTotalCount}" fixed-rate-millis="${myFixedRateJob.fixedRateMillis}" />
+```
+
 ### 使用注解扫描配置作业
 
 也可以用 `@ElasticJobConfiguration` 声明作业配置，再用 `<elasticjob:job-scanner />` 按包扫描。
 `base-package` 支持单个包或逗号分隔的多个包。`cron` 非空时创建 `ScheduleJobBootstrap` 并自动调度，
 `cron` 为空时创建 `OneOffJobBootstrap` 需要手动触发。
+`fixedRateMillis` 非零时同样创建 `ScheduleJobBootstrap`。
 
 ```java
 @ElasticJobConfiguration(

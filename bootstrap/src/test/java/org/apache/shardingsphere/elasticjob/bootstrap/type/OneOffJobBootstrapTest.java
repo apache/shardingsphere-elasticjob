@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.bootstrap.type;
 
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import org.apache.shardingsphere.elasticjob.annotation.ElasticJobConfiguration;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.error.handler.normal.LogJobErrorHandler;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
@@ -26,6 +27,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobSchedule
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
+import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
 import org.apache.shardingsphere.elasticjob.test.util.EmbedTestingServer;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.infra.spi.exception.ServiceProviderNotFoundException;
@@ -71,6 +73,41 @@ class OneOffJobBootstrapTest {
     void assertConfigFailedWithCron() {
         assertThrows(IllegalArgumentException.class, () -> new OneOffJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
         }, JobConfiguration.newBuilder("test_one_off_job_execute_with_config_cron", SHARDING_TOTAL_COUNT).cron("0/5 * * * * ?").build()));
+    }
+    
+    @Test
+    void assertConfigFailedWithFixedRate() {
+        assertThrows(IllegalArgumentException.class, () -> new OneOffJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder("test_one_off_job_execute_with_config_fixed_rate", SHARDING_TOTAL_COUNT).fixedRateMillis(500L).build()));
+    }
+    
+    @Test
+    void assertConfigFailedWithCronForJobType() {
+        assertThrows(IllegalArgumentException.class, () -> new OneOffJobBootstrap(zkRegCenter, "SCRIPT",
+                JobConfiguration.newBuilder("test_one_off_job_type_with_config_cron", SHARDING_TOTAL_COUNT).cron("0/5 * * * * ?").build()));
+    }
+    
+    @Test
+    void assertConfigFailedWithFixedRateForJobType() {
+        assertThrows(IllegalArgumentException.class, () -> new OneOffJobBootstrap(zkRegCenter, "SCRIPT",
+                JobConfiguration.newBuilder("test_one_off_job_type_with_config_fixed_rate", SHARDING_TOTAL_COUNT).fixedRateMillis(500L).build()));
+    }
+    
+    @Test
+    void assertAnnotationConfigFailedWithCron() {
+        assertThrows(IllegalArgumentException.class, () -> new OneOffJobBootstrap(zkRegCenter, new CronAnnotationJob()));
+    }
+    
+    @Test
+    void assertAnnotationConfigFailedWithFixedRate() {
+        assertThrows(IllegalArgumentException.class, () -> new OneOffJobBootstrap(zkRegCenter, new FixedRateAnnotationJob()));
+    }
+    
+    @Test
+    void assertAnnotationConfigWithoutCronAndFixedRate() {
+        OneOffJobBootstrap oneOffJobBootstrap = new OneOffJobBootstrap(zkRegCenter, new OneOffAnnotationJob());
+        assertThat(((JobScheduler) ReflectionUtils.getFieldValue(oneOffJobBootstrap, "jobScheduler")).getJobConfig().getJobName(), is("test_one_off_job_annotation"));
+        oneOffJobBootstrap.shutdown();
     }
     
     @Test
@@ -152,5 +189,29 @@ class OneOffJobBootstrapTest {
     private void blockUtilFinish(final OneOffJobBootstrap oneOffJobBootstrap, final AtomicInteger counter) {
         Scheduler scheduler = getScheduler(oneOffJobBootstrap);
         Awaitility.await().pollDelay(100L, TimeUnit.MILLISECONDS).until(() -> 0 != counter.get() && scheduler.getCurrentlyExecutingJobs().isEmpty());
+    }
+    
+    @ElasticJobConfiguration(jobName = "test_one_off_job_annotation_with_cron", shardingTotalCount = SHARDING_TOTAL_COUNT, cron = "0/5 * * * * ?")
+    private static final class CronAnnotationJob implements SimpleJob {
+        
+        @Override
+        public void execute(final ShardingContext shardingContext) {
+        }
+    }
+    
+    @ElasticJobConfiguration(jobName = "test_one_off_job_annotation_with_fixed_rate", shardingTotalCount = SHARDING_TOTAL_COUNT, fixedRateMillis = 500L)
+    private static final class FixedRateAnnotationJob implements SimpleJob {
+        
+        @Override
+        public void execute(final ShardingContext shardingContext) {
+        }
+    }
+    
+    @ElasticJobConfiguration(jobName = "test_one_off_job_annotation", shardingTotalCount = SHARDING_TOTAL_COUNT)
+    private static final class OneOffAnnotationJob implements SimpleJob {
+        
+        @Override
+        public void execute(final ShardingContext shardingContext) {
+        }
     }
 }

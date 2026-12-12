@@ -18,7 +18,6 @@
 package org.apache.shardingsphere.elasticjob.bootstrap.type;
 
 import com.google.common.base.Preconditions;
-import com.google.common.base.Strings;
 import org.apache.shardingsphere.elasticjob.api.ElasticJob;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.bootstrap.JobBootstrap;
@@ -50,8 +49,9 @@ public final class ScheduleJobBootstrap implements JobBootstrap {
      * Schedule job.
      */
     public void schedule() {
-        Preconditions.checkArgument(!Strings.isNullOrEmpty(jobScheduler.getJobConfig().getCron()), "Cron can not be empty.");
-        jobScheduler.getJobScheduleController().scheduleJob(jobScheduler.getJobConfig().getCron(), jobScheduler.getJobConfig().getTimeZone());
+        JobConfiguration jobConfig = jobScheduler.getJobConfig();
+        Preconditions.checkArgument(jobConfig.isSchedule(), "Either cron or fixedRateMillis must be set.");
+        jobScheduler.getJobScheduleController().scheduleJob(jobConfig);
     }
     
     /**

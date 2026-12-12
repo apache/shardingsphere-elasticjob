@@ -43,6 +43,8 @@ public final class JobConfiguration {
     
     private final String timeZone;
     
+    private final long fixedRateMillis;
+    
     private final int shardingTotalCount;
     
     private final String shardingItemParameters;
@@ -98,6 +100,19 @@ public final class JobConfiguration {
         return new Builder(jobName, shardingTotalCount);
     }
     
+    /**
+     * Judge whether the job is triggered periodically by a CRON expression or a fixed rate.
+     *
+     * <p>
+     * A job without a CRON expression and a fixed rate is a one-off job, it only runs when it is triggered manually.
+     * </p>
+     *
+     * @return true if the job has a CRON expression or a fixed rate, false if the job is a one-off job
+     */
+    public boolean isSchedule() {
+        return !Strings.isNullOrEmpty(cron) || fixedRateMillis > 0;
+    }
+    
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     public static class Builder {
         
@@ -106,6 +121,8 @@ public final class JobConfiguration {
         private String cron;
         
         private String timeZone;
+        
+        private long fixedRateMillis;
         
         private final int shardingTotalCount;
         
@@ -174,6 +191,25 @@ public final class JobConfiguration {
             if (null != timeZone) {
                 this.timeZone = timeZone;
             }
+            return this;
+        }
+        
+        /**
+         * Set fixed rate in milliseconds, an alternative to CRON expression to control the job trigger time.
+         *
+         * <p>
+         * The job is triggered at every integer multiple of the fixed rate, counted from the epoch.
+         * So all job instances are triggered at the same moments, as long as the clocks of the servers are synchronized.
+         * A trigger missed because the previous execution is still running is skipped, and handled by misfire if it is enabled.
+         * Time zone does not take effect on fixed rate.
+         * Fixed rate and CRON expression are mutually exclusive, 0 means the fixed rate is not set.
+         * </p>
+         *
+         * @param fixedRateMillis fixed rate in milliseconds
+         * @return job configuration builder
+         */
+        public Builder fixedRateMillis(final long fixedRateMillis) {
+            this.fixedRateMillis = fixedRateMillis;
             return this;
         }
         
@@ -492,7 +528,10 @@ public final class JobConfiguration {
             Preconditions.checkArgument(!Strings.isNullOrEmpty(jobName), "jobName can not be empty.");
             Preconditions.checkArgument(shardingTotalCount > 0, "shardingTotalCount should larger than zero.");
             Preconditions.checkArgument(executionTimeoutMillis >= 0L, "executionTimeoutMillis can not be negative.");
-            return new JobConfiguration(jobName, cron, timeZone, shardingTotalCount, shardingItemParameters, jobParameter,
+            Preconditions.checkArgument(fixedRateMillis >= 0, "fixedRateMillis should not be negative, but was %s.", fixedRateMillis);
+            Preconditions.checkArgument(0 == fixedRateMillis || Strings.isNullOrEmpty(cron),
+                    "cron and fixedRateMillis are mutually exclusive, but cron was '%s' and fixedRateMillis was %s.", cron, fixedRateMillis);
+            return new JobConfiguration(jobName, cron, timeZone, fixedRateMillis, shardingTotalCount, shardingItemParameters, jobParameter,
                     monitorExecution, failover, misfire, maxTimeDiffSeconds, reconcileIntervalMinutes,
                     jobShardingStrategyType, jobExecutorThreadPoolSizeProviderType, jobErrorHandlerType, jobListenerTypes,
                     extraConfigurations, description, props, disabled, overwrite, label, staticSharding, maxWaitMillis, shutdownAfterLastFire, executionTimeoutMillis);
