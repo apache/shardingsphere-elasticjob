@@ -166,6 +166,22 @@ class DistributeOnceElasticJobListenerTest {
     }
     
     @Test
+    void assertExecutionLooksUpTheClearedRegistrationWithItsOwnGuaranteeService() {
+        when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenReturn(true);
+        when(guaranteeService.isAllStarted()).thenReturn(true);
+        // The completed registration is cleared before it is read back, so only the record of the job tells that it was written
+        when(guaranteeService.registerComplete(Sets.newHashSet(0, 1))).thenReturn("registration_id");
+        when(guaranteeService.isCompletedRegistrationCleared("registration_id")).thenReturn(true);
+        when(guaranteeService.isAllCompleted()).thenReturn(true);
+        GuaranteeService otherGuaranteeService = mock(GuaranteeService.class);
+        distributeOnceElasticJobListener.beforeJobExecuted(shardingContexts);
+        distributeOnceElasticJobListener.setGuaranteeService(otherGuaranteeService);
+        distributeOnceElasticJobListener.afterJobExecuted(shardingContexts);
+        verify(guaranteeService).isCompletedRegistrationCleared("registration_id");
+        verifyNoInteractions(otherGuaranteeService);
+    }
+    
+    @Test
     void assertNextExecutionUsesTheGuaranteeServiceOfTheNewJob() {
         when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenReturn(true);
         when(guaranteeService.isAllStarted()).thenReturn(true);
