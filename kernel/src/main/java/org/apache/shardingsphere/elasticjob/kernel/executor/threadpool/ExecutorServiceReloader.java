@@ -44,7 +44,8 @@ public final class ExecutorServiceReloader implements Closeable {
      * @param jobConfig job configuration
      */
     public synchronized void reloadIfNecessary(final JobConfiguration jobConfig) {
-        if (jobExecutorThreadPoolSizeProviderType.equals(jobConfig.getJobExecutorThreadPoolSizeProviderType())) {
+        // The configuration may name no type, which stands for the default one, or write it in lower case, so it is compared as resolved.
+        if (jobExecutorThreadPoolSizeProviderType.equals(findProvider(jobConfig).getType())) {
             return;
         }
         executorService.shutdownNow();
@@ -52,9 +53,13 @@ public final class ExecutorServiceReloader implements Closeable {
     }
     
     private void init(final JobConfiguration jobConfig) {
-        JobExecutorThreadPoolSizeProvider jobExecutorThreadPoolSizeProvider = TypedSPILoader.getService(JobExecutorThreadPoolSizeProvider.class, jobConfig.getJobExecutorThreadPoolSizeProviderType());
+        JobExecutorThreadPoolSizeProvider jobExecutorThreadPoolSizeProvider = findProvider(jobConfig);
         jobExecutorThreadPoolSizeProviderType = jobExecutorThreadPoolSizeProvider.getType();
         executorService = new ElasticJobExecutorService("elasticjob-" + jobConfig.getJobName(), jobExecutorThreadPoolSizeProvider.getSize()).createExecutorService();
+    }
+    
+    private JobExecutorThreadPoolSizeProvider findProvider(final JobConfiguration jobConfig) {
+        return TypedSPILoader.getService(JobExecutorThreadPoolSizeProvider.class, jobConfig.getJobExecutorThreadPoolSizeProviderType());
     }
     
     @Override
