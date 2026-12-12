@@ -368,7 +368,8 @@ class JobScheduleControllerTest {
     @Test
     void assertShutdownIfIdleWaitsForExecutionAssignment() throws SchedulerException, InterruptedException {
         final Scheduler realScheduler = createRealScheduler();
-        // The triggered execution has to be still running when shutdownIfIdle checks, which it only is while the job is blocked.
+        // shutdownIfIdle waits for the assignment in progress, which triggers the job once it is released.
+        // The job stays blocked until the check, so its triggered execution has not completed when shutdownIfIdle checks.
         final CountDownLatch jobReleaseLatch = new CountDownLatch(1);
         final JobScheduleController realJobScheduleController =
                 new JobScheduleController(realScheduler, createBlockingJobDetail(new AtomicInteger(), new CountDownLatch(1), jobReleaseLatch), "test_job_Trigger");
