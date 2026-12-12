@@ -35,6 +35,9 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -91,6 +94,14 @@ class ConfigurationServiceTest {
                 verify(jobNodeStorage).getJobRootNodeData();
             }
         });
+    }
+    
+    @Test
+    void assertSetUpJobConfigurationWithDuplicatedJobErrorHandlerTypes() {
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").overwrite(true).jobErrorHandlerType("LOG,LOG").build();
+        assertThrows(IllegalArgumentException.class, () -> configService.setUpJobConfiguration(ElasticJob.class.getName(), jobConfig));
+        verify(jobNodeStorage, never()).replaceJobNode(anyString(), any());
+        verify(jobNodeStorage, never()).replaceJobRootNode(anyString());
     }
     
     @Test

@@ -36,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -138,6 +139,16 @@ class JobConfigurationAPIImplTest {
             jobConfig.setShardingTotalCount(0);
             jobConfigAPI.updateJobConfiguration(jobConfig);
         });
+    }
+    
+    @Test
+    void assertUpdateJobConfigWithDuplicatedJobErrorHandlerTypes() {
+        JobConfigurationPOJO jobConfig = new JobConfigurationPOJO();
+        jobConfig.setJobName("test_job");
+        jobConfig.setShardingTotalCount(1);
+        jobConfig.setJobErrorHandlerType("LOG,log");
+        assertThrows(IllegalArgumentException.class, () -> jobConfigAPI.updateJobConfiguration(jobConfig));
+        verifyNoInteractions(regCenter);
     }
     
     @Test

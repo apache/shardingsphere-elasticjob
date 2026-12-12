@@ -60,7 +60,7 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 | reconcileIntervalMinutes          | int        | 10             | 修复作业服务器不一致状态服务调度间隔分钟 |
 | jobShardingStrategyType           | String     | AVG_ALLOCATION | 作业分片策略类型             |
 | jobExecutorThreadPoolSizeProviderType | String | CPU            | 作业线程池处理策略            |
-| jobErrorHandlerType               | String     |                | 作业错误处理策略             |
+| jobErrorHandlerType               | String     |                | 作业错误处理策略，多个策略以逗号分隔 |
 | jobListenerTypes                  | `Collection<String>` | 空（不使用监听器） | 作业监听器类型            |
 | description                       | String     |                | 作业描述信息               |
 | props                             | Properties |                | 作业属性配置信息             |
@@ -119,6 +119,8 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 详情请参见[内置线程池策略列表](/cn/user-manual/configuration/built-in-strategy/thread-pool)。
 
 **jobErrorHandlerType:**
+
+可以配置多个类型，以逗号分隔，例如 `EMAIL,DINGTALK,THROW`。多个策略按配置顺序依次执行，即使其中某个策略抛出异常，后面的策略仍会被执行。
 
 详情请参见[内置错误处理策略列表](/cn/user-manual/configuration/built-in-strategy/error-handler)。
 

@@ -132,9 +132,14 @@ public @interface ElasticJobConfiguration {
     String jobExecutorThreadPoolSizeProviderType() default "";
     
     /**
-     * Job thread pool handler type.
+     * Job error handler type.
      * 
-     * @return job error handler type
+     * <p>
+     * Multiple types can be separated by commas, such as {@code EMAIL,DINGTALK,THROW}.
+     * They are invoked one by one in the declared order, and all of them are invoked even if some fail.
+     * </p>
+     * 
+     * @return job error handler type, multiple types are separated by commas
      */
     String jobErrorHandlerType() default "";
     

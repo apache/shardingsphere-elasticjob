@@ -194,6 +194,8 @@ In the process of using ElasticJob, when the job is abnormal, the following erro
 | Wechat Enterprise Notification Strategy  | Send wechat message notification and do not interrupt job     |              |          |    Yes           |
 | Dingtalk Notification Strategy           | Send dingtalk message notification and do not interrupt job   |              |          |    Yes           |
 
+Multiple strategies can be configured for one job by separating the types with commas, such as `EMAIL,DINGTALK,THROW`. They are invoked one by one in the declared order, and a strategy that throws an exception does not prevent the following strategies from being invoked. Please refer to [here](/en/user-manual/configuration/built-in-strategy/error-handler/#multiple-error-handler-strategies) for more details.
+
 The following example shows how to configure the error-handling policy through the Spring namespace.
 
 
@@ -250,6 +252,19 @@ The following example shows how to configure the error-handling policy through t
             <prop key="dingtalk.secret">${secret}</prop>
             <prop key="dingtalk.connectTimeoutMilliseconds">${connectTimeoutMilliseconds}</prop>
             <prop key="dingtalk.readTimeoutMilliseconds">${readTimeoutMilliseconds}</prop>
+        </props>
+    </elasticjob:job>
+    
+    <!-- Multiple Error Handler Strategies, send the email and dingtalk notifications first, and then throw the exception -->
+    <elasticjob:job  ... job-error-handler-type="EMAIL,DINGTALK,THROW">
+        <props>
+            <prop key="email.host">${host}</prop>
+            <prop key="email.port">${port}</prop>
+            <prop key="email.username">${username}</prop>
+            <prop key="email.password">${password}</prop>
+            <prop key="email.from">${from}</prop>
+            <prop key="email.to">${to}</prop>
+            <prop key="dingtalk.webhook">${webhook}</prop>
         </props>
     </elasticjob:job>
 </beans>

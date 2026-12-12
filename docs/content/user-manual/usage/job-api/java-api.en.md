@@ -481,3 +481,31 @@ public class JobDemo {
     }
 }
 ```
+
+### Multiple Error Handler Strategies
+
+Multiple strategies can be configured for one job by separating the types with commas. They are invoked one by one in the declared order, and a strategy that throws an exception, such as `THROW`, does not prevent the following strategies from being invoked. Please refer to [here](/en/user-manual/configuration/built-in-strategy/error-handler/#multiple-error-handler-strategies) for more details.
+
+```java
+public class JobDemo {
+    
+    public static void main(String[] args) {
+        //  Scheduling Jobs
+        new ScheduleJobBootstrap(createRegistryCenter(), new MyJob(), createScheduleJobConfiguration()).schedule();
+    }
+    
+    private static JobConfiguration createScheduleJobConfiguration() {
+        // Create scheduling job configuration, send the email and dingtalk notifications first, and then throw the exception.
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("myScheduleJob", 3).cron("0/5 * * * * ?").jobErrorHandlerType("EMAIL,DINGTALK,THROW").build();
+        // The properties of the strategies are configured together, as in the email and dingtalk notification strategies above.
+        setEmailProperties(jobConfig);
+        setDingtalkProperties(jobConfig);
+        return jobConfig;
+    }
+
+    private static CoordinatorRegistryCenter createRegistryCenter() {
+        // create registry center.
+        ...
+    }
+}
+```

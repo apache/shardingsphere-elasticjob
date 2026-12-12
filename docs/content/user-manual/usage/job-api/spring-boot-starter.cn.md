@@ -322,3 +322,26 @@ elasticjob:
           connectTimeoutMilliseconds: 3000
           readTimeoutMilliseconds: 5000
 ```
+
+### 多个错误处理策略
+
+可以通过逗号分隔同时配置多个策略，它们按配置的顺序依次执行；某个策略抛出异常（例如 `THROW`）不会影响后面的策略继续执行。请参考 [这里](/cn/user-manual/configuration/built-in-strategy/error-handler/#多个错误处理策略) 了解更多。
+
+```yaml
+elasticjob:
+  regCenter:
+    ...
+  jobs:
+    ...
+    jobErrorHandlerType: EMAIL,DINGTALK,THROW
+    props:
+      email:
+        host: host
+        port: 465
+        username: username
+        password: password
+        from: from@xxx.xx
+        to: to1@xxx.xx,to2@xxx.xx
+      dingtalk:
+        webhook: you_webhook
+```

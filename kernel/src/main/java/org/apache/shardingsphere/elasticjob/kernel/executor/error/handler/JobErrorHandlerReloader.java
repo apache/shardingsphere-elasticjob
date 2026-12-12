@@ -20,9 +20,9 @@ package org.apache.shardingsphere.elasticjob.kernel.executor.error.handler;
 import lombok.Getter;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.spi.executor.error.handler.JobErrorHandler;
-import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 
 import java.io.Closeable;
+import java.util.List;
 import java.util.Properties;
 
 /**
@@ -30,13 +30,15 @@ import java.util.Properties;
  */
 public final class JobErrorHandlerReloader implements Closeable {
     
+    private List<String> types;
+    
     private Properties props;
     
     @Getter
     private JobErrorHandler jobErrorHandler;
     
     public JobErrorHandlerReloader(final JobConfiguration jobConfig) {
-        init(jobConfig);
+        init(JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType()), jobConfig.getProps());
     }
     
     /**
@@ -45,16 +47,19 @@ public final class JobErrorHandlerReloader implements Closeable {
      * @param jobConfig job configuration
      */
     public synchronized void reloadIfNecessary(final JobConfiguration jobConfig) {
-        if (jobErrorHandler.getType().equals(jobConfig.getJobErrorHandlerType()) && props.equals(jobConfig.getProps())) {
+        List<String> newTypes = JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());
+        if (types.equals(newTypes) && props.equals(jobConfig.getProps())) {
             return;
         }
-        jobErrorHandler.close();
-        init(jobConfig);
+        JobErrorHandler oldJobErrorHandler = jobErrorHandler;
+        init(newTypes, jobConfig.getProps());
+        oldJobErrorHandler.close();
     }
     
-    private void init(final JobConfiguration jobConfig) {
-        props = jobConfig.getProps();
-        jobErrorHandler = TypedSPILoader.getService(JobErrorHandler.class, jobConfig.getJobErrorHandlerType(), props);
+    private void init(final List<String> newTypes, final Properties newProps) {
+        jobErrorHandler = JobErrorHandlerFactory.newInstance(newTypes, newProps);
+        types = newTypes;
+        props = newProps;
     }
     
     @Override

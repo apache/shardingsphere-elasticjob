@@ -114,3 +114,36 @@ Maven 坐标：
 | dingtalk.secret                     | 签名的密钥                         | 否       | null     |
 | dingtalk.connectTimeoutMilliseconds | 与钉钉服务器建立连接的超时时间       | 否       | 3000 毫秒 |
 | dingtalk.readTimeoutMilliseconds    | 从钉钉服务器读取到可用资源的超时时间  | 否       | 5000 毫秒 |
+
+## 多个错误处理策略
+
+类型：多个类型以英文逗号分隔，例如 `EMAIL,DINGTALK,THROW`
+
+默认内置：是
+
+提供版本：3.0.6
+
+可以为同一个作业同时配置多个错误处理策略。例如先发送邮件和钉钉通知，最后抛出异常中断作业执行。
+
+* 多个策略按配置的顺序依次执行。
+* 某个策略抛出异常（例如 `THROW`）时，不会影响后面的策略继续执行。所有策略执行完毕后，抛出第一个异常，其余策略抛出的异常会作为 suppressed 异常附加到该异常上。因此 `THROW` 之后的策略仍会被执行。
+* 类型两侧的空格和空类型会被忽略，类型不区分大小写。同一个类型不能重复配置，否则作业启动失败，运维 API 也会拒绝写入这样的配置。由于逗号用于分隔多个类型，自定义 `JobErrorHandler` 的类型不能包含逗号。
+* 所有策略共用作业的 `props`。内置策略的属性分别以 `email.`、`dingtalk.`、`wechat.` 为前缀，可以放在一起配置。作业启动时，会分别使用各个策略的校验器校验属性。
+* 只配置一个类型时，行为与之前一致；未配置类型时使用默认的 `LOG` 策略。
+
+Maven 坐标：需要引入所使用的全部策略的依赖，以下示例需要引入 `elasticjob-error-handler-email` 和 `elasticjob-error-handler-dingtalk`。
+
+示例：
+
+```java
+JobConfiguration jobConfig = JobConfiguration.newBuilder("myScheduleJob", 3).cron("0/5 * * * * ?").jobErrorHandlerType("EMAIL,DINGTALK,THROW").build();
+jobConfig.getProps().setProperty("email.host", "host");
+jobConfig.getProps().setProperty("email.port", "465");
+jobConfig.getProps().setProperty("email.username", "username");
+jobConfig.getProps().setProperty("email.password", "password");
+jobConfig.getProps().setProperty("email.from", "from@xxx.xx");
+jobConfig.getProps().setProperty("email.to", "to@xxx.xx");
+jobConfig.getProps().setProperty("dingtalk.webhook", "you_webhook");
+```
+
+兼容性：ElasticJob 3.0.5 及更早版本只支持配置单个类型。作业配置保存在注册中心，如果其中配置了多个类型，这些版本的实例在启动时或每次执行前会因为找不到对应的错误处理策略而抛出 `ServiceProviderNotFoundException`。如果集群中存在不同版本的实例，请先升级所有实例，再配置多个类型。

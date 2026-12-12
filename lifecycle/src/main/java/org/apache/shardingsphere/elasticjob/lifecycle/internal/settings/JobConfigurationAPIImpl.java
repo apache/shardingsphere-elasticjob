@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.lifecycle.internal.settings;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
 import lombok.RequiredArgsConstructor;
+import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErrorHandlerFactory;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.lifecycle.api.JobConfigurationAPI;
@@ -54,6 +55,8 @@ public final class JobConfigurationAPIImpl implements JobConfigurationAPI {
             jobConfig.setExecutionTimeoutMillis(null);
         }
         JobNodePath jobNodePath = new JobNodePath(jobConfig.getJobName());
+        // Rejects a job error handler type listed more than once, which would stop every instance of the job from executing.
+        JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());
         regCenter.update(jobNodePath.getConfigNodePath(), YamlEngine.marshal(jobConfig));
     }
     

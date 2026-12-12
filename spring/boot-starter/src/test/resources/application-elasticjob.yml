@@ -41,6 +41,7 @@ elasticjob:
       elasticJobType: PRINT
       jobBootstrapBeanName: printTestJobBean
       shardingTotalCount: 3
+      jobErrorHandlerType: LOG,IGNORE
       props:
         print.content: "test print job"
     defaultBeanNameClassJob:

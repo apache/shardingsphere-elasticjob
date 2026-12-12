@@ -316,7 +316,13 @@ public final class JobConfiguration {
         /**
          * Set job error handler type.
          *
-         * @param jobErrorHandlerType job error handler type
+         * <p>
+         * Multiple types can be separated by commas, such as {@code EMAIL,DINGTALK,THROW}.
+         * They are invoked one by one in the declared order, and all of them are invoked even if some fail.
+         * The default job error handler is used if no type is specified.
+         * </p>
+         *
+         * @param jobErrorHandlerType job error handler type, multiple types are separated by commas
          * @return job configuration builder
          */
         public Builder jobErrorHandlerType(final String jobErrorHandlerType) {
