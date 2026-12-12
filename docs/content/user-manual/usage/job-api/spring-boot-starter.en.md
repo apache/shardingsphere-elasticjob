@@ -122,7 +122,7 @@ Notes:
 - Annotation attributes cover `timeZone`, `jobParameter`, `monitorExecution`, `failover`, `misfire`,
   `maxTimeDiffSeconds`, `reconcileIntervalMinutes`, `jobShardingStrategyType`,
   `jobExecutorThreadPoolSizeProviderType`, `jobErrorHandlerType`, `jobListenerTypes`,
-  `extraConfigurations`, `description`, `props`, `disabled`, `overwrite`, `label`, `staticSharding`, `maxWaitMillis`.
+  `extraConfigurations`, `description`, `props`, `disabled`, `overwrite`, `label`, `staticSharding`, `maxWaitMillis`, `executionTimeoutMillis`.
 - The attribute `shutdownAfterLastFire` shuts the job down on the local instance after its CRON expression has fired for the last time, see [Job Configuration](/en/user-manual/configuration).
 - Annotation jobs record trace events too when the container has a `TracingConfiguration` bean, for example after setting `elasticjob.tracing.type` to `RDB`.
   `elasticjob.tracing.includeJobNames` and `elasticjob.tracing.excludeJobNames` match the `jobName` of the annotation.

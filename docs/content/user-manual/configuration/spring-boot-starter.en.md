@@ -88,6 +88,7 @@ Configuration:
 | static-sharding                   | No       |
 | max-wait-millis                   | No       |
 | shutdown-after-last-fire          | No       |
+| execution-timeout-millis          | No       |
 
 **"elasticJobClass" and "elasticJobType" are mutually exclusive.**
 

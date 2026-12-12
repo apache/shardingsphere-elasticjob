@@ -57,7 +57,7 @@ new OneOffJobBootstrap(createRegistryCenter(), new MyOneOffJob()).execute();
 `monitorExecution`、`failover`、`misfire`、`maxTimeDiffSeconds`、`reconcileIntervalMinutes`、
 `jobShardingStrategyType`、`jobExecutorThreadPoolSizeProviderType`、`jobErrorHandlerType`、
 `jobListenerTypes`、`extraConfigurations`、`description`、`props`、`disabled`、`overwrite`、
-`label`、`staticSharding`、`maxWaitMillis`。
+`label`、`staticSharding`、`maxWaitMillis`、`executionTimeoutMillis`。
 其中 `registryCenter` 仅用于 Spring 扫描时选择注册中心 Bean，会被 `JobAnnotationBuilder` 忽略。
 注解属性 `shutdownAfterLastFire` 用于在 CRON 表达式最后一次触发后关闭本实例上的作业，详见[作业配置](/cn/user-manual/configuration)。
 

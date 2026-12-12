@@ -256,6 +256,7 @@ public final class JobScheduler {
             return;
         }
         shutdownStarted = true;
+        jobExecutor.prepareShutdown();
         // Stop the schedule controller before tearing down the registry center.
         jobScheduleController.shutdown(false);
         setUpFacade.tearDown();

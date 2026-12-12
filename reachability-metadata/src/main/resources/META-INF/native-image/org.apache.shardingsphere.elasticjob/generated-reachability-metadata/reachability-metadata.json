@@ -359,6 +359,10 @@
           "parameterTypes": []
         },
         {
+          "name": "getExecutionTimeoutMillis",
+          "parameterTypes": []
+        },
+        {
           "name": "getJobErrorHandlerType",
           "parameterTypes": []
         },
@@ -462,6 +466,12 @@
           "name": "setDisabled",
           "parameterTypes": [
             "boolean"
+          ]
+        },
+        {
+          "name": "setExecutionTimeoutMillis",
+          "parameterTypes": [
+            "java.lang.Long"
           ]
         },
         {
@@ -582,6 +592,12 @@
           "name": "setDisabled",
           "parameterTypes": [
             "boolean"
+          ]
+        },
+        {
+          "name": "setExecutionTimeoutMillis",
+          "parameterTypes": [
+            "java.lang.Long"
           ]
         },
         {
@@ -724,6 +740,12 @@
           "name": "setDisabled",
           "parameterTypes": [
             "boolean"
+          ]
+        },
+        {
+          "name": "setExecutionTimeoutMillis",
+          "parameterTypes": [
+            "java.lang.Long"
           ]
         },
         {
@@ -945,6 +967,12 @@
           ]
         },
         {
+          "name": "setExecutionTimeoutMillis",
+          "parameterTypes": [
+            "java.lang.Long"
+          ]
+        },
+        {
           "name": "setFailover",
           "parameterTypes": [
             "boolean"
@@ -1064,6 +1092,12 @@
           "name": "setDisabled",
           "parameterTypes": [
             "boolean"
+          ]
+        },
+        {
+          "name": "setExecutionTimeoutMillis",
+          "parameterTypes": [
+            "java.lang.Long"
           ]
         },
         {
@@ -1209,6 +1243,10 @@
           "parameterTypes": []
         },
         {
+          "name": "getExecutionTimeoutMillis",
+          "parameterTypes": []
+        },
+        {
           "name": "getJobErrorHandlerType",
           "parameterTypes": []
         },
@@ -1312,6 +1350,12 @@
           "name": "setDisabled",
           "parameterTypes": [
             "boolean"
+          ]
+        },
+        {
+          "name": "setExecutionTimeoutMillis",
+          "parameterTypes": [
+            "java.lang.Long"
           ]
         },
         {
@@ -1426,6 +1470,12 @@
           "name": "setDisabled",
           "parameterTypes": [
             "boolean"
+          ]
+        },
+        {
+          "name": "setExecutionTimeoutMillis",
+          "parameterTypes": [
+            "java.lang.Long"
           ]
         },
         {

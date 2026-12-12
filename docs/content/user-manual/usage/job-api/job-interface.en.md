@@ -137,3 +137,27 @@ When the job runs, it will output:
 ```
 execute from source : ejob, shardingContext : {"jobName":"scriptElasticDemoJob","shardingTotalCount":3,"jobParameter":"","shardingItem":0,"shardingParameter":"Beijing"}
 ```
+
+## Execution Timeout
+
+If the property `executionTimeoutMillis` is configured, the thread executing a sharding item is interrupted when the sharding item is still running after the timeout.
+Java cannot stop a thread forcibly, so the job has to respond to the interruption, otherwise it keeps running and occupying its thread.
+For details, see [Configuration](/en/user-manual/configuration).
+
+Blocking operations such as `Thread.sleep()`, `Object.wait()` and `BlockingQueue.take()` throw `InterruptedException` when the thread is interrupted. Let it propagate out of the job.
+Loops that do not block should check the interrupted flag.
+
+```java
+public class MyElasticJob implements SimpleJob {
+    
+    @Override
+    public void execute(ShardingContext context) {
+        for (Foo each : loadData(context)) {
+            if (Thread.currentThread().isInterrupted()) {
+                return;
+            }
+            process(each);
+        }
+    }
+}
+```

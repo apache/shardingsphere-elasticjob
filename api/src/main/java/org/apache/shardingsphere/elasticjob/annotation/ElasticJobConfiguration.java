@@ -211,4 +211,11 @@ public @interface ElasticJobConfiguration {
      * @return shutdown after last fire
      */
     boolean shutdownAfterLastFire() default false;
+    
+    /**
+     * Execution timeout in milliseconds of each sharding item, 0 means no timeout.
+     *
+     * @return execution timeout milliseconds
+     */
+    long executionTimeoutMillis() default 0L;
 }

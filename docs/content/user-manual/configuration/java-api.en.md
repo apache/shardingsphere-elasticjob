@@ -70,3 +70,4 @@ Configuration:
 | staticSharding                    | No                    |
 | maxWaitMillis                     | No                    |
 | shutdownAfterLastFire             | No                    |
+| executionTimeoutMillis            | No                    |

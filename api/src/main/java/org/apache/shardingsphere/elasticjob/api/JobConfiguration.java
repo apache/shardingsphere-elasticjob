@@ -85,6 +85,8 @@ public final class JobConfiguration {
     
     private final boolean shutdownAfterLastFire;
     
+    private final long executionTimeoutMillis;
+    
     /**
      * Create ElasticJob configuration builder.
      *
@@ -146,6 +148,8 @@ public final class JobConfiguration {
         private long maxWaitMillis = 60_000L;
         
         private boolean shutdownAfterLastFire;
+        
+        private long executionTimeoutMillis;
         
         /**
          * Cron expression.
@@ -455,6 +459,25 @@ public final class JobConfiguration {
         }
         
         /**
+         * Set execution timeout milliseconds of each sharding item.
+         *
+         * <p>
+         * The timeout is measured for each sharding item separately, from the time the sharding item starts to execute.
+         * When a sharding item is still running after the timeout, the thread executing it is interrupted,
+         * the sharding item is reported as failed to the event tracing and to the job error handler, and the job stops waiting for it.
+         * Interruption is cooperative: the job has to respond to it to stop, otherwise it keeps running and occupying its executor thread.
+         * 0 means no timeout.
+         * </p>
+         *
+         * @param executionTimeoutMillis execution timeout milliseconds of each sharding item
+         * @return ElasticJob configuration builder
+         */
+        public Builder executionTimeoutMillis(final long executionTimeoutMillis) {
+            this.executionTimeoutMillis = executionTimeoutMillis;
+            return this;
+        }
+        
+        /**
          * Build ElasticJob configuration.
          * 
          * @return ElasticJob configuration
@@ -462,10 +485,11 @@ public final class JobConfiguration {
         public final JobConfiguration build() {
             Preconditions.checkArgument(!Strings.isNullOrEmpty(jobName), "jobName can not be empty.");
             Preconditions.checkArgument(shardingTotalCount > 0, "shardingTotalCount should larger than zero.");
+            Preconditions.checkArgument(executionTimeoutMillis >= 0L, "executionTimeoutMillis can not be negative.");
             return new JobConfiguration(jobName, cron, timeZone, shardingTotalCount, shardingItemParameters, jobParameter,
                     monitorExecution, failover, misfire, maxTimeDiffSeconds, reconcileIntervalMinutes,
                     jobShardingStrategyType, jobExecutorThreadPoolSizeProviderType, jobErrorHandlerType, jobListenerTypes,
-                    extraConfigurations, description, props, disabled, overwrite, label, staticSharding, maxWaitMillis, shutdownAfterLastFire);
+                    extraConfigurations, description, props, disabled, overwrite, label, staticSharding, maxWaitMillis, shutdownAfterLastFire, executionTimeoutMillis);
         }
     }
 }

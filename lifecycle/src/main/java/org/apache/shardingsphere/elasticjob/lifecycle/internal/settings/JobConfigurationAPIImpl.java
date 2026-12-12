@@ -47,6 +47,12 @@ public final class JobConfigurationAPIImpl implements JobConfigurationAPI {
     public void updateJobConfiguration(final JobConfigurationPOJO jobConfig) {
         Preconditions.checkArgument(!Strings.isNullOrEmpty(jobConfig.getJobName()), "jobName can not be empty.");
         Preconditions.checkArgument(jobConfig.getShardingTotalCount() > 0, "shardingTotalCount should larger than zero.");
+        Long executionTimeoutMillis = jobConfig.getExecutionTimeoutMillis();
+        Preconditions.checkArgument(null == executionTimeoutMillis || executionTimeoutMillis >= 0L, "executionTimeoutMillis can not be negative.");
+        // 0 means no timeout, leave it out of the YAML like the job instances do, so that versions which do not know the field can read the configuration.
+        if (Long.valueOf(0L).equals(executionTimeoutMillis)) {
+            jobConfig.setExecutionTimeoutMillis(null);
+        }
         JobNodePath jobNodePath = new JobNodePath(jobConfig.getJobName());
         regCenter.update(jobNodePath.getConfigNodePath(), YamlEngine.marshal(jobConfig));
     }
