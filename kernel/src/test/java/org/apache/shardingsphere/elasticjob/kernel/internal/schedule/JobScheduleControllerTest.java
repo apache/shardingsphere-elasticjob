@@ -368,8 +368,10 @@ class JobScheduleControllerTest {
     @Test
     void assertShutdownIfIdleWaitsForExecutionAssignment() throws SchedulerException, InterruptedException {
         final Scheduler realScheduler = createRealScheduler();
+        // The triggered execution has to be still running when shutdownIfIdle checks, which it only is while the job is blocked.
+        final CountDownLatch jobReleaseLatch = new CountDownLatch(1);
         final JobScheduleController realJobScheduleController =
-                new JobScheduleController(realScheduler, createBlockingJobDetail(new AtomicInteger(), new CountDownLatch(1), new CountDownLatch(0)), "test_job_Trigger");
+                new JobScheduleController(realScheduler, createBlockingJobDetail(new AtomicInteger(), new CountDownLatch(1), jobReleaseLatch), "test_job_Trigger");
         final CountDownLatch assignmentStartedLatch = new CountDownLatch(1);
         final CountDownLatch assignmentReleaseLatch = new CountDownLatch(1);
         final AtomicBoolean shutDown = new AtomicBoolean(true);
@@ -392,6 +394,7 @@ class JobScheduleControllerTest {
             assertFalse(realScheduler.isShutdown());
         } finally {
             assignmentReleaseLatch.countDown();
+            jobReleaseLatch.countDown();
             realScheduler.shutdown();
         }
     }

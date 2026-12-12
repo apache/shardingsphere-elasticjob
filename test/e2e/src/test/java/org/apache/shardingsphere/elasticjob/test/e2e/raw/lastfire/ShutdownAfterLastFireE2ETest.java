@@ -37,8 +37,14 @@ import static org.mockito.Mockito.verify;
 
 class ShutdownAfterLastFireE2ETest extends BaseE2ETest {
     
+    private final SetUpFacade setUpFacade;
+    
     ShutdownAfterLastFireE2ETest() {
         super(TestType.SCHEDULE, new E2EFixtureJobImpl());
+        // The job is scheduled in setUp, so the spy is installed before the job can fire, however long the setup takes.
+        Object jobScheduler = ReflectionUtils.getFieldValue(getJobBootstrap(), "jobScheduler");
+        setUpFacade = spy((SetUpFacade) ReflectionUtils.getFieldValue(jobScheduler, "setUpFacade"));
+        ReflectionUtils.setFieldValue(jobScheduler, "setUpFacade", setUpFacade);
     }
     
     @Override
@@ -79,9 +85,6 @@ class ShutdownAfterLastFireE2ETest extends BaseE2ETest {
     
     @Test
     void assertReleaseResourcesOnceWhenShutDownAfterLastFire() {
-        Object jobScheduler = ReflectionUtils.getFieldValue(getJobBootstrap(), "jobScheduler");
-        SetUpFacade setUpFacade = spy((SetUpFacade) ReflectionUtils.getFieldValue(jobScheduler, "setUpFacade"));
-        ReflectionUtils.setFieldValue(jobScheduler, "setUpFacade", setUpFacade);
         Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> JobRegistry.getInstance().isShutdown(getJobName()));
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> !hasLiveThreadOfJob());
         verify(setUpFacade).tearDown();
