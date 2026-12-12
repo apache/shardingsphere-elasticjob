@@ -47,8 +47,6 @@ public final class RDBStorageSQLMapper {
     
     private final String selectForJobStatusTraceLog;
     
-    private final String selectOriginalTaskIdForJobStatusTraceLog;
-    
     public RDBStorageSQLMapper(final Properties props) {
         createTableForJobExecutionLog = props.getProperty("JOB_EXECUTION_LOG.TABLE.CREATE");
         createTableForJobStatusTraceLog = props.getProperty("JOB_STATUS_TRACE_LOG.TABLE.CREATE");
@@ -60,6 +58,5 @@ public final class RDBStorageSQLMapper {
         updateForJobExecutionLogForFailure = props.getProperty("JOB_EXECUTION_LOG.UPDATE_FAILURE");
         insertForJobStatusTraceLog = props.getProperty("JOB_STATUS_TRACE_LOG.INSERT");
         selectForJobStatusTraceLog = props.getProperty("JOB_STATUS_TRACE_LOG.SELECT");
-        selectOriginalTaskIdForJobStatusTraceLog = props.getProperty("JOB_STATUS_TRACE_LOG.SELECT_ORIGINAL_TASK_ID");
     }
 }

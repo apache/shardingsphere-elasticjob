@@ -39,4 +39,27 @@ class DB2TracingStorageDatabaseTypeTest {
     void assertIsDuplicateRecordWithValueTooLong() {
         assertFalse(databaseType.isDuplicateRecord(new SQLException("DB2 SQL Error: SQLCODE=-302, SQLSTATE=22001", "22001", -302)));
     }
+    
+    @Test
+    void assertMatchesDB2ForZOS() {
+        assertTrue(databaseType.matches("DB2"));
+    }
+    
+    @Test
+    void assertMatchesDB2ForLinuxUnixAndWindows() {
+        assertTrue(databaseType.matches("DB2/LINUXX8664"));
+        assertTrue(databaseType.matches("DB2/NT64"));
+    }
+    
+    @Test
+    void assertMatchesIgnoreCase() {
+        assertTrue(databaseType.matches("Db2/LINUXX8664"));
+    }
+    
+    @Test
+    void assertNotMatchesOtherDatabase() {
+        assertFalse(databaseType.matches("Oracle"));
+        assertFalse(databaseType.matches("MySQL"));
+        assertFalse(databaseType.matches(null));
+    }
 }

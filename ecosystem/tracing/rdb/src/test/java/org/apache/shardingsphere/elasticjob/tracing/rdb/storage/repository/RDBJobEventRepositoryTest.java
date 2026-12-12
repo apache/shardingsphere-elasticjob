@@ -26,6 +26,9 @@ import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEven
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 
 import javax.sql.DataSource;
 import java.lang.reflect.InvocationTargetException;
@@ -39,6 +42,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -57,6 +61,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -131,6 +136,41 @@ class RDBJobEventRepositoryTest {
                 "test_job", taskId, "192.168.100.100", ExecutionType.READY, MetaInfo.formatShardingItems(shardingItems), State.TASK_STAGING, "Job 'test_job' execute begin.");
         jobStatusTraceEvent.setOriginalTaskId(taskId);
         assertTrue(repository.addJobStatusTraceEvent(jobStatusTraceEvent));
+    }
+    
+    @Test
+    void assertAddJobStatusTraceEventWithTaskIdAsDefaultOriginalTaskId() throws SQLException {
+        assertTrue(repository.addJobStatusTraceEvent(
+                new JobStatusTraceEvent("test_job", "default_original_task_id_test", "fake_slave_id", ExecutionType.READY, "0", State.TASK_STAGING, "message is empty.")));
+        assertTrue(repository.addJobStatusTraceEvent(
+                new JobStatusTraceEvent("test_job", "default_original_task_id_test", "fake_slave_id", ExecutionType.READY, "0", State.TASK_RUNNING, "message is empty.")));
+        assertThat(findOriginalTaskIds("default_original_task_id_test"), is(Collections.nCopies(2, "default_original_task_id_test")));
+    }
+    
+    @Test
+    void assertAddJobStatusTraceEventWithOriginalTaskId() throws SQLException {
+        JobStatusTraceEvent stagingEvent = new JobStatusTraceEvent("test_job", "original_task_id_test", "fake_slave_id", ExecutionType.READY, "0", State.TASK_STAGING, "message is empty.");
+        stagingEvent.setOriginalTaskId("fake_original_task_id");
+        assertTrue(repository.addJobStatusTraceEvent(stagingEvent));
+        JobStatusTraceEvent runningEvent = new JobStatusTraceEvent("test_job", "original_task_id_test", "fake_slave_id", ExecutionType.READY, "0", State.TASK_RUNNING, "message is empty.");
+        runningEvent.setOriginalTaskId("fake_original_task_id");
+        assertTrue(repository.addJobStatusTraceEvent(runningEvent));
+        assertThat(findOriginalTaskIds("original_task_id_test"), is(Collections.nCopies(2, "fake_original_task_id")));
+    }
+    
+    private List<String> findOriginalTaskIds(final String taskId) throws SQLException {
+        List<String> result = new LinkedList<>();
+        try (
+                Connection connection = dataSource.getConnection();
+                PreparedStatement preparedStatement = connection.prepareStatement("SELECT original_task_id FROM JOB_STATUS_TRACE_LOG WHERE task_id = ?")) {
+            preparedStatement.setString(1, taskId);
+            try (ResultSet resultSet = preparedStatement.executeQuery()) {
+                while (resultSet.next()) {
+                    result.add(resultSet.getString(1));
+                }
+            }
+        }
+        return result;
     }
     
     @Test
@@ -253,8 +293,12 @@ class RDBJobEventRepositoryTest {
     }
     
     private DataSource mockPostgreSQLDataSource(final PreparedStatement preparedStatement) throws SQLException {
+        return mockDataSource("PostgreSQL", preparedStatement);
+    }
+    
+    private DataSource mockDataSource(final String databaseProductName, final PreparedStatement preparedStatement) throws SQLException {
         Connection connection = mock(Connection.class, RETURNS_DEEP_STUBS);
-        when(connection.getMetaData().getDatabaseProductName()).thenReturn("PostgreSQL");
+        when(connection.getMetaData().getDatabaseProductName()).thenReturn(databaseProductName);
         when(connection.getMetaData().getTables(any(), any(), any(), any()).next()).thenReturn(true);
         when(connection.prepareStatement(anyString())).thenReturn(preparedStatement);
         DataSource result = mock(DataSource.class);
@@ -271,6 +315,29 @@ class RDBJobEventRepositoryTest {
         assertTrue(RDBJobEventRepository.getInstance(mockPostgreSQLDataSource(preparedStatement)).addJobExecutionEvent(successEvent));
         verify(preparedStatement, times(2)).executeUpdate();
         verify(preparedStatement).execute();
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"Oracle", "DB2/LINUXX8664", "Microsoft SQL Server", "GaussDB"})
+    void assertTruncateMessageByBytes(final String databaseProductName) throws SQLException {
+        assertThat(addMessage(databaseProductName, String.join("", Collections.nCopies(4000, "中"))).length(), is(1333));
+        // A character of four bytes which does not fit is left out as a whole, not cut between its two chars.
+        assertThat(addMessage(databaseProductName, "a" + String.join("", Collections.nCopies(1000, "😀"))), is("a" + String.join("", Collections.nCopies(999, "😀"))));
+    }
+    
+    @Test
+    void assertTruncateMessageByCharacters() throws SQLException {
+        String message = String.join("", Collections.nCopies(4000, "中"));
+        assertThat(addMessage("PostgreSQL", message + "文"), is(message));
+    }
+    
+    private String addMessage(final String databaseProductName, final String message) throws SQLException {
+        PreparedStatement preparedStatement = mock(PreparedStatement.class);
+        JobStatusTraceEvent event = new JobStatusTraceEvent("test_job", "fake_task_id", "fake_slave_id", ExecutionType.READY, "0", State.TASK_ERROR, message);
+        assertTrue(RDBJobEventRepository.getInstance(mockDataSource(databaseProductName, preparedStatement)).addJobStatusTraceEvent(event));
+        ArgumentCaptor<String> actual = ArgumentCaptor.forClass(String.class);
+        verify(preparedStatement).setString(eq(9), actual.capture());
+        return actual.getValue();
     }
     
     @Test
