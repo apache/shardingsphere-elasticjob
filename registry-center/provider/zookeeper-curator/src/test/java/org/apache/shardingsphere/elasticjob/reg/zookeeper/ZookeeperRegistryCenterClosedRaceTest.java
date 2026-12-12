@@ -24,13 +24,20 @@ import org.apache.curator.framework.api.ExistsBuilder;
 import org.apache.curator.framework.api.GetChildrenBuilder;
 import org.apache.curator.framework.api.GetDataBuilder;
 import org.apache.curator.framework.imps.CuratorFrameworkState;
+import org.apache.curator.framework.recipes.cache.CuratorCache;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.stubbing.OngoingStubbing;
+
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -38,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -60,6 +68,22 @@ class ZookeeperRegistryCenterClosedRaceTest {
     
     @Mock
     private BackgroundVersionable deleteChildrenBuilder;
+    
+    @Mock
+    private CuratorCache cache;
+    
+    @Test
+    @Timeout(value = 1L, unit = TimeUnit.SECONDS)
+    void assertCloseDoesNotWaitBeforeClosingClient() {
+        ZookeeperRegistryCenter regCenter = newRegCenter();
+        Map<String, CuratorCache> caches = new ConcurrentHashMap<>();
+        caches.put("/test/", cache);
+        ReflectionUtils.setFieldValue(regCenter, "caches", caches);
+        regCenter.close();
+        InOrder inOrder = inOrder(cache, client);
+        inOrder.verify(cache).close();
+        inOrder.verify(client).close();
+    }
     
     @Test
     void assertGetDirectlyReturnsNullWhenClosedAfterCheck() throws Exception {

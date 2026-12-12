@@ -34,6 +34,8 @@ import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.CoreMatchers.startsWith;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ZookeeperRegistryCenterWatchTest {
     
@@ -54,6 +56,25 @@ class ZookeeperRegistryCenterWatchTest {
     @AfterAll
     static void tearDown() {
         zkRegCenter.close();
+    }
+    
+    @Test
+    @Timeout(value = 20000L, unit = TimeUnit.MILLISECONDS)
+    void assertCloseWithActiveCacheAndWatchDoesNotThrow() throws InterruptedException {
+        for (int i = 0; i < 5; i++) {
+            ZookeeperConfiguration zookeeperConfiguration = new ZookeeperConfiguration(EMBED_TESTING_SERVER.getConnectionString(),
+                    ZookeeperRegistryCenterWatchTest.class.getName() + "-close-race-" + i);
+            zookeeperConfiguration.setConnectionTimeoutMilliseconds(30000);
+            ZookeeperRegistryCenter regCenter = new ZookeeperRegistryCenter(zookeeperConfiguration);
+            regCenter.init();
+            String key = "/test-close-race-" + i;
+            regCenter.addCacheData(key);
+            CountDownLatch watchReady = new CountDownLatch(1);
+            regCenter.watch(key, event -> watchReady.countDown(), null);
+            regCenter.persist(key, "value");
+            assertTrue(watchReady.await(5000L, TimeUnit.MILLISECONDS));
+            assertDoesNotThrow(regCenter::close);
+        }
     }
     
     @Test
