@@ -58,6 +58,8 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -144,6 +146,69 @@ class DistributeOnceElasticJobListenerTest {
     void assertAfterJobExecutedWithNoShardingItems() {
         distributeOnceElasticJobListener.afterJobExecuted(createEmptyShardingContexts());
         verifyNoInteractions(guaranteeService);
+    }
+    
+    @Test
+    void assertExecutionKeepsItsGuaranteeServiceWhenTheListenerIsBoundToAnotherJob() {
+        when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenReturn(true);
+        when(guaranteeService.isAllStarted()).thenReturn(true);
+        when(guaranteeService.isRegisterCompleteSuccess(Sets.newHashSet(0, 1))).thenReturn(true);
+        when(guaranteeService.isAllCompleted()).thenReturn(true);
+        GuaranteeService otherGuaranteeService = mock(GuaranteeService.class);
+        lenient().when(otherGuaranteeService.isRegisterCompleteSuccess(Sets.newHashSet(0, 1))).thenReturn(true);
+        distributeOnceElasticJobListener.beforeJobExecuted(shardingContexts);
+        // The job is shut down while it runs, and the listener is bound to another job.
+        distributeOnceElasticJobListener.setGuaranteeService(otherGuaranteeService);
+        distributeOnceElasticJobListener.afterJobExecuted(shardingContexts);
+        verify(guaranteeService).registerComplete(Sets.newHashSet(0, 1));
+        verify(guaranteeService).executeInLeaderForLastCompleted(distributeOnceElasticJobListener, shardingContexts);
+        verifyNoInteractions(otherGuaranteeService);
+    }
+    
+    @Test
+    void assertExecutionLooksUpTheClearedRegistrationWithItsOwnGuaranteeService() {
+        when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenReturn(true);
+        when(guaranteeService.isAllStarted()).thenReturn(true);
+        // The completed registration is cleared before it is read back, so only the record of the job tells that it was written
+        when(guaranteeService.registerComplete(Sets.newHashSet(0, 1))).thenReturn("registration_id");
+        when(guaranteeService.isCompletedRegistrationCleared("registration_id")).thenReturn(true);
+        when(guaranteeService.isAllCompleted()).thenReturn(true);
+        GuaranteeService otherGuaranteeService = mock(GuaranteeService.class);
+        distributeOnceElasticJobListener.beforeJobExecuted(shardingContexts);
+        distributeOnceElasticJobListener.setGuaranteeService(otherGuaranteeService);
+        distributeOnceElasticJobListener.afterJobExecuted(shardingContexts);
+        verify(guaranteeService).isCompletedRegistrationCleared("registration_id");
+        verifyNoInteractions(otherGuaranteeService);
+    }
+    
+    @Test
+    void assertWaitingForClearedCompletedInfoUsesItsOwnGuaranteeService() {
+        when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenReturn(true);
+        when(guaranteeService.isAllStarted()).thenReturn(true);
+        when(guaranteeService.registerComplete(Sets.newHashSet(0, 1))).thenReturn("registration_id");
+        when(guaranteeService.isCompletedRegistrationCleared("registration_id")).thenReturn(true);
+        when(guaranteeService.isRegisterCompleteSuccess(Sets.newHashSet(0, 1))).thenReturn(false);
+        when(guaranteeService.isJobRootNodeExisted()).thenReturn(true);
+        GuaranteeService otherGuaranteeService = mock(GuaranteeService.class);
+        lenient().when(otherGuaranteeService.isJobRootNodeExisted()).thenReturn(true);
+        distributeOnceElasticJobListener.beforeJobExecuted(shardingContexts);
+        distributeOnceElasticJobListener.setGuaranteeService(otherGuaranteeService);
+        distributeOnceElasticJobListener.afterJobExecuted(shardingContexts);
+        verify(guaranteeService).isJobRootNodeExisted();
+        verifyNoInteractions(otherGuaranteeService);
+    }
+    
+    @Test
+    void assertNextExecutionUsesTheGuaranteeServiceOfTheNewJob() {
+        when(guaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenReturn(true);
+        when(guaranteeService.isAllStarted()).thenReturn(true);
+        GuaranteeService otherGuaranteeService = mock(GuaranteeService.class);
+        when(otherGuaranteeService.isRegisterStartSuccess(Sets.newHashSet(0, 1))).thenReturn(true);
+        when(otherGuaranteeService.isAllStarted()).thenReturn(true);
+        distributeOnceElasticJobListener.beforeJobExecuted(shardingContexts);
+        distributeOnceElasticJobListener.setGuaranteeService(otherGuaranteeService);
+        distributeOnceElasticJobListener.beforeJobExecuted(shardingContexts);
+        verify(otherGuaranteeService).executeInLeaderForLastStarted(distributeOnceElasticJobListener, shardingContexts);
     }
     
     @Test

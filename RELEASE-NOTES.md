@@ -2,6 +2,7 @@
 
 ### API Changes
 
+1. Spring: The jobs use an `ElasticJobListener` bean of the Spring container in preference to the listener of the same type registered by SPI. A listener which is both, for example a `@Component` with an SPI file, was loaded by SPI as a new instance for each job, and is now the bean, which is a singleton by default. If such a distributed listener is used by more than one job, the application fails to start unless the scope of the bean is `prototype` - [#2603](https://github.com/apache/shardingsphere-elasticjob/pull/2603)
 1. Spring Boot Starter: The defaults of `monitorExecution`, `misfire` and `reconcileIntervalMinutes` of `elasticjob.jobs.<name>` are `true`, `true` and `10` like those of `JobConfiguration`, they were `false`, `false` and `0` - [#2591](https://github.com/apache/shardingsphere-elasticjob/pull/2591)
 1. Kernel: `AbstractDistributeOnceElasticJobListener` throws an `IllegalArgumentException` for a timeout of 0 or less, which meant no time limit before, pass `Long.MAX_VALUE` instead. A listener registered through SPI which still passes such a value fails the loading of every job listener type, the built-in ones included - [#2580](https://github.com/apache/shardingsphere-elasticjob/pull/2580)
 1. Spring Boot Starter: Rename `ZookeeperProperties` to `RegistryCenterProperties`, the registry center type is selected by the new `elasticjob.reg-center.type` property - [#2554](https://github.com/apache/shardingsphere-elasticjob/pull/2554)
@@ -13,6 +14,7 @@
 
 1. Kernel: Supports IPv6 addresses of job servers, `elasticjob.preferred.network.ipv6` prefers them on a dual stack host. An IPv4 link-local address is only used if there is no other address, so a host which registered with one although it has another address gets another job server IP - [#2604](https://github.com/apache/shardingsphere-elasticjob/pull/2604)
 1. Build: Support building and using ElasticJob with JDK25 - [#2518](https://github.com/apache/shardingsphere-elasticjob/pull/2518)
+1. Spring: The `ElasticJobListener` beans of the Spring container can be used as job listeners - [#2603](https://github.com/apache/shardingsphere-elasticjob/pull/2603)
 1. Build: Bump the JDK requirement for build time from JDK 8 to JDK 17 - [#2509](https://github.com/apache/shardingsphere-elasticjob/issues/2509)
 1. Kernel: Adds `shutdownAfterLastFire` to shut down a job whose CRON expression has no more fire times - [#2602](https://github.com/apache/shardingsphere-elasticjob/pull/2602)
 1. Build: Supports building ElasticJob GraalVM Native Images via GraalVM CE `25.0.2` - [#2520](https://github.com/apache/shardingsphere-elasticjob/pull/2520)
@@ -60,6 +62,7 @@
 1. Registry Center: Skips revoking already expired leases when closing `EtcdRegistryCenter` - [#2560](https://github.com/apache/shardingsphere-elasticjob/pull/2560)
 1. Tracing: Fixes the issue that the RDB tracing does not work on Oracle and DB2, and `original_task_id` holds the task ID instead of an empty string, so widen it as well in a table whose `task_id` has been widened. Long messages and failure causes are truncated by their UTF-8 bytes on Oracle, DB2, SQL Server and GaussDB, where the columns count bytes - [#2599](https://github.com/apache/shardingsphere-elasticjob/pull/2599)
 1. Spring: Shuts down scheduled job bootstraps gracefully when the Spring application context closes - [#2548](https://github.com/apache/shardingsphere-elasticjob/pull/2548)
+1. Spring: Fixes the issue that the job listener types separated by a comma and a space, such as `job-listener-types="A, B"`, are not matched - [#2603](https://github.com/apache/shardingsphere-elasticjob/pull/2603)
 1. Registry Center: Fixes the issue that the ephemeral nodes of the etcd registry center expire after 30 seconds, they live as long as the session now, whose timeout is the new option `sessionTimeoutMilliseconds` - [#2601](https://github.com/apache/shardingsphere-elasticjob/pull/2601)
 1. Spring: Fixes the issue that `@ElasticJobScan` skips bootstrap registration when the job bean is already registered by component scanning - [#2559](https://github.com/apache/shardingsphere-elasticjob/pull/2559)
 

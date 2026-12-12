@@ -19,15 +19,29 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
+import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
+import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
+import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.TestDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.quartz.SchedulerException;
+import org.quartz.impl.SchedulerRepository;
+
+import java.util.Collections;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 
 @ExtendWith(MockitoExtension.class)
 class JobSchedulerTest {
@@ -58,5 +72,61 @@ class JobSchedulerTest {
     void assertNewInstanceWithDuplicatedJobErrorHandlerTypes() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("test_job", 1).jobErrorHandlerType("FOO,foo").build();
         assertThrows(IllegalArgumentException.class, () -> new JobScheduler(regCenter, fooJob, jobConfig));
+    }
+    
+    @Test
+    void assertKeepListenersBoundByNewSchedulerWhenOldSchedulerIsShutDown() {
+        stubJobConfiguration("shutdown_job");
+        stubJobConfiguration("other_shutdown_job");
+        TestDistributeOnceElasticJobListener listener = new TestDistributeOnceElasticJobListener();
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("shutdown_job"), Collections.singletonList(listener));
+        AtomicBoolean boundByNewScheduler = new AtomicBoolean();
+        // The old scheduler releases the listener when its Quartz scheduler shuts down. Then it removes the job from the job registry, which evicts the cache
+        // of the registry center. In that call, a new scheduler of the same job binds the listener as its constructor does, and the old scheduler releases
+        // the listener once more afterwards.
+        doAnswer(invocation -> {
+            if (boundByNewScheduler.compareAndSet(false, true)) {
+                DistributeOnceListenerBinder.bind("shutdown_job", Collections.<ElasticJobListener>singletonList(listener), new GuaranteeService(regCenter, "shutdown_job"));
+            }
+            return null;
+        }).when(regCenter).evictCacheData("/shutdown_job");
+        try {
+            oldScheduler.shutdown();
+            JobConfigurationException actual = assertThrows(JobConfigurationException.class,
+                    () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("other_shutdown_job"), Collections.singletonList(listener)));
+            assertThat(actual.getMessage().contains("is bound to job `shutdown_job`"), is(true));
+        } finally {
+            DistributeOnceListenerBinder.release("shutdown_job", Collections.singletonList(listener));
+        }
+    }
+    
+    @Test
+    void assertNotReleaseListenersAgainWhenShuttingDownSchedulerOfFailedConstruction() throws SchedulerException {
+        stubJobConfiguration("leak_job");
+        stubJobConfiguration("other_leak_job");
+        TestDistributeOnceElasticJobListener listener = new TestDistributeOnceElasticJobListener();
+        // The construction fails after its Quartz scheduler is created and registered, and before the job is registered in the registry center.
+        doThrow(new IllegalStateException("Registry center is unavailable.")).when(regCenter).addCacheData("/leak_job");
+        assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("leak_job"), Collections.singletonList(listener)));
+        // A new scheduler of the same job binds the listener after the failed construction released it.
+        DistributeOnceListenerBinder.bind("leak_job", Collections.<ElasticJobListener>singletonList(listener), new GuaranteeService(regCenter, "leak_job"));
+        try {
+            // The Quartz scheduler of the failed construction stays registered, and it releases the listeners of its job when it shuts down.
+            SchedulerRepository.getInstance().lookup("leak_job").shutdown();
+            JobConfigurationException actual = assertThrows(JobConfigurationException.class,
+                    () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("other_leak_job"), Collections.singletonList(listener)));
+            assertThat(actual.getMessage().contains("is bound to job `leak_job`"), is(true));
+        } finally {
+            DistributeOnceListenerBinder.release("leak_job", Collections.singletonList(listener));
+        }
+    }
+    
+    private JobConfiguration createJobConfiguration(final String jobName) {
+        return JobConfiguration.newBuilder(jobName, 1).jobListenerTypes("DISTRIBUTE").build();
+    }
+    
+    // A job scheduler loads the job configuration from the registry center, which the mock does not keep.
+    private void stubJobConfiguration(final String jobName) {
+        lenient().when(regCenter.get("/" + jobName + "/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(createJobConfiguration(jobName))));
     }
 }

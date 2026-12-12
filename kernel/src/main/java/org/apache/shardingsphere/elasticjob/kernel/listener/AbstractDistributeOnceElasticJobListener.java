@@ -28,6 +28,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeS
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
@@ -58,6 +59,9 @@ public abstract class AbstractDistributeOnceElasticJobListener implements Elasti
     @Setter
     private GuaranteeService guaranteeService;
     
+    // The guarantee service of the execution on this thread. The listener can be bound to another job while an execution of a job that is shut down still runs.
+    private final ThreadLocal<GuaranteeService> executionGuaranteeService = new ThreadLocal<>();
+    
     private final TimeService timeService = new TimeService();
     
     /**
@@ -82,11 +86,13 @@ public abstract class AbstractDistributeOnceElasticJobListener implements Elasti
         if (shardingItems.isEmpty()) {
             return;
         }
-        GuaranteeWait guaranteeWait = new GuaranteeWait(startedWait, startedTimeoutMilliseconds, shardingContexts, "started", guaranteeService::getStartedCount);
-        BooleanSupplier registered = () -> guaranteeService.isRegisterStartSuccess(shardingItems);
-        if (guaranteeWait.register(() -> guaranteeService.registerStart(shardingItems), registered, guaranteeService::isStartedRegistrationCleared)) {
-            if (guaranteeService.isAllStarted()) {
-                guaranteeService.executeInLeaderForLastStarted(this, shardingContexts);
+        GuaranteeService service = guaranteeService;
+        executionGuaranteeService.set(service);
+        GuaranteeWait guaranteeWait = new GuaranteeWait(service, startedWait, startedTimeoutMilliseconds, shardingContexts, "started", service::getStartedCount);
+        BooleanSupplier registered = () -> service.isRegisterStartSuccess(shardingItems);
+        if (guaranteeWait.register(() -> service.registerStart(shardingItems), registered, service::isStartedRegistrationCleared)) {
+            if (service.isAllStarted()) {
+                service.executeInLeaderForLastStarted(this, shardingContexts);
                 return;
             }
             if (guaranteeWait.waitUntilCleared(registered)) {
@@ -94,7 +100,7 @@ public abstract class AbstractDistributeOnceElasticJobListener implements Elasti
             }
         }
         if (guaranteeWait.isTimeout()) {
-            guaranteeService.clearAllStartedInfo();
+            service.clearAllStartedInfo();
             handleTimeout(startedTimeoutMilliseconds);
         }
     }
@@ -105,11 +111,13 @@ public abstract class AbstractDistributeOnceElasticJobListener implements Elasti
         if (shardingItems.isEmpty()) {
             return;
         }
-        GuaranteeWait guaranteeWait = new GuaranteeWait(completedWait, completedTimeoutMilliseconds, shardingContexts, "completed", guaranteeService::getCompletedCount);
-        BooleanSupplier registered = () -> guaranteeService.isRegisterCompleteSuccess(shardingItems);
-        if (guaranteeWait.register(() -> guaranteeService.registerComplete(shardingItems), registered, guaranteeService::isCompletedRegistrationCleared)) {
-            if (guaranteeService.isAllCompleted()) {
-                guaranteeService.executeInLeaderForLastCompleted(this, shardingContexts);
+        GuaranteeService service = Optional.ofNullable(executionGuaranteeService.get()).orElse(guaranteeService);
+        executionGuaranteeService.remove();
+        GuaranteeWait guaranteeWait = new GuaranteeWait(service, completedWait, completedTimeoutMilliseconds, shardingContexts, "completed", service::getCompletedCount);
+        BooleanSupplier registered = () -> service.isRegisterCompleteSuccess(shardingItems);
+        if (guaranteeWait.register(() -> service.registerComplete(shardingItems), registered, service::isCompletedRegistrationCleared)) {
+            if (service.isAllCompleted()) {
+                service.executeInLeaderForLastCompleted(this, shardingContexts);
                 return;
             }
             if (guaranteeWait.waitUntilCleared(registered)) {
@@ -117,7 +125,7 @@ public abstract class AbstractDistributeOnceElasticJobListener implements Elasti
             }
         }
         if (guaranteeWait.isTimeout()) {
-            guaranteeService.clearAllCompletedInfo();
+            service.clearAllCompletedInfo();
             handleTimeout(completedTimeoutMilliseconds);
         }
     }
@@ -160,6 +168,8 @@ public abstract class AbstractDistributeOnceElasticJobListener implements Elasti
     
     private final class GuaranteeWait {
         
+        private final GuaranteeService service;
+        
         private final Object monitor;
         
         private final long timeoutMilliseconds;
@@ -174,7 +184,9 @@ public abstract class AbstractDistributeOnceElasticJobListener implements Elasti
         
         private long nextWarningMilliseconds = LONG_WAIT_WARNING_INTERVAL_MILLISECONDS;
         
-        GuaranteeWait(final Object monitor, final long timeoutMilliseconds, final ShardingContexts shardingContexts, final String state, final IntSupplier registeredCountSupplier) {
+        GuaranteeWait(final GuaranteeService service, final Object monitor, final long timeoutMilliseconds, final ShardingContexts shardingContexts,
+                      final String state, final IntSupplier registeredCountSupplier) {
+            this.service = service;
             this.monitor = monitor;
             this.timeoutMilliseconds = timeoutMilliseconds;
             this.shardingContexts = shardingContexts;
@@ -190,7 +202,7 @@ public abstract class AbstractDistributeOnceElasticJobListener implements Elasti
             String registrationId = registration.get();
             // ZooKeeper ignores a failed write only if the connection is lost. etcd and Nacos can ignore one without a connection state change,
             // but they have no guarantee root node, so their registrations are always read back.
-            if (!Thread.currentThread().isInterrupted() && isMet(() -> guaranteeService.isGuaranteeRootNodeExisted() && isConnectionUnchanged(connectionVersion))) {
+            if (!Thread.currentThread().isInterrupted() && isMet(() -> service.isGuaranteeRootNodeExisted() && isConnectionUnchanged(connectionVersion))) {
                 return true;
             }
             return waitUntil(() -> registered.getAsBoolean() || cleared.test(registrationId), REGISTRATION_CHECK_INTERVAL_MILLISECONDS);
@@ -204,7 +216,7 @@ public abstract class AbstractDistributeOnceElasticJobListener implements Elasti
         // The node is read again in case its first read failed just before the registry center became readable.
         private boolean isCleared(final BooleanSupplier registered) {
             OptionalLong connectionVersion = findConnectionVersion();
-            return !registered.getAsBoolean() && guaranteeService.isJobRootNodeExisted() && !registered.getAsBoolean() && isConnectionUnchanged(connectionVersion);
+            return !registered.getAsBoolean() && service.isJobRootNodeExisted() && !registered.getAsBoolean() && isConnectionUnchanged(connectionVersion);
         }
         
         private OptionalLong findConnectionVersion() {
