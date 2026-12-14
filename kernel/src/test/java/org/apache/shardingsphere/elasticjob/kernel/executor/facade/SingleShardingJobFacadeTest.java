@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.executor.facade;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -180,6 +181,36 @@ class SingleShardingJobFacadeTest {
         verify(executionService).registerJobCompleted(shardingContexts);
         verify(failoverService).updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
         verify(jobNodeStorage).fillEphemeralJobNode("next-job-instance-ip", availJobInst.get(1).getServerIp());
+    }
+    
+    @Test
+    void assertRegisterShardingItemsCompletedRotatesNextJobInstance() {
+        final ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap());
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
+        JobInstance jobInstance = new JobInstance();
+        jobInstance.setServerIp("192.168.1.2");
+        JobRegistry.getInstance().addJobInstance("test_job", jobInstance);
+        List<JobInstance> availJobInst = new ArrayList<>();
+        availJobInst.add(jobInstance);
+        JobInstance jobInstance2 = new JobInstance();
+        jobInstance2.setServerIp("192.168.1.3");
+        availJobInst.add(jobInstance2);
+        when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
+        singleShardingJobFacade.registerShardingItemsCompleted(shardingContexts);
+        verify(jobNodeStorage).fillEphemeralJobNode("next-job-instance-ip", availJobInst.get(1).getServerIp());
+    }
+    
+    @Test
+    void assertRegisterShardingItemsCompletedDoesNotRotateOnInterruptedThread() {
+        final ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap());
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
+        Thread.currentThread().interrupt();
+        try {
+            singleShardingJobFacade.registerShardingItemsCompleted(shardingContexts);
+        } finally {
+            Thread.interrupted();
+        }
+        verify(jobNodeStorage, times(0)).fillEphemeralJobNode(anyString(), anyString());
     }
     
     @Test

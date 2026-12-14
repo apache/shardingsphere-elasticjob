@@ -46,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -145,6 +146,19 @@ class RegistryCenterConnectionStateListenerTest {
         verify(executionService).clearRunningInfo(Arrays.asList(0, 1));
         verify(jobScheduleController).resumeJob();
         assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job"), is(OptionalLong.of(1L)));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertKeepRunningInfoWhenConnectionStateIsReconnectedWhileJobIsRunning() {
+        lenient().when(shardingService.getLocalShardingItems()).thenReturn(Arrays.asList(0, 1));
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setJobRunning("test_job", true);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        verify(executionService, never()).clearRunningInfo(Arrays.asList(0, 1));
+        verify(jobScheduleController).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
     }
     
