@@ -67,6 +67,14 @@ public class MyDistributeOnceJobListener extends AbstractDistributeOnceElasticJo
 构造参数分别是等待所有分片开始和等待所有分片完成的超时时间（毫秒），必须为正数；如需不限时等待，请使用 `Long.MAX_VALUE`。
 详情请参见[分布式监听器配置项](/cn/user-manual/configuration/#分布式监听器配置项)。
 
+## Spring Bean
+
+监听器不一定要通过 SPI 注册。在 Spring 容器中，`ElasticJobListener` 类型的 Bean 会被作业监听器类型中包含该 Bean 类型的作业使用。
+Bean 的依赖由 Spring 注入，既不需要无参构造器，也不需要 SPI 文件。
+先匹配容器中的 Bean，再匹配通过 SPI 注册的监听器。
+分布式监听器保存了一个作业的状态，因此它的 Bean 需要使用 `prototype` 作用域，才能被多个作业使用。
+详见 [使用 Spring Boot Starter](/cn/user-manual/usage/job-listener/spring-boot-starter/) 和 [使用 Spring 命名空间](/cn/user-manual/usage/job-listener/spring-namespace/)。
+
 ## 添加SPI实现
 
 将监听器实现类的全限定名添加至类路径下的 `META-INF/services/org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener` 文件中，例如项目的 `src/main/resources` 目录下。

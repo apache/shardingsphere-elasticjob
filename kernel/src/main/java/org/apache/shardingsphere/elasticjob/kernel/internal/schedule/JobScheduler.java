@@ -49,7 +49,6 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStora
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
-import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import org.quartz.CronTrigger;
 import org.quartz.JobBuilder;
 import org.quartz.JobDetail;
@@ -60,13 +59,14 @@ import org.quartz.listeners.SchedulerListenerSupport;
 import org.quartz.simpl.SimpleThreadPool;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Job scheduler.
@@ -88,6 +88,8 @@ public final class JobScheduler {
     @Getter
     private final JobConfiguration jobConfig;
     
+    private final Collection<ElasticJobListener> jobListeners;
+    
     private final SetUpFacade setUpFacade;
     
     private final SchedulerFacade schedulerFacade;
@@ -101,6 +103,8 @@ public final class JobScheduler {
     
     private volatile boolean shutdownStarted;
     
+    private final AtomicBoolean distributeOnceListenersReleased = new AtomicBoolean();
+    
     // Set before the scheduler is shut down after the last fire, which is followed by shutdown().
     private volatile boolean shuttingDownAfterLastFire;
     
@@ -111,55 +115,117 @@ public final class JobScheduler {
     private boolean removed;
     
     public JobScheduler(final CoordinatorRegistryCenter regCenter, final ElasticJob elasticJob, final JobConfiguration jobConfig) {
+        this(regCenter, elasticJob, jobConfig, Collections.emptyList());
+    }
+    
+    /**
+     * Construct a job scheduler with listener candidates.
+     *
+     * <p>
+     * A job listener type of the effective job configuration is resolved to the listener candidate that matches it, and to the listener loaded by SPI if no candidate matches.
+     * The candidates are not part of the job configuration, so only the types are saved in the registry center.
+     * If the job configuration in the registry center is used, the types are the ones saved in the registry center.
+     * The candidates are iterated only if the effective job configuration has job listener types, so they can be created when they are iterated.
+     * </p>
+     *
+     * <p>
+     * A distribute once listener keeps the state of one job, so a candidate of this kind can be used by one job only.
+     * It is released when the scheduler of the job is shut down, or the job scheduler cannot be created.
+     * </p>
+     *
+     * @param regCenter registry center
+     * @param elasticJob elastic job
+     * @param jobConfig job configuration
+     * @param listenerCandidates listener candidates, which are preferred to the listeners loaded by SPI
+     * @throws JobConfigurationException if a job listener type matches more than one candidate, or a distribute once listener is bound to another job
+     */
+    public JobScheduler(final CoordinatorRegistryCenter regCenter, final ElasticJob elasticJob, final JobConfiguration jobConfig, final Iterable<? extends ElasticJobListener> listenerCandidates) {
         Preconditions.checkArgument(null != elasticJob, "Elastic job cannot be null.");
+        Preconditions.checkNotNull(listenerCandidates, "Listener candidates cannot be null.");
         this.regCenter = regCenter;
         String jobClassName = JobClassNameProviderFactory.getProvider().getJobClassName(elasticJob);
         this.jobConfig = setUpJobConfiguration(regCenter, jobClassName, jobConfig);
-        Collection<ElasticJobListener> jobListeners = getElasticJobListeners(this.jobConfig);
-        setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners);
-        schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName());
-        
-        if (1 == this.jobConfig.getShardingTotalCount()
-                && "SINGLE_SHARDING_BALANCE".equals(this.jobConfig.getJobShardingStrategyType())) {
-            jobFacade = new SingleShardingJobFacade(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfiguration().orElse(null));
-        } else {
-            jobFacade = new ShardingJobFacade(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfiguration().orElse(null));
+        jobListeners = ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates);
+        Collection<AbstractDistributeOnceElasticJobListener> newlyBoundListeners = setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
+        boolean created = false;
+        try {
+            setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners);
+            schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName());
+            
+            if (1 == this.jobConfig.getShardingTotalCount()
+                    && "SINGLE_SHARDING_BALANCE".equals(this.jobConfig.getJobShardingStrategyType())) {
+                jobFacade = new SingleShardingJobFacade(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfiguration().orElse(null));
+            } else {
+                jobFacade = new ShardingJobFacade(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfiguration().orElse(null));
+            }
+            
+            validateJobProperties();
+            jobExecutor = new ElasticJobExecutor(elasticJob, this.jobConfig, jobFacade);
+            jobScheduleController = createJobScheduleController();
+            created = true;
+        } finally {
+            if (!created) {
+                // Only release what is bound here, the other listeners can be used by a scheduler of the same job.
+                DistributeOnceListenerBinder.release(this.jobConfig.getJobName(), newlyBoundListeners);
+                // The scheduler is not returned, but its Quartz scheduler stays registered, so shutting it down later must not release the listeners of the job again.
+                distributeOnceListenersReleased.set(true);
+            }
         }
-        
-        validateJobProperties();
-        jobExecutor = new ElasticJobExecutor(elasticJob, this.jobConfig, jobFacade);
-        setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
-        jobScheduleController = createJobScheduleController();
     }
     
     public JobScheduler(final CoordinatorRegistryCenter regCenter, final String elasticJobType, final JobConfiguration jobConfig) {
+        this(regCenter, elasticJobType, jobConfig, Collections.emptyList());
+    }
+    
+    /**
+     * Construct a job scheduler of a job type with listener candidates.
+     *
+     * <p>
+     * The listener candidates work in the same way as {@link #JobScheduler(CoordinatorRegistryCenter, ElasticJob, JobConfiguration, Iterable)}.
+     * </p>
+     *
+     * @param regCenter registry center
+     * @param elasticJobType elastic job type
+     * @param jobConfig job configuration
+     * @param listenerCandidates listener candidates, which are preferred to the listeners loaded by SPI
+     * @throws JobConfigurationException if a job listener type matches more than one candidate, or a distribute once listener is bound to another job
+     */
+    public JobScheduler(final CoordinatorRegistryCenter regCenter, final String elasticJobType, final JobConfiguration jobConfig, final Iterable<? extends ElasticJobListener> listenerCandidates) {
         Preconditions.checkArgument(!Strings.isNullOrEmpty(elasticJobType), "Elastic job type cannot be null or empty.");
+        Preconditions.checkNotNull(listenerCandidates, "Listener candidates cannot be null.");
         this.regCenter = regCenter;
         this.jobConfig = setUpJobConfiguration(regCenter, elasticJobType, jobConfig);
-        Collection<ElasticJobListener> jobListeners = getElasticJobListeners(this.jobConfig);
-        setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners);
-        schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName());
-        
-        if (1 == this.jobConfig.getShardingTotalCount()
-                && "SINGLE_SHARDING_BALANCE".equals(this.jobConfig.getJobShardingStrategyType())) {
-            jobFacade = new SingleShardingJobFacade(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfiguration().orElse(null));
-        } else {
-            jobFacade = new ShardingJobFacade(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfiguration().orElse(null));
+        jobListeners = ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates);
+        Collection<AbstractDistributeOnceElasticJobListener> newlyBoundListeners = setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
+        boolean created = false;
+        try {
+            setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners);
+            schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName());
+            
+            if (1 == this.jobConfig.getShardingTotalCount()
+                    && "SINGLE_SHARDING_BALANCE".equals(this.jobConfig.getJobShardingStrategyType())) {
+                jobFacade = new SingleShardingJobFacade(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfiguration().orElse(null));
+            } else {
+                jobFacade = new ShardingJobFacade(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfiguration().orElse(null));
+            }
+            
+            validateJobProperties();
+            jobExecutor = new ElasticJobExecutor(elasticJobType, this.jobConfig, jobFacade);
+            jobScheduleController = createJobScheduleController();
+            created = true;
+        } finally {
+            if (!created) {
+                // Only release what is bound here, the other listeners can be used by a scheduler of the same job.
+                DistributeOnceListenerBinder.release(this.jobConfig.getJobName(), newlyBoundListeners);
+                // The scheduler is not returned, but its Quartz scheduler stays registered, so shutting it down later must not release the listeners of the job again.
+                distributeOnceListenersReleased.set(true);
+            }
         }
-        
-        validateJobProperties();
-        jobExecutor = new ElasticJobExecutor(elasticJobType, this.jobConfig, jobFacade);
-        setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
-        jobScheduleController = createJobScheduleController();
     }
     
     private JobConfiguration setUpJobConfiguration(final CoordinatorRegistryCenter regCenter, final String jobClassName, final JobConfiguration jobConfig) {
         ConfigurationService configService = new ConfigurationService(regCenter, jobConfig.getJobName());
         return configService.setUpJobConfiguration(jobClassName, jobConfig);
-    }
-    
-    private Collection<ElasticJobListener> getElasticJobListeners(final JobConfiguration jobConfig) {
-        return jobConfig.getJobListenerTypes().stream().map(each -> TypedSPILoader.getService(ElasticJobListener.class, each)).collect(Collectors.toList());
     }
     
     private Optional<TracingConfiguration<?>> findTracingConfiguration() {
@@ -174,12 +240,15 @@ public final class JobScheduler {
         JobErrorHandlerFactory.validateProperties(jobConfig.getJobErrorHandlerType(), jobConfig.getProps());
     }
     
-    private void setGuaranteeServiceForElasticJobListeners(final CoordinatorRegistryCenter regCenter, final Collection<ElasticJobListener> elasticJobListeners) {
-        GuaranteeService guaranteeService = new GuaranteeService(regCenter, jobConfig.getJobName());
-        for (ElasticJobListener each : elasticJobListeners) {
-            if (each instanceof AbstractDistributeOnceElasticJobListener) {
-                ((AbstractDistributeOnceElasticJobListener) each).setGuaranteeService(guaranteeService);
-            }
+    private Collection<AbstractDistributeOnceElasticJobListener> setGuaranteeServiceForElasticJobListeners(final CoordinatorRegistryCenter regCenter,
+                                                                                                           final Collection<ElasticJobListener> elasticJobListeners) {
+        return DistributeOnceListenerBinder.bind(jobConfig.getJobName(), elasticJobListeners, new GuaranteeService(regCenter, jobConfig.getJobName()));
+    }
+    
+    private void releaseDistributeOnceListeners() {
+        // Released once only: a second release would unbind the listeners which a new scheduler of the same job has bound in the meantime.
+        if (distributeOnceListenersReleased.compareAndSet(false, true)) {
+            DistributeOnceListenerBinder.release(jobConfig.getJobName(), jobListeners);
         }
     }
     
@@ -199,6 +268,14 @@ public final class JobScheduler {
             result.getListenerManager().addTriggerListener(schedulerFacade.newJobTriggerListener());
             result.getListenerManager().addSchedulerListener(new LastFireShutdownListener(getJobConfig().getJobName(), this::isShutdownAfterLastFire, this::shutdownAfterLastFire));
             result.getListenerManager().addSchedulerListener(new SchedulerListenerSupport() {
+                
+                // The scheduler is also shut down without shutdown(), for example when the instance of the job is removed from the registry center.
+                // Quartz calls this before it shuts the plugins down, which can fail if the registry center fails.
+                // The lock of the schedule controller is held here, which shutdown() takes while holding the lock of this object, so this must not lock this object.
+                @Override
+                public void schedulerShuttingdown() {
+                    releaseDistributeOnceListeners();
+                }
                 
                 @Override
                 public void schedulerShutdown() {
@@ -288,11 +365,15 @@ public final class JobScheduler {
         }
         shutdownStarted = true;
         jobExecutor.prepareShutdown();
-        // Stop the schedule controller before tearing down the registry center.
-        jobScheduleController.shutdown(false);
-        setUpFacade.tearDown();
-        schedulerFacade.shutdownInstance();
-        jobExecutor.shutdown();
+        try {
+            // Stop the schedule controller before tearing down the registry center.
+            jobScheduleController.shutdown(false);
+            setUpFacade.tearDown();
+            schedulerFacade.shutdownInstance();
+            jobExecutor.shutdown();
+        } finally {
+            releaseDistributeOnceListeners();
+        }
     }
     
     /**

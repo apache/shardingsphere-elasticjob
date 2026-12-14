@@ -68,6 +68,14 @@ The constructor arguments are the timeouts in milliseconds for waiting for all s
 They must be positive; use `Long.MAX_VALUE` to wait without a time limit.
 For details, see [Distributed Listener Configuration](/en/user-manual/configuration/#distributed-listener-configuration).
 
+## Spring Bean
+
+A listener does not have to be registered by SPI. In a Spring container, a bean of `ElasticJobListener` is used by the jobs whose job listener types contain the type of the bean.
+Spring injects the dependencies of the bean, so it needs neither a no-argument constructor nor an SPI file.
+The beans of the container are matched first, and then the listeners registered by SPI.
+A distributed listener keeps the state of one job, so its bean has to be of `prototype` scope to be used by more than one job.
+See [Use Spring Boot Starter](/en/user-manual/usage/job-listener/spring-boot-starter/) and [Use Spring Namespace](/en/user-manual/usage/job-listener/spring-namespace/) for details.
+
 ## Add SPI implementation
 
 Add the fully qualified class name of the listener implementation to the `META-INF/services/org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener` file on the classpath, for example under `src/main/resources` of your project.

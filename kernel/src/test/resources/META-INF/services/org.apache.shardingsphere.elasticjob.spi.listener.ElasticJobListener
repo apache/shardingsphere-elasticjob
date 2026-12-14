@@ -15,5 +15,6 @@
 # limitations under the License.
 #
 
+org.apache.shardingsphere.elasticjob.kernel.listener.fixture.TestAliasElasticJobListener
 org.apache.shardingsphere.elasticjob.kernel.listener.fixture.TestDistributeOnceElasticJobListener
 org.apache.shardingsphere.elasticjob.kernel.listener.fixture.TestElasticJobListener
