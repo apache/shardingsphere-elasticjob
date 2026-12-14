@@ -83,6 +83,12 @@ final class FakeNacosServer {
         configs.put(group + "/" + dataId, content);
     }
     
+    // Write without compare-and-set, then tell the listeners as the server does.
+    void overwriteAndNotify(final String dataId, final String group, final String content) {
+        overwrite(dataId, group, content);
+        notifyListeners(group + "/" + dataId);
+    }
+    
     private Object answer(final InvocationOnMock invocation) {
         ConfigService client = (ConfigService) invocation.getMock();
         switch (invocation.getMethod().getName()) {

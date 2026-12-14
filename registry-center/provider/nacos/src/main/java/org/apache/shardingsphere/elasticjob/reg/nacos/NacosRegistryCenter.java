@@ -134,6 +134,7 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         }
         ephemeralKeys.clear();
         closed = true;
+        documents.values().forEach(NacosDocument::abort);
         documents.values().forEach(NacosDocument::close);
         documents.clear();
         defaultWatchExecutor.shutdown();
@@ -187,12 +188,12 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
             return;
         }
         String jobPath = getJobPath(normalized);
-        addJob(jobPath);
+        addJob(jobPath, false);
         if (!findDocument(normalized).change(draft -> draft.put(normalized, null == value ? "" : value))) {
             throw cannotReach(normalized);
         }
-        // A job removed meanwhile is registered again together with the node.
-        addJob(jobPath);
+        // A job removed meanwhile is registered again, but only while its nodes exist.
+        addJob(jobPath, true);
     }
     
     private RegException cannotReach(final String key) {
@@ -217,12 +218,12 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
             return null;
         }
         String jobPath = getJobPath(normalized);
-        addJob(jobPath);
+        addJob(jobPath, false);
         AtomicReference<String> result = new AtomicReference<>();
         if (!findDocument(normalized).change(draft -> result.set(draft.putSequential(normalized, null == value ? "" : value))) || null == result.get()) {
             throw cannotReach(normalized);
         }
-        addJob(jobPath);
+        addJob(jobPath, true);
         return result.get();
     }
     
@@ -248,13 +249,13 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     }
     
     private void removeNode(final String key) {
-        if (key.equals(getJobPath(key))) {
-            if (!findDocument("/").change(draft -> draft.remove(key))) {
-                log.warn("Elastic job: cannot reach nacos to remove job {}.", key);
-            }
-        }
-        if (!findDocument(key).change(draft -> draft.remove(key))) {
+        // The reverse of the order of writing, so that no job is left registered without nodes.
+        boolean removed = findDocument(key).change(draft -> draft.remove(key));
+        if (!removed) {
             log.warn("Elastic job: cannot reach nacos to remove key {}.", key);
+        }
+        if (removed && key.equals(getJobPath(key)) && !findDocument("/").change(draft -> draft.remove(key))) {
+            log.warn("Elastic job: cannot reach nacos to remove job {}.", key);
         }
         ephemeralKeys.removeIf(each -> each.equals(key) || each.startsWith(key + "/"));
     }
@@ -286,14 +287,14 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
                 .collect(Collectors.groupingBy(each -> getJobPath(normalizeKey(each.getKey())), LinkedHashMap::new, Collectors.toList()));
         for (Entry<String, List<TransactionOperation>> entry : operationsOfJobs.entrySet()) {
             if (entry.getValue().stream().anyMatch(each -> TransactionOperation.Type.ADD == each.getType() || TransactionOperation.Type.UPDATE == each.getType())) {
-                addJob(entry.getKey());
+                addJob(entry.getKey(), false);
             }
             if (!findDocument(entry.getKey()).change(draft -> entry.getValue().forEach(each -> apply(draft, each)))) {
                 // Ignored like the other errors of Nacos, which makes a strict transaction report the failure.
                 throw new NacosException(NacosException.SERVER_ERROR, "Cannot reach nacos to execute the transaction.");
             }
             if (entry.getValue().stream().anyMatch(each -> TransactionOperation.Type.ADD == each.getType() || TransactionOperation.Type.UPDATE == each.getType())) {
-                addJob(entry.getKey());
+                addJob(entry.getKey(), true);
             }
         }
     }
@@ -359,11 +360,16 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         connStateListeners.remove(key);
     }
     
-    private void addJob(final String jobPath) {
+    private void addJob(final String jobPath, final boolean requireNodes) {
         NacosDocument jobs = findDocument("/");
-        if (!jobs.getLatestContent().getNodes().containsKey(jobPath)) {
-            jobs.change(draft -> draft.put(jobPath, ""));
+        if (jobs.getLatestContent().getNodes().containsKey(jobPath)) {
+            return;
         }
+        // Nodes are removed before their job, so a job is only registered again if its nodes were not removed meanwhile.
+        if (requireNodes && findDocument(jobPath).getLatestContent().getNodes().isEmpty()) {
+            return;
+        }
+        jobs.change(draft -> draft.put(jobPath, ""));
     }
     
     private NacosDocument findDocument(final String key) {

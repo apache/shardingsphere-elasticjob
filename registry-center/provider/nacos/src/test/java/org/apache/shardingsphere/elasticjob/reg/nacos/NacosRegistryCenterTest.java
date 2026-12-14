@@ -53,6 +53,8 @@ class NacosRegistryCenterTest {
     
     private static final String GROUP = "test-namespace";
     
+    private static final String[] MALFORMED_CONTENTS = {"not json", "{}", "{\"epoch\":\"e\",\"revision\":1}", "{\"epoch\":\"e\",\"revision\":1,\"sequence\":0,\"nodes\":{\"/job/a\":{}}}"};
+    
     private final FakeNacosServer server = new FakeNacosServer();
     
     private final List<NacosRegistryCenter> registryCenters = new LinkedList<>();
@@ -251,12 +253,85 @@ class NacosRegistryCenterTest {
     }
     
     @Test
-    void assertIgnoreMalformedContent() {
+    void assertIgnoreMalformedContentWhenReading() {
         registryCenter.persist("/job/config", "yaml");
         String dataId = NacosRegistryCenter.toDataId("/job/config");
-        for (String each : new String[]{"not json", "{}", "{\"epoch\":\"e\",\"revision\":1}", "{\"epoch\":\"e\",\"revision\":1,\"sequence\":0,\"nodes\":{\"/job/a\":{}}}"}) {
+        for (String each : MALFORMED_CONTENTS) {
             server.overwrite(dataId, GROUP, each);
-            assertThat(registryCenter.getDirectly("/job/config"), is("yaml"));
+            // A registry center which has not read the config yet parses the malformed content from the server.
+            NacosRegistryCenter fresh = createRegistryCenter(server.createClient());
+            assertNull(fresh.getDirectly("/job/config"));
+            assertFalse(fresh.isExisted("/job/config"));
+        }
+    }
+    
+    @Test
+    void assertIgnoreMalformedContentWhenNotified() {
+        registryCenter.persist("/job/config", "yaml");
+        String dataId = NacosRegistryCenter.toDataId("/job/config");
+        for (String each : MALFORMED_CONTENTS) {
+            server.overwriteAndNotify(dataId, GROUP, each);
+            assertThat(registryCenter.get("/job/config"), is("yaml"));
+        }
+    }
+    
+    @Test
+    void assertStopChangingWhenClosedWhileTheServerRejectsChanges() throws Exception {
+        registryCenter.persist("/job/config", "yaml");
+        server.setRejectingChanges(true);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            CompletableFuture<Boolean> future = CompletableFuture.supplyAsync(() -> {
+                try {
+                    registryCenter.persist("/job/config", "changed");
+                    return true;
+                } catch (final RegException ex) {
+                    return false;
+                }
+            }, executor);
+            Thread.sleep(500L);
+            registryCenter.close();
+            assertFalse(future.get(5L, TimeUnit.SECONDS));
+        } finally {
+            server.setRejectingChanges(false);
+            executor.shutdownNow();
+        }
+    }
+    
+    @Test
+    void assertRemoveJobAfterItsNodes() {
+        registryCenter.persist("/job/config", "yaml");
+        registryCenter.persist("/job/leader/election/instance", "a");
+        registryCenter.remove("/job");
+        assertThat(registryCenter.getChildrenKeys("/"), is(Collections.emptyList()));
+        assertFalse(registryCenter.isExisted("/job/config"));
+        // A job which has no nodes is not registered again
+        assertThat(registryCenter.getChildrenKeys("/job"), is(Collections.emptyList()));
+    }
+    
+    @Test
+    void assertNoJobWithoutNodesWhenPersistingAndRemovingConcurrently() throws Exception {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            CompletableFuture<Void> persisting = CompletableFuture.runAsync(() -> {
+                for (int i = 0; i < 30; i++) {
+                    registryCenter.persist("/job/config", "yaml" + i);
+                }
+            }, executor);
+            CompletableFuture<Void> removing = CompletableFuture.runAsync(() -> {
+                for (int i = 0; i < 30; i++) {
+                    other.remove("/job");
+                }
+            }, executor);
+            persisting.get(60L, TimeUnit.SECONDS);
+            removing.get(60L, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
+        NacosRegistryCenter checker = createRegistryCenter(server.createClient());
+        if (checker.getChildrenKeys("/").contains("job")) {
+            assertFalse(checker.getChildrenKeys("/job").isEmpty());
         }
     }
     

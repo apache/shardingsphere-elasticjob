@@ -66,6 +66,9 @@ final class NacosDocument {
     
     private boolean closed;
     
+    // The registry center is closed, which ends the changes in progress, unlike an evicted document which is only no longer kept current.
+    private boolean aborted;
+    
     NacosDocument(final ConfigService configService, final String dataId, final String group, final long timeoutMilliseconds) {
         this.configService = configService;
         this.dataId = dataId;
@@ -134,6 +137,10 @@ final class NacosDocument {
                     }
                     return true;
                 }
+                if (isAborted()) {
+                    log.warn("Elastic job: stop changing config {} in group {} as the registry center is closed.", dataId, group);
+                    return false;
+                }
                 if (!"UP".equals(configService.getServerStatus())) {
                     // The connection state is reported to the job, as with the other registry centers.
                     log.warn("Elastic job: cannot reach nacos to change config {} in group {}.", dataId, group);
@@ -151,8 +158,16 @@ final class NacosDocument {
                     deadline = Math.min(System.currentTimeMillis() + timeout, lastDeadline);
                 }
                 base = newer;
+                if (isAborted()) {
+                    log.warn("Elastic job: stop changing config {} in group {} as the registry center is closed.", dataId, group);
+                    return false;
+                }
             }
         }
+    }
+    
+    private synchronized boolean isAborted() {
+        return aborted;
     }
     
     private boolean publish(final NacosDocumentContent base, final NacosDocumentContent next) {
@@ -172,7 +187,7 @@ final class NacosDocument {
     
     private synchronized NacosDocumentContent awaitNewerContent(final NacosDocumentContent base) {
         // The same request is sent again only after the minimum read interval, as the Nacos client limits identical requests.
-        while (base == content && !closed) {
+        while (base == content && !aborted) {
             long remaining = lastReadMilliseconds + MIN_READ_INTERVAL_MILLISECONDS - System.currentTimeMillis();
             if (remaining <= 0L) {
                 read(MIN_READ_INTERVAL_MILLISECONDS);
@@ -252,6 +267,12 @@ final class NacosDocument {
         content = next;
         // The events are submitted while holding the monitor, which keeps their order.
         watches.forEach(each -> each.changed(previous, next));
+        notifyAll();
+    }
+    
+    // Called when the registry center is closed, so that a change in progress stops at once.
+    synchronized void abort() {
+        aborted = true;
         notifyAll();
     }
     
