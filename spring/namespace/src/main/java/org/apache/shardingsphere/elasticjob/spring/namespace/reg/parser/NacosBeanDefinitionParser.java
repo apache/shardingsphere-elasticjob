@@ -43,6 +43,7 @@ public final class NacosBeanDefinitionParser extends AbstractRegistryCenterBeanD
         addPropertyValueIfNotEmpty(NacosBeanDefinitionTag.USERNAME_ATTRIBUTE, "username", element, config);
         addPropertyValueIfNotEmpty(NacosBeanDefinitionTag.PASSWORD_ATTRIBUTE, "password", element, config);
         addPropertyValueIfNotEmpty(NacosBeanDefinitionTag.TIMEOUT_MS_ATTRIBUTE, "timeoutMs", element, config);
+        addPropertyValueIfNotEmpty(NacosBeanDefinitionTag.SESSION_TIMEOUT_MILLISECONDS_ATTRIBUTE, "sessionTimeoutMilliseconds", element, config);
         return config.getBeanDefinition();
     }
 }

@@ -736,6 +736,135 @@
       "allDeclaredConstructors": true,
       "queryAllDeclaredMethods": true,
       "queryAllDeclaredConstructors": true
+    },
+    {
+      "condition": {
+        "typeReached": "com.alibaba.nacos.api.naming.NamingService"
+      },
+      "type": "com.alibaba.nacos.api.naming.pojo.Instance",
+      "allDeclaredFields": true,
+      "allDeclaredMethods": true,
+      "allDeclaredConstructors": true,
+      "queryAllDeclaredMethods": true,
+      "queryAllDeclaredConstructors": true
+    },
+    {
+      "condition": {
+        "typeReached": "com.alibaba.nacos.api.naming.NamingService"
+      },
+      "type": "com.alibaba.nacos.api.naming.pojo.ServiceInfo",
+      "allDeclaredFields": true,
+      "allDeclaredMethods": true,
+      "allDeclaredConstructors": true,
+      "queryAllDeclaredMethods": true,
+      "queryAllDeclaredConstructors": true
+    },
+    {
+      "condition": {
+        "typeReached": "com.alibaba.nacos.api.naming.NamingService"
+      },
+      "type": "com.alibaba.nacos.api.naming.remote.request.AbstractNamingRequest",
+      "allDeclaredFields": true,
+      "allDeclaredMethods": true,
+      "allDeclaredConstructors": true,
+      "queryAllDeclaredMethods": true,
+      "queryAllDeclaredConstructors": true
+    },
+    {
+      "condition": {
+        "typeReached": "com.alibaba.nacos.api.naming.NamingService"
+      },
+      "type": "com.alibaba.nacos.api.naming.remote.request.InstanceRequest",
+      "allDeclaredFields": true,
+      "allDeclaredMethods": true,
+      "allDeclaredConstructors": true,
+      "queryAllDeclaredMethods": true,
+      "queryAllDeclaredConstructors": true
+    },
+    {
+      "condition": {
+        "typeReached": "com.alibaba.nacos.api.naming.NamingService"
+      },
+      "type": "com.alibaba.nacos.api.naming.remote.request.NotifySubscriberRequest",
+      "allDeclaredFields": true,
+      "allDeclaredMethods": true,
+      "allDeclaredConstructors": true,
+      "queryAllDeclaredMethods": true,
+      "queryAllDeclaredConstructors": true
+    },
+    {
+      "condition": {
+        "typeReached": "com.alibaba.nacos.api.naming.NamingService"
+      },
+      "type": "com.alibaba.nacos.api.naming.remote.request.ServiceQueryRequest",
+      "allDeclaredFields": true,
+      "allDeclaredMethods": true,
+      "allDeclaredConstructors": true,
+      "queryAllDeclaredMethods": true,
+      "queryAllDeclaredConstructors": true
+    },
+    {
+      "condition": {
+        "typeReached": "com.alibaba.nacos.api.naming.NamingService"
+      },
+      "type": "com.alibaba.nacos.api.naming.remote.response.InstanceResponse",
+      "allDeclaredFields": true,
+      "allDeclaredMethods": true,
+      "allDeclaredConstructors": true,
+      "queryAllDeclaredMethods": true,
+      "queryAllDeclaredConstructors": true
+    },
+    {
+      "condition": {
+        "typeReached": "com.alibaba.nacos.api.naming.NamingService"
+      },
+      "type": "com.alibaba.nacos.api.naming.remote.response.NotifySubscriberResponse",
+      "allDeclaredFields": true,
+      "allDeclaredMethods": true,
+      "allDeclaredConstructors": true,
+      "queryAllDeclaredMethods": true,
+      "queryAllDeclaredConstructors": true
+    },
+    {
+      "condition": {
+        "typeReached": "com.alibaba.nacos.api.naming.NamingService"
+      },
+      "type": "com.alibaba.nacos.api.naming.remote.response.QueryServiceResponse",
+      "allDeclaredFields": true,
+      "allDeclaredMethods": true,
+      "allDeclaredConstructors": true,
+      "queryAllDeclaredMethods": true,
+      "queryAllDeclaredConstructors": true
+    },
+    {
+      "condition": {
+        "typeReached": "com.alibaba.nacos.api.naming.NamingService"
+      },
+      "type": "com.alibaba.nacos.client.naming.NacosNamingService",
+      "allDeclaredFields": true,
+      "allDeclaredMethods": true,
+      "allDeclaredConstructors": true,
+      "queryAllDeclaredMethods": true,
+      "queryAllDeclaredConstructors": true
+    },
+    {
+      "condition": {
+        "typeReached": "com.alibaba.nacos.api.naming.NamingService"
+      },
+      "type": "com.alibaba.nacos.client.naming.backups.datasource.DiskFailoverDataSource",
+      "allDeclaredFields": true,
+      "allDeclaredMethods": true,
+      "allDeclaredConstructors": true,
+      "queryAllDeclaredMethods": true,
+      "queryAllDeclaredConstructors": true
+    }
+  ],
+  "resources": [
+    {
+      "condition": {
+        "typeReached": "com.alibaba.nacos.api.naming.NamingService"
+      },
+      "glob": "META-INF/services/com.alibaba.nacos.client.naming.backups.FailoverDataSource"
     }
   ]
 }

@@ -19,6 +19,9 @@ package org.apache.shardingsphere.elasticjob.reg.nacos;
 
 import org.junit.jupiter.api.Test;
 
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 class NacosDocumentContentTest {
@@ -29,5 +32,17 @@ class NacosDocumentContentTest {
         assertSame(NacosDocumentContent.missing(), NacosDocumentContent.parse("{}"));
         assertSame(NacosDocumentContent.missing(), NacosDocumentContent.parse("{\"epoch\":\"e\",\"revision\":1}"));
         assertSame(NacosDocumentContent.missing(), NacosDocumentContent.parse("{\"epoch\":\"e\",\"revision\":1,\"sequence\":0,\"nodes\":{\"/job/a\":{}}}"));
+    }
+    
+    @Test
+    void assertParseContentWithoutReapedSessions() {
+        NacosDocumentContent actual = NacosDocumentContent.parse("{\"epoch\":\"e\",\"revision\":1,\"sequence\":0,\"nodes\":{}}");
+        assertNotSame(NacosDocumentContent.missing(), actual);
+        assertThat(actual.getReaped().isEmpty(), is(true));
+    }
+    
+    @Test
+    void assertParseContentWithMalformedReapedSessionsAsMissing() {
+        assertSame(NacosDocumentContent.missing(), NacosDocumentContent.parse("{\"epoch\":\"e\",\"revision\":1,\"sequence\":0,\"nodes\":{},\"reaped\":\"s\"}"));
     }
 }

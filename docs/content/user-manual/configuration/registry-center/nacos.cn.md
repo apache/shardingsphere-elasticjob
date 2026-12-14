@@ -35,6 +35,7 @@ ElasticJob 的 namespace 映射为 Nacos 配置的 group。
 | username       | String |       | 认证用户名                               |
 | password       | String |       | 认证密码                                |
 | timeoutMs      | long   | 3000  | 配置操作超时毫秒数                          |
+| sessionTimeoutMilliseconds | long | 30000 | 会话超时毫秒数，会话消失超过该时间后其临时节点被删除 |
 
 ### 核心配置项说明
 
@@ -60,7 +61,9 @@ Nacos 认证信息，也可以作为 `RegistryCenterFactory` 的 `digest` 参数
 
 **注意事项与限制：**
 
-- 临时节点为模拟实现：行为与持久配置相同，当前注册中心实例关闭时会被删除。
+- Nacos 没有临时配置，每个注册中心实例在服务 `elasticjob-session` 注册一个临时实例作为会话，临时节点归属写入它的会话，实例关闭时删除。
+  会话消失超过 `sessionTimeoutMilliseconds` 后，同一作业的其他实例删除它的临时节点；作业的实例全部下线时，由下一个启动的实例删除。
+  因此 Nacos 需要开启服务发现功能，账号需要有注册实例的权限。
 - 选主为 JVM 本地锁，多节点部署下仅保证每个 JVM 内同一时间只有一个线程执行回调。
 
 ## 使用示例
@@ -79,6 +82,7 @@ public class NacosRegistryCenterExample {
         nacosConfig.setUsername("nacos");
         nacosConfig.setPassword("nacos");
         nacosConfig.setTimeoutMs(3000L);
+        nacosConfig.setSessionTimeoutMilliseconds(30000L);
         
         CoordinatorRegistryCenter registryCenter = new NacosRegistryCenter(nacosConfig);
         registryCenter.init();
@@ -102,6 +106,7 @@ elasticjob:
     username: nacos
     password: nacos
     timeout-ms: 3000
+    session-timeout-milliseconds: 30000
 ```
 
 ### Spring Namespace
@@ -113,7 +118,8 @@ elasticjob:
     tenant=""
     username="nacos"
     password="nacos"
-    timeout-ms="3000" />
+    timeout-ms="3000"
+    session-timeout-milliseconds="30000" />
 ```
 
 ### RegistryCenterFactory（SPI）

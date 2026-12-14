@@ -45,6 +45,7 @@ class NacosBeanDefinitionParserTest {
         assertThat(config.getUsername(), is("nacos"));
         assertThat(config.getPassword(), is("nacos"));
         assertThat(config.getTimeoutMs(), is(5000L));
+        assertThat(config.getSessionTimeoutMilliseconds(), is(10000L));
     }
     
     private NacosConfiguration instantiateConfiguration(final BeanDefinition beanDefinition) {

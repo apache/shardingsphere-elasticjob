@@ -117,6 +117,7 @@
                     <xsd:attribute name="username" type="xsd:string" />
                     <xsd:attribute name="password" type="xsd:string" />
                     <xsd:attribute name="timeout-ms" type="xsd:string" />
+                    <xsd:attribute name="session-timeout-milliseconds" type="xsd:string" />
                 </xsd:extension>
             </xsd:complexContent>
         </xsd:complexType>
