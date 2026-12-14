@@ -234,6 +234,44 @@ class ElasticJobExecutorTest {
     }
     
     @Test
+    void assertSingleShardingItemRunsWhenExecutorServiceIsShutdown() {
+        ShardingContexts shardingContexts = createSingleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        ElasticJobExecutor executor = createExecutorWithTimeout(60_000L, null);
+        ((ExecutorServiceReloader) ReflectionUtils.getFieldValue(executor, "executorServiceReloader")).getExecutorService().shutdown();
+        executor.execute();
+        verify(jobFacade).postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, "");
+        verify(jobFacade, never()).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), anyString());
+        verify(jobItemExecutor).process(eq(fooJob), any(JobConfiguration.class), eq(jobRuntimeService), any());
+    }
+    
+    @Test
+    void assertShutdownSingleShardingItemFailureIsPreserved() {
+        ShardingContexts shardingContexts = createSingleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        ElasticJobExecutor executor = createExecutorWithTimeout(60_000L, null);
+        ((ExecutorServiceReloader) ReflectionUtils.getFieldValue(executor, "executorServiceReloader")).getExecutorService().shutdown();
+        doThrow(new IllegalStateException("item failure")).when(jobItemExecutor).process(any(), any(), any(), any());
+        executor.execute();
+        verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR),
+                argThat(message -> message.contains("item failure") || message.contains("IllegalStateException")));
+    }
+    
+    @Test
+    void assertRejectedSubmissionDoesNotPostFinished() {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        ExecutorService rejectedExecutor = mock(ExecutorService.class);
+        when(rejectedExecutor.submit(any(Runnable.class))).thenThrow(new RejectedExecutionException("rejected"));
+        ExecutorServiceReloader reloader = (ExecutorServiceReloader) ReflectionUtils.getFieldValue(elasticJobExecutor, "executorServiceReloader");
+        ReflectionUtils.setFieldValue(reloader, "executorService", rejectedExecutor);
+        elasticJobExecutor.execute();
+        verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR),
+                argThat(message -> message.contains("Job executor task submission was rejected.")));
+        verify(jobFacade, never()).postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, "");
+    }
+    
+    @Test
     void assertExecuteWithMisfireIsEmpty() {
         ShardingContexts shardingContexts = createMultipleShardingContexts();
         when(jobFacade.getShardingContexts()).thenReturn(shardingContexts);

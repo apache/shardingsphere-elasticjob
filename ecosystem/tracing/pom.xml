@@ -29,5 +29,6 @@
     
     <modules>
         <module>rdb</module>
+        <module>micrometer</module>
     </modules>
 </project>

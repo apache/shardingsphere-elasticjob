@@ -108,6 +108,14 @@ class ExecutionContextServiceTest {
     }
     
     @Test
+    void assertRepeatedExecutionsKeepTaskIdFormatStable() {
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(false).build());
+        String first = executionContextService.getJobShardingContext(Collections.singletonList(0)).getTaskId();
+        String second = executionContextService.getJobShardingContext(Collections.singletonList(0)).getTaskId();
+        assertThat(first, is(second));
+    }
+    
+    @Test
     void assertGetShardingContextForFailover() {
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3)
                 .cron("0/1 * * * * ?").shardingItemParameters("0=A,1=B,2=C").setProperty("streaming.process", Boolean.TRUE.toString()).monitorExecution(false).build());

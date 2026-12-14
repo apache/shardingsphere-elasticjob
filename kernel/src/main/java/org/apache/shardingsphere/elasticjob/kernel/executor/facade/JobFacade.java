@@ -24,6 +24,7 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionE
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.JobRuntimeService;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutorEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 
 /**
@@ -137,6 +138,14 @@ public interface JobFacade {
      * @param jobExecutionEvent job execution event
      */
     void postJobExecutionEvent(JobExecutionEvent jobExecutionEvent);
+    
+    /**
+     * Post job executor event.
+     *
+     * @param jobExecutorEvent job executor event
+     */
+    default void postJobExecutorEvent(final JobExecutorEvent jobExecutorEvent) {
+    }
     
     /**
      * Post job status trace event.

@@ -39,6 +39,6 @@ public final class YamlTracingConfiguration<T> implements YamlConfiguration<Trac
     
     @Override
     public TracingConfiguration<T> toConfiguration() {
-        return new TracingConfiguration<>(type, tracingStorageConfiguration.toConfiguration());
+        return TracingConfiguration.fromStorageConfiguration(type, tracingStorageConfiguration.toConfiguration());
     }
 }

@@ -28,6 +28,12 @@ import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
 import org.apache.shardingsphere.elasticjob.dataflow.props.DataflowJobProperties;
 import org.apache.shardingsphere.elasticjob.http.props.HttpJobProperties;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.tracing.event.JobTracingEventBus;
+import org.apache.shardingsphere.elasticjob.tracing.micrometer.config.MicrometerTracingStorageConfiguration;
+import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutorEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
@@ -36,6 +42,10 @@ import org.apache.shardingsphere.elasticjob.test.natived.commons.http.LocalHttpS
 import org.apache.shardingsphere.elasticjob.test.natived.commons.job.dataflow.JavaDataflowJob;
 import org.apache.shardingsphere.elasticjob.test.natived.commons.job.simple.JavaSimpleJob;
 import org.apache.shardingsphere.elasticjob.test.natived.commons.tracing.TracingAssertions;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -48,8 +58,11 @@ import javax.sql.DataSource;
 import java.io.IOException;
 import java.nio.file.Paths;
 import java.time.Duration;
+import java.util.Date;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 @EnabledInNativeImage
 class JavaTest {
@@ -89,6 +102,44 @@ class JavaTest {
         LocalHttpServer.stop();
         regCenter.close();
         testingServer.close();
+    }
+    
+    @Test
+    void testMicrometerTracingConfigurationInNativeImage() {
+        MeterRegistry meterRegistry = new SimpleMeterRegistry();
+        TracingConfiguration<MeterRegistry> micrometerConfig = TracingConfiguration.fromStorageConfiguration(
+                "MICROMETER", new MicrometerTracingStorageConfiguration(meterRegistry));
+        JobTracingEventBus eventBus = new JobTracingEventBus(micrometerConfig);
+        eventBus.post(new JobStatusTraceEvent("test_native_job", "test_native_task", "host", ExecutionType.READY,
+                "0", JobStatusTraceEvent.State.TASK_STAGING, "staging"));
+        eventBus.post(new JobStatusTraceEvent("test_native_job", "test_native_task", "host", ExecutionType.READY,
+                "0", JobStatusTraceEvent.State.TASK_RUNNING, "running"));
+        eventBus.post(new JobStatusTraceEvent("test_native_job", "test_native_task", "host", ExecutionType.READY,
+                "0", JobStatusTraceEvent.State.TASK_FINISHED, "finished"));
+        JobExecutionEvent executionEvent = new JobExecutionEvent("host", "127.0.0.1", "test_native_task", "test_native_job",
+                JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0);
+        executionEvent.setCompleteTime(new Date(executionEvent.getStartTime().getTime() + 100L));
+        executionEvent.setSuccess(true);
+        eventBus.post(executionEvent);
+        eventBus.post(new JobExecutorEvent("test_native_job", 1, 2, 0, 0));
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+            Counter executionCounter = meterRegistry.find("elasticjob.job.executions").tag("job.name", "test_native_job").counter();
+            Counter finishedCounter = meterRegistry.find("elasticjob.job.status").tag("job.name", "test_native_job")
+                    .tag("state", "TASK_FINISHED").counter();
+            Gauge activeGauge = meterRegistry.find("elasticjob.job.executor.active").tag("job.name", "test_native_job").gauge();
+            return null != executionCounter && null != finishedCounter && null != activeGauge;
+        });
+        Counter executionCounter = meterRegistry.find("elasticjob.job.executions").tag("job.name", "test_native_job").counter();
+        Counter finishedCounter = meterRegistry.find("elasticjob.job.status").tag("job.name", "test_native_job")
+                .tag("state", "TASK_FINISHED").counter();
+        Gauge activeGauge = meterRegistry.find("elasticjob.job.executor.active").tag("job.name", "test_native_job").gauge();
+        assertNotNull(executionCounter);
+        assertNotNull(finishedCounter);
+        assertNotNull(activeGauge);
+        assertEquals(1.0D, executionCounter.count());
+        assertEquals(1.0D, finishedCounter.count());
+        assertEquals(1.0D, activeGauge.value());
+        assertDoesNotThrow(() -> micrometerConfig.getTracingStorageConfiguration().getStorage());
     }
     
     @Test

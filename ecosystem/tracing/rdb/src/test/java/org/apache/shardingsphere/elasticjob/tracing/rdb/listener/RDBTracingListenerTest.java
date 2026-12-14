@@ -17,8 +17,8 @@
 
 package org.apache.shardingsphere.elasticjob.tracing.rdb.listener;
 
+import com.google.common.eventbus.EventBus;
 import com.zaxxer.hikari.HikariDataSource;
-import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.event.JobTracingEventBus;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
@@ -32,10 +32,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import javax.sql.DataSource;
 import java.sql.SQLException;
 
-import static org.mockito.Mockito.atMost;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
@@ -57,20 +57,26 @@ class RDBTracingListenerTest {
         dataSource.setPassword("");
         RDBTracingListener tracingListener = new RDBTracingListener(dataSource);
         ReflectionUtils.setFieldValue(tracingListener, "repository", repository);
-        jobTracingEventBus = new JobTracingEventBus(new TracingConfiguration<DataSource>("RDB", dataSource));
+        EventBus eventBus = new EventBus();
+        eventBus.register(tracingListener);
+        jobTracingEventBus = new JobTracingEventBus();
+        ReflectionUtils.setFieldValue(jobTracingEventBus, "eventBus", eventBus);
+        ReflectionUtils.setFieldValue(jobTracingEventBus, "isRegistered", true);
     }
     
     @Test
     void assertPostJobExecutionEvent() {
         JobExecutionEvent jobExecutionEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", JOB_NAME, JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0);
         jobTracingEventBus.post(jobExecutionEvent);
-        verify(repository, atMost(1)).addJobExecutionEvent(jobExecutionEvent);
+        verify(repository, times(1)).addJobExecutionEvent(jobExecutionEvent);
+        verify(repository, never()).addJobStatusTraceEvent(org.mockito.ArgumentMatchers.any());
     }
     
     @Test
     void assertPostJobStatusTraceEvent() {
         JobStatusTraceEvent jobStatusTraceEvent = new JobStatusTraceEvent(JOB_NAME, "fake_task_id", "fake_slave_id", ExecutionType.READY, "0", State.TASK_RUNNING, "message is empty.");
         jobTracingEventBus.post(jobStatusTraceEvent);
-        verify(repository, atMost(1)).addJobStatusTraceEvent(jobStatusTraceEvent);
+        verify(repository, times(1)).addJobStatusTraceEvent(jobStatusTraceEvent);
+        verify(repository, never()).addJobExecutionEvent(org.mockito.ArgumentMatchers.any());
     }
 }

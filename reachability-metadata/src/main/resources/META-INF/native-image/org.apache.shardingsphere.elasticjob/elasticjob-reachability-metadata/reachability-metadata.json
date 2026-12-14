@@ -110,6 +110,12 @@
           "parameterTypes": [
             "org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent"
           ]
+        },
+        {
+          "name": "listen",
+          "parameterTypes": [
+            "org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutorEvent"
+          ]
         }
       ]
     }

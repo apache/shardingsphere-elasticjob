@@ -104,7 +104,6 @@ class SingleShardingJobFacadeTest {
         ReflectionUtils.setFieldValue(singleShardingJobFacade, "executionContextService", executionContextService);
         ReflectionUtils.setFieldValue(singleShardingJobFacade, "executionService", executionService);
         ReflectionUtils.setFieldValue(singleShardingJobFacade, "failoverService", failoverService);
-        ReflectionUtils.setFieldValue(singleShardingJobFacade, "jobTracingEventBus", jobTracingEventBus);
         ReflectionUtils.setFieldValue(singleShardingJobFacade, "jobNodeStorage", jobNodeStorage);
         ReflectionUtils.setFieldValue(singleShardingJobFacade, "instanceService", instanceService);
     }

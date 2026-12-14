@@ -18,9 +18,14 @@
 package org.apache.shardingsphere.elasticjob.spring.boot.tracing;
 
 import com.zaxxer.hikari.HikariDataSource;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
+import org.apache.shardingsphere.elasticjob.tracing.micrometer.config.MicrometerTracingStorageConfiguration;
 import org.springframework.beans.factory.ListableBeanFactory;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -86,6 +91,38 @@ public class ElasticJobTracingConfiguration {
                 throw new IllegalArgumentException("Neither dataSource nor tracingDataSource bean is required");
             }
             return new TracingConfiguration<>("RDB", null == tracingDataSource ? dataSource : tracingDataSource);
+        }
+    }
+    
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(MeterRegistry.class)
+    @ConditionalOnBean(MeterRegistry.class)
+    static class MicrometerTracingConfiguration {
+        
+        @Bean
+        public TracingConfiguration<MeterRegistry> micrometerTracingConfiguration(final ConfigurableListableBeanFactory beanFactory) {
+            MeterRegistry meterRegistry = resolveMeterRegistry(beanFactory);
+            return TracingConfiguration.fromStorageConfiguration("MICROMETER", new MicrometerTracingStorageConfiguration(meterRegistry));
+        }
+        
+        static MeterRegistry resolveMeterRegistry(final ConfigurableListableBeanFactory beanFactory) {
+            String[] meterRegistryNames = beanFactory.getBeanNamesForType(MeterRegistry.class);
+            if (1 == meterRegistryNames.length) {
+                return beanFactory.getBean(meterRegistryNames[0], MeterRegistry.class);
+            }
+            String primaryName = null;
+            for (String each : meterRegistryNames) {
+                if (beanFactory.getBeanDefinition(each).isPrimary()) {
+                    if (null != primaryName) {
+                        throw new IllegalArgumentException("More than one primary MeterRegistry bean is available for Micrometer tracing");
+                    }
+                    primaryName = each;
+                }
+            }
+            if (null == primaryName) {
+                throw new IllegalArgumentException("More than one MeterRegistry bean is available for Micrometer tracing; mark exactly one as primary");
+            }
+            return beanFactory.getBean(primaryName, MeterRegistry.class);
         }
     }
 }

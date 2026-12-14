@@ -19,6 +19,8 @@ package org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.impl;
 
 import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.TracingStorageDatabaseType;
 
+import java.sql.SQLException;
+
 /**
  * Tracing storage database type for MySQL.
  */
@@ -32,5 +34,10 @@ public final class MySQLTracingStorageDatabaseType implements TracingStorageData
     @Override
     public int getDuplicateRecordErrorCode() {
         return 1062;
+    }
+    
+    @Override
+    public boolean isDuplicateRecord(final SQLException ex) {
+        return 1062 == ex.getErrorCode() || 23505 == ex.getErrorCode();
     }
 }

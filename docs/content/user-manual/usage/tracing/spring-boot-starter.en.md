@@ -35,11 +35,56 @@ elasticjob:
     type: RDB
 ```
 
+## Micrometer and Prometheus
+
+If an application provides a Micrometer `MeterRegistry` bean, the Starter also adds `TracingConfiguration` of type `MICROMETER` to jobs. A Prometheus registry can be used through Micrometer; no Prometheus endpoint is created by ElasticJob itself.
+
+Configuration example: add `elasticjob-tracing-micrometer` and `micrometer-registry-prometheus`, together with `spring-boot-starter-actuator`:
+
+```xml
+<dependency>
+    <groupId>org.apache.shardingsphere.elasticjob</groupId>
+    <artifactId>elasticjob-tracing-micrometer</artifactId>
+    <version>${elasticjob.latest.version}</version>
+</dependency>
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-actuator</artifactId>
+</dependency>
+<dependency>
+    <groupId>io.micrometer</groupId>
+    <artifactId>micrometer-registry-prometheus</artifactId>
+</dependency>
+```
+
+When a `MeterRegistry` bean exists, the Starter adds `TracingConfiguration` of type `MICROMETER` to the jobs automatically, so no type is set in `elasticjob.tracing`; the meters are exposed on the `/actuator/prometheus` endpoint.
+
+The Micrometer listener exports the following meters:
+
+- `elasticjob.job.executions`: Counter, tags `job.name`, `source`, `result`, `sharding.item`.
+- `elasticjob.job.execution.duration`: Timer, seconds, tags `job.name`, `source`, `result`, `sharding.item`.
+- `elasticjob.job.status`: Counter, tags `job.name`, `state`, `execution.type`.
+- `elasticjob.job.trigger.delay`: Timer, seconds, tag `job.name`.
+- `elasticjob.job.executor.active`, `elasticjob.job.executor.pool`, `elasticjob.job.executor.queue`: Gauges, tag `job.name`.
+- `elasticjob.job.executor.rejected` and `elasticjob.job.unexecuted`: Counters, tag `job.name` and status/tag context.
+
+RDB tracing can run together with Micrometer tracing. Add `elasticjob-tracing-micrometer` and a Prometheus registry such as `micrometer-registry-prometheus` to the application if Prometheus output is required.
+
+### How metrics reach a time-series database
+
+`elasticjob-tracing-micrometer` only writes the job meters into the supplied `MeterRegistry`; it does not send metrics anywhere. The rest of the pipeline to a time-series database belongs to the application and the monitoring infrastructure:
+
+1. The application provides a Prometheus `MeterRegistry` (for example `micrometer-registry-prometheus` with `spring-boot-starter-actuator`), so the `elasticjob.job.*` meters are exposed on `/actuator/prometheus`.
+2. Prometheus scrapes that endpoint according to its own configuration.
+3. To persist the data, enable Prometheus remote write to a time-series database such as VictoriaMetrics, Thanos or Mimir.
+
+Prometheus remote write is a Prometheus configuration concern, not part of ElasticJob. To skip Prometheus, Micrometer also provides push registries (OTLP, InfluxDB, Datadog); swap the `MeterRegistry` implementation in the application and the pipeline stays outside ElasticJob.
+
 ## Annotation Jobs
 
 Jobs defined by `@ElasticJobConfiguration` and registered by `@ElasticJobScan` record trace events in the same way as the jobs configured under `elasticjob.jobs`.
 `includeJobNames` and `excludeJobNames` match the `jobName` of the annotation.
-If the annotation already specifies a tracing configuration by `extraConfigurations`, the Starter keeps it and does not add the `TracingConfiguration` of the container.
+If the annotation already specifies a tracing configuration with the same type, the Starter keeps it and does not add a duplicate container bean of that type. Tracing configurations of other types, such as Micrometer alongside RDB, are added too.
 
 The tracing configuration is saved in the registry center as part of the job configuration.
 When `overwrite` of the annotation is `false`, which is the default, and the registry center already has the configuration of the job,

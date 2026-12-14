@@ -18,14 +18,58 @@
 package org.apache.shardingsphere.elasticjob.spring.boot.tracing;
 
 import com.zaxxer.hikari.HikariDataSource;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.beans.factory.support.RootBeanDefinition;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ElasticJobTracingConfigurationTest {
+    
+    @Test
+    void assertMicrometerTracingUsesUniqueMeterRegistry() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(ElasticJobTracingConfiguration.class)
+                .withBean(MeterRegistry.class, SimpleMeterRegistry::new)
+                .run(context -> {
+                    TracingConfiguration<?> actual = context.getBean(TracingConfiguration.class);
+                    assertEquals("MICROMETER", actual.getType());
+                });
+    }
+    
+    @Test
+    void assertPrimaryMeterRegistryIsUsed() {
+        DefaultListableBeanFactory beanFactory = new DefaultListableBeanFactory();
+        SimpleMeterRegistry primary = new SimpleMeterRegistry();
+        RootBeanDefinition primaryDefinition = new RootBeanDefinition(SimpleMeterRegistry.class);
+        primaryDefinition.setPrimary(true);
+        primaryDefinition.setInstanceSupplier(() -> primary);
+        beanFactory.registerBeanDefinition("primaryMeterRegistry", primaryDefinition);
+        SimpleMeterRegistry secondary = new SimpleMeterRegistry();
+        RootBeanDefinition secondaryDefinition = new RootBeanDefinition(SimpleMeterRegistry.class);
+        secondaryDefinition.setInstanceSupplier(() -> secondary);
+        beanFactory.registerBeanDefinition("secondaryMeterRegistry", secondaryDefinition);
+        MeterRegistry actual = ElasticJobTracingConfiguration.MicrometerTracingConfiguration.resolveMeterRegistry(beanFactory);
+        assertSame(primary, actual);
+    }
+    
+    @Test
+    void assertMultipleMeterRegistriesFailFast() {
+        DefaultListableBeanFactory beanFactory = new DefaultListableBeanFactory();
+        RootBeanDefinition first = new RootBeanDefinition(SimpleMeterRegistry.class);
+        RootBeanDefinition second = new RootBeanDefinition(SimpleMeterRegistry.class);
+        beanFactory.registerBeanDefinition("meterRegistry1", first);
+        beanFactory.registerBeanDefinition("meterRegistry2", second);
+        assertThrows(IllegalArgumentException.class,
+                () -> ElasticJobTracingConfiguration.MicrometerTracingConfiguration.resolveMeterRegistry(beanFactory));
+    }
     
     @Test
     void assertTracingDataSourceBoundFromProperties() {
@@ -46,4 +90,5 @@ class ElasticJobTracingConfigurationTest {
                     assertInstanceOf(TracingConfiguration.class, context.getBean(TracingConfiguration.class));
                 });
     }
+    
 }

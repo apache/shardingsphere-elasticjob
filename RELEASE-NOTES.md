@@ -12,6 +12,7 @@
 
 ### Enhancements
 
+1. Tracing: Supports multiple tracing configurations for one job and adds a Micrometer tracing module for Prometheus-compatible execution, duration, status, trigger delay and executor pool metrics - [#2237](https://github.com/apache/shardingsphere-elasticjob/issues/2237)
 1. Kernel: Supports IPv6 addresses of job servers, `elasticjob.preferred.network.ipv6` prefers them on a dual stack host. An IPv4 link-local address is only used if there is no other address, so a host which registered with one although it has another address gets another job server IP - [#2604](https://github.com/apache/shardingsphere-elasticjob/pull/2604)
 1. Build: Support building and using ElasticJob with JDK25 - [#2518](https://github.com/apache/shardingsphere-elasticjob/pull/2518)
 1. Spring: The `ElasticJobListener` beans of the Spring container can be used as job listeners - [#2603](https://github.com/apache/shardingsphere-elasticjob/pull/2603)

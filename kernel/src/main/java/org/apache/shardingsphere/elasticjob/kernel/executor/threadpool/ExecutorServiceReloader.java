@@ -34,6 +34,8 @@ public final class ExecutorServiceReloader implements Closeable {
     @Getter
     private ExecutorService executorService;
     
+    private ElasticJobExecutorService elasticJobExecutorService;
+    
     public ExecutorServiceReloader(final JobConfiguration jobConfig) {
         init(jobConfig);
     }
@@ -55,11 +57,24 @@ public final class ExecutorServiceReloader implements Closeable {
     private void init(final JobConfiguration jobConfig) {
         JobExecutorThreadPoolSizeProvider jobExecutorThreadPoolSizeProvider = findProvider(jobConfig);
         jobExecutorThreadPoolSizeProviderType = jobExecutorThreadPoolSizeProvider.getType();
-        executorService = new ElasticJobExecutorService("elasticjob-" + jobConfig.getJobName(), jobExecutorThreadPoolSizeProvider.getSize()).createExecutorService();
+        elasticJobExecutorService = new ElasticJobExecutorService("elasticjob-" + jobConfig.getJobName(), jobExecutorThreadPoolSizeProvider.getSize());
+        executorService = elasticJobExecutorService.createExecutorService();
     }
     
     private JobExecutorThreadPoolSizeProvider findProvider(final JobConfiguration jobConfig) {
         return TypedSPILoader.getService(JobExecutorThreadPoolSizeProvider.class, jobConfig.getJobExecutorThreadPoolSizeProviderType());
+    }
+    
+    public int getActiveThreadCount() {
+        return elasticJobExecutorService.getActiveThreadCount();
+    }
+    
+    public int getPoolSize() {
+        return elasticJobExecutorService.getPoolSize();
+    }
+    
+    public int getWorkQueueSize() {
+        return elasticJobExecutorService.getWorkQueueSize();
     }
     
     @Override

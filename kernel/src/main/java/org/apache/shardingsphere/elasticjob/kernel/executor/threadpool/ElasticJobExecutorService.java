@@ -77,4 +77,8 @@ public final class ElasticJobExecutorService {
     public int getWorkQueueSize() {
         return workQueue.size();
     }
+    
+    public int getPoolSize() {
+        return threadPoolExecutor.getPoolSize();
+    }
 }

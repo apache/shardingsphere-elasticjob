@@ -35,11 +35,56 @@ elasticjob:
     type: RDB
 ```
 
+## Micrometer 与 Prometheus
+
+应用提供 Micrometer `MeterRegistry` Bean 时，Starter 会同时为作业添加类型为 `MICROMETER` 的 `TracingConfiguration`。Prometheus 导出由应用提供的 Prometheus registry 完成，ElasticJob 本身不创建 HTTP endpoint。
+
+配置示例：引入 `elasticjob-tracing-micrometer` 与 `micrometer-registry-prometheus`，并配合 `spring-boot-starter-actuator`：
+
+```xml
+<dependency>
+    <groupId>org.apache.shardingsphere.elasticjob</groupId>
+    <artifactId>elasticjob-tracing-micrometer</artifactId>
+    <version>${elasticjob.latest.version}</version>
+</dependency>
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-actuator</artifactId>
+</dependency>
+<dependency>
+    <groupId>io.micrometer</groupId>
+    <artifactId>micrometer-registry-prometheus</artifactId>
+</dependency>
+```
+
+容器中存在 `MeterRegistry` Bean 时，Starter 自动为作业添加 `MICROMETER` 类型的 `TracingConfiguration`，无需在 `elasticjob.tracing` 中配置类型；指标随 `/actuator/prometheus` 端点暴露。
+
+Micrometer listener 会导出以下指标：
+
+- `elasticjob.job.executions`：Counter，标签 `job.name`、`source`、`result`、`sharding.item`。
+- `elasticjob.job.execution.duration`：Timer，单位秒，标签 `job.name`、`source`、`result`、`sharding.item`。
+- `elasticjob.job.status`：Counter，标签 `job.name`、`state`、`execution.type`。
+- `elasticjob.job.trigger.delay`：Timer，单位秒，标签 `job.name`。
+- `elasticjob.job.executor.active`、`elasticjob.job.executor.pool`、`elasticjob.job.executor.queue`：Gauge，标签 `job.name`。
+- `elasticjob.job.executor.rejected`、`elasticjob.job.unexecuted`：Counter，标签 `job.name`及状态上下文。
+
+RDB 追踪和 Micrometer 追踪可以同时运行。需要 Prometheus 输出时，在应用中添加 `micrometer-registry-prometheus` 和 `elasticjob-tracing-micrometer`。
+
+### 指标如何到达时序数据库
+
+`elasticjob-tracing-micrometer` 只负责把作业指标写入传入的 `MeterRegistry`，不负责把指标发送到任何地方。指标到达时序数据库的剩余链路由应用和监控基础设施负责：
+
+1. 应用提供 Prometheus 的 `MeterRegistry`（例如 `micrometer-registry-prometheus` 配合 `spring-boot-starter-actuator`），ElasticJob 的 `elasticjob.job.*` 指标随之出现在 `/actuator/prometheus` 端点。
+2. Prometheus 按自身配置抓取该端点。
+3. 如需持久化，在 Prometheus 配置中开启 remote write 到 VictoriaMetrics、Thanos 或 Mimir 等时序数据库。
+
+Prometheus remote write 是 Prometheus 自身的配置，与 ElasticJob 无关。若不希望经过 Prometheus，Micrometer 也提供 push 型注册表（如 OTLP、InfluxDB、Datadog），在应用中替换 `MeterRegistry` 实现即可，链路同样在 ElasticJob 之外。
+
 ## 注解作业
 
 使用 `@ElasticJobConfiguration` 声明并由 `@ElasticJobScan` 注册的作业，与 `elasticjob.jobs` 中配置的作业一样会记录事件追踪。
 `includeJobNames` 和 `excludeJobNames` 匹配的是注解中的 `jobName`。
-如果注解已经通过 `extraConfigurations` 指定了事件追踪配置，Starter 会保留它，不会再添加容器中的 `TracingConfiguration`。
+如果注解已经通过 `extraConfigurations` 指定了相同类型的事件追踪配置，Starter 会保留它，不会重复添加容器中的同类型配置。RDB 和 Micrometer 等不同类型的追踪配置可以同时添加。
 
 事件追踪配置会作为作业配置的一部分保存到注册中心。
 注解的 `overwrite` 为 `false`（默认值）且注册中心中已有该作业的配置时，作业会继续使用注册中心中保存的配置，

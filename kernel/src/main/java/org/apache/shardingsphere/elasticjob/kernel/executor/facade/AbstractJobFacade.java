@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.executor.facade;
 import com.google.common.base.Strings;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.stream.Collectors;
 
@@ -39,6 +40,7 @@ import org.apache.shardingsphere.elasticjob.spi.executor.item.param.JobRuntimeSe
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutorEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
 
@@ -64,14 +66,20 @@ abstract class AbstractJobFacade implements JobFacade {
     
     private final JobTracingEventBus jobTracingEventBus;
     
-    AbstractJobFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners, final TracingConfiguration<?> tracingConfig) {
+    AbstractJobFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
+                      final TracingConfiguration<?> tracingConfig) {
+        this(regCenter, jobName, elasticJobListeners, null == tracingConfig ? Collections.emptyList() : Collections.singletonList(tracingConfig));
+    }
+    
+    AbstractJobFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
+                      final Collection<TracingConfiguration<?>> tracingConfigs) {
         configService = new ConfigurationService(regCenter, jobName);
         shardingService = new ShardingService(regCenter, jobName);
         executionContextService = new ExecutionContextService(regCenter, jobName);
         executionService = new ExecutionService(regCenter, jobName);
         failoverService = new FailoverService(regCenter, jobName);
         this.elasticJobListeners = elasticJobListeners.stream().sorted(Comparator.comparingInt(ElasticJobListener::order)).collect(Collectors.toList());
-        this.jobTracingEventBus = null == tracingConfig ? new JobTracingEventBus() : new JobTracingEventBus(tracingConfig);
+        this.jobTracingEventBus = new JobTracingEventBus(tracingConfigs);
     }
     
     /**
@@ -221,13 +229,22 @@ abstract class AbstractJobFacade implements JobFacade {
     }
     
     /**
-     * Post job execution event.
+     * Get job tracing event bus.
      *
-     * @param jobExecutionEvent job execution event
+     * @return job tracing event bus
      */
+    protected final JobTracingEventBus getJobTracingEventBus() {
+        return jobTracingEventBus;
+    }
+    
     @Override
     public void postJobExecutionEvent(final JobExecutionEvent jobExecutionEvent) {
         jobTracingEventBus.post(jobExecutionEvent);
+    }
+    
+    @Override
+    public void postJobExecutorEvent(final JobExecutorEvent jobExecutorEvent) {
+        jobTracingEventBus.post(jobExecutorEvent);
     }
     
     /**

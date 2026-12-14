@@ -28,6 +28,10 @@ import org.apache.shardingsphere.elasticjob.spi.tracing.listener.TracingListener
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobEvent;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -54,8 +58,16 @@ public final class JobTracingEventBus {
     }
     
     public JobTracingEventBus(final TracingConfiguration<?> tracingConfig) {
-        eventBus = new AsyncEventBus(EXECUTOR_SERVICE);
-        register(tracingConfig);
+        this(null == tracingConfig ? Collections.emptyList() : Collections.singletonList(tracingConfig));
+    }
+    
+    public JobTracingEventBus(final Collection<TracingConfiguration<?>> tracingConfigs) {
+        Map<String, TracingConfiguration<?>> tracingConfigsByType = new LinkedHashMap<>(tracingConfigs.size(), 1);
+        tracingConfigs.forEach(each -> tracingConfigsByType.putIfAbsent(each.getType(), each));
+        eventBus = tracingConfigsByType.isEmpty() ? null : new AsyncEventBus(EXECUTOR_SERVICE);
+        if (null != eventBus) {
+            tracingConfigsByType.values().forEach(this::register);
+        }
     }
     
     private static ExecutorService createExecutorService(final int threadSize) {

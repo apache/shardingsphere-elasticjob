@@ -93,7 +93,6 @@ class ShardingJobFacadeTest {
         ReflectionUtils.setFieldValue(shardingJobFacade, "executionContextService", executionContextService);
         ReflectionUtils.setFieldValue(shardingJobFacade, "executionService", executionService);
         ReflectionUtils.setFieldValue(shardingJobFacade, "failoverService", failoverService);
-        ReflectionUtils.setFieldValue(shardingJobFacade, "jobTracingEventBus", jobTracingEventBus);
     }
     
     @Test

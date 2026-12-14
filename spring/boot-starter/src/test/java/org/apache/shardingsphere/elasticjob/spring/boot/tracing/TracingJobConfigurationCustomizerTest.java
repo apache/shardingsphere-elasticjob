@@ -21,14 +21,12 @@ import com.zaxxer.hikari.HikariDataSource;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 
 import javax.sql.DataSource;
 import java.util.Collections;
 
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.sameInstance;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -103,18 +101,19 @@ class TracingJobConfigurationCustomizerTest {
     
     @Test
     void assertCustomizeWithMoreThanOneTracingConfigurationBean() {
-        registerTracingConfiguration("tracingConfiguration");
+        final TracingConfiguration<DataSource> tracingConfig = registerTracingConfiguration("tracingConfiguration");
         registerTracingConfiguration("extraTracingConfiguration");
-        BeanCreationException actual = assertThrows(BeanCreationException.class, () -> createCustomizer().customize(createJobConfiguration()));
-        assertThat(actual.getMessage(), containsString("More than one [org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration] beans found"));
-        assertThat(actual.getMessage(), containsString("[elasticjob.tracing.type]"));
+        JobConfiguration jobConfig = createJobConfiguration();
+        createCustomizer().customize(jobConfig);
+        assertThat(jobConfig.getExtraConfigurations().size(), is(1));
+        assertThat(jobConfig.getExtraConfigurations().iterator().next(), sameInstance(tracingConfig));
     }
     
     @Test
     void assertAfterSingletonsInstantiatedWithMoreThanOneTracingConfigurationBean() {
         registerTracingConfiguration("tracingConfiguration");
         registerTracingConfiguration("extraTracingConfiguration");
-        assertThrows(BeanCreationException.class, () -> createCustomizer().afterSingletonsInstantiated());
+        assertDoesNotThrow(() -> createCustomizer().afterSingletonsInstantiated());
     }
     
     @Test
