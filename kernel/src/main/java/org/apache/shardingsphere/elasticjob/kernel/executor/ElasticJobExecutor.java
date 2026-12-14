@@ -214,6 +214,10 @@ public final class ElasticJobExecutor {
             jobFacade.registerShardingItemsCompleted(new ShardingContexts(shardingContexts.getTaskId(), shardingContexts.getJobName(),
                     shardingContexts.getShardingTotalCount(), shardingContexts.getJobParameter(), finishedItemParameters, shardingContexts.getJobEventSamplingCount()));
         }
+        // A job which is not shut down is not running any more, even if no sharding item has finished, e.g. as the thread executing it was interrupted.
+        if (finishedItemParameters.size() != executions.size() && !isShuttingDown()) {
+            JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), false);
+        }
         if (!notStartedItemParameters.isEmpty()) {
             removeRunningNodesOfNotStartedItems(shardingContexts, notStartedItemParameters, interrupted);
         }

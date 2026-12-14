@@ -31,6 +31,8 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.mockito.AdditionalAnswers;
+import org.mockito.stubbing.Answer;
 
 import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
@@ -40,6 +42,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
@@ -68,12 +71,13 @@ class OneOffJobBootstrapShutdownTest {
         CountDownLatch shutdownReturned = new CountDownLatch(1);
         AtomicReference<Thread> itemThread = new AtomicReference<>();
         AtomicReference<OneOffJobBootstrap> bootstrap = new AtomicReference<>();
+        Answer<Object> delegate = AdditionalAnswers.delegatesTo(zkRegCenter);
         CoordinatorRegistryCenter regCenter = mock(CoordinatorRegistryCenter.class, invocation -> {
             // Slow down the registry center for the sharding item, so that the interruption of the scheduler thread arrives before the shutdown is finished.
             if (Thread.currentThread() == itemThread.get()) {
                 Uninterruptibles.sleepUninterruptibly(100L, TimeUnit.MILLISECONDS);
             }
-            return invocation.getMethod().invoke(zkRegCenter, invocation.getArguments());
+            return delegate.answer(invocation);
         });
         bootstrap.set(new OneOffJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
             if (0 == shardingContext.getShardingItem()) {
@@ -115,11 +119,12 @@ class OneOffJobBootstrapShutdownTest {
         CountDownLatch started = new CountDownLatch(2);
         CountDownLatch release = new CountDownLatch(1);
         AtomicReference<ConnectionStateChangedEventListener> connectionStateListener = new AtomicReference<>();
+        Answer<Object> delegate = AdditionalAnswers.delegatesTo(zkRegCenter);
         CoordinatorRegistryCenter regCenter = mock(CoordinatorRegistryCenter.class, invocation -> {
             if ("addConnectionStateChangedEventListener".equals(invocation.getMethod().getName())) {
                 connectionStateListener.set(invocation.getArgument(1));
             }
-            return invocation.getMethod().invoke(zkRegCenter, invocation.getArguments());
+            return delegate.answer(invocation);
         });
         OneOffJobBootstrap bootstrap = new OneOffJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
             started.countDown();
@@ -128,6 +133,7 @@ class OneOffJobBootstrapShutdownTest {
         try {
             bootstrap.execute();
             assertTrue(started.await(30L, TimeUnit.SECONDS));
+            assertNotNull(connectionStateListener.get());
             // The connection is restored while the sharding items are still executing, which must not clear their running nodes.
             connectionStateListener.get().onStateChanged(regCenter, ConnectionStateChangedEventListener.State.RECONNECTED);
             bootstrap.shutdown();

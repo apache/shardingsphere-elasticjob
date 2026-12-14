@@ -752,6 +752,7 @@ class ElasticJobExecutorTest {
         StuckJob stuckJob = new StuckJob(false, 0);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
         ElasticJobExecutor executor = createExecutorWithTimeout(60_000L, null);
+        JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), true);
         AtomicBoolean interruptedStatusRestored = new AtomicBoolean();
         Thread executeThread = new Thread(() -> {
             executor.execute();
@@ -765,6 +766,7 @@ class ElasticJobExecutorTest {
             assertFalse(executeThread.isAlive());
             assertTrue(interruptedStatusRestored.get());
             assertTrue(stuckJob.awaitInterrupted());
+            assertFalse(JobRegistry.getInstance().isJobRunning(shardingContexts.getJobName()), "the job is not shut down, so it is not running any more");
             // The sharding item has not returned, so it keeps its running node and nothing is reported as completed.
             verify(jobFacade, never()).registerJobCompleted(shardingContexts);
             verify(jobFacade, never()).registerShardingItemsCompleted(any());
