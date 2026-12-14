@@ -1,6 +1,6 @@
 +++
 title = "Use Spring Namespace"
-weight = 3
+weight = 4
 chapter = true
 +++
 
