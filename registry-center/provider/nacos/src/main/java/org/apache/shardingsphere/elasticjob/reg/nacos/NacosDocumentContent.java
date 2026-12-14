@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -39,6 +40,7 @@ import java.util.TreeSet;
 /**
  * Content of a {@link NacosDocument}, which is never changed once created.
  */
+@Slf4j
 @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 @Getter
 final class NacosDocumentContent {
@@ -69,12 +71,28 @@ final class NacosDocumentContent {
     }
     
     static NacosDocumentContent parse(final String raw) {
-        JsonNode root = JacksonUtils.toObj(raw);
+        JsonNode root;
+        try {
+            root = JacksonUtils.toObj(raw);
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Elastic job: ignore nacos config which is not valid JSON.", ex);
+            return MISSING;
+        }
+        if (null == root || !root.hasNonNull("epoch") || !root.hasNonNull("revision") || !root.hasNonNull("sequence") || !root.hasNonNull("nodes") || !root.get("nodes").isObject()) {
+            log.warn("Elastic job: ignore nacos config without epoch, revision, sequence or nodes.");
+            return MISSING;
+        }
         NavigableMap<String, NacosNode> nodes = new TreeMap<>();
         JsonNode nodesNode = root.get("nodes");
         for (Iterator<String> iterator = nodesNode.fieldNames(); iterator.hasNext();) {
             String key = iterator.next();
             JsonNode node = nodesNode.get(key);
+            if (!node.hasNonNull("value") || !node.hasNonNull("created") || !node.hasNonNull("modified")) {
+                log.warn("Elastic job: ignore nacos config with malformed node {}.", key);
+                return MISSING;
+            }
             nodes.put(key, new NacosNode(node.get("value").asText(), node.get("created").asLong(), node.get("modified").asLong()));
         }
         return new NacosDocumentContent(raw, root.get("epoch").asText(), root.get("revision").asLong(), root.get("sequence").asLong(), Collections.unmodifiableNavigableMap(nodes));

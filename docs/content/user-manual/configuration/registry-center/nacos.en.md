@@ -6,7 +6,7 @@ weight = 3
 
 Nacos is a dynamic service discovery, configuration and service management platform. ElasticJob supports using Nacos 3.x as a registry center.
 
-The nodes of each job are stored together in one Nacos config, whose `dataId` is `elasticjob.job.` followed by the job name in Base64URL, and `elasticjob.jobs` holds the job names.
+The nodes of each job are stored together in one Nacos config, whose `dataId` is `elasticjob.job.` followed by the job name in Base64URL, and `elasticjob.jobs` holds the job names. As all nodes of one job live in one Nacos config, its size is bounded by the `maxContent` limit of Nacos.
 The ElasticJob namespace is mapped to the Nacos config group.
 Every change publishes the whole config with compare-and-set, so several changes of one job are made at once.
 As each change writes the config again, the config history of Nacos grows while jobs run, turn off `monitorExecution` for jobs which run at short intervals.

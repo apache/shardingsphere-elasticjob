@@ -42,8 +42,6 @@ final class NacosDocument {
     
     private static final long MIN_READ_INTERVAL_MILLISECONDS = 250L;
     
-    private static final long RETRY_WAIT_MILLISECONDS = 100L;
-    
     private static final long MIN_CHANGE_TIMEOUT_MILLISECONDS = 10000L;
     
     private static final int MAX_CHANGE_TIMEOUTS = 6;
@@ -141,7 +139,10 @@ final class NacosDocument {
                     log.warn("Elastic job: cannot reach nacos to change config {} in group {}.", dataId, group);
                     return false;
                 }
-                if (System.currentTimeMillis() >= deadline || Thread.currentThread().isInterrupted()) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new RegException(new InterruptedException(String.format("Interrupted while changing nacos config %s in group %s.", dataId, group)));
+                }
+                if (System.currentTimeMillis() >= deadline) {
                     throw new RegException(new IllegalStateException(String.format("Cannot change nacos config %s in group %s.", dataId, group)));
                 }
                 NacosDocumentContent newer = awaitNewerContent(base);
@@ -170,14 +171,18 @@ final class NacosDocument {
     }
     
     private synchronized NacosDocumentContent awaitNewerContent(final NacosDocumentContent base) {
-        if (base == content) {
-            read(MIN_READ_INTERVAL_MILLISECONDS);
-        }
-        if (base == content) {
+        // The same request is sent again only after the minimum read interval, as the Nacos client limits identical requests.
+        while (base == content && !closed) {
+            long remaining = lastReadMilliseconds + MIN_READ_INTERVAL_MILLISECONDS - System.currentTimeMillis();
+            if (remaining <= 0L) {
+                read(MIN_READ_INTERVAL_MILLISECONDS);
+                break;
+            }
             try {
-                wait(RETRY_WAIT_MILLISECONDS);
+                wait(remaining);
             } catch (final InterruptedException ex) {
                 Thread.currentThread().interrupt();
+                break;
             }
         }
         return content;

@@ -228,7 +228,8 @@ class NacosRegistryCenterTest {
         // An interrupted thread gives up at once instead of retrying until the timeout
         Thread.currentThread().interrupt();
         try {
-            assertThrows(RegException.class, () -> registryCenter.persist("/job/config", "changed"));
+            RegException actual = assertThrows(RegException.class, () -> registryCenter.persist("/job/config", "changed"));
+            assertTrue(actual.getCause() instanceof InterruptedException);
         } finally {
             assertTrue(Thread.interrupted());
             server.setRejectingChanges(false);
@@ -239,12 +240,24 @@ class NacosRegistryCenterTest {
     void assertIgnoreChangeWhenTheServerCannotBeReached() {
         registryCenter.persist("/job/config", "yaml");
         server.setAvailable(false);
-        registryCenter.persist("/job/config", "changed");
+        assertThrows(RegException.class, () -> registryCenter.persist("/job/config", "changed"));
+        assertThrows(RegException.class, () -> registryCenter.persistSequential("/job/seq", "a"));
+        registryCenter.remove("/job/config");
         assertThrows(NacosException.class,
                 () -> registryCenter.executeInTransaction(Collections.singletonList(TransactionOperation.opAdd("/job/sharding/0/instance", "a"))));
         server.setAvailable(true);
         assertThat(registryCenter.getDirectly("/job/config"), is("yaml"));
         assertFalse(registryCenter.isExisted("/job/sharding/0/instance"));
+    }
+    
+    @Test
+    void assertIgnoreMalformedContent() {
+        registryCenter.persist("/job/config", "yaml");
+        String dataId = NacosRegistryCenter.toDataId("/job/config");
+        for (String each : new String[]{"not json", "{}", "{\"epoch\":\"e\",\"revision\":1}", "{\"epoch\":\"e\",\"revision\":1,\"sequence\":0,\"nodes\":{\"/job/a\":{}}}"}) {
+            server.overwrite(dataId, GROUP, each);
+            assertThat(registryCenter.getDirectly("/job/config"), is("yaml"));
+        }
     }
     
     @Test
