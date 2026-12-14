@@ -50,6 +50,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JobScheduleControllerWithQuartzTest {
@@ -224,6 +225,19 @@ class JobScheduleControllerWithQuartzTest {
         executionRelease.countDown();
         jobScheduleController.resumeJob();
         awaitExecutionCountAtLeast(1);
+    }
+    
+    @Test
+    void assertJobResumedWithoutTriggerExecutesWhenScheduleIsAddedAgain() throws SchedulerException {
+        executionRelease.countDown();
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).cron("0 0 0 1 1 ?").build());
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).build());
+        jobScheduleController.pauseJob();
+        jobScheduleController.resumeJob();
+        assertThat(scheduler.getTrigger(TRIGGER_KEY), is(nullValue()));
+        jobScheduleController.rescheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).fixedRateMillis(100L).build());
+        assertFalse(jobScheduleController.isPaused());
+        awaitExecutionCountAtLeast(2);
     }
     
     private void awaitExecutionCountAtLeast(final int expected) {
