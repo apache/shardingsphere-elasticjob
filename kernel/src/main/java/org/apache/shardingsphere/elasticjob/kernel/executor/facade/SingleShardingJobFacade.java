@@ -92,7 +92,10 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
     @Override
     public void registerShardingItemsCompleted(final ShardingContexts shardingContexts) {
         super.registerShardingItemsCompleted(shardingContexts);
-        rotateNextJobInstanceIp();
+        // The interrupted thread removes the running nodes of items which have not started. The registry center calls of the rotation may fail for it.
+        if (!Thread.currentThread().isInterrupted()) {
+            rotateNextJobInstanceIp();
+        }
     }
     
     private void rotateNextJobInstanceIp() {

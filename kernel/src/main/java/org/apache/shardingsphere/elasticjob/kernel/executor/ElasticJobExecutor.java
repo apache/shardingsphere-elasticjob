@@ -194,11 +194,13 @@ public final class ElasticJobExecutor {
         }
         Map<Integer, String> finishedItemParameters = new LinkedHashMap<>(executions.size(), 1);
         Map<Integer, String> notStartedItemParameters = new LinkedHashMap<>(executions.size(), 1);
+        boolean hasKeptItem = false;
         for (ShardingItemExecution each : executions) {
             ShardingItemExecution.Outcome outcome = each.decideOutcomeAtCompletion();
             if (ShardingItemExecution.Outcome.FINISHED == outcome) {
                 finishedItemParameters.put(each.getItem(), shardingContexts.getShardingItemParameters().get(each.getItem()));
             } else {
+                hasKeptItem |= ShardingItemExecution.Outcome.KEPT == outcome;
                 if (ShardingItemExecution.Outcome.NOT_RUN == outcome && jobConfig.isFailover()) {
                     notStartedItemParameters.put(each.getItem(), shardingContexts.getShardingItemParameters().get(each.getItem()));
                 } else if (ShardingItemExecution.Outcome.NOT_RUN == outcome) {
@@ -215,7 +217,8 @@ public final class ElasticJobExecutor {
                     shardingContexts.getShardingTotalCount(), shardingContexts.getJobParameter(), finishedItemParameters, shardingContexts.getJobEventSamplingCount()));
         }
         // A job which is not shut down is not running any more, even if no sharding item has finished, e.g. as the thread executing it was interrupted.
-        if (finishedItemParameters.size() != executions.size() && !isShuttingDown()) {
+        // The job keeps running while a kept sharding item is still executing, as the running node of the item is kept for it.
+        if (finishedItemParameters.size() != executions.size() && !hasKeptItem && !isShuttingDown()) {
             JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), false);
         }
         if (!notStartedItemParameters.isEmpty()) {
