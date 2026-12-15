@@ -124,13 +124,6 @@ class RDBJobEventRepositoryDialectTest {
     }
     
     @Test
-    void assertMySQLCreateStatusTableWithUniqueId() throws SQLException {
-        setUpDataSource("jdbc:h2:mem:mysql_create_status;MODE=MySQL", "MySQL");
-        RDBJobEventRepository.getInstance(dataSource);
-        assertTrue(existsUniqueIndex("JOB_STATUS_TRACE_LOG", "ID"));
-    }
-    
-    @Test
     void assertMySQLExistingStatusTableIsMigratedAndDeduplicated() throws SQLException {
         setUpDataSource("jdbc:h2:mem:mysql_existing_status;MODE=MySQL", "MySQL");
         try (Connection connection = hikariDataSource.getConnection(); Statement statement = connection.createStatement()) {

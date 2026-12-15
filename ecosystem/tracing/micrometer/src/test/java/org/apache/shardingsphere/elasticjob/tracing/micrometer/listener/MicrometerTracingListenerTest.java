@@ -250,13 +250,32 @@ class MicrometerTracingListenerTest {
     }
     
     @Test
-    void assertEarlierTerminalReplacesLaterTerminal() {
+    void assertEarlierTerminalIsCountedWithoutLoweringAnyCounter() {
         listener.listen(status("terminal-task", JobStatusTraceEvent.State.TASK_FINISHED, 300L));
         listener.listen(status("terminal-task", JobStatusTraceEvent.State.TASK_RUNNING, 250L));
         listener.listen(status("terminal-task", JobStatusTraceEvent.State.TASK_KILLED, 200L));
-        assertThat(counter(JobStatusTraceEvent.State.TASK_FINISHED).count(), is(0.0));
+        // The counters are cumulative, so the correction adds the earlier terminal state, and nothing which was counted is taken back.
+        assertThat(counter(JobStatusTraceEvent.State.TASK_FINISHED).count(), is(1.0));
         assertThat(counter(JobStatusTraceEvent.State.TASK_KILLED).count(), is(1.0));
-        assertThat(counter(JobStatusTraceEvent.State.TASK_RUNNING).count(), is(0.0));
+        assertThat(counter(JobStatusTraceEvent.State.TASK_RUNNING).count(), is(1.0));
+        assertThat(meterRegistry.find("elasticjob.job.unexecuted").counter().count(), is(1.0));
+    }
+    
+    @Test
+    void assertStatusCountersNeverDecrease() {
+        double previous = 0.0D;
+        JobStatusTraceEvent.State[] states = {
+                JobStatusTraceEvent.State.TASK_STAGING, JobStatusTraceEvent.State.TASK_RUNNING, JobStatusTraceEvent.State.TASK_FINISHED,
+                JobStatusTraceEvent.State.TASK_KILLED, JobStatusTraceEvent.State.TASK_STAGING, JobStatusTraceEvent.State.TASK_ERROR};
+        long time = 500L;
+        for (JobStatusTraceEvent.State each : states) {
+            listener.listen(status("monotone-task", each, time));
+            time -= 50L;
+            double total = meterRegistry.find("elasticjob.job.status").counters().stream().mapToDouble(Counter::count).sum()
+                    + meterRegistry.find("elasticjob.job.unexecuted").counters().stream().mapToDouble(Counter::count).sum();
+            assertThat(total >= previous, is(true));
+            previous = total;
+        }
     }
     
     @Test
@@ -265,7 +284,7 @@ class MicrometerTracingListenerTest {
         listener.listen(status("task-b", JobStatusTraceEvent.State.TASK_RUNNING, 250L));
         listener.listen(status("task-a", JobStatusTraceEvent.State.TASK_FINISHED, 300L));
         listener.listen(status("task-a", JobStatusTraceEvent.State.TASK_KILLED, 200L));
-        assertThat(counter(JobStatusTraceEvent.State.TASK_RUNNING).count(), is(1.0));
+        assertThat(counter(JobStatusTraceEvent.State.TASK_RUNNING).count(), is(2.0));
         assertThat(counter(JobStatusTraceEvent.State.TASK_KILLED).count(), is(1.0));
     }
     

@@ -118,10 +118,6 @@ public final class MicrometerTracingListener implements TracingListener {
     
     private final Map<String, Long> completedStatusIds = new LinkedHashMap<>(MAX_TRACKED_IDS, 0.75f, true);
     
-    private final Map<StatusKey, Double> statusCounts = new LinkedHashMap<>(MAX_TRACKED_IDS, 0.75f, true);
-    
-    private final Map<StatusKey, Double> unexecutedCounts = new LinkedHashMap<>(MAX_TRACKED_IDS, 0.75f, true);
-    
     private final Map<String, ExecutorStats> executorStats = new LinkedHashMap<>(MAX_TRACKED_IDS, 0.75f, true);
     
     @Override
@@ -205,7 +201,6 @@ public final class MicrometerTracingListener implements TracingListener {
             } else if (JobStatusTraceEvent.State.TASK_RUNNING == jobStatusTraceEvent.getState()) {
                 listenRunning(taskState, jobStatusTraceEvent, eventTime);
             }
-            rebuildStatusCounters();
         }
     }
     
@@ -363,11 +358,6 @@ public final class MicrometerTracingListener implements TracingListener {
         if (eventTime >= taskState.terminalTime) {
             return;
         }
-        StatusKey oldKey = new StatusKey(taskState.jobName, taskState.terminalState, taskState.terminalExecutionType);
-        decrementStatus(oldKey);
-        if (isUnexecuted(taskState.terminalState)) {
-            decrementUnexecuted(oldKey);
-        }
         taskState.terminalState = event.getState();
         taskState.terminalExecutionType = event.getExecutionType();
         taskState.terminalTime = eventTime;
@@ -416,12 +406,10 @@ public final class MicrometerTracingListener implements TracingListener {
     
     private void adjustStatus(final TaskState taskState, final long terminalTime) {
         if (null != taskState.runningTime && taskState.runningTime >= terminalTime) {
-            decrementStatus(new StatusKey(taskState.jobName, JobStatusTraceEvent.State.TASK_RUNNING, taskState.runningExecutionType));
             taskState.runningTime = null;
             taskState.runningExecutionType = null;
         }
         if (null != taskState.stagingTime && taskState.stagingTime >= terminalTime) {
-            decrementStatus(new StatusKey(taskState.jobName, JobStatusTraceEvent.State.TASK_STAGING, taskState.stagingExecutionType));
             taskState.stagingTime = null;
             taskState.stagingExecutionType = null;
         }
@@ -468,45 +456,17 @@ public final class MicrometerTracingListener implements TracingListener {
         }
     }
     
+    // The counters only ever increase, so a later correction of an out-of-order event never makes a counter of Prometheus fall.
     private void incrementStatus(final StatusKey statusKey) {
-        ensureCapacity(statusCounts, statusKey);
-        statusCounts.put(statusKey, statusCounts.getOrDefault(statusKey, 0.0D) + 1.0D);
+        registerCounter(STATUS, statusKey).increment();
         if (isUnexecuted(statusKey.state)) {
-            ensureCapacity(unexecutedCounts, statusKey);
-            unexecutedCounts.put(statusKey, unexecutedCounts.getOrDefault(statusKey, 0.0D) + 1.0D);
+            registerCounter(UNEXECUTED, statusKey).increment();
         }
     }
     
-    private void decrementStatus(final StatusKey statusKey) {
-        ensureCapacity(statusCounts, statusKey);
-        statusCounts.put(statusKey, Math.max(0.0D, statusCounts.getOrDefault(statusKey, 0.0D) - 1.0D));
-    }
-    
-    private void decrementUnexecuted(final StatusKey statusKey) {
-        ensureCapacity(unexecutedCounts, statusKey);
-        unexecutedCounts.put(statusKey, Math.max(0.0D, unexecutedCounts.getOrDefault(statusKey, 0.0D) - 1.0D));
-    }
-    
-    private void rebuildStatusCounters() {
-        for (Meter meter : meterRegistry.getMeters()) {
-            if (STATUS.equals(meter.getId().getName()) || UNEXECUTED.equals(meter.getId().getName())) {
-                meterRegistry.remove(meter);
-            }
-        }
-        for (Map.Entry<StatusKey, Double> entry : statusCounts.entrySet()) {
-            registerCounter(STATUS, entry.getKey(), entry.getValue());
-        }
-        for (Map.Entry<StatusKey, Double> entry : unexecutedCounts.entrySet()) {
-            registerCounter(UNEXECUTED, entry.getKey(), entry.getValue());
-        }
-    }
-    
-    private void registerCounter(final String name, final StatusKey statusKey, final double count) {
-        Counter counter = Counter.builder(name).tag("job.name", statusKey.jobName).tag("state", statusKey.state.name())
+    private Counter registerCounter(final String name, final StatusKey statusKey) {
+        return Counter.builder(name).tag("job.name", statusKey.jobName).tag("state", statusKey.state.name())
                 .tag("execution.type", statusKey.executionType.name()).register(meterRegistry);
-        if (count > 0.0D) {
-            counter.increment(count);
-        }
     }
     
     private StatusKey statusKey(final JobStatusTraceEvent event) {
