@@ -149,9 +149,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     }
     
     /*
-     * TODO Sleep 500ms to let the cache close before the client, otherwise the client throws an exception.
-     * 
-     * Curator removes the watches of a closed cache asynchronously, so the pause cannot be removed. See https://issues.apache.org/jira/browse/CURATOR-157.
+     * Curator removes the watches of a closed cache asynchronously, so a fixed pause is kept until CURATOR-157 is resolved.
      */
     private void waitForCacheClose() {
         try {

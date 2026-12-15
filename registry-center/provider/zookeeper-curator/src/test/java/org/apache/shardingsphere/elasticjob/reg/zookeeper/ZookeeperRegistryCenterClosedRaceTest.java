@@ -24,13 +24,20 @@ import org.apache.curator.framework.api.ExistsBuilder;
 import org.apache.curator.framework.api.GetChildrenBuilder;
 import org.apache.curator.framework.api.GetDataBuilder;
 import org.apache.curator.framework.imps.CuratorFrameworkState;
+import org.apache.curator.framework.recipes.cache.CuratorCache;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.stubbing.OngoingStubbing;
+
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -38,6 +45,8 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -60,6 +69,33 @@ class ZookeeperRegistryCenterClosedRaceTest {
     
     @Mock
     private BackgroundVersionable deleteChildrenBuilder;
+    
+    @Mock
+    private CuratorCache cache;
+    
+    @Test
+    void assertCloseClosesCacheBeforeClient() {
+        ZookeeperRegistryCenter regCenter = newRegCenter();
+        Map<String, CuratorCache> caches = new ConcurrentHashMap<>();
+        caches.put("/test/", cache);
+        ReflectionUtils.setFieldValue(regCenter, "caches", caches);
+        AtomicLong cacheClosedAt = new AtomicLong();
+        AtomicLong clientClosedAt = new AtomicLong();
+        doAnswer(invocation -> {
+            cacheClosedAt.set(System.nanoTime());
+            return null;
+        }).when(cache).close();
+        doAnswer(invocation -> {
+            clientClosedAt.set(System.nanoTime());
+            return null;
+        }).when(client).close();
+        regCenter.close();
+        InOrder inOrder = inOrder(cache, client);
+        inOrder.verify(cache).close();
+        inOrder.verify(client).close();
+        // Curator removes the watches of a closed cache asynchronously, so the client is only closed after a short pause.
+        assertThat(clientClosedAt.get() - cacheClosedAt.get() >= TimeUnit.MILLISECONDS.toNanos(450L), is(true));
+    }
     
     @Test
     void assertGetDirectlyReturnsNullWhenClosedAfterCheck() throws Exception {
