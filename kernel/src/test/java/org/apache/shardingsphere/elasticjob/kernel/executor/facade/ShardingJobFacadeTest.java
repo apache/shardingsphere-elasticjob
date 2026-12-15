@@ -301,13 +301,15 @@ class ShardingJobFacadeTest {
     }
     
     @Test
-    void assertGetFailoverShardingContextsDoesNotPostShardingEvent() {
-        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap());
+    void assertGetFailoverShardingContextsPostsShardingEvent() {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.singletonMap(1, "a"));
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).monitorExecution(true).build());
         when(failoverService.getLocalFailoverItems()).thenReturn(Collections.singletonList(1));
         when(executionContextService.getJobShardingContext(Collections.singletonList(1), ExecutionType.FAILOVER)).thenReturn(shardingContexts);
         shardingJobFacade.getShardingContexts();
-        verify(jobTracingEventBus, never()).post(any());
+        JobShardingEvent actual = getPostedEvent(JobShardingEvent.class);
+        assertThat(actual.getShardingItemCount(), is(1));
+        assertThat(actual.isResharded(), is(false));
     }
     
     @Test

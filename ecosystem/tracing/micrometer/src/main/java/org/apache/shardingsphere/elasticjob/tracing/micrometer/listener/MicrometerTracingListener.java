@@ -263,7 +263,7 @@ public final class MicrometerTracingListener implements TracingListener {
             AtomicLong lastExecution = stats.gauge(LAST_EXECUTION_TIMESTAMP, Tags.of("result", event.isSuccess() ? "success" : "failure"));
             lastExecution.accumulateAndGet(completedSeconds, Math::max);
             if (!event.isSuccess()) {
-                Counter.builder(EXECUTION_FAILURES).tag(JOB_NAME, event.getJobName()).tag("exception", stats.getExceptionTag(getExceptionName(event.getFailureCause())))
+                Counter.builder(EXECUTION_FAILURES).tag(JOB_NAME, event.getJobName()).tag("exception", stats.getExceptionTag(getExceptionName(event.getFailureException())))
                         .register(meterRegistry).increment();
             }
         }
@@ -327,26 +327,21 @@ public final class MicrometerTracingListener implements TracingListener {
         return result;
     }
     
-    // The simple class name of the failure cause is read from the first line of its stack trace. The message is never used.
-    private static String getExceptionName(final String failureCause) {
-        if (null == failureCause) {
+    // The class name of the failure is passed with the event by the executor. It is never read from the failure cause, whose first line comes from Throwable#toString and may be a custom message.
+    private static String getExceptionName(final String failureException) {
+        if (null == failureException || failureException.isEmpty() || failureException.length() > 200 || !CLASS_NAME_PATTERN.matcher(failureException).matches()) {
             return UNKNOWN_EXCEPTION;
         }
-        String firstLine = failureCause.trim();
-        int end = 0;
-        while (end < firstLine.length() && ':' != firstLine.charAt(end) && !Character.isWhitespace(firstLine.charAt(end))) {
-            end++;
-        }
-        String className = firstLine.substring(0, end);
-        if (className.isEmpty() || className.length() > 200 || !CLASS_NAME_PATTERN.matcher(className).matches()) {
-            return UNKNOWN_EXCEPTION;
-        }
-        String result = className.substring(className.lastIndexOf('.') + 1);
+        String result = failureException.substring(failureException.lastIndexOf('.') + 1);
         return result.isEmpty() || !Character.isUpperCase(result.charAt(0)) ? UNKNOWN_EXCEPTION : result;
     }
     
     private void listenTerminal(final TaskState taskState, final JobStatusTraceEvent event, final long eventTime) {
         StatusKey newKey = statusKey(event);
+        if (null != taskState.terminalState && eventTime > taskState.terminalTime) {
+            // Task ids are reused by later triggers, and the events arrive out of order, so the terminal state of the next generation can arrive before its staging and running states.
+            resetForNextGeneration(taskState);
+        }
         if (null == taskState.terminalState) {
             taskState.terminalState = event.getState();
             taskState.terminalExecutionType = event.getExecutionType();

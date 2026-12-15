@@ -128,6 +128,7 @@ public final class ElasticJobExecutor {
             jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, String.format(
                     "Previous job '%s' - shardingItems '%s' is still running, misfired job will start after previous job completed.", jobConfig.getJobName(),
                     shardingContexts.getShardingItemParameters().keySet()));
+            jobFacade.postJobStateEvent();
             return;
         }
         if (ExecutionType.FAILOVER == TaskContext.from(shardingContexts.getTaskId()).getType() && !shardingContexts.getShardingItemParameters().isEmpty()) {
@@ -543,7 +544,9 @@ public final class ElasticJobExecutor {
     
     private void reportFailure(final ShardingItemExecution execution, final Throwable cause, final Map<Integer, String> itemErrorMessages) {
         String failureCause = ExceptionUtils.transform(cause);
-        jobFacade.postJobExecutionEvent(execution.getStartEvent().executionFailure(failureCause));
+        JobExecutionEvent failureEvent = execution.getStartEvent().executionFailure(failureCause);
+        failureEvent.setFailureException(cause.getClass().getName());
+        jobFacade.postJobExecutionEvent(failureEvent);
         itemErrorMessages.put(execution.getItem(), failureCause);
     }
     

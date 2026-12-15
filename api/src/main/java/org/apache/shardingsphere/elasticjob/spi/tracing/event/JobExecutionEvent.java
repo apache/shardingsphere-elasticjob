@@ -58,13 +58,16 @@ public final class JobExecutionEvent implements JobEvent {
     @Setter
     private String failureCause;
     
+    @Setter
+    private String failureException;
+    
     /**
      * Execution success.
      * 
      * @return job execution event
      */
     public JobExecutionEvent executionSuccess() {
-        JobExecutionEvent result = new JobExecutionEvent(id, hostname, ip, taskId, jobName, source, shardingItem, startTime, completeTime, success, failureCause);
+        JobExecutionEvent result = new JobExecutionEvent(id, hostname, ip, taskId, jobName, source, shardingItem, startTime, completeTime, success, failureCause, failureException);
         result.setCompleteTime(new Date());
         result.setSuccess(true);
         return result;
@@ -77,7 +80,7 @@ public final class JobExecutionEvent implements JobEvent {
      * @return job execution event
      */
     public JobExecutionEvent executionFailure(final String failureCause) {
-        JobExecutionEvent result = new JobExecutionEvent(id, hostname, ip, taskId, jobName, source, shardingItem, startTime, completeTime, success, failureCause);
+        JobExecutionEvent result = new JobExecutionEvent(id, hostname, ip, taskId, jobName, source, shardingItem, startTime, completeTime, success, failureCause, failureException);
         result.setCompleteTime(new Date());
         result.setSuccess(false);
         result.setFailureCause(failureCause);

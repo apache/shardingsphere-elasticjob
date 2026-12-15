@@ -140,12 +140,15 @@ class MicrometerTracingListenerTest {
     
     @Test
     void assertExecutionFailuresUseExceptionClassNameOnly() {
-        listener.listen(failure("a", "java.lang.IllegalStateException: secret password=123\n\tat Foo.bar(Foo.java:1)"));
+        listener.listen(failure("a", "java.lang.IllegalStateException"));
         listener.listen(failure("b", "java.lang.IllegalStateException"));
-        listener.listen(failure("c", "org.example.MyException$Inner: boom"));
+        listener.listen(failure("c", "org.example.MyException$Inner"));
         listener.listen(failure("d", ""));
         listener.listen(failure("e", null));
-        listener.listen(failure("f", "something went wrong with user 42"));
+        // The class name is never read from the failure cause: its first line comes from Throwable#toString and can be a message.
+        JobExecutionEvent messageOnly = failure("f", null);
+        messageOnly.setFailureCause("Password reset failed for user 42");
+        listener.listen(messageOnly);
         assertThat(meterRegistry.get("elasticjob.job.execution.failures").tag("exception", "IllegalStateException").counter().count(), is(2.0));
         assertThat(meterRegistry.get("elasticjob.job.execution.failures").tag("exception", "MyException$Inner").counter().count(), is(1.0));
         assertThat(meterRegistry.get("elasticjob.job.execution.failures").tag("exception", "unknown").counter().count(), is(3.0));
@@ -156,13 +159,14 @@ class MicrometerTracingListenerTest {
     @Test
     void assertExecutionFailureExceptionNamesAreBoundedPerJob() {
         for (int i = 0; i < 30; i++) {
-            listener.listen(failure("task" + i, "org.example.Exception" + i + ": boom"));
+            listener.listen(failure("task" + i, "org.example.Exception" + i));
         }
-        listener.listen(failure("again", "org.example.Exception0: boom"));
+        listener.listen(failure("again", "org.example.Exception0"));
         assertThat(meterRegistry.find("elasticjob.job.execution.failures").tag("job.name", "test_job").counters().size(), is(21));
         assertThat(meterRegistry.get("elasticjob.job.execution.failures").tag("exception", "other").counter().count(), is(10.0));
         assertThat(meterRegistry.get("elasticjob.job.execution.failures").tag("exception", "Exception0").counter().count(), is(2.0));
-        JobExecutionEvent otherJob = new JobExecutionEvent("host", "127.0.0.1", "task", "other_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0).executionFailure("org.example.NewException");
+        JobExecutionEvent otherJob = new JobExecutionEvent("host", "127.0.0.1", "task", "other_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0).executionFailure("failure cause");
+        otherJob.setFailureException("org.example.NewException");
         listener.listen(otherJob);
         assertThat(meterRegistry.get("elasticjob.job.execution.failures").tag("job.name", "other_job").tag("exception", "NewException").counter().count(), is(1.0));
     }
@@ -208,8 +212,10 @@ class MicrometerTracingListenerTest {
         assertThat(meterRegistry.find("elasticjob.job.instances").gauges().size(), is(10000));
     }
     
-    private JobExecutionEvent failure(final String taskId, final String failureCause) {
-        return new JobExecutionEvent("host", "127.0.0.1", taskId, "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0).executionFailure(failureCause);
+    private JobExecutionEvent failure(final String taskId, final String failureException) {
+        JobExecutionEvent result = new JobExecutionEvent("host", "127.0.0.1", taskId, "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0).executionFailure("failure cause");
+        result.setFailureException(failureException);
+        return result;
     }
     
     private Gauge runningGauge() {
@@ -235,6 +241,18 @@ class MicrometerTracingListenerTest {
         listener.listen(status("reused-task", JobStatusTraceEvent.State.TASK_RUNNING, 500L));
         assertThat(counter(JobStatusTraceEvent.State.TASK_STAGING).count(), is(2.0));
         assertThat(counter(JobStatusTraceEvent.State.TASK_FINISHED).count(), is(1.0));
+        assertThat(counter(JobStatusTraceEvent.State.TASK_RUNNING).count(), is(1.0));
+    }
+    
+    @Test
+    void assertNextGenerationTerminalArrivingFirstIsCounted() {
+        listener.listen(status("reused-task", JobStatusTraceEvent.State.TASK_FINISHED, 300L));
+        // The terminal state of the next generation arrives before its staging and running states.
+        listener.listen(status("reused-task", JobStatusTraceEvent.State.TASK_FINISHED, 600L));
+        listener.listen(status("reused-task", JobStatusTraceEvent.State.TASK_STAGING, 400L));
+        listener.listen(status("reused-task", JobStatusTraceEvent.State.TASK_RUNNING, 500L));
+        assertThat(counter(JobStatusTraceEvent.State.TASK_FINISHED).count(), is(2.0));
+        assertThat(counter(JobStatusTraceEvent.State.TASK_STAGING).count(), is(1.0));
         assertThat(counter(JobStatusTraceEvent.State.TASK_RUNNING).count(), is(1.0));
     }
     

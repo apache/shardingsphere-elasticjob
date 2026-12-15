@@ -153,7 +153,9 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
         if (isFailover) {
             List<Integer> failoverShardingItems = failoverService.getLocalFailoverItems();
             if (!failoverShardingItems.isEmpty()) {
-                return executionContextService.getJobShardingContext(failoverShardingItems, ExecutionType.FAILOVER);
+                ShardingContexts result = executionContextService.getJobShardingContext(failoverShardingItems, ExecutionType.FAILOVER);
+                postShardingEvent(result, false);
+                return result;
             }
         }
         

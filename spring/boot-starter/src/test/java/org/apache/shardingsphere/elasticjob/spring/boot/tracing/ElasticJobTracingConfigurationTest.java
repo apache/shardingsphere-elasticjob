@@ -26,6 +26,8 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.beans.factory.support.RootBeanDefinition;
 
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -69,6 +71,15 @@ class ElasticJobTracingConfigurationTest {
         beanFactory.registerBeanDefinition("meterRegistry2", second);
         assertThrows(IllegalArgumentException.class,
                 () -> ElasticJobTracingConfiguration.MicrometerTracingConfiguration.resolveMeterRegistry(beanFactory));
+    }
+    
+    @Test
+    void assertMicrometerTracingRequiresTheMicrometerStorageConfigurationClass() {
+        // With an actuator MeterRegistry but without elasticjob-tracing-micrometer on the classpath the bean must not be created.
+        org.springframework.boot.autoconfigure.condition.ConditionalOnClass annotation =
+                ElasticJobTracingConfiguration.MicrometerTracingConfiguration.class.getAnnotation(org.springframework.boot.autoconfigure.condition.ConditionalOnClass.class);
+        assertThat(java.util.Arrays.asList(annotation.value()), containsInAnyOrder(MeterRegistry.class,
+                org.apache.shardingsphere.elasticjob.tracing.micrometer.config.MicrometerTracingStorageConfiguration.class));
     }
     
     @Test

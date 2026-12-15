@@ -95,7 +95,7 @@ public class ElasticJobTracingConfiguration {
     }
     
     @Configuration(proxyBeanMethods = false)
-    @ConditionalOnClass(MeterRegistry.class)
+    @ConditionalOnClass({MeterRegistry.class, MicrometerTracingStorageConfiguration.class})
     @ConditionalOnBean(MeterRegistry.class)
     static class MicrometerTracingConfiguration {
         
