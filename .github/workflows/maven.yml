@@ -41,11 +41,13 @@ jobs:
           git config --global core.longpaths true
       - uses: actions/checkout@v4
       - name: Set up JDK ${{ matrix.java }}
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'zulu'
           java-version: ${{ matrix.java }}
           cache: 'maven'
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          cache-jdk: false
       - name: Build with Maven
         run: |
           ./mvnw --batch-mode --no-transfer-progress '-Dmaven.javadoc.skip=true' clean install -Pcheck -T1C
@@ -68,16 +70,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Set up JDK 8
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'zulu'
           java-version: 8
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'zulu'
           java-version: 17
           cache: 'maven'
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          cache-jdk: false
       - name: Build with JDK 17
         run: ./mvnw --batch-mode --no-transfer-progress '-Dmaven.javadoc.skip=true' clean install -DskipTests -T1C
       - name: Run Tests with JDK 8
@@ -93,10 +97,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Set up JDK ${{ matrix.java }}
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'zulu'
           java-version: ${{ matrix.java }}
           cache: 'maven'
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          cache-jdk: false
       - name: Build and test Spring Boot Starter and Spring Namespace with Spring Boot ${{ matrix.spring-boot }}
         run: ./mvnw --batch-mode --no-transfer-progress '-Dmaven.javadoc.skip=true' -Pspring-boot-${{ matrix.spring-boot }} -pl spring/boot-starter,spring/namespace -am clean test -Dtest='org.apache.shardingsphere.elasticjob.spring.**.*Test' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false -T1C
