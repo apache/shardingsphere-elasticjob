@@ -363,6 +363,33 @@ class NacosRegistryCenterTest {
     }
     
     @Test
+    void assertRegisterRetriesWhenChoosingThePortIsDisconnected() throws NacosException {
+        NamingService namingService = Mockito.mock(NamingService.class);
+        NacosSessions sessions = new NacosSessions(namingService, GROUP);
+        Mockito.when(namingService.getAllInstances(NacosSessions.SERVICE_NAME, GROUP, false))
+                .thenThrow(new NacosException(NacosException.CLIENT_DISCONNECT, "Client not connected"));
+        sessions.register();
+        // The instance was never passed to the naming client, so nothing is registered on reconnect and registering is tried again.
+        Mockito.verify(namingService, Mockito.never()).registerInstance(Mockito.eq(NacosSessions.SERVICE_NAME), Mockito.eq(GROUP), Mockito.any(Instance.class));
+        Mockito.doReturn(Collections.emptyList()).when(namingService).getAllInstances(NacosSessions.SERVICE_NAME, GROUP, false);
+        sessions.register();
+        Mockito.verify(namingService).registerInstance(Mockito.eq(NacosSessions.SERVICE_NAME), Mockito.eq(GROUP), Mockito.any(Instance.class));
+    }
+    
+    @Test
+    void assertSessionStaysRegisteredWhenRegisteringTheInstanceIsDisconnected() throws NacosException {
+        NamingService namingService = Mockito.mock(NamingService.class);
+        NacosSessions sessions = new NacosSessions(namingService, GROUP);
+        Mockito.when(namingService.getAllInstances(NacosSessions.SERVICE_NAME, GROUP, false)).thenReturn(Collections.emptyList());
+        Mockito.doThrow(new NacosException(NacosException.CLIENT_DISCONNECT, "Client not connected"))
+                .when(namingService).registerInstance(Mockito.eq(NacosSessions.SERVICE_NAME), Mockito.eq(GROUP), Mockito.any(Instance.class));
+        sessions.register();
+        sessions.register();
+        // The naming client has the instance in its cache and registers it once connected.
+        Mockito.verify(namingService, Mockito.times(1)).registerInstance(Mockito.eq(NacosSessions.SERVICE_NAME), Mockito.eq(GROUP), Mockito.any(Instance.class));
+    }
+    
+    @Test
     void assertKeepSessionWhichRegisteredAgainMeanwhile() throws NacosException {
         NamingService namingService = Mockito.mock(NamingService.class);
         NacosSessions sessions = new NacosSessions(namingService, GROUP);

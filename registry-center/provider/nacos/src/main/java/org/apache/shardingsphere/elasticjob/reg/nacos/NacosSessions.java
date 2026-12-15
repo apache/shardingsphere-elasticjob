@@ -69,8 +69,7 @@ final class NacosSessions {
     
     synchronized void register() {
         if (!registered) {
-            registerInstance();
-            registered = true;
+            registered = registerInstance();
         }
     }
     
@@ -83,9 +82,10 @@ final class NacosSessions {
         port = 0;
         if (registered) {
             try {
-                registerInstance();
+                registered = registerInstance();
             } catch (final RegException ex) {
                 // The jobs must register again nevertheless, and the check of the session registers it once it is missed.
+                registered = false;
                 log.warn("Elastic job: cannot register the new nacos session yet.", ex);
             }
         }
@@ -120,7 +120,7 @@ final class NacosSessions {
         }
         if (registered && !alive.contains(id)) {
             missingSince.clear();
-            registerInstance();
+            registered = registerInstance();
             return Collections.emptySet();
         }
         long now = System.currentTimeMillis();
@@ -141,7 +141,7 @@ final class NacosSessions {
             Set<String> alive = namingService.getAllInstances(SERVICE_NAME, group, false).stream().map(each -> each.getMetadata().get(SESSION_METADATA_KEY)).collect(Collectors.toSet());
             if (registered && !alive.contains(id)) {
                 missingSince.clear();
-                registerInstance();
+                registered = registerInstance();
                 return Collections.emptySet();
             }
             Set<String> result = new HashSet<>(sessions);
@@ -153,18 +153,30 @@ final class NacosSessions {
         }
     }
     
-    private void registerInstance() {
+    // Returns whether the session is registered with the naming client, whose cache registers it once connected.
+    private boolean registerInstance() {
         try {
             if (0 == port) {
                 port = choosePort();
             }
+        } catch (final NacosException ex) {
+            if (NacosException.CLIENT_DISCONNECT == ex.getErrCode()) {
+                // The instance was never passed to the naming client, so it cannot register it once connected. Leave the session unregistered and try again later.
+                log.debug("Elastic job: cannot choose a port for the nacos session while disconnected.", ex);
+                return false;
+            }
+            throw new RegException(new IllegalStateException("Cannot register the nacos session.", ex));
+        }
+        try {
             namingService.registerInstance(SERVICE_NAME, group, createInstance());
+            return true;
         } catch (final NacosException ex) {
             // The naming client registers the instance once connected, unless the server refuses it.
             if (NacosException.CLIENT_DISCONNECT != ex.getErrCode()) {
                 throw new RegException(new IllegalStateException("Cannot register the nacos session.", ex));
             }
             RegExceptionHandler.handleException(ex);
+            return true;
         }
     }
     
