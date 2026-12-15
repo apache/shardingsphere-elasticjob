@@ -239,6 +239,11 @@ public final class MicrometerTracingListener implements TracingListener {
         }
     }
     
+    @Override
+    public boolean isRuntimeEventListener() {
+        return true;
+    }
+    
     private void listenStarted(final JobExecutionEvent event) {
         if (completedExecutionIds.containsKey(event.getId()) || startedExecutions.containsKey(event.getId())) {
             return;

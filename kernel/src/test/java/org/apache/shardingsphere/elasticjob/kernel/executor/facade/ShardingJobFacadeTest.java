@@ -264,7 +264,7 @@ class ShardingJobFacadeTest {
     
     @Test
     void assertPostShardingEventWithResharding() {
-        when(jobTracingEventBus.isEnabled()).thenReturn(true);
+        when(jobTracingEventBus.isRuntimeEventsEnabled()).thenReturn(true);
         when(shardingService.isNeedSharding()).thenReturn(true);
         prepareShardingContexts();
         shardingJobFacade.getShardingContexts();
@@ -276,7 +276,7 @@ class ShardingJobFacadeTest {
     
     @Test
     void assertPostShardingEventWithoutResharding() {
-        when(jobTracingEventBus.isEnabled()).thenReturn(true);
+        when(jobTracingEventBus.isRuntimeEventsEnabled()).thenReturn(true);
         when(shardingService.isNeedSharding()).thenReturn(false);
         prepareShardingContexts();
         shardingJobFacade.getShardingContexts();
@@ -293,7 +293,7 @@ class ShardingJobFacadeTest {
     
     @Test
     void assertPostShardingEventIgnoresRegistryCenterFailure() {
-        when(jobTracingEventBus.isEnabled()).thenReturn(true);
+        when(jobTracingEventBus.isRuntimeEventsEnabled()).thenReturn(true);
         when(shardingService.isNeedSharding()).thenThrow(new IllegalStateException("registry center"));
         prepareShardingContexts();
         assertThat(shardingJobFacade.getShardingContexts().getShardingItemParameters().size(), is(2));
@@ -330,7 +330,7 @@ class ShardingJobFacadeTest {
     
     @Test
     void assertPostJobStateEvent() {
-        when(jobTracingEventBus.isEnabled()).thenReturn(true);
+        when(jobTracingEventBus.isRuntimeEventsEnabled()).thenReturn(true);
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@1", null, "127.0.0.1"));
         try {
             when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Arrays.asList("127.0.0.1@-@1", "127.0.0.2@-@2", "127.0.0.3@-@3"));
@@ -347,7 +347,7 @@ class ShardingJobFacadeTest {
     
     @Test
     void assertPostJobStateEventWithEnabledServer() {
-        when(jobTracingEventBus.isEnabled()).thenReturn(true);
+        when(jobTracingEventBus.isRuntimeEventsEnabled()).thenReturn(true);
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@1", null, "127.0.0.1"));
         try {
             when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Collections.singletonList("127.0.0.1@-@1"));
@@ -370,7 +370,7 @@ class ShardingJobFacadeTest {
     
     @Test
     void assertPostJobStateEventIgnoresRegistryCenterFailure() {
-        when(jobTracingEventBus.isEnabled()).thenReturn(true);
+        when(jobTracingEventBus.isRuntimeEventsEnabled()).thenReturn(true);
         when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenThrow(new IllegalStateException("registry center"));
         shardingJobFacade.postJobStateEvent();
         verify(jobTracingEventBus, never()).post(any());

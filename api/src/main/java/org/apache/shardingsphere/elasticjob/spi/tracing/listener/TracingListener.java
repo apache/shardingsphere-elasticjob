@@ -99,4 +99,17 @@ public interface TracingListener {
     @AllowConcurrentEvents
     default void listen(final JobStateEvent jobStateEvent) {
     }
+    
+    /**
+     * Judge whether this listener consumes the runtime events, which are the misfire, failover, sharding and job state events.
+     *
+     * <p>
+     * Some runtime events are only built after reading the registry center, which is skipped if no listener consumes them.
+     * </p>
+     *
+     * @return true if this listener consumes the runtime events
+     */
+    default boolean isRuntimeEventListener() {
+        return false;
+    }
 }

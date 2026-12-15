@@ -288,7 +288,7 @@ abstract class AbstractJobFacade implements JobFacade {
      */
     @Override
     public void postJobStateEvent() {
-        if (!jobTracingEventBus.isEnabled()) {
+        if (!jobTracingEventBus.isRuntimeEventsEnabled()) {
             return;
         }
         try {
@@ -311,7 +311,7 @@ abstract class AbstractJobFacade implements JobFacade {
      * @return whether resharding is needed
      */
     protected final boolean isNeedShardingForTracing(final ShardingService shardingService) {
-        if (!jobTracingEventBus.isEnabled()) {
+        if (!jobTracingEventBus.isRuntimeEventsEnabled()) {
             return false;
         }
         try {

@@ -16,3 +16,4 @@
 #
 
 org.apache.shardingsphere.elasticjob.kernel.tracing.fixture.listener.TracingListenerFixtureFactory
+org.apache.shardingsphere.elasticjob.kernel.tracing.fixture.listener.TracingRuntimeListenerFixtureFactory

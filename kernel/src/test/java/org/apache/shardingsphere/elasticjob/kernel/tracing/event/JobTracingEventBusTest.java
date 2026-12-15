@@ -77,6 +77,16 @@ class JobTracingEventBusTest {
     }
     
     @Test
+    void assertRuntimeEventsAreOnlyEnabledForListenersWhichConsumeThem() {
+        assertFalse(new JobTracingEventBus().isRuntimeEventsEnabled());
+        assertTrue(new JobTracingEventBus(new TracingConfiguration<>("TEST", tracingStorage)).isEnabled());
+        assertFalse(new JobTracingEventBus(new TracingConfiguration<>("TEST", tracingStorage)).isRuntimeEventsEnabled());
+        assertTrue(new JobTracingEventBus(new TracingConfiguration<>("TEST_RUNTIME", tracingStorage)).isRuntimeEventsEnabled());
+        assertTrue(new JobTracingEventBus(java.util.Arrays.asList(new TracingConfiguration<>("TEST", tracingStorage),
+                new TracingConfiguration<>("TEST_RUNTIME", tracingStorage))).isRuntimeEventsEnabled());
+    }
+    
+    @Test
     void assertPostWithoutListener() {
         jobTracingEventBus = new JobTracingEventBus();
         assertFalse((Boolean) ReflectionUtils.getFieldValue(jobTracingEventBus, "isRegistered"));

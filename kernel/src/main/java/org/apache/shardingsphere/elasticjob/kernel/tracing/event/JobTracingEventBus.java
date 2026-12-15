@@ -24,6 +24,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.concurrent.BasicThreadFactory;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.apache.shardingsphere.elasticjob.spi.tracing.exception.TracingConfigurationException;
+import org.apache.shardingsphere.elasticjob.spi.tracing.listener.TracingListener;
 import org.apache.shardingsphere.elasticjob.spi.tracing.listener.TracingListenerFactory;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobEvent;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
@@ -48,6 +49,8 @@ public final class JobTracingEventBus {
     private final EventBus eventBus;
     
     private volatile boolean isRegistered;
+    
+    private volatile boolean isRuntimeEventRegistered;
     
     static {
         EXECUTOR_SERVICE = createExecutorService(Runtime.getRuntime().availableProcessors() * 2);
@@ -83,9 +86,12 @@ public final class JobTracingEventBus {
             if (null == tracingConfig.getTracingStorageConfiguration()) {
                 throw new TracingConfigurationException(String.format("Can not find executor service handler type '%s'.", tracingConfig.getType()));
             }
-            eventBus.register(
-                    TypedSPILoader.getService(TracingListenerFactory.class, tracingConfig.getType()).create(tracingConfig.getTracingStorageConfiguration().getStorage()));
+            TracingListener listener = TypedSPILoader.getService(TracingListenerFactory.class, tracingConfig.getType()).create(tracingConfig.getTracingStorageConfiguration().getStorage());
+            eventBus.register(listener);
             isRegistered = true;
+            if (listener.isRuntimeEventListener()) {
+                isRuntimeEventRegistered = true;
+            }
         } catch (final TracingConfigurationException ex) {
             log.error("Elastic job: create tracing listener failure, error is: ", ex);
         }
@@ -98,6 +104,15 @@ public final class JobTracingEventBus {
      */
     public boolean isEnabled() {
         return isRegistered && !EXECUTOR_SERVICE.isShutdown();
+    }
+    
+    /**
+     * Judge whether a listener consumes the runtime events, so that the registry center is only read for them if it does.
+     *
+     * @return true if a runtime event posted now is consumed by a listener
+     */
+    public boolean isRuntimeEventsEnabled() {
+        return isRuntimeEventRegistered && isEnabled();
     }
     
     /**
