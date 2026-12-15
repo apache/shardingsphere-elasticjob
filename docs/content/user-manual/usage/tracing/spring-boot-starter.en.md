@@ -67,6 +67,16 @@ The Micrometer listener exports the following meters:
 - `elasticjob.job.trigger.delay`: Timer, seconds, tag `job.name`.
 - `elasticjob.job.executor.active`, `elasticjob.job.executor.pool`, `elasticjob.job.executor.queue`: Gauges, tag `job.name`.
 - `elasticjob.job.executor.rejected` and `elasticjob.job.unexecuted`: Counters, tag `job.name` and status/tag context.
+- `elasticjob.job.executions.running`: Gauge, tag `job.name`. Sharding item executions which have started and not completed yet.
+- `elasticjob.job.last.execution.timestamp`: Gauge, epoch seconds, tags `job.name`, `result` (`success` or `failure`). Completion time of the latest execution.
+- `elasticjob.job.execution.failures`: Counter, tags `job.name`, `exception`. The `exception` tag is the simple class name of the failure cause, never its message. At most 20 distinct names are kept per job, others are tagged `other`.
+- `elasticjob.job.misfire`: Counter, tag `job.name`. Triggers which found the previous run of their sharding items still running.
+- `elasticjob.job.failover`: Counter, tag `job.name`. Sharding items which this instance took over from a failed job instance.
+- `elasticjob.job.sharding`: Counter, tag `job.name`. Resharding rounds which this instance took part in.
+- `elasticjob.job.sharding.items`: Gauge, tag `job.name`. Sharding items assigned to this instance, updated whenever the sharding contexts of an execution are built.
+- `elasticjob.job.instances`: Gauge, tag `job.name`. Online job instances.
+- `elasticjob.job.paused`: Gauge, tag `job.name`. 1 if the job server of this instance is disabled, otherwise 0.
+- `elasticjob.job.instances` and `elasticjob.job.paused` are read from the registry center after each trigger of the job and stored in the listener, so a scrape never reads the registry center. They are not refreshed while the job does not fire, and a failure of reading them is ignored.
 
 RDB tracing can run together with Micrometer tracing. Add `elasticjob-tracing-micrometer` and a Prometheus registry such as `micrometer-registry-prometheus` to the application if Prometheus output is required.
 

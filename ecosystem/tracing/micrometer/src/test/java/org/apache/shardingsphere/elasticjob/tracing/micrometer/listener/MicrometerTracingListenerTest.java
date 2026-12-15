@@ -23,6 +23,10 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutorEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobFailoverEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobMisfireEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobShardingEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStateEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 import org.junit.jupiter.api.Test;
 
@@ -78,6 +82,138 @@ class MicrometerTracingListenerTest {
         listener.listen(event);
         listener.listen(event);
         assertThat(meterRegistry.find("elasticjob.job.executions").counter().count(), is(1.0));
+    }
+    
+    @Test
+    void assertRunningExecutionsFromStartToCompletion() {
+        JobExecutionEvent first = new JobExecutionEvent("host", "127.0.0.1", "task", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0);
+        JobExecutionEvent second = new JobExecutionEvent("host", "127.0.0.1", "task", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 1);
+        listener.listen(first);
+        listener.listen(first);
+        listener.listen(second);
+        assertThat(runningGauge().value(), is(2.0));
+        listener.listen(first.executionSuccess());
+        assertThat(runningGauge().value(), is(1.0));
+        listener.listen(first.executionSuccess());
+        assertThat(runningGauge().value(), is(1.0));
+        listener.listen(second.executionFailure("java.lang.IllegalStateException: failed"));
+        assertThat(runningGauge().value(), is(0.0));
+    }
+    
+    @Test
+    void assertRunningExecutionsIsNeverNegativeAndIgnoresLateStart() {
+        JobExecutionEvent withoutStart = new JobExecutionEvent("host", "127.0.0.1", "task", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0);
+        listener.listen(withoutStart.executionSuccess());
+        assertThat(runningGauge().value(), is(0.0));
+        listener.listen(withoutStart);
+        assertThat(runningGauge().value(), is(0.0));
+        JobExecutionEvent other = new JobExecutionEvent("host", "127.0.0.1", "task", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 1);
+        listener.listen(other.executionSuccess());
+        listener.listen(other.executionSuccess());
+        assertThat(runningGauge().value(), is(0.0));
+    }
+    
+    @Test
+    void assertRunningExecutionsAreBounded() {
+        for (int i = 0; i < 10005; i++) {
+            listener.listen(new JobExecutionEvent("host", "127.0.0.1", "task" + i, "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0));
+        }
+        assertThat(runningGauge().value(), is(10000.0));
+    }
+    
+    @Test
+    void assertLastExecutionTimestamp() {
+        JobExecutionEvent success = new JobExecutionEvent("host", "127.0.0.1", "task", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0).executionSuccess();
+        JobExecutionEvent failure = new JobExecutionEvent("host", "127.0.0.1", "task", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 1).executionFailure("x");
+        listener.listen(success);
+        assertThat(meterRegistry.find("elasticjob.job.last.execution.timestamp").tag("job.name", "test_job").tag("result", "failure").gauge(), nullValue());
+        listener.listen(failure);
+        assertThat(meterRegistry.get("elasticjob.job.last.execution.timestamp").tag("job.name", "test_job").tag("result", "success").gauge().value(),
+                is((double) (success.getCompleteTime().getTime() / 1000L)));
+        assertThat(meterRegistry.get("elasticjob.job.last.execution.timestamp").tag("job.name", "test_job").tag("result", "failure").gauge().value(),
+                is((double) (failure.getCompleteTime().getTime() / 1000L)));
+        JobExecutionEvent older = new JobExecutionEvent("host", "127.0.0.1", "task", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 2).executionSuccess();
+        older.setCompleteTime(new Date(1000L));
+        listener.listen(older);
+        assertThat(meterRegistry.get("elasticjob.job.last.execution.timestamp").tag("result", "success").gauge().value(), is((double) (success.getCompleteTime().getTime() / 1000L)));
+    }
+    
+    @Test
+    void assertExecutionFailuresUseExceptionClassNameOnly() {
+        listener.listen(failure("a", "java.lang.IllegalStateException: secret password=123\n\tat Foo.bar(Foo.java:1)"));
+        listener.listen(failure("b", "java.lang.IllegalStateException"));
+        listener.listen(failure("c", "org.example.MyException$Inner: boom"));
+        listener.listen(failure("d", ""));
+        listener.listen(failure("e", null));
+        listener.listen(failure("f", "something went wrong with user 42"));
+        assertThat(meterRegistry.get("elasticjob.job.execution.failures").tag("exception", "IllegalStateException").counter().count(), is(2.0));
+        assertThat(meterRegistry.get("elasticjob.job.execution.failures").tag("exception", "MyException$Inner").counter().count(), is(1.0));
+        assertThat(meterRegistry.get("elasticjob.job.execution.failures").tag("exception", "unknown").counter().count(), is(3.0));
+        listener.listen(new JobExecutionEvent("host", "127.0.0.1", "ok", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0).executionSuccess());
+        assertThat(meterRegistry.find("elasticjob.job.execution.failures").counters().size(), is(3));
+    }
+    
+    @Test
+    void assertExecutionFailureExceptionNamesAreBoundedPerJob() {
+        for (int i = 0; i < 30; i++) {
+            listener.listen(failure("task" + i, "org.example.Exception" + i + ": boom"));
+        }
+        listener.listen(failure("again", "org.example.Exception0: boom"));
+        assertThat(meterRegistry.find("elasticjob.job.execution.failures").tag("job.name", "test_job").counters().size(), is(21));
+        assertThat(meterRegistry.get("elasticjob.job.execution.failures").tag("exception", "other").counter().count(), is(10.0));
+        assertThat(meterRegistry.get("elasticjob.job.execution.failures").tag("exception", "Exception0").counter().count(), is(2.0));
+        JobExecutionEvent otherJob = new JobExecutionEvent("host", "127.0.0.1", "task", "other_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0).executionFailure("org.example.NewException");
+        listener.listen(otherJob);
+        assertThat(meterRegistry.get("elasticjob.job.execution.failures").tag("job.name", "other_job").tag("exception", "NewException").counter().count(), is(1.0));
+    }
+    
+    @Test
+    void assertMisfireAndFailoverCounters() {
+        listener.listen(new JobMisfireEvent("test_job"));
+        listener.listen(new JobMisfireEvent("test_job"));
+        listener.listen(new JobFailoverEvent("test_job", 3));
+        assertThat(meterRegistry.get("elasticjob.job.misfire").tag("job.name", "test_job").counter().count(), is(2.0));
+        assertThat(meterRegistry.get("elasticjob.job.failover").tag("job.name", "test_job").counter().count(), is(3.0));
+    }
+    
+    @Test
+    void assertShardingCounterAndItemsGauge() {
+        listener.listen(new JobShardingEvent("test_job", 2, false));
+        assertThat(meterRegistry.get("elasticjob.job.sharding").tag("job.name", "test_job").counter().count(), is(0.0));
+        assertThat(meterRegistry.get("elasticjob.job.sharding.items").tag("job.name", "test_job").gauge().value(), is(2.0));
+        listener.listen(new JobShardingEvent("test_job", 5, true));
+        assertThat(meterRegistry.get("elasticjob.job.sharding").tag("job.name", "test_job").counter().count(), is(1.0));
+        assertThat(meterRegistry.get("elasticjob.job.sharding.items").tag("job.name", "test_job").gauge().value(), is(5.0));
+    }
+    
+    @Test
+    void assertInstancesAndPausedGauges() {
+        listener.listen(new JobStateEvent("test_job", 3, false));
+        assertThat(meterRegistry.get("elasticjob.job.instances").tag("job.name", "test_job").gauge().value(), is(3.0));
+        assertThat(meterRegistry.get("elasticjob.job.paused").tag("job.name", "test_job").gauge().value(), is(0.0));
+        listener.listen(new JobStateEvent("test_job", 2, true));
+        assertThat(meterRegistry.get("elasticjob.job.instances").tag("job.name", "test_job").gauge().value(), is(2.0));
+        assertThat(meterRegistry.get("elasticjob.job.paused").tag("job.name", "test_job").gauge().value(), is(1.0));
+    }
+    
+    @Test
+    void assertJobGaugesAreRegisteredAgainAfterEviction() {
+        listener.listen(new JobStateEvent("test_job", 3, false));
+        for (int i = 0; i < 10000; i++) {
+            listener.listen(new JobStateEvent("job_" + i, 1, false));
+        }
+        assertThat(meterRegistry.find("elasticjob.job.instances").tag("job.name", "test_job").gauge(), nullValue());
+        listener.listen(new JobStateEvent("test_job", 4, true));
+        assertThat(meterRegistry.get("elasticjob.job.instances").tag("job.name", "test_job").gauge().value(), is(4.0));
+        assertThat(meterRegistry.find("elasticjob.job.instances").gauges().size(), is(10000));
+    }
+    
+    private JobExecutionEvent failure(final String taskId, final String failureCause) {
+        return new JobExecutionEvent("host", "127.0.0.1", taskId, "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0).executionFailure(failureCause);
+    }
+    
+    private Gauge runningGauge() {
+        return meterRegistry.get("elasticjob.job.executions.running").tag("job.name", "test_job").gauge();
     }
     
     @Test
@@ -172,6 +308,18 @@ class MicrometerTracingListenerTest {
         assertThat(pool.value(), is(5.0));
         assertThat(queue.value(), is(2.0));
         assertThat(meterRegistry.find("elasticjob.job.executor.rejected").counter().count(), is(3.0));
+    }
+    
+    @Test
+    void assertEvictedExecutorGaugesAreRemovedAndRegisteredAgain() {
+        listener.listen(new JobExecutorEvent("evicted_job", 1, 2, 3, 0));
+        for (int i = 0; i < 10000; i++) {
+            listener.listen(new JobExecutorEvent("other_job_" + i, 1, 1, 1, 0));
+        }
+        assertThat(meterRegistry.find("elasticjob.job.executor.active").tag("job.name", "evicted_job").gauge(), nullValue());
+        listener.listen(new JobExecutorEvent("evicted_job", 7, 8, 9, 0));
+        assertThat(meterRegistry.find("elasticjob.job.executor.active").tag("job.name", "evicted_job").gauge().value(), is(7.0));
+        assertThat(meterRegistry.find("elasticjob.job.executor.queue").tag("job.name", "evicted_job").gauge().value(), is(9.0));
     }
     
     @Test

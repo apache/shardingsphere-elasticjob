@@ -67,6 +67,16 @@ Micrometer listener 会导出以下指标：
 - `elasticjob.job.trigger.delay`：Timer，单位秒，标签 `job.name`。
 - `elasticjob.job.executor.active`、`elasticjob.job.executor.pool`、`elasticjob.job.executor.queue`：Gauge，标签 `job.name`。
 - `elasticjob.job.executor.rejected`、`elasticjob.job.unexecuted`：Counter，标签 `job.name`及状态上下文。
+- `elasticjob.job.executions.running`：Gauge，标签 `job.name`。已开始但尚未完成的分片项执行数。
+- `elasticjob.job.last.execution.timestamp`：Gauge，单位为 epoch 秒，标签 `job.name`、`result`（`success` 或 `failure`）。最近一次执行的完成时间。
+- `elasticjob.job.execution.failures`：Counter，标签 `job.name`、`exception`。`exception` 为失败原因的简单类名，不包含异常信息。每个作业最多保留 20 个不同的名称，其余记为 `other`。
+- `elasticjob.job.misfire`：Counter，标签 `job.name`。触发时上一次执行的分片项仍在运行的次数。
+- `elasticjob.job.failover`：Counter，标签 `job.name`。本实例从失效作业实例接管的分片项数。
+- `elasticjob.job.sharding`：Counter，标签 `job.name`。本实例参与的重新分片次数。
+- `elasticjob.job.sharding.items`：Gauge，标签 `job.name`。分配给本实例的分片项数，每次构建执行的分片上下文时更新。
+- `elasticjob.job.instances`：Gauge，标签 `job.name`。在线的作业实例数。
+- `elasticjob.job.paused`：Gauge，标签 `job.name`。本实例的作业服务器被禁用时为 1，否则为 0。
+- `elasticjob.job.instances` 和 `elasticjob.job.paused` 在作业每次触发后从注册中心读取并保存在 listener 中，抓取指标时不会读取注册中心。作业不触发时它们不会刷新，读取失败会被忽略。
 
 RDB 追踪和 Micrometer 追踪可以同时运行。需要 Prometheus 输出时，在应用中添加 `micrometer-registry-prometheus` 和 `elasticjob-tracing-micrometer`。
 

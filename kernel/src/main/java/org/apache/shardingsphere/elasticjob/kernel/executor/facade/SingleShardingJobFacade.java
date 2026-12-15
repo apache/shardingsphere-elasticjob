@@ -159,7 +159,8 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
         
         List<Integer> shardingItems;
         String nextJobInstIP = null;
-        if (isNeedSharding()) {
+        boolean resharded = isNeedSharding();
+        if (resharded) {
             shardingService.shardingIfNecessary();
             shardingItems = shardingService.getLocalShardingItems();
         } else {
@@ -181,7 +182,9 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
             shardingItems.removeAll(failoverService.getLocalTakeOffItems());
         }
         shardingItems.removeAll(executionService.getDisabledItems(shardingItems));
-        return executionContextService.getJobShardingContext(shardingItems);
+        ShardingContexts result = executionContextService.getJobShardingContext(shardingItems);
+        postShardingEvent(result, resharded);
+        return result;
     }
     
 }

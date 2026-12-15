@@ -21,6 +21,10 @@ import com.google.common.eventbus.AllowConcurrentEvents;
 import com.google.common.eventbus.Subscribe;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutorEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobFailoverEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobMisfireEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobShardingEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStateEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 
 /**
@@ -54,5 +58,45 @@ public interface TracingListener {
     @Subscribe
     @AllowConcurrentEvents
     default void listen(final JobExecutorEvent jobExecutorEvent) {
+    }
+    
+    /**
+     * Listen job misfire event.
+     *
+     * @param jobMisfireEvent job misfire event
+     */
+    @Subscribe
+    @AllowConcurrentEvents
+    default void listen(final JobMisfireEvent jobMisfireEvent) {
+    }
+    
+    /**
+     * Listen job failover event.
+     *
+     * @param jobFailoverEvent job failover event
+     */
+    @Subscribe
+    @AllowConcurrentEvents
+    default void listen(final JobFailoverEvent jobFailoverEvent) {
+    }
+    
+    /**
+     * Listen job sharding event.
+     *
+     * @param jobShardingEvent job sharding event
+     */
+    @Subscribe
+    @AllowConcurrentEvents
+    default void listen(final JobShardingEvent jobShardingEvent) {
+    }
+    
+    /**
+     * Listen job state event.
+     *
+     * @param jobStateEvent job state event
+     */
+    @Subscribe
+    @AllowConcurrentEvents
+    default void listen(final JobStateEvent jobStateEvent) {
     }
 }

@@ -47,6 +47,8 @@ import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.TestElasticJ
 import org.apache.shardingsphere.elasticjob.kernel.tracing.event.JobTracingEventBus;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobShardingEvent;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -231,6 +233,34 @@ class SingleShardingJobFacadeTest {
         verify(executionService).registerJobCompleted(shardingContexts);
         verify(failoverService).updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
         verify(jobNodeStorage, times(0)).fillEphemeralJobNode("next-job-instance-ip", availJobInst.get(0).getServerIp());
+    }
+    
+    @Test
+    void assertGetShardingContextPostsShardingEventWithResharding() {
+        when(shardingService.isNeedSharding()).thenReturn(true);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").failover(false).build());
+        when(shardingService.getLocalShardingItems()).thenReturn(Lists.newArrayList(0));
+        when(executionContextService.getJobShardingContext(Collections.singletonList(0)))
+                .thenReturn(new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.singletonMap(0, "")));
+        singleShardingJobFacade.getShardingContexts();
+        org.mockito.ArgumentCaptor<JobEvent> captor = org.mockito.ArgumentCaptor.forClass(JobEvent.class);
+        verify(jobTracingEventBus).post(captor.capture());
+        JobShardingEvent actual = (JobShardingEvent) captor.getValue();
+        assertThat(actual.getJobName(), is("test_job"));
+        assertThat(actual.getShardingItemCount(), is(1));
+        assertThat(actual.isResharded(), is(true));
+    }
+    
+    @Test
+    void assertGetShardingContextPostsShardingEventWithoutResharding() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").failover(false).build());
+        when(shardingService.getLocalShardingItems()).thenReturn(Lists.newArrayList(0));
+        when(executionContextService.getJobShardingContext(Collections.singletonList(0)))
+                .thenReturn(new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.singletonMap(0, "")));
+        singleShardingJobFacade.getShardingContexts();
+        org.mockito.ArgumentCaptor<JobEvent> captor = org.mockito.ArgumentCaptor.forClass(JobEvent.class);
+        verify(jobTracingEventBus).post(captor.capture());
+        assertThat(((JobShardingEvent) captor.getValue()).isResharded(), is(false));
     }
     
     @Test

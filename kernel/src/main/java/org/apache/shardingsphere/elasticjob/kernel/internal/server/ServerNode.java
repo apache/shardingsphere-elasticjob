@@ -69,7 +69,13 @@ public final class ServerNode {
         return path.equals(jobNodePath.getFullPath(String.format(SERVERS, jobInstance.getServerIp())));
     }
     
-    String getServerNode(final String ip) {
+    /**
+     * Get server node.
+     *
+     * @param ip job server IP address
+     * @return server node
+     */
+    public String getServerNode(final String ip) {
         return String.format(SERVERS, ip);
     }
 }

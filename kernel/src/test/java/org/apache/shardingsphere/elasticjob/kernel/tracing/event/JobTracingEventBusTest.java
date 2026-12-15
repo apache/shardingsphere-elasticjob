@@ -84,4 +84,11 @@ class JobTracingEventBusTest {
         jobTracingEventBus.post(new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_event_bus_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0));
         verify(eventBus, times(0)).post(ArgumentMatchers.<JobEvent>any());
     }
+    
+    @Test
+    void assertIsEnabled() {
+        assertFalse(new JobTracingEventBus().isEnabled());
+        assertTrue(new JobTracingEventBus(new TracingConfiguration<>("TEST", tracingStorage)).isEnabled());
+        assertFalse(new JobTracingEventBus(new TracingConfiguration<>("TEST", null)).isEnabled());
+    }
 }

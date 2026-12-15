@@ -42,6 +42,8 @@ import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutorEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobFailoverEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobMisfireEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent.ExecutionSource;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
@@ -122,10 +124,14 @@ public final class ElasticJobExecutor {
         ShardingContexts shardingContexts = jobFacade.getShardingContexts();
         jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_STAGING, String.format("Job '%s' execute begin.", jobConfig.getJobName()));
         if (jobFacade.misfireIfRunning(shardingContexts.getShardingItemParameters().keySet())) {
+            jobFacade.postJobMisfireEvent(new JobMisfireEvent(jobConfig.getJobName()));
             jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, String.format(
                     "Previous job '%s' - shardingItems '%s' is still running, misfired job will start after previous job completed.", jobConfig.getJobName(),
                     shardingContexts.getShardingItemParameters().keySet()));
             return;
+        }
+        if (ExecutionType.FAILOVER == TaskContext.from(shardingContexts.getTaskId()).getType() && !shardingContexts.getShardingItemParameters().isEmpty()) {
+            jobFacade.postJobFailoverEvent(new JobFailoverEvent(jobConfig.getJobName(), shardingContexts.getShardingItemParameters().size()));
         }
         try {
             jobFacade.beforeJobExecuted(shardingContexts);
@@ -141,6 +147,7 @@ public final class ElasticJobExecutor {
             execute(jobConfig, shardingContexts, ExecutionSource.MISFIRE);
         }
         jobFacade.failoverIfNecessary();
+        jobFacade.postJobStateEvent();
         try {
             jobFacade.afterJobExecuted(shardingContexts);
             // CHECKSTYLE:OFF

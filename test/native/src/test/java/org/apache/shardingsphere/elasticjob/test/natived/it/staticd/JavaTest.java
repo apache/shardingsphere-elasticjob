@@ -33,6 +33,10 @@ import org.apache.shardingsphere.elasticjob.tracing.micrometer.config.Micrometer
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutorEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobFailoverEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobMisfireEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobShardingEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStateEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
@@ -122,12 +126,21 @@ class JavaTest {
         executionEvent.setSuccess(true);
         eventBus.post(executionEvent);
         eventBus.post(new JobExecutorEvent("test_native_job", 1, 2, 0, 0));
+        eventBus.post(new JobMisfireEvent("test_native_job"));
+        eventBus.post(new JobFailoverEvent("test_native_job", 1));
+        eventBus.post(new JobShardingEvent("test_native_job", 2, true));
+        eventBus.post(new JobStateEvent("test_native_job", 3, false));
         Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
             Counter executionCounter = meterRegistry.find("elasticjob.job.executions").tag("job.name", "test_native_job").counter();
             Counter finishedCounter = meterRegistry.find("elasticjob.job.status").tag("job.name", "test_native_job")
                     .tag("state", "TASK_FINISHED").counter();
             Gauge activeGauge = meterRegistry.find("elasticjob.job.executor.active").tag("job.name", "test_native_job").gauge();
-            return null != executionCounter && null != finishedCounter && null != activeGauge;
+            Gauge instancesGauge = meterRegistry.find("elasticjob.job.instances").tag("job.name", "test_native_job").gauge();
+            Counter misfireCounter = meterRegistry.find("elasticjob.job.misfire").tag("job.name", "test_native_job").counter();
+            Counter failoverCounter = meterRegistry.find("elasticjob.job.failover").tag("job.name", "test_native_job").counter();
+            Gauge shardingItemsGauge = meterRegistry.find("elasticjob.job.sharding.items").tag("job.name", "test_native_job").gauge();
+            return null != executionCounter && null != finishedCounter && null != activeGauge && null != instancesGauge && null != misfireCounter
+                    && null != failoverCounter && null != shardingItemsGauge;
         });
         Counter executionCounter = meterRegistry.find("elasticjob.job.executions").tag("job.name", "test_native_job").counter();
         Counter finishedCounter = meterRegistry.find("elasticjob.job.status").tag("job.name", "test_native_job")
@@ -139,6 +152,12 @@ class JavaTest {
         assertEquals(1.0D, executionCounter.count());
         assertEquals(1.0D, finishedCounter.count());
         assertEquals(1.0D, activeGauge.value());
+        assertEquals(1.0D, meterRegistry.get("elasticjob.job.misfire").tag("job.name", "test_native_job").counter().count());
+        assertEquals(1.0D, meterRegistry.get("elasticjob.job.failover").tag("job.name", "test_native_job").counter().count());
+        assertEquals(1.0D, meterRegistry.get("elasticjob.job.sharding").tag("job.name", "test_native_job").counter().count());
+        assertEquals(2.0D, meterRegistry.get("elasticjob.job.sharding.items").tag("job.name", "test_native_job").gauge().value());
+        assertEquals(3.0D, meterRegistry.get("elasticjob.job.instances").tag("job.name", "test_native_job").gauge().value());
+        assertEquals(0.0D, meterRegistry.get("elasticjob.job.paused").tag("job.name", "test_native_job").gauge().value());
         assertDoesNotThrow(() -> micrometerConfig.getTracingStorageConfiguration().getStorage());
     }
     

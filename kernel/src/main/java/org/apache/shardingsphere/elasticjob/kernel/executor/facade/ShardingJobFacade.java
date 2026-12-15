@@ -100,13 +100,16 @@ public final class ShardingJobFacade extends AbstractJobFacade {
                 return executionContextService.getJobShardingContext(failoverShardingItems, ExecutionType.FAILOVER);
             }
         }
+        final boolean resharded = isNeedShardingForTracing(shardingService);
         shardingService.shardingIfNecessary();
         List<Integer> shardingItems = shardingService.getLocalShardingItems();
         if (isFailover) {
             shardingItems.removeAll(failoverService.getLocalTakeOffItems());
         }
         shardingItems.removeAll(executionService.getDisabledItems(shardingItems));
-        return executionContextService.getJobShardingContext(shardingItems);
+        ShardingContexts result = executionContextService.getJobShardingContext(shardingItems);
+        postShardingEvent(result, resharded);
+        return result;
     }
     
 }

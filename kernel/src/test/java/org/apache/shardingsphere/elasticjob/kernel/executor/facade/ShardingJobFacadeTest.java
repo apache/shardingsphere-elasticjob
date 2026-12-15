@@ -32,6 +32,14 @@ import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobFailoverEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobMisfireEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobShardingEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStateEvent;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
+import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobEvent;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,6 +53,9 @@ import java.util.Collections;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.CoreMatchers.instanceOf;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -71,6 +82,9 @@ class ShardingJobFacadeTest {
     private JobTracingEventBus jobTracingEventBus;
     
     @Mock
+    private JobNodeStorage jobNodeStorage;
+    
+    @Mock
     private ElasticJobListenerCaller caller;
     
     private ShardingJobFacade shardingJobFacade;
@@ -88,6 +102,7 @@ class ShardingJobFacadeTest {
         ReflectionUtils.setSuperclassFieldValue(shardingJobFacade, "executionService", executionService);
         ReflectionUtils.setSuperclassFieldValue(shardingJobFacade, "failoverService", failoverService);
         ReflectionUtils.setSuperclassFieldValue(shardingJobFacade, "jobTracingEventBus", jobTracingEventBus);
+        ReflectionUtils.setSuperclassFieldValue(shardingJobFacade, "jobNodeStorage", jobNodeStorage);
         ReflectionUtils.setFieldValue(shardingJobFacade, "configService", configService);
         ReflectionUtils.setFieldValue(shardingJobFacade, "shardingService", shardingService);
         ReflectionUtils.setFieldValue(shardingJobFacade, "executionContextService", executionContextService);
@@ -245,6 +260,134 @@ class ShardingJobFacadeTest {
     void assertPostJobStatusTraceEventWithoutShardingItems() {
         shardingJobFacade.postJobStatusTraceEvent("test_job@-@@-@READY@-@127.0.0.1@-@1", State.TASK_FINISHED, "Sharding item for job 'test_job' is empty.");
         assertThat(getPostedJobStatusTraceEvent().getShardingItems(), is(""));
+    }
+    
+    @Test
+    void assertPostShardingEventWithResharding() {
+        when(jobTracingEventBus.isEnabled()).thenReturn(true);
+        when(shardingService.isNeedSharding()).thenReturn(true);
+        prepareShardingContexts();
+        shardingJobFacade.getShardingContexts();
+        JobShardingEvent actual = getPostedEvent(JobShardingEvent.class);
+        assertThat(actual.getJobName(), is("test_job"));
+        assertThat(actual.getShardingItemCount(), is(2));
+        assertThat(actual.isResharded(), is(true));
+    }
+    
+    @Test
+    void assertPostShardingEventWithoutResharding() {
+        when(jobTracingEventBus.isEnabled()).thenReturn(true);
+        when(shardingService.isNeedSharding()).thenReturn(false);
+        prepareShardingContexts();
+        shardingJobFacade.getShardingContexts();
+        assertThat(getPostedEvent(JobShardingEvent.class).isResharded(), is(false));
+    }
+    
+    @Test
+    void assertPostShardingEventDoesNotReadRegistryCenterWithoutListener() {
+        prepareShardingContexts();
+        shardingJobFacade.getShardingContexts();
+        verify(shardingService, never()).isNeedSharding();
+        assertThat(getPostedEvent(JobShardingEvent.class).isResharded(), is(false));
+    }
+    
+    @Test
+    void assertPostShardingEventIgnoresRegistryCenterFailure() {
+        when(jobTracingEventBus.isEnabled()).thenReturn(true);
+        when(shardingService.isNeedSharding()).thenThrow(new IllegalStateException("registry center"));
+        prepareShardingContexts();
+        assertThat(shardingJobFacade.getShardingContexts().getShardingItemParameters().size(), is(2));
+        assertThat(getPostedEvent(JobShardingEvent.class).isResharded(), is(false));
+    }
+    
+    @Test
+    void assertGetFailoverShardingContextsDoesNotPostShardingEvent() {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap());
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).monitorExecution(true).build());
+        when(failoverService.getLocalFailoverItems()).thenReturn(Collections.singletonList(1));
+        when(executionContextService.getJobShardingContext(Collections.singletonList(1), ExecutionType.FAILOVER)).thenReturn(shardingContexts);
+        shardingJobFacade.getShardingContexts();
+        verify(jobTracingEventBus, never()).post(any());
+    }
+    
+    @Test
+    void assertPostMisfireAndFailoverEvent() {
+        JobMisfireEvent misfireEvent = new JobMisfireEvent("test_job");
+        JobFailoverEvent failoverEvent = new JobFailoverEvent("test_job", 2);
+        shardingJobFacade.postJobMisfireEvent(misfireEvent);
+        shardingJobFacade.postJobFailoverEvent(failoverEvent);
+        verify(jobTracingEventBus).post(misfireEvent);
+        verify(jobTracingEventBus).post(failoverEvent);
+    }
+    
+    @Test
+    void assertPostEventIgnoresEventBusFailure() {
+        org.mockito.Mockito.doThrow(new java.util.concurrent.RejectedExecutionException()).when(jobTracingEventBus).post(any());
+        shardingJobFacade.postJobMisfireEvent(new JobMisfireEvent("test_job"));
+        shardingJobFacade.postJobFailoverEvent(new JobFailoverEvent("test_job", 1));
+        shardingJobFacade.postJobShardingEvent(new JobShardingEvent("test_job", 1, false));
+    }
+    
+    @Test
+    void assertPostJobStateEvent() {
+        when(jobTracingEventBus.isEnabled()).thenReturn(true);
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@1", null, "127.0.0.1"));
+        try {
+            when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Arrays.asList("127.0.0.1@-@1", "127.0.0.2@-@2", "127.0.0.3@-@3"));
+            when(jobNodeStorage.getJobNodeData("servers/127.0.0.1")).thenReturn("DISABLED");
+            shardingJobFacade.postJobStateEvent();
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+        JobStateEvent actual = getPostedEvent(JobStateEvent.class);
+        assertThat(actual.getJobName(), is("test_job"));
+        assertThat(actual.getOnlineInstanceCount(), is(3));
+        assertThat(actual.isPaused(), is(true));
+    }
+    
+    @Test
+    void assertPostJobStateEventWithEnabledServer() {
+        when(jobTracingEventBus.isEnabled()).thenReturn(true);
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@1", null, "127.0.0.1"));
+        try {
+            when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Collections.singletonList("127.0.0.1@-@1"));
+            when(jobNodeStorage.getJobNodeData("servers/127.0.0.1")).thenReturn("ENABLED");
+            shardingJobFacade.postJobStateEvent();
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+        JobStateEvent actual = getPostedEvent(JobStateEvent.class);
+        assertThat(actual.getOnlineInstanceCount(), is(1));
+        assertThat(actual.isPaused(), is(false));
+    }
+    
+    @Test
+    void assertPostJobStateEventDoesNotReadRegistryCenterWithoutListener() {
+        shardingJobFacade.postJobStateEvent();
+        verify(jobNodeStorage, never()).getJobNodeChildrenKeys(any());
+        verify(jobTracingEventBus, never()).post(any());
+    }
+    
+    @Test
+    void assertPostJobStateEventIgnoresRegistryCenterFailure() {
+        when(jobTracingEventBus.isEnabled()).thenReturn(true);
+        when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenThrow(new IllegalStateException("registry center"));
+        shardingJobFacade.postJobStateEvent();
+        verify(jobTracingEventBus, never()).post(any());
+    }
+    
+    private void prepareShardingContexts() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(false).build());
+        when(shardingService.getLocalShardingItems()).thenReturn(Lists.newArrayList(0, 1));
+        when(executionContextService.getJobShardingContext(Arrays.asList(0, 1)))
+                .thenReturn(new ShardingContexts("fake_task_id", "test_job", 3, "", java.util.stream.Stream.of(0, 1).collect(java.util.stream.Collectors.toMap(each -> each, each -> ""))));
+    }
+    
+    private <T> T getPostedEvent(final Class<T> eventClass) {
+        ArgumentCaptor<JobEvent> captor = ArgumentCaptor.forClass(JobEvent.class);
+        verify(jobTracingEventBus).post(captor.capture());
+        assertThat(captor.getValue(), instanceOf(eventClass));
+        return eventClass.cast(captor.getValue());
     }
     
     private JobStatusTraceEvent getPostedJobStatusTraceEvent() {

@@ -92,12 +92,21 @@ public final class JobTracingEventBus {
     }
     
     /**
+     * Judge whether posted events reach any listener.
+     *
+     * @return true if an event posted now is delivered to a listener
+     */
+    public boolean isEnabled() {
+        return isRegistered && !EXECUTOR_SERVICE.isShutdown();
+    }
+    
+    /**
      * Post event.
      *
      * @param event job event
      */
     public void post(final JobEvent event) {
-        if (isRegistered && !EXECUTOR_SERVICE.isShutdown()) {
+        if (isEnabled()) {
             eventBus.post(event);
         }
     }

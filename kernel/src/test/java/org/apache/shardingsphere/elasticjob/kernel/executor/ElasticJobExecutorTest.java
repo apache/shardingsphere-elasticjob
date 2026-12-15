@@ -34,6 +34,8 @@ import org.apache.shardingsphere.elasticjob.spi.executor.error.handler.JobErrorH
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.JobRuntimeService;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobFailoverEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobMisfireEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent.ExecutionSource;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
@@ -167,6 +169,51 @@ class ElasticJobExecutorTest {
         verify(jobFacade).postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED,
                 "Previous job 'test_job' - shardingItems '[]' is still running, misfired job will start after previous job completed.");
         verify(jobItemExecutor, times(0)).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+    }
+    
+    @Test
+    void assertExecutePostsMisfireEventWhenPreviousJobStillRunning() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        when(jobFacade.getShardingContexts()).thenReturn(shardingContexts);
+        when(jobFacade.misfireIfRunning(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true);
+        elasticJobExecutor.execute();
+        ArgumentCaptor<JobMisfireEvent> captor = ArgumentCaptor.forClass(JobMisfireEvent.class);
+        verify(jobFacade).postJobMisfireEvent(captor.capture());
+        assertThat(captor.getValue().getJobName(), is("test_job"));
+        verify(jobFacade, never()).postJobFailoverEvent(any());
+    }
+    
+    @Test
+    void assertExecuteDoesNotPostMisfireEventWithoutMisfire() {
+        prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
+        elasticJobExecutor.execute();
+        verify(jobFacade, never()).postJobMisfireEvent(any());
+        verify(jobFacade, never()).postJobFailoverEvent(any());
+    }
+    
+    @Test
+    void assertExecutePostsFailoverEvent() {
+        prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.FAILOVER));
+        elasticJobExecutor.execute();
+        ArgumentCaptor<JobFailoverEvent> captor = ArgumentCaptor.forClass(JobFailoverEvent.class);
+        verify(jobFacade).postJobFailoverEvent(captor.capture());
+        assertThat(captor.getValue().getJobName(), is("test_job"));
+        assertThat(captor.getValue().getFailoverItemCount(), is(1));
+    }
+    
+    @Test
+    void assertExecuteDoesNotPostFailoverEventWithoutShardingItems() {
+        ShardingContexts shardingContexts = new ShardingContexts("test_job@-@@-@FAILOVER@-@127.0.0.1@-@1", "test_job", 3, "", Collections.emptyMap());
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        elasticJobExecutor.execute();
+        verify(jobFacade, never()).postJobFailoverEvent(any());
+    }
+    
+    @Test
+    void assertExecutePostsJobStateEvent() {
+        prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
+        elasticJobExecutor.execute();
+        verify(jobFacade).postJobStateEvent();
     }
     
     @Test
