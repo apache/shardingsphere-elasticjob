@@ -76,7 +76,7 @@ public final class ExecutionService {
     
     /**
      * Register job completed.
-     * 
+     *
      * @param shardingContexts sharding contexts
      */
     public void registerJobCompleted(final ShardingContexts shardingContexts) {
@@ -86,7 +86,7 @@ public final class ExecutionService {
     
     /**
      * Register sharding items completed, while the job is still running on other sharding items, so the job stays running.
-     * 
+     *
      * @param shardingContexts sharding contexts of the sharding items which have completed
      */
     public void registerShardingItemsCompleted(final ShardingContexts shardingContexts) {
@@ -110,8 +110,16 @@ public final class ExecutionService {
         if (!configService.load(true).isMonitorExecution()) {
             return;
         }
-        for (int each : shardingContexts.getShardingItemParameters().keySet()) {
-            jobNodeStorage.removeJobNodeIfExisted(ShardingNode.getRunningNode(each));
+        // Clear the interrupt flag so the registry center calls are not aborted, restored afterward
+        boolean interrupted = Thread.interrupted();
+        try {
+            for (int each : shardingContexts.getShardingItemParameters().keySet()) {
+                jobNodeStorage.removeJobNodeIfExisted(ShardingNode.getRunningNode(each));
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
     
