@@ -411,13 +411,15 @@ class ElasticJobExecutorTest {
     
     @Test
     void assertExecuteWhenJobIsDisabled() throws JobExecutionEnvironmentException {
+        ShardingContexts shardingContexts = new ShardingContexts("test_job@-@@-@READY@-@127.0.0.1@-@1", "test_job", 3, "", Collections.emptyMap());
         when(jobFacade.isJobEnabled()).thenReturn(false);
+        when(jobFacade.getShardingContexts()).thenReturn(shardingContexts);
         elasticJobExecutor.execute();
-        verify(jobFacade, never()).checkJobExecutionEnvironment();
-        verify(jobFacade, never()).getShardingContexts();
+        verify(jobFacade).checkJobExecutionEnvironment();
+        verify(jobFacade).getShardingContexts();
         verify(jobFacade, never()).postJobStatusTraceEvent(any(), any(), any());
+        verify(jobFacade, never()).misfireIfRunning(any());
         verify(jobFacade, never()).beforeJobExecuted(any());
-        verify(jobFacade, never()).failoverIfNecessary();
         verify(jobFacade, never()).afterJobExecuted(any());
         verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
     }

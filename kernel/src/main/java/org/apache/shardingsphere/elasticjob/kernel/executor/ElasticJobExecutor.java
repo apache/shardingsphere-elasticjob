@@ -116,16 +116,16 @@ public final class ElasticJobExecutor {
         executorServiceReloader.reloadIfNecessary(jobConfig);
         jobErrorHandlerReloader.reloadIfNecessary(jobConfig);
         JobErrorHandler jobErrorHandler = jobErrorHandlerReloader.getJobErrorHandler();
-        if (!jobFacade.isJobEnabled()) {
-            log.debug("Job '{}' is not executed because server is disabled.", jobConfig.getJobName());
-            return;
-        }
         try {
             jobFacade.checkJobExecutionEnvironment();
         } catch (final JobExecutionEnvironmentException cause) {
             jobErrorHandler.handleException(jobConfig.getJobName(), cause);
         }
         ShardingContexts shardingContexts = jobFacade.getShardingContexts();
+        if (!jobFacade.isJobEnabled()) {
+            log.debug("Job '{}' is not executed because server is disabled.", jobConfig.getJobName());
+            return;
+        }
         jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_STAGING, String.format("Job '%s' execute begin.", jobConfig.getJobName()));
         if (jobFacade.misfireIfRunning(shardingContexts.getShardingItemParameters().keySet())) {
             jobFacade.postJobMisfireEvent(new JobMisfireEvent(jobConfig.getJobName()));
