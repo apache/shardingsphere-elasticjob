@@ -110,6 +110,11 @@ class FailoverGracefulShutdownTest {
     
     static final class Child {
         
+        /**
+         * Run the job in this child process as the victim or the survivor, until the parent process releases it.
+         *
+         * @param args role, connection string and the directory of the events
+         */
         public static void main(final String[] args) {
             String role = args[0];
             Path dir = Paths.get(args[2]);
