@@ -57,6 +57,7 @@ chapter = true
 | tracing-ref                       | 否    |
 | cron                              | 是    |
 | timeZone                          | 否    |
+| fixed-rate-millis                 | 否    |
 | sharding-total-count              | 是    |
 | sharding-item-parameters          | 否    |
 | job-parameter                     | 否    |
@@ -79,12 +80,16 @@ chapter = true
 | shutdown-after-last-fire          | 否    |
 | execution-timeout-millis          | 否    |
 
+`fixed-rate-millis` 的单位为毫秒，可替代 `cron`，缺省值为 `0`，表示未设置。
+它与 `cron` 互斥。配置了 `fixed-rate-millis` 而没有配置 `cron` 的作业会自动调度，其行为详见 [fixedRateMillis](/cn/user-manual/configuration)。
+
 ## 作业扫描配置
 
 \<elasticjob:job-scanner />
 
 通过 `@ElasticJobConfiguration` 声明作业配置后，可用作业扫描按包自动注册定时或一次性作业。
 `cron` 非空创建 `ScheduleJobBootstrap` 并自动调度，`cron` 为空创建 `OneOffJobBootstrap` 需手动触发。
+`fixedRateMillis` 非零时同样创建 `ScheduleJobBootstrap`。同时设置 `cron` 与 `fixedRateMillis` 的注解会被拒绝。
 
 可配置属性：
 

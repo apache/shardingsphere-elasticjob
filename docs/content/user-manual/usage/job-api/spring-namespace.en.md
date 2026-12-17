@@ -39,11 +39,19 @@ Through the way of DI (Dependency Injection), developers can easily use data sou
 </beans>
 ```
 
+A job can also be triggered at a fixed rate in milliseconds. Configure `fixed-rate-millis` instead of `cron`, they are mutually exclusive.
+See [fixedRateMillis](/en/user-manual/configuration) for its behavior.
+
+```xml
+<elasticjob:job id="${myFixedRateJob.id}" job-ref="myJob" registry-center-ref="regCenter" sharding-total-count="${myFixedRateJob.shardingTotalCount}" fixed-rate-millis="${myFixedRateJob.fixedRateMillis}" />
+```
+
 ### Configure jobs with annotation scanning
 
 As an alternative, declare job configuration with `@ElasticJobConfiguration` and scan it with `<elasticjob:job-scanner />`.
 `base-package` accepts a single package or multiple comma-separated packages. A non-empty `cron` creates a
 `ScheduleJobBootstrap` which is scheduled automatically; an empty `cron` creates a `OneOffJobBootstrap` which must be triggered manually.
+A non-zero `fixedRateMillis` creates a `ScheduleJobBootstrap` as well.
 
 ```java
 @ElasticJobConfiguration(

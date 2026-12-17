@@ -51,6 +51,7 @@ Configuration:
 | shardingTotalCount                | Yes                   |
 | cron                              | No                    |
 | timeZone                          | No                    |
+| fixedRateMillis                   | No                    |
 | shardingItemParameters            | No                    |
 | jobParameter                      | No                    |
 | monitorExecution                  | No                    |

@@ -54,6 +54,10 @@ public final class JobConfigurationAPIImpl implements JobConfigurationAPI {
         if (Long.valueOf(0L).equals(executionTimeoutMillis)) {
             jobConfig.setExecutionTimeoutMillis(null);
         }
+        long fixedRateMillis = null == jobConfig.getFixedRateMillis() ? 0L : jobConfig.getFixedRateMillis();
+        Preconditions.checkArgument(fixedRateMillis >= 0, "fixedRateMillis should not be negative, but was %s.", fixedRateMillis);
+        Preconditions.checkArgument(0 == fixedRateMillis || Strings.isNullOrEmpty(jobConfig.getCron()),
+                "cron and fixedRateMillis are mutually exclusive, but cron was '%s' and fixedRateMillis was %s.", jobConfig.getCron(), fixedRateMillis);
         JobNodePath jobNodePath = new JobNodePath(jobConfig.getJobName());
         // Rejects a job error handler type listed more than once, which would stop every instance of the job from executing.
         JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());

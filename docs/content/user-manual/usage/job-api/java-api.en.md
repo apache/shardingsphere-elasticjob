@@ -42,13 +42,13 @@ new ScheduleJobBootstrap(createRegistryCenter(), new MyJob(), jobConfig).schedul
 ```
 
 Or omit the `JobConfiguration` parameter and let the bootstrap resolve it from the annotation.
-An empty `cron` means a one-off job:
+A job with neither `cron` nor `fixedRateMillis` is a one-off job:
 
 ```java
-// Schedule job, cron must not be empty
+// Schedule job, cron or fixedRateMillis must be set
 new ScheduleJobBootstrap(createRegistryCenter(), new MyJob()).schedule();
 
-// One-off job, cron must be empty
+// One-off job, neither cron nor fixedRateMillis may be set, otherwise the constructor throws IllegalArgumentException
 new OneOffJobBootstrap(createRegistryCenter(), new MyOneOffJob()).execute();
 ```
 
@@ -86,6 +86,32 @@ public class JobDemo {
     
     private static JobConfiguration createJobConfiguration() {
         // Create job configuration
+        ...
+    }
+}
+```
+
+### Fixed rate scheduling
+
+Use `fixedRateMillis` instead of `cron` to trigger a job at a fixed rate in milliseconds, for the intervals that a CRON expression cannot express.
+The job is triggered at every integer multiple of the fixed rate counted from the epoch, so that all job instances are triggered at the same moments.
+`fixedRateMillis` is also an attribute of `@ElasticJobConfiguration`. `ScheduleJobBootstrap` requires either `cron` or `fixedRateMillis`, and `OneOffJobBootstrap` requires neither of them.
+Refer to [fixedRateMillis](/en/user-manual/configuration) for the details, such as misfire and the recommendation for short intervals.
+
+```java
+public class JobDemo {
+    
+    public static void main(String[] args) {
+        // Trigger the job every 90 seconds
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("myJob", 3).fixedRateMillis(90_000L).build();
+        new ScheduleJobBootstrap(createRegistryCenter(), new MyJob(), jobConfig).schedule();
+        // Trigger the job every 500 milliseconds, with the recommended settings for short intervals
+        JobConfiguration shortIntervalJobConfig = JobConfiguration.newBuilder("myShortIntervalJob", 3).fixedRateMillis(500L).monitorExecution(false).misfire(false).build();
+        new ScheduleJobBootstrap(createRegistryCenter(), new MyShortIntervalJob(), shortIntervalJobConfig).schedule();
+    }
+    
+    private static CoordinatorRegistryCenter createRegistryCenter() {
+        // create registry center
         ...
     }
 }

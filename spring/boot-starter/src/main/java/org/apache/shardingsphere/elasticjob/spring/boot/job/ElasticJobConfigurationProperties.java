@@ -41,6 +41,8 @@ public final class ElasticJobConfigurationProperties {
     
     private String timeZone;
     
+    private long fixedRateMillis;
+    
     private String jobBootstrapBeanName;
     
     private int shardingTotalCount;
@@ -93,7 +95,7 @@ public final class ElasticJobConfigurationProperties {
      */
     public JobConfiguration toJobConfiguration(final String jobName) {
         JobConfiguration result = JobConfiguration.newBuilder(jobName, shardingTotalCount)
-                .cron(cron).timeZone(timeZone).shardingItemParameters(shardingItemParameters).jobParameter(jobParameter)
+                .cron(cron).timeZone(timeZone).fixedRateMillis(fixedRateMillis).shardingItemParameters(shardingItemParameters).jobParameter(jobParameter)
                 .monitorExecution(monitorExecution).failover(failover).misfire(misfire)
                 .maxTimeDiffSeconds(maxTimeDiffSeconds).reconcileIntervalMinutes(reconcileIntervalMinutes)
                 .jobShardingStrategyType(jobShardingStrategyType).jobExecutorThreadPoolSizeProviderType(jobExecutorThreadPoolSizeProviderType).jobErrorHandlerType(jobErrorHandlerType)

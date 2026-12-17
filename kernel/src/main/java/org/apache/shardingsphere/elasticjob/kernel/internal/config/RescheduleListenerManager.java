@@ -17,7 +17,6 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.config;
 
-import org.apache.commons.lang3.StringUtils;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.AbstractListenerManager;
@@ -53,11 +52,7 @@ public final class RescheduleListenerManager extends AbstractListenerManager {
         public void onChange(final DataChangedEvent event) {
             if (configNode.isConfigPath(event.getKey()) && Type.UPDATED == event.getType() && !JobRegistry.getInstance().isShutdown(jobName)) {
                 JobConfiguration jobConfig = YamlEngine.unmarshal(event.getValue(), JobConfigurationPOJO.class).toJobConfiguration();
-                if (StringUtils.isEmpty(jobConfig.getCron())) {
-                    JobRegistry.getInstance().getJobScheduleController(jobName).rescheduleJob();
-                } else {
-                    JobRegistry.getInstance().getJobScheduleController(jobName).rescheduleJob(jobConfig.getCron(), jobConfig.getTimeZone());
-                }
+                JobRegistry.getInstance().getJobScheduleController(jobName).rescheduleJob(jobConfig);
             }
         }
     }

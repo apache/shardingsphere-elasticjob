@@ -68,6 +68,34 @@ public final class LifecycleYamlConstants {
             + "disabled: false\n"
             + "overwrite: false\n";
     
+    private static final String SIMPLE_FIXED_RATE_JOB_YAML = "jobName: %s\n"
+            + "fixedRateMillis: 500\n"
+            + "shardingTotalCount: 3\n"
+            + "jobParameter: param\n"
+            + "monitorExecution: false\n"
+            + "failover: true\n"
+            + "misfire: false\n"
+            + "maxTimeDiffSeconds: 100\n"
+            + "jobShardingStrategyType: AVG_ALLOCATION\n"
+            + "description: %s\n"
+            + "disabled: false\n"
+            + "overwrite: false\n";
+    
+    private static final String FIXED_RATE_JOB_YAML = "description: ''\n"
+            + "disabled: false\n"
+            + "failover: false\n"
+            + "fixedRateMillis: 500\n"
+            + "jobName: test_job\n"
+            + "jobParameter: param\n"
+            + "maxTimeDiffSeconds: -1\n"
+            + "maxWaitMillis: 60000\n"
+            + "misfire: true\n"
+            + "monitorExecution: true\n"
+            + "overwrite: false\n"
+            + "reconcileIntervalMinutes: 10\n"
+            + "shardingTotalCount: 3\n"
+            + "staticSharding: false\n";
+    
     /**
      * Get the config of simple job in YAML format.
      *
@@ -95,5 +123,25 @@ public final class LifecycleYamlConstants {
      */
     public static String getScriptJobYaml() {
         return SCRIPT_JOB_YAML;
+    }
+    
+    /**
+     * Get the config of simple job with fixed rate in YAML format.
+     *
+     * @param jobName name of the job
+     * @param desc description of the job
+     * @return the string of job config
+     */
+    public static String getSimpleFixedRateJobYaml(final String jobName, final String desc) {
+        return String.format(SIMPLE_FIXED_RATE_JOB_YAML, jobName, desc);
+    }
+    
+    /**
+     * Get the config of job with fixed rate in YAML format, which is the output of marshaling the job config.
+     *
+     * @return the string of job config
+     */
+    public static String getFixedRateJobYaml() {
+        return FIXED_RATE_JOB_YAML;
     }
 }

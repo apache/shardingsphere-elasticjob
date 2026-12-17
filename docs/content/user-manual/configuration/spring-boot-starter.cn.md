@@ -65,6 +65,7 @@ elasticjob.reg-center.namespace=elasticjob-springboot
 | elasticJobClass / elasticJobType  | 是    |
 | cron                              | 否    |
 | timeZone                          | 否    |
+| fixed-rate-millis                 | 否    |
 | jobBootstrapBeanName              | 否    |
 | sharding-total-count              | 是    |
 | sharding-item-parameters          | 否    |
@@ -93,6 +94,18 @@ elasticjob.reg-center.namespace=elasticjob-springboot
 如果配置了 cron 属性则为定时调度作业，Starter 会在应用启动时自动启动；
 否则为一次性调度作业，需要通过 jobBootstrapBeanName 指定 OneOffJobBootstrap Bean 的名称，
 在触发点注入 OneOffJobBootstrap 的实例并手动调用 execute() 方法。
+
+配置了 fixed-rate-millis 而没有配置 cron 的作业同样会创建为 ScheduleJobBootstrap，不是一次性调度作业。
+fixed-rate-millis 与 cron 互斥，其行为详见 [fixedRateMillis](/cn/user-manual/configuration)。
+
+```yaml
+elasticjob:
+  jobs:
+    fixedRateJob:
+      elasticJobClass: org.apache.shardingsphere.elasticjob.kernel.example.job.SpringBootSimpleJob
+      fixedRateMillis: 90000
+      shardingTotalCount: 3
+```
 
 **props:**
 

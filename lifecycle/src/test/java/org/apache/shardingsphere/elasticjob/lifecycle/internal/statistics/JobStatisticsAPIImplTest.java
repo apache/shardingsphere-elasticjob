@@ -32,6 +32,7 @@ import java.util.Collections;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -72,6 +73,27 @@ class JobStatisticsAPIImplTest {
         assertThat(jobBrief.getInstanceCount(), is(2));
         assertThat(jobBrief.getShardingTotalCount(), is(3));
         assertThat(jobBrief.getStatus(), is(JobBriefInfo.JobStatus.OK));
+    }
+    
+    @Test
+    void assertGetJobBriefInfoWithCronHasNoFixedRate() {
+        when(regCenter.getDirectly("/test_job/config")).thenReturn(LifecycleYamlConstants.getSimpleJobYaml("test_job", "desc"));
+        JobBriefInfo jobBrief = jobStatisticsAPI.getJobBriefInfo("test_job");
+        assertThat(jobBrief.getCron(), is("0/1 * * * * ?"));
+        assertThat(jobBrief.getFixedRateMillis(), is(0L));
+    }
+    
+    @Test
+    void assertGetJobBriefInfoWithFixedRate() {
+        when(regCenter.getDirectly("/test_job/config")).thenReturn(LifecycleYamlConstants.getSimpleFixedRateJobYaml("test_job", "desc"));
+        when(regCenter.getChildrenKeys("/test_job/instances")).thenReturn(Arrays.asList("ip1@-@defaultInstance", "ip2@-@defaultInstance"));
+        JobBriefInfo jobBrief = jobStatisticsAPI.getJobBriefInfo("test_job");
+        assertThat(jobBrief.getJobName(), is("test_job"));
+        assertThat(jobBrief.getDescription(), is("desc"));
+        assertNull(jobBrief.getCron());
+        assertThat(jobBrief.getFixedRateMillis(), is(500L));
+        assertThat(jobBrief.getInstanceCount(), is(2));
+        assertThat(jobBrief.getShardingTotalCount(), is(3));
     }
     
     @Test
