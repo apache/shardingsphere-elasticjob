@@ -71,6 +71,7 @@
 1. Spring: Fixes the issue that the job listener types separated by a comma and a space, such as `job-listener-types="A, B"`, are not matched - [#2603](https://github.com/apache/shardingsphere-elasticjob/pull/2603)
 1. Registry Center: Fixes the issue that the ephemeral nodes of the etcd registry center expire after 30 seconds, they live as long as the session now, whose timeout is the new option `sessionTimeoutMilliseconds` - [#2601](https://github.com/apache/shardingsphere-elasticjob/pull/2601)
 1. Spring: Fixes the issue that `@ElasticJobScan` skips bootstrap registration when the job bean is already registered by component scanning - [#2559](https://github.com/apache/shardingsphere-elasticjob/pull/2559)
+1. Kernel: Fixes the issue that the running nodes of a job with failover are left behind when the job is shut down, so that the job skips its sharding items after failover is disabled - [#2653](https://github.com/apache/shardingsphere-elasticjob/pull/2653)
 
 ## 3.0.5
 

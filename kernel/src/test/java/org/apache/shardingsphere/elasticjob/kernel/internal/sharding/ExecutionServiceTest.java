@@ -30,9 +30,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.hamcrest.CoreMatchers.is;
@@ -40,6 +42,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -266,6 +269,24 @@ class ExecutionServiceTest {
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.2@-@1");
         executionService.releaseRunningNodeIfOwned(0, "127.0.0.1@-@1");
         verify(jobNodeStorage, times(0)).removeJobNodeIfExisted(any());
+    }
+    
+    @Test
+    void assertRegisterJobCompletedClearsInterruptFlagWhileRemovingRunningNodesAndRestoresIt() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
+        List<Boolean> interruptedDuringRemoval = new ArrayList<>();
+        doAnswer(invocation -> {
+            interruptedDuringRemoval.add(Thread.currentThread().isInterrupted());
+            return null;
+        }).when(jobNodeStorage).removeJobNodeIfExisted(any());
+        Thread.currentThread().interrupt();
+        try {
+            executionService.registerJobCompleted(getShardingContext());
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+        assertThat(interruptedDuringRemoval, is(Arrays.asList(false, false, false)));
     }
     
     private ShardingContexts getShardingContext() {
