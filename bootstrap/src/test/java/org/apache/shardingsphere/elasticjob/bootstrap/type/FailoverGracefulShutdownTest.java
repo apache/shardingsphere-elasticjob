@@ -73,7 +73,7 @@ class FailoverGracefulShutdownTest {
     private static Process spawn(final String role, final String connectionString, final Path dir) throws IOException {
         String java = Paths.get(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
-        return new ProcessBuilder(java, "--add-opens", "java.base/java.lang.reflect=ALL-UNNAMED", "-cp", classpath,
+        return new ProcessBuilder(java, "-cp", classpath,
                 FailoverGracefulShutdownTest.class.getName() + "$Child", role, connectionString, dir.toString()).redirectErrorStream(true).redirectOutput(dir.resolve(role + ".out").toFile()).start();
     }
     

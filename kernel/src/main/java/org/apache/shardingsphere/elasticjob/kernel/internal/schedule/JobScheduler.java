@@ -398,7 +398,9 @@ public final class JobScheduler {
     private void persistGracefulShutdown() {
         try {
             new InstanceService(regCenter, jobConfig.getJobName()).persistGracefulShutdown(jobExecutor.getProcessingItems());
+            // CHECKSTYLE:OFF
         } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
             log.warn("Failed to persist the graceful shutdown of job '{}', its sharding items which are still executing may be taken over by another instance.", jobConfig.getJobName(), ex);
         }
     }
