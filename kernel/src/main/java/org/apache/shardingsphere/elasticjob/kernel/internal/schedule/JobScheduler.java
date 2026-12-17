@@ -38,6 +38,7 @@ import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.listener.AbstractDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.ShutdownListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerStatus;
 import org.apache.shardingsphere.elasticjob.kernel.internal.setup.JobClassNameProviderFactory;
@@ -381,6 +382,9 @@ public final class JobScheduler {
         shutdownStarted = true;
         jobExecutor.prepareShutdown();
         try {
+            // The sharding items which are still executed by this instance are written before the instance node is removed,
+            // so that the other instances do not take them over while this instance is still executing them.
+            persistGracefulShutdown();
             // Stop the schedule controller before tearing down the registry center.
             jobScheduleController.shutdown(false);
             setUpFacade.tearDown();
@@ -388,6 +392,14 @@ public final class JobScheduler {
             jobExecutor.shutdown();
         } finally {
             releaseDistributeOnceListeners();
+        }
+    }
+    
+    private void persistGracefulShutdown() {
+        try {
+            new InstanceService(regCenter, jobConfig.getJobName()).persistGracefulShutdown(jobExecutor.getProcessingItems());
+        } catch (final RuntimeException ex) {
+            log.warn("Failed to persist the graceful shutdown of job '{}', its sharding items which are still executing may be taken over by another instance.", jobConfig.getJobName(), ex);
         }
     }
     

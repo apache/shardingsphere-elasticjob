@@ -34,6 +34,7 @@
 
 ### Bug Fixes
 
+1. Kernel: Fixes the issue that a job instance which shuts down gracefully has its sharding items taken over by another instance while it is still executing them, so they run twice. Such an instance now writes a graceful shutdown node, and the others do not take over the items which are still running on it. A crashed instance is taken over as before - [#2643](https://github.com/apache/shardingsphere-elasticjob/issues/2643)
 1. Tracing: Fixes the issue that the status events of a job with many sharding items cannot be written, the sharding items in the task ID are written as ranges - [#2579](https://github.com/apache/shardingsphere-elasticjob/pull/2579)
 1. Kernel: Fixes the issue that the distributed once listener loops forever when the registration is not confirmed by the registry center - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
 1. Kernel: Fixes the issue that the `running` nodes of sharding items which are still executing are removed when the registry center reconnects, and that they depend on the registry center when the job is shut down. They are kept until the sharding items return, and then removed. Sharding items which have not started when the job stops waiting for them never run, and a job without failover no longer keeps their `running` nodes, which would make the other instances skip them for good - [#2642](https://github.com/apache/shardingsphere-elasticjob/pull/2642)

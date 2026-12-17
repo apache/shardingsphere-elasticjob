@@ -34,6 +34,7 @@ import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent.Type;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -107,7 +108,13 @@ public final class FailoverListenerManager extends AbstractListenerManager {
                         failoverService.failoverIfNecessary();
                     }
                 } else {
+                    Collection<Integer> executingItems = instanceService.getGracefulShutdownItems(jobInstanceId);
                     for (int each : shardingService.getCrashedShardingItems(jobInstanceId)) {
+                        // The instance is shutting down gracefully and still executes this sharding item, so it is not taken over.
+                        // It is taken over when the instance crashes, or when the sharding item returns and the instance releases its running node.
+                        if (executingItems.contains(each)) {
+                            continue;
+                        }
                         failoverService.setCrashedFailoverFlag(each);
                         failoverService.failoverIfNecessary();
                     }

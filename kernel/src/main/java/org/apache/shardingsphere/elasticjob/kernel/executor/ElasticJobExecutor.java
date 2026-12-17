@@ -51,11 +51,11 @@ import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -85,7 +85,7 @@ public final class ElasticJobExecutor {
     
     private final JobErrorHandlerReloader jobErrorHandlerReloader;
     
-    private final Set<Thread> itemProcessingThreads = ConcurrentHashMap.newKeySet();
+    private final Map<Thread, Integer> itemProcessingThreads = new ConcurrentHashMap<>();
     
     private final AtomicInteger rejectedTaskCount = new AtomicInteger();
     
@@ -474,7 +474,7 @@ public final class ElasticJobExecutor {
             // The sharding item has been abandoned before it started, so it never runs.
             return;
         }
-        itemProcessingThreads.add(Thread.currentThread());
+        itemProcessingThreads.put(Thread.currentThread(), execution.getItem());
         try {
             doProcessItem(jobConfig, shardingContexts, execution, itemErrorMessages);
         } finally {
@@ -557,7 +557,16 @@ public final class ElasticJobExecutor {
      * @return whether sharding items are being processed
      */
     public boolean isProcessingItems(final Collection<Thread> excludedThreads) {
-        return itemProcessingThreads.stream().anyMatch(each -> !excludedThreads.contains(each));
+        return itemProcessingThreads.keySet().stream().anyMatch(each -> !excludedThreads.contains(each));
+    }
+    
+    /**
+     * Get the sharding items which are being processed.
+     *
+     * @return sharding items which are being processed
+     */
+    public Collection<Integer> getProcessingItems() {
+        return new HashSet<>(itemProcessingThreads.values());
     }
     
     /**
