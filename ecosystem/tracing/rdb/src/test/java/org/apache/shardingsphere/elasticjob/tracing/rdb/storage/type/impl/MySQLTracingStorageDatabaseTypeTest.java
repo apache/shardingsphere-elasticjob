@@ -36,6 +36,11 @@ class MySQLTracingStorageDatabaseTypeTest {
     }
     
     @Test
+    void assertIsDuplicateRecordWithH2ErrorCode() {
+        assertTrue(databaseType.isDuplicateRecord(new SQLException("Unique index or primary key violation", "23505", 23505)));
+    }
+    
+    @Test
     void assertIsDuplicateRecordWithValueTooLong() {
         assertFalse(databaseType.isDuplicateRecord(new SQLException("Data too long for column 'id' at row 1", "22001", 1406)));
     }

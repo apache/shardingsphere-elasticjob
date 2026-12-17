@@ -30,4 +30,13 @@ public interface TracingStorageConfiguration<T> {
      * @return storage
      */
     T getStorage();
+    
+    /**
+     * Whether this storage configuration can be persisted in the registry center.
+     *
+     * @return whether the configuration is persistent
+     */
+    default boolean isPersistent() {
+        return true;
+    }
 }

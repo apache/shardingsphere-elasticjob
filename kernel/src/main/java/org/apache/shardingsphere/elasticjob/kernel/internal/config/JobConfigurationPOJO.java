@@ -22,6 +22,7 @@ import lombok.Setter;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.api.JobExtraConfiguration;
 import org.apache.shardingsphere.elasticjob.spi.yaml.YamlConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.apache.shardingsphere.elasticjob.spi.yaml.YamlConfigurationConverter;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 
@@ -156,7 +157,9 @@ public final class JobConfigurationPOJO {
         result.setJobExecutorThreadPoolSizeProviderType(jobConfig.getJobExecutorThreadPoolSizeProviderType());
         result.setJobErrorHandlerType(jobConfig.getJobErrorHandlerType());
         result.setJobListenerTypes(jobConfig.getJobListenerTypes());
-        jobConfig.getExtraConfigurations().stream()
+        jobConfig.getExtraConfigurations().stream().filter(each -> !(each instanceof TracingConfiguration)
+                || null != ((TracingConfiguration<?>) each).getTracingStorageConfiguration()
+                        && ((TracingConfiguration<?>) each).getTracingStorageConfiguration().isPersistent())
                 .map(each -> TypedSPILoader.getService(YamlConfigurationConverter.class, each.getClass()).convertToYamlConfiguration(each)).forEach(result.getJobExtraConfigurations()::add);
         result.setDescription(jobConfig.getDescription());
         result.setProps(jobConfig.getProps());

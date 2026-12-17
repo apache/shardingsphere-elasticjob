@@ -102,6 +102,7 @@
         
         <h2.version>2.2.224</h2.version>
         <hikari-cp.version>4.0.3</hikari-cp.version>
+        <micrometer.version>1.9.16</micrometer.version>
         
         <!-- Spring Boot 2.7 is the default line: the published artifacts are compiled against it -->
         <spring-boot-dependencies.version>2.7.18</spring-boot-dependencies.version>
@@ -408,6 +409,17 @@
                 <scope>test</scope>
             </dependency>
             
+            <dependency>
+                <groupId>io.micrometer</groupId>
+                <artifactId>micrometer-core</artifactId>
+                <version>${micrometer.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.micrometer</groupId>
+                <artifactId>micrometer-registry-prometheus</artifactId>
+                <version>${micrometer.version}</version>
+                <optional>true</optional>
+            </dependency>
             <dependency>
                 <groupId>com.h2database</groupId>
                 <artifactId>h2</artifactId>
@@ -840,6 +852,7 @@
                 <spring-framework.version>${spring-framework-boot3.version}</spring-framework.version>
                 <slf4j.version>${slf4j-boot3.version}</slf4j.version>
                 <logback.version>${logback-boot3.version}</logback.version>
+                <micrometer.version>1.15.12</micrometer.version>
             </properties>
         </profile>
         <profile>
@@ -849,6 +862,7 @@
                 <spring-framework.version>${spring-framework-boot4.version}</spring-framework.version>
                 <slf4j.version>${slf4j-boot4.version}</slf4j.version>
                 <logback.version>${logback-boot4.version}</logback.version>
+                <micrometer.version>1.16.5</micrometer.version>
             </properties>
         </profile>
         <profile>

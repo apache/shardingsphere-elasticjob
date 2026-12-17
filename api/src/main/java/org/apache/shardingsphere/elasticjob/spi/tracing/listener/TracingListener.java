@@ -20,6 +20,11 @@ package org.apache.shardingsphere.elasticjob.spi.tracing.listener;
 import com.google.common.eventbus.AllowConcurrentEvents;
 import com.google.common.eventbus.Subscribe;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutorEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobFailoverEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobMisfireEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobShardingEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStateEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 
 /**
@@ -44,4 +49,67 @@ public interface TracingListener {
     @Subscribe
     @AllowConcurrentEvents
     void listen(JobStatusTraceEvent jobStatusTraceEvent);
+    
+    /**
+     * Listen job executor event.
+     *
+     * @param jobExecutorEvent job executor event
+     */
+    @Subscribe
+    @AllowConcurrentEvents
+    default void listen(final JobExecutorEvent jobExecutorEvent) {
+    }
+    
+    /**
+     * Listen job misfire event.
+     *
+     * @param jobMisfireEvent job misfire event
+     */
+    @Subscribe
+    @AllowConcurrentEvents
+    default void listen(final JobMisfireEvent jobMisfireEvent) {
+    }
+    
+    /**
+     * Listen job failover event.
+     *
+     * @param jobFailoverEvent job failover event
+     */
+    @Subscribe
+    @AllowConcurrentEvents
+    default void listen(final JobFailoverEvent jobFailoverEvent) {
+    }
+    
+    /**
+     * Listen job sharding event.
+     *
+     * @param jobShardingEvent job sharding event
+     */
+    @Subscribe
+    @AllowConcurrentEvents
+    default void listen(final JobShardingEvent jobShardingEvent) {
+    }
+    
+    /**
+     * Listen job state event.
+     *
+     * @param jobStateEvent job state event
+     */
+    @Subscribe
+    @AllowConcurrentEvents
+    default void listen(final JobStateEvent jobStateEvent) {
+    }
+    
+    /**
+     * Judge whether this listener consumes the runtime events, which are the misfire, failover, sharding and job state events.
+     *
+     * <p>
+     * Some runtime events are only built after reading the registry center, which is skipped if no listener consumes them.
+     * </p>
+     *
+     * @return true if this listener consumes the runtime events
+     */
+    default boolean isRuntimeEventListener() {
+        return false;
+    }
 }

@@ -33,6 +33,8 @@ public final class RDBStorageSQLMapper {
     
     private final String createIndexForTaskIdStateIndex;
     
+    private final String createIndexForJobStatusTraceLogId;
+    
     private final String insertForJobExecutionLog;
     
     private final String insertForJobExecutionLogForComplete;
@@ -51,6 +53,7 @@ public final class RDBStorageSQLMapper {
         createTableForJobExecutionLog = props.getProperty("JOB_EXECUTION_LOG.TABLE.CREATE");
         createTableForJobStatusTraceLog = props.getProperty("JOB_STATUS_TRACE_LOG.TABLE.CREATE");
         createIndexForTaskIdStateIndex = props.getProperty("TASK_ID_STATE_INDEX.INDEX.CREATE");
+        createIndexForJobStatusTraceLogId = props.getProperty("JOB_STATUS_TRACE_LOG.ID_UNIQUE_INDEX.CREATE");
         insertForJobExecutionLog = props.getProperty("JOB_EXECUTION_LOG.INSERT");
         insertForJobExecutionLogForComplete = props.getProperty("JOB_EXECUTION_LOG.INSERT_COMPLETE");
         insertForJobExecutionLogForFailure = props.getProperty("JOB_EXECUTION_LOG.INSERT_FAILURE");

@@ -61,12 +61,14 @@ import org.quartz.simpl.SimpleThreadPool;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
-import java.util.Optional;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 
 /**
  * Job scheduler.
@@ -87,6 +89,8 @@ public final class JobScheduler {
     
     @Getter
     private final JobConfiguration jobConfig;
+    
+    private final Collection<TracingConfiguration<?>> localTracingConfigurations;
     
     private final Collection<ElasticJobListener> jobListeners;
     
@@ -144,6 +148,7 @@ public final class JobScheduler {
         Preconditions.checkNotNull(listenerCandidates, "Listener candidates cannot be null.");
         this.regCenter = regCenter;
         String jobClassName = JobClassNameProviderFactory.getProvider().getJobClassName(elasticJob);
+        localTracingConfigurations = findLocalTracingConfigurations(jobConfig);
         this.jobConfig = setUpJobConfiguration(regCenter, jobClassName, jobConfig);
         jobListeners = ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates);
         Collection<AbstractDistributeOnceElasticJobListener> newlyBoundListeners = setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
@@ -154,9 +159,9 @@ public final class JobScheduler {
             
             if (1 == this.jobConfig.getShardingTotalCount()
                     && "SINGLE_SHARDING_BALANCE".equals(this.jobConfig.getJobShardingStrategyType())) {
-                jobFacade = new SingleShardingJobFacade(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfiguration().orElse(null));
+                jobFacade = SingleShardingJobFacade.createWithTracingConfigurations(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfigurations());
             } else {
-                jobFacade = new ShardingJobFacade(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfiguration().orElse(null));
+                jobFacade = ShardingJobFacade.createWithTracingConfigurations(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfigurations());
             }
             
             validateJobProperties();
@@ -194,6 +199,7 @@ public final class JobScheduler {
         Preconditions.checkArgument(!Strings.isNullOrEmpty(elasticJobType), "Elastic job type cannot be null or empty.");
         Preconditions.checkNotNull(listenerCandidates, "Listener candidates cannot be null.");
         this.regCenter = regCenter;
+        localTracingConfigurations = findLocalTracingConfigurations(jobConfig);
         this.jobConfig = setUpJobConfiguration(regCenter, elasticJobType, jobConfig);
         jobListeners = ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates);
         Collection<AbstractDistributeOnceElasticJobListener> newlyBoundListeners = setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
@@ -204,9 +210,9 @@ public final class JobScheduler {
             
             if (1 == this.jobConfig.getShardingTotalCount()
                     && "SINGLE_SHARDING_BALANCE".equals(this.jobConfig.getJobShardingStrategyType())) {
-                jobFacade = new SingleShardingJobFacade(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfiguration().orElse(null));
+                jobFacade = SingleShardingJobFacade.createWithTracingConfigurations(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfigurations());
             } else {
-                jobFacade = new ShardingJobFacade(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfiguration().orElse(null));
+                jobFacade = ShardingJobFacade.createWithTracingConfigurations(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfigurations());
             }
             
             validateJobProperties();
@@ -228,8 +234,17 @@ public final class JobScheduler {
         return configService.setUpJobConfiguration(jobClassName, jobConfig);
     }
     
-    private Optional<TracingConfiguration<?>> findTracingConfiguration() {
-        return jobConfig.getExtraConfigurations().stream().filter(each -> each instanceof TracingConfiguration).findFirst().map(extraConfig -> (TracingConfiguration<?>) extraConfig);
+    private Collection<TracingConfiguration<?>> findLocalTracingConfigurations(final JobConfiguration jobConfig) {
+        return jobConfig.getExtraConfigurations().stream().filter(TracingConfiguration.class::isInstance)
+                .map(extraConfig -> (TracingConfiguration<?>) extraConfig).collect(Collectors.toList());
+    }
+    
+    private Collection<TracingConfiguration<?>> findTracingConfigurations() {
+        Map<String, TracingConfiguration<?>> result = new LinkedHashMap<>();
+        jobConfig.getExtraConfigurations().stream().filter(TracingConfiguration.class::isInstance)
+                .map(extraConfig -> (TracingConfiguration<?>) extraConfig).forEach(each -> result.putIfAbsent(each.getType(), each));
+        localTracingConfigurations.forEach(each -> result.putIfAbsent(each.getType(), each));
+        return result.values();
     }
     
     private void validateJobProperties() {

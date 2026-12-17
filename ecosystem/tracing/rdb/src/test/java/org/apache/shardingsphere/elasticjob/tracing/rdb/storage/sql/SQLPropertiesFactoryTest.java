@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.tracing.rdb.storage.sql;
 
 import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.impl.DB2TracingStorageDatabaseType;
 import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.impl.OracleTracingStorageDatabaseType;
+import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.impl.MySQLTracingStorageDatabaseType;
 import org.junit.jupiter.api.Test;
 
 import java.util.Properties;
@@ -35,6 +36,13 @@ class SQLPropertiesFactoryTest {
     void assertGetPropertiesForOracle() {
         Properties actual = SQLPropertiesFactory.getProperties(new OracleTracingStorageDatabaseType());
         assertThat(actual.getProperty("JOB_STATUS_TRACE_LOG.TABLE.CREATE"), containsString("original_task_id VARCHAR(255) NULL"));
+    }
+    
+    @Test
+    void assertGetPropertiesForMySQLStatusEventIdUniqueIndex() {
+        Properties actual = SQLPropertiesFactory.getProperties(new MySQLTracingStorageDatabaseType());
+        assertThat(actual.getProperty("JOB_STATUS_TRACE_LOG.TABLE.CREATE"), containsString("UNIQUE KEY `uq_job_status_trace_log_id` (`id`)"));
+        assertThat(actual.getProperty("JOB_STATUS_TRACE_LOG.ID_UNIQUE_INDEX.CREATE"), is("ALTER TABLE JOB_STATUS_TRACE_LOG ADD CONSTRAINT JOB_STATUS_TRACE_LOG_ID_UNIQUE UNIQUE (id)"));
     }
     
     @Test

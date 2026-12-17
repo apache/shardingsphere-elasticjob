@@ -44,6 +44,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
@@ -63,6 +67,11 @@ class RDBJobEventRepositoryDialectTest {
     private static final String ORACLE_TABLE_WITH_NOT_NULL_ORIGINAL_TASK_ID = "CREATE TABLE JOB_STATUS_TRACE_LOG (id VARCHAR(40) NOT NULL, job_name VARCHAR(100) NOT NULL, "
             + "original_task_id VARCHAR(255) NOT NULL, task_id VARCHAR(255) NOT NULL, slave_id VARCHAR(50) NOT NULL, execution_type VARCHAR(20) NOT NULL, "
             + "sharding_item VARCHAR(100) NOT NULL, state VARCHAR(20) NOT NULL, message VARCHAR(4000) NULL, creation_time TIMESTAMP NULL, PRIMARY KEY (id))";
+    
+    private static final String MYSQL_TABLE_WITHOUT_STATUS_ID_UNIQUE = "CREATE TABLE JOB_STATUS_TRACE_LOG (auto_id INT NOT NULL AUTO_INCREMENT, id VARCHAR(40) NOT NULL, "
+            + "job_name VARCHAR(100) NOT NULL, original_task_id VARCHAR(255) NOT NULL, task_id VARCHAR(255) NOT NULL, slave_id VARCHAR(50) NOT NULL, "
+            + "execution_type VARCHAR(20) NOT NULL, sharding_item VARCHAR(100) NOT NULL, state VARCHAR(20) NOT NULL, message VARCHAR(4000) NULL, "
+            + "creation_time TIMESTAMP NULL, PRIMARY KEY (auto_id))";
     
     private final List<String> preparedSQLs = new ArrayList<>();
     
@@ -112,6 +121,52 @@ class RDBJobEventRepositoryDialectTest {
             statement.execute(ORACLE_TABLE_WITH_NOT_NULL_ORIGINAL_TASK_ID);
         }
         assertAddJobStatusTraceEvent(RDBJobEventRepository.getInstance(dataSource));
+    }
+    
+    @Test
+    void assertMySQLExistingStatusTableIsMigratedAndDeduplicated() throws SQLException {
+        setUpDataSource("jdbc:h2:mem:mysql_existing_status;MODE=MySQL", "MySQL");
+        try (Connection connection = hikariDataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute(MYSQL_TABLE_WITHOUT_STATUS_ID_UNIQUE);
+            statement.execute("INSERT INTO JOB_STATUS_TRACE_LOG (id, job_name, original_task_id, task_id, slave_id, execution_type, sharding_item, state, message, creation_time) "
+                    + "VALUES ('duplicate_status_id', 'test_job', 'fake_task_id', 'fake_task_id', 'fake_slave_id', 'READY', '[0]', 'TASK_RUNNING', 'message', CURRENT_TIMESTAMP)");
+            statement.execute("INSERT INTO JOB_STATUS_TRACE_LOG (id, job_name, original_task_id, task_id, slave_id, execution_type, sharding_item, state, message, creation_time) "
+                    + "VALUES ('duplicate_status_id', 'test_job', 'fake_task_id', 'fake_task_id', 'fake_slave_id', 'READY', '[0]', 'TASK_RUNNING', 'message', CURRENT_TIMESTAMP)");
+        }
+        RDBJobEventRepository.getInstance(dataSource);
+        assertTrue(existsUniqueIndex("JOB_STATUS_TRACE_LOG", "ID"));
+        try (
+                Connection connection = hikariDataSource.getConnection();
+                PreparedStatement preparedStatement = connection.prepareStatement("SELECT COUNT(*) FROM JOB_STATUS_TRACE_LOG WHERE id = 'duplicate_status_id'");
+                ResultSet resultSet = preparedStatement.executeQuery()) {
+            resultSet.next();
+            assertThat(resultSet.getInt(1), is(1));
+        }
+    }
+    
+    @Test
+    void assertMySQLConcurrentStatusTableMigration() throws SQLException, InterruptedException, ExecutionException {
+        setUpDataSource("jdbc:h2:mem:mysql_concurrent_migration;DB_CLOSE_DELAY=-1;MODE=MySQL", "MySQL");
+        try (Connection connection = hikariDataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute(MYSQL_TABLE_WITHOUT_STATUS_ID_UNIQUE);
+        }
+        HikariDataSource secondDataSource = new HikariDataSource();
+        secondDataSource.setDriverClassName(org.h2.Driver.class.getName());
+        secondDataSource.setJdbcUrl("jdbc:h2:mem:mysql_concurrent_migration;DB_CLOSE_DELAY=-1;MODE=MySQL");
+        secondDataSource.setUsername("sa");
+        secondDataSource.setPassword("");
+        DataSource secondProxy = createProxy(DataSource.class, secondDataSource, "MySQL");
+        ExecutorService executorService = Executors.newFixedThreadPool(2);
+        try {
+            Future<RDBJobEventRepository> first = executorService.submit(() -> RDBJobEventRepository.getInstance(dataSource));
+            Future<RDBJobEventRepository> second = executorService.submit(() -> RDBJobEventRepository.getInstance(secondProxy));
+            assertTrue(null != first.get());
+            assertTrue(null != second.get());
+            assertTrue(existsUniqueIndex("JOB_STATUS_TRACE_LOG", "ID"));
+        } finally {
+            executorService.shutdownNow();
+            secondDataSource.close();
+        }
     }
     
     @Test
@@ -181,6 +236,17 @@ class RDBJobEventRepositoryDialectTest {
             }
         }
         return result;
+    }
+    
+    private boolean existsUniqueIndex(final String tableName, final String columnName) throws SQLException {
+        try (Connection connection = hikariDataSource.getConnection(); ResultSet resultSet = connection.getMetaData().getIndexInfo(connection.getCatalog(), null, tableName, false, false)) {
+            while (resultSet.next()) {
+                if (columnName.equalsIgnoreCase(resultSet.getString("COLUMN_NAME")) && !resultSet.getBoolean("NON_UNIQUE")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
     
     private boolean existsIndex(final String tableName, final String indexName) throws SQLException {

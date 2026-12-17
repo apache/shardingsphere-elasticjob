@@ -1,0 +1,19 @@
+{
+  "types": [
+    {"name":"org.apache.shardingsphere.elasticjob.tracing.micrometer.listener.MicrometerTracingListener","allDeclaredConstructors":true,"allPublicMethods":true},
+    {"name":"org.apache.shardingsphere.elasticjob.tracing.micrometer.listener.MicrometerTracingListenerFactory","allDeclaredConstructors":true,"allPublicMethods":true},
+    {"name":"org.apache.shardingsphere.elasticjob.tracing.micrometer.config.MicrometerTracingStorageConfiguration","allDeclaredConstructors":true,"allPublicMethods":true},
+    {"name":"org.apache.shardingsphere.elasticjob.tracing.micrometer.storage.MicrometerTracingStorageConfigurationConverter","allDeclaredConstructors":true,"allPublicMethods":true},
+    {"name":"org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutorEvent","allDeclaredConstructors":true,"allPublicMethods":true},
+    {"name":"org.apache.shardingsphere.elasticjob.spi.tracing.event.JobMisfireEvent","allDeclaredConstructors":true,"allPublicMethods":true},
+    {"name":"org.apache.shardingsphere.elasticjob.spi.tracing.event.JobFailoverEvent","allDeclaredConstructors":true,"allPublicMethods":true},
+    {"name":"org.apache.shardingsphere.elasticjob.spi.tracing.event.JobShardingEvent","allDeclaredConstructors":true,"allPublicMethods":true},
+    {"name":"org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStateEvent","allDeclaredConstructors":true,"allPublicMethods":true},
+    {"name":"org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent","allDeclaredConstructors":true,"allPublicMethods":true},
+    {"name":"org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent","allDeclaredConstructors":true,"allPublicMethods":true}
+  ],
+  "resources": [
+    {"pattern":"META-INF/services/org.apache.shardingsphere.elasticjob.spi.tracing.listener.TracingListenerFactory"},
+    {"pattern":"META-INF/services/org.apache.shardingsphere.elasticjob.spi.tracing.storage.TracingStorageConfigurationConverter"}
+  ]
+}

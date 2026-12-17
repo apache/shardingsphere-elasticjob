@@ -41,6 +41,9 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutorEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobFailoverEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobMisfireEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent.ExecutionSource;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
@@ -63,6 +66,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * ElasticJob executor.
@@ -82,6 +86,8 @@ public final class ElasticJobExecutor {
     private final JobErrorHandlerReloader jobErrorHandlerReloader;
     
     private final Set<Thread> itemProcessingThreads = ConcurrentHashMap.newKeySet();
+    
+    private final AtomicInteger rejectedTaskCount = new AtomicInteger();
     
     private volatile Thread shuttingDownThread;
     
@@ -118,10 +124,15 @@ public final class ElasticJobExecutor {
         ShardingContexts shardingContexts = jobFacade.getShardingContexts();
         jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_STAGING, String.format("Job '%s' execute begin.", jobConfig.getJobName()));
         if (jobFacade.misfireIfRunning(shardingContexts.getShardingItemParameters().keySet())) {
+            jobFacade.postJobMisfireEvent(new JobMisfireEvent(jobConfig.getJobName()));
             jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, String.format(
                     "Previous job '%s' - shardingItems '%s' is still running, misfired job will start after previous job completed.", jobConfig.getJobName(),
                     shardingContexts.getShardingItemParameters().keySet()));
+            jobFacade.postJobStateEvent();
             return;
+        }
+        if (ExecutionType.FAILOVER == TaskContext.from(shardingContexts.getTaskId()).getType() && !shardingContexts.getShardingItemParameters().isEmpty()) {
+            jobFacade.postJobFailoverEvent(new JobFailoverEvent(jobConfig.getJobName(), shardingContexts.getShardingItemParameters().size()));
         }
         try {
             jobFacade.beforeJobExecuted(shardingContexts);
@@ -137,6 +148,7 @@ public final class ElasticJobExecutor {
             execute(jobConfig, shardingContexts, ExecutionSource.MISFIRE);
         }
         jobFacade.failoverIfNecessary();
+        jobFacade.postJobStateEvent();
         try {
             jobFacade.afterJobExecuted(shardingContexts);
             // CHECKSTYLE:OFF
@@ -151,6 +163,7 @@ public final class ElasticJobExecutor {
             jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, String.format("Sharding item for job '%s' is empty.", jobConfig.getJobName()));
             return;
         }
+        rejectedTaskCount.set(0);
         jobFacade.registerJobBegin(shardingContexts);
         String taskId = shardingContexts.getTaskId();
         jobFacade.postJobStatusTraceEvent(taskId, State.TASK_RUNNING, "");
@@ -175,6 +188,8 @@ public final class ElasticJobExecutor {
                 } else {
                     jobFacade.postJobStatusTraceEvent(taskId, State.TASK_ERROR, itemErrorMessages.toString());
                 }
+                jobFacade.postJobExecutorEvent(new JobExecutorEvent(jobConfig.getJobName(), executorServiceReloader.getActiveThreadCount(),
+                        executorServiceReloader.getPoolSize(), executorServiceReloader.getWorkQueueSize(), rejectedTaskCount.get()));
             } finally {
                 if (interrupted) {
                     Thread.currentThread().interrupt();
@@ -268,6 +283,7 @@ public final class ElasticJobExecutor {
                 }
             });
             if (null == future) {
+                itemErrorMessages.putIfAbsent(each.getItem(), getNotSubmittedMessage(executorService));
                 return false;
             }
         }
@@ -281,10 +297,15 @@ public final class ElasticJobExecutor {
     }
     
     // The pool may be shut down after it has been checked, in which case the task is not submitted, and null is returned.
+    private String getNotSubmittedMessage(final ExecutorService executorService) {
+        return executorService.isShutdown() ? "Job executor thread pool is shut down." : "Job executor task submission was rejected.";
+    }
+    
     private Future<?> trySubmit(final ExecutorService executorService, final Runnable task) {
         try {
             return executorService.submit(task);
         } catch (final RejectedExecutionException ignored) {
+            rejectedTaskCount.incrementAndGet();
             return null;
         }
     }
@@ -316,6 +337,7 @@ public final class ElasticJobExecutor {
                     processItem(jobConfig, shardingContexts, each, itemErrorMessages);
                     return true;
                 }
+                itemErrorMessages.putIfAbsent(each.getItem(), getNotSubmittedMessage(executorService));
                 return false;
             }
             each.setFuture(future);
@@ -522,7 +544,9 @@ public final class ElasticJobExecutor {
     
     private void reportFailure(final ShardingItemExecution execution, final Throwable cause, final Map<Integer, String> itemErrorMessages) {
         String failureCause = ExceptionUtils.transform(cause);
-        jobFacade.postJobExecutionEvent(execution.getStartEvent().executionFailure(failureCause));
+        JobExecutionEvent failureEvent = execution.getStartEvent().executionFailure(failureCause);
+        failureEvent.setFailureException(cause.getClass().getName());
+        jobFacade.postJobExecutionEvent(failureEvent);
         itemErrorMessages.put(execution.getItem(), failureCause);
     }
     

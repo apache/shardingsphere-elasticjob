@@ -24,6 +24,10 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionE
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.JobRuntimeService;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutorEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobFailoverEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobMisfireEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobShardingEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 
 /**
@@ -137,6 +141,46 @@ public interface JobFacade {
      * @param jobExecutionEvent job execution event
      */
     void postJobExecutionEvent(JobExecutionEvent jobExecutionEvent);
+    
+    /**
+     * Post job executor event.
+     *
+     * @param jobExecutorEvent job executor event
+     */
+    default void postJobExecutorEvent(final JobExecutorEvent jobExecutorEvent) {
+    }
+    
+    /**
+     * Post job misfire event.
+     *
+     * @param jobMisfireEvent job misfire event
+     */
+    default void postJobMisfireEvent(final JobMisfireEvent jobMisfireEvent) {
+    }
+    
+    /**
+     * Post job failover event.
+     *
+     * @param jobFailoverEvent job failover event
+     */
+    default void postJobFailoverEvent(final JobFailoverEvent jobFailoverEvent) {
+    }
+    
+    /**
+     * Post job sharding event.
+     *
+     * @param jobShardingEvent job sharding event
+     */
+    default void postJobShardingEvent(final JobShardingEvent jobShardingEvent) {
+    }
+    
+    /**
+     * Post job state event, which is read from the registry center.
+     * 
+     * <p>Failures of reading the registry center are not thrown.</p>
+     */
+    default void postJobStateEvent() {
+    }
     
     /**
      * Post job status trace event.

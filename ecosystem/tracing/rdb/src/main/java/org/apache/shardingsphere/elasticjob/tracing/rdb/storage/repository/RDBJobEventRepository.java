@@ -37,9 +37,10 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -57,7 +58,11 @@ public final class RDBJobEventRepository {
     
     private static final String TASK_ID_STATE_INDEX = "TASK_ID_STATE_INDEX";
     
+    private static final String JOB_STATUS_TRACE_LOG_ID_COLUMN = "ID";
+    
     private static final int JOB_EXECUTION_EVENT_LOCK_COUNT = 64;
+    
+    private static final int STATUS_ID_UNIQUE_MIGRATION_ATTEMPTS = 5;
     
     private static final Map<DataSource, RDBJobEventRepository> STORAGE_MAP = new ConcurrentHashMap<>();
     
@@ -141,10 +146,12 @@ public final class RDBJobEventRepository {
     
     private void createJobStatusTraceTableAndIndexIfNeeded(final Connection connection) throws SQLException {
         if (existsTable(connection, TABLE_JOB_STATUS_TRACE_LOG) || existsTable(connection, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase())) {
+            createJobStatusTraceLogIdUniqueIndexIfNeeded(connection);
             return;
         }
         createJobStatusTraceTable(connection);
         createTaskIdIndexIfNeeded(connection);
+        createJobStatusTraceLogIdUniqueIndexIfNeeded(connection);
     }
     
     private boolean existsTable(final Connection connection, final String tableName) throws SQLException {
@@ -171,6 +178,115 @@ public final class RDBJobEventRepository {
             }
         }
         return false;
+    }
+    
+    private boolean existsUniqueIndex(final Connection connection, final String tableName, final String columnName) throws SQLException {
+        DatabaseMetaData dbMetaData = connection.getMetaData();
+        try (ResultSet resultSet = dbMetaData.getIndexInfo(connection.getCatalog(), null, tableName, false, false)) {
+            while (resultSet.next()) {
+                if (columnName.equalsIgnoreCase(resultSet.getString("COLUMN_NAME")) && !resultSet.getBoolean("NON_UNIQUE")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    
+    private void createJobStatusTraceLogIdUniqueIndexIfNeeded(final Connection connection) throws SQLException {
+        String createUniqueIndexSql = sqlMapper.getCreateIndexForJobStatusTraceLogId();
+        if (null == createUniqueIndexSql) {
+            return;
+        }
+        SQLException lastFailure = null;
+        for (int i = 0; i < STATUS_ID_UNIQUE_MIGRATION_ATTEMPTS; i++) {
+            try {
+                if (existsUniqueIndex(connection, TABLE_JOB_STATUS_TRACE_LOG, JOB_STATUS_TRACE_LOG_ID_COLUMN)
+                        || existsUniqueIndex(connection, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase(), JOB_STATUS_TRACE_LOG_ID_COLUMN)) {
+                    return;
+                }
+                deduplicateJobStatusTraceEvents(connection);
+                try (PreparedStatement preparedStatement = connection.prepareStatement(createUniqueIndexSql)) {
+                    preparedStatement.execute();
+                    return;
+                }
+            } catch (final SQLException ex) {
+                if (!isTransientStatusIdUniqueMigrationConflict(ex)) {
+                    throw ex;
+                }
+                lastFailure = ex;
+            }
+            if (i < STATUS_ID_UNIQUE_MIGRATION_ATTEMPTS - 1) {
+                waitForStatusIdUniqueMigrationRetry(i);
+            }
+        }
+        throw lastFailure;
+    }
+    
+    private boolean isTransientStatusIdUniqueMigrationConflict(final SQLException ex) {
+        return tracingStorageDatabaseType.isDuplicateRecord(ex) || isStatusIdUniqueMigrationConflict(ex) || isConcurrentSchemaChange(ex);
+    }
+    
+    private boolean isStatusIdUniqueMigrationConflict(final SQLException ex) {
+        String message = null == ex.getMessage() ? "" : ex.getMessage().toLowerCase(java.util.Locale.ROOT);
+        return message.contains("job_status_trace_log_id_unique") || message.contains("object already exists")
+                && message.contains("job_status_trace_log");
+    }
+    
+    private boolean isConcurrentSchemaChange(final SQLException ex) {
+        String message = null == ex.getMessage() ? "" : ex.getMessage().toLowerCase(java.util.Locale.ROOT);
+        return message.contains("concurrentmodificationexception");
+    }
+    
+    private void waitForStatusIdUniqueMigrationRetry(final int attempt) throws SQLException {
+        try {
+            TimeUnit.MILLISECONDS.sleep(100L * (attempt + 1));
+        } catch (final InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new SQLException("Interrupted while retrying status event ID unique index migration", ex);
+        }
+    }
+    
+    private void deduplicateJobStatusTraceEvents(final Connection connection) throws SQLException {
+        if (!existsColumn(connection, "AUTO_ID") && !existsColumn(connection, "auto_id")) {
+            return;
+        }
+        List<String> duplicateIds = new ArrayList<>();
+        try (
+                PreparedStatement preparedStatement = connection.prepareStatement("SELECT id FROM JOB_STATUS_TRACE_LOG GROUP BY id HAVING COUNT(*) > 1");
+                ResultSet resultSet = preparedStatement.executeQuery()) {
+            while (resultSet.next()) {
+                duplicateIds.add(resultSet.getString(1));
+            }
+        }
+        for (String each : duplicateIds) {
+            List<Long> duplicateAutoIds = new ArrayList<>();
+            try (PreparedStatement preparedStatement = connection.prepareStatement("SELECT auto_id FROM JOB_STATUS_TRACE_LOG WHERE id = ? ORDER BY auto_id")) {
+                preparedStatement.setString(1, each);
+                try (ResultSet resultSet = preparedStatement.executeQuery()) {
+                    while (resultSet.next()) {
+                        duplicateAutoIds.add(resultSet.getLong(1));
+                    }
+                }
+            }
+            for (int i = 1; i < duplicateAutoIds.size(); i++) {
+                try (PreparedStatement preparedStatement = connection.prepareStatement("DELETE FROM JOB_STATUS_TRACE_LOG WHERE auto_id = ?")) {
+                    preparedStatement.setLong(1, duplicateAutoIds.get(i));
+                    preparedStatement.executeUpdate();
+                }
+            }
+        }
+    }
+    
+    private boolean existsColumn(final Connection connection, final String columnName) throws SQLException {
+        DatabaseMetaData dbMetaData = connection.getMetaData();
+        try (ResultSet resultSet = dbMetaData.getColumns(connection.getCatalog(), null, TABLE_JOB_STATUS_TRACE_LOG, columnName)) {
+            if (resultSet.next()) {
+                return true;
+            }
+        }
+        try (ResultSet resultSet = dbMetaData.getColumns(connection.getCatalog(), null, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase(), columnName)) {
+            return resultSet.next();
+        }
     }
     
     private void createJobExecutionTable(final Connection connection) throws SQLException {
@@ -341,7 +457,7 @@ public final class RDBJobEventRepository {
         try (
                 Connection connection = dataSource.getConnection();
                 PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getInsertForJobStatusTraceLog())) {
-            preparedStatement.setString(1, UUID.randomUUID().toString());
+            preparedStatement.setString(1, event.getId());
             preparedStatement.setString(2, event.getJobName());
             preparedStatement.setString(3, getOriginalTaskId(event));
             preparedStatement.setString(4, event.getTaskId());
@@ -354,6 +470,9 @@ public final class RDBJobEventRepository {
             preparedStatement.execute();
             result = true;
         } catch (final SQLException ex) {
+            if (tracingStorageDatabaseType.isDuplicateRecord(ex)) {
+                return true;
+            }
             // TODO log failure directly to output log, consider to be configurable in the future
             log.error(ex.getMessage());
         }

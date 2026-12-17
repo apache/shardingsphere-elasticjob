@@ -110,6 +110,36 @@
           "parameterTypes": [
             "org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent"
           ]
+        },
+        {
+          "name": "listen",
+          "parameterTypes": [
+            "org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutorEvent"
+          ]
+        },
+        {
+          "name": "listen",
+          "parameterTypes": [
+            "org.apache.shardingsphere.elasticjob.spi.tracing.event.JobMisfireEvent"
+          ]
+        },
+        {
+          "name": "listen",
+          "parameterTypes": [
+            "org.apache.shardingsphere.elasticjob.spi.tracing.event.JobFailoverEvent"
+          ]
+        },
+        {
+          "name": "listen",
+          "parameterTypes": [
+            "org.apache.shardingsphere.elasticjob.spi.tracing.event.JobShardingEvent"
+          ]
+        },
+        {
+          "name": "listen",
+          "parameterTypes": [
+            "org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStateEvent"
+          ]
         }
       ]
     }

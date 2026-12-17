@@ -18,7 +18,6 @@
 package org.apache.shardingsphere.elasticjob.kernel.tracing.config;
 
 import lombok.Getter;
-import lombok.RequiredArgsConstructor;
 import org.apache.shardingsphere.elasticjob.api.JobExtraConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.storage.TracingStorageConverterFactory;
 import org.apache.shardingsphere.elasticjob.spi.tracing.storage.TracingStorageConfiguration;
@@ -29,18 +28,49 @@ import org.apache.shardingsphere.infra.spi.exception.ServiceProviderNotFoundExce
  *
  * @param <T> type of tracing storage
  */
-@RequiredArgsConstructor
 @Getter
 public final class TracingConfiguration<T> implements JobExtraConfiguration {
     
     private final String type;
     
-    private final TracingStorageConfiguration<T> tracingStorageConfiguration;
+    private TracingStorageConfiguration<T> tracingStorageConfiguration;
     
+    public TracingConfiguration(final String type, final TracingStorageConfiguration<T> tracingStorageConfiguration) {
+        this.type = type;
+        this.tracingStorageConfiguration = tracingStorageConfiguration;
+    }
+    
+    private TracingConfiguration(final String type) {
+        this.type = type;
+    }
+    
+    /**
+     * Create tracing configuration from storage.
+     *
+     * @param type tracing type
+     * @param storage tracing storage
+     */
     @SuppressWarnings("unchecked")
     public TracingConfiguration(final String type, final T storage) {
         this.type = type;
-        tracingStorageConfiguration = TracingStorageConverterFactory.findConverter((Class<T>) storage.getClass())
-                .orElseThrow(() -> new ServiceProviderNotFoundException(storage.getClass(), storage.getClass().getSimpleName())).toConfiguration(storage);
+        if (null == storage) {
+            tracingStorageConfiguration = null;
+        } else {
+            tracingStorageConfiguration = TracingStorageConverterFactory.findConverter((Class<T>) storage.getClass())
+                    .orElseThrow(() -> new ServiceProviderNotFoundException(storage.getClass(), storage.getClass().getSimpleName())).toConfiguration(storage);
+        }
+    }
+    
+    /**
+     * Create tracing configuration from an already converted local storage configuration.
+     *
+     * @param type tracing type
+     * @param tracingStorageConfiguration tracing storage configuration
+     * @param <T> storage type
+     * @return tracing configuration
+     */
+    public static <T> TracingConfiguration<T> fromStorageConfiguration(final String type,
+                                                                       final TracingStorageConfiguration<T> tracingStorageConfiguration) {
+        return new TracingConfiguration<>(type, tracingStorageConfiguration);
     }
 }

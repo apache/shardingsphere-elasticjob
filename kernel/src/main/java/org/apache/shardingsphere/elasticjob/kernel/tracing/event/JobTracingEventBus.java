@@ -24,10 +24,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.concurrent.BasicThreadFactory;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.apache.shardingsphere.elasticjob.spi.tracing.exception.TracingConfigurationException;
+import org.apache.shardingsphere.elasticjob.spi.tracing.listener.TracingListener;
 import org.apache.shardingsphere.elasticjob.spi.tracing.listener.TracingListenerFactory;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobEvent;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -45,6 +50,8 @@ public final class JobTracingEventBus {
     
     private volatile boolean isRegistered;
     
+    private volatile boolean isRuntimeEventRegistered;
+    
     static {
         EXECUTOR_SERVICE = createExecutorService(Runtime.getRuntime().availableProcessors() * 2);
     }
@@ -54,8 +61,16 @@ public final class JobTracingEventBus {
     }
     
     public JobTracingEventBus(final TracingConfiguration<?> tracingConfig) {
-        eventBus = new AsyncEventBus(EXECUTOR_SERVICE);
-        register(tracingConfig);
+        this(null == tracingConfig ? Collections.emptyList() : Collections.singletonList(tracingConfig));
+    }
+    
+    public JobTracingEventBus(final Collection<TracingConfiguration<?>> tracingConfigs) {
+        Map<String, TracingConfiguration<?>> tracingConfigsByType = new LinkedHashMap<>(tracingConfigs.size(), 1);
+        tracingConfigs.forEach(each -> tracingConfigsByType.putIfAbsent(each.getType(), each));
+        eventBus = tracingConfigsByType.isEmpty() ? null : new AsyncEventBus(EXECUTOR_SERVICE);
+        if (null != eventBus) {
+            tracingConfigsByType.values().forEach(this::register);
+        }
     }
     
     private static ExecutorService createExecutorService(final int threadSize) {
@@ -71,12 +86,33 @@ public final class JobTracingEventBus {
             if (null == tracingConfig.getTracingStorageConfiguration()) {
                 throw new TracingConfigurationException(String.format("Can not find executor service handler type '%s'.", tracingConfig.getType()));
             }
-            eventBus.register(
-                    TypedSPILoader.getService(TracingListenerFactory.class, tracingConfig.getType()).create(tracingConfig.getTracingStorageConfiguration().getStorage()));
+            TracingListener listener = TypedSPILoader.getService(TracingListenerFactory.class, tracingConfig.getType()).create(tracingConfig.getTracingStorageConfiguration().getStorage());
+            eventBus.register(listener);
             isRegistered = true;
+            if (listener.isRuntimeEventListener()) {
+                isRuntimeEventRegistered = true;
+            }
         } catch (final TracingConfigurationException ex) {
             log.error("Elastic job: create tracing listener failure, error is: ", ex);
         }
+    }
+    
+    /**
+     * Judge whether posted events reach any listener.
+     *
+     * @return true if an event posted now is delivered to a listener
+     */
+    public boolean isEnabled() {
+        return isRegistered && !EXECUTOR_SERVICE.isShutdown();
+    }
+    
+    /**
+     * Judge whether a listener consumes the runtime events, so that the registry center is only read for them if it does.
+     *
+     * @return true if a runtime event posted now is consumed by a listener
+     */
+    public boolean isRuntimeEventsEnabled() {
+        return isRuntimeEventRegistered && isEnabled();
     }
     
     /**
@@ -85,7 +121,7 @@ public final class JobTracingEventBus {
      * @param event job event
      */
     public void post(final JobEvent event) {
-        if (isRegistered && !EXECUTOR_SERVICE.isShutdown()) {
+        if (isEnabled()) {
             eventBus.post(event);
         }
     }

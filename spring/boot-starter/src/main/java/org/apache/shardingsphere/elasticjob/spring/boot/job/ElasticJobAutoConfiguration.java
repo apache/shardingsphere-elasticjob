@@ -30,10 +30,13 @@ import org.springframework.context.annotation.Import;
  * ElasticJob auto configuration.
  */
 @Configuration(proxyBeanMethods = false)
-// Matched by name: Spring Boot 4 moved DataSourceAutoConfiguration to spring-boot-jdbc.
+// Matched by name: Spring Boot 4 moved DataSourceAutoConfiguration to spring-boot-jdbc, and the metrics auto configurations to spring-boot-micrometer-metrics.
+// The MeterRegistry beans must exist before the conditions of the Micrometer tracing are evaluated, and the export auto configurations are all ordered before the composite one.
 @AutoConfigureAfter(name = {
         "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration",
-        "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration"
+        "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration",
+        "org.springframework.boot.actuate.autoconfigure.metrics.CompositeMeterRegistryAutoConfiguration",
+        "org.springframework.boot.micrometer.metrics.autoconfigure.CompositeMeterRegistryAutoConfiguration"
 })
 @ConditionalOnProperty(name = "elasticjob.enabled", havingValue = "true", matchIfMissing = true)
 @Import({ElasticJobRegistryCenterConfiguration.class, ElasticJobTracingConfiguration.class, ElasticJobSnapshotServiceConfiguration.class})

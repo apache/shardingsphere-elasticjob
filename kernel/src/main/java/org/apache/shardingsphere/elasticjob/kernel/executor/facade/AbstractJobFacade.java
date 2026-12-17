@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.executor.facade;
 import com.google.common.base.Strings;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.stream.Collectors;
 
@@ -29,9 +30,15 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.config.Configuration
 import org.apache.shardingsphere.elasticjob.kernel.internal.context.TaskContext;
 import org.apache.shardingsphere.elasticjob.kernel.internal.context.TaskContext.MetaInfo;
 import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceNode;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerNode;
+import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerStatus;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionContextService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.event.JobTracingEventBus;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
@@ -39,6 +46,12 @@ import org.apache.shardingsphere.elasticjob.spi.executor.item.param.JobRuntimeSe
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutorEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobFailoverEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobMisfireEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobShardingEvent;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStateEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
 
@@ -60,18 +73,30 @@ abstract class AbstractJobFacade implements JobFacade {
     
     private final FailoverService failoverService;
     
+    private final JobNodeStorage jobNodeStorage;
+    
+    private final String jobName;
+    
     private final Collection<ElasticJobListener> elasticJobListeners;
     
     private final JobTracingEventBus jobTracingEventBus;
     
-    AbstractJobFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners, final TracingConfiguration<?> tracingConfig) {
+    AbstractJobFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
+                      final TracingConfiguration<?> tracingConfig) {
+        this(regCenter, jobName, elasticJobListeners, null == tracingConfig ? Collections.emptyList() : Collections.singletonList(tracingConfig));
+    }
+    
+    AbstractJobFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
+                      final Collection<TracingConfiguration<?>> tracingConfigs) {
         configService = new ConfigurationService(regCenter, jobName);
         shardingService = new ShardingService(regCenter, jobName);
         executionContextService = new ExecutionContextService(regCenter, jobName);
         executionService = new ExecutionService(regCenter, jobName);
         failoverService = new FailoverService(regCenter, jobName);
+        jobNodeStorage = new JobNodeStorage(regCenter, jobName);
+        this.jobName = jobName;
         this.elasticJobListeners = elasticJobListeners.stream().sorted(Comparator.comparingInt(ElasticJobListener::order)).collect(Collectors.toList());
-        this.jobTracingEventBus = null == tracingConfig ? new JobTracingEventBus() : new JobTracingEventBus(tracingConfig);
+        this.jobTracingEventBus = new JobTracingEventBus(tracingConfigs);
     }
     
     /**
@@ -221,13 +246,102 @@ abstract class AbstractJobFacade implements JobFacade {
     }
     
     /**
-     * Post job execution event.
+     * Get job tracing event bus.
      *
-     * @param jobExecutionEvent job execution event
+     * @return job tracing event bus
      */
+    protected final JobTracingEventBus getJobTracingEventBus() {
+        return jobTracingEventBus;
+    }
+    
     @Override
     public void postJobExecutionEvent(final JobExecutionEvent jobExecutionEvent) {
         jobTracingEventBus.post(jobExecutionEvent);
+    }
+    
+    @Override
+    public void postJobExecutorEvent(final JobExecutorEvent jobExecutorEvent) {
+        jobTracingEventBus.post(jobExecutorEvent);
+    }
+    
+    @Override
+    public void postJobMisfireEvent(final JobMisfireEvent jobMisfireEvent) {
+        postQuietly(jobMisfireEvent);
+    }
+    
+    @Override
+    public void postJobFailoverEvent(final JobFailoverEvent jobFailoverEvent) {
+        postQuietly(jobFailoverEvent);
+    }
+    
+    @Override
+    public void postJobShardingEvent(final JobShardingEvent jobShardingEvent) {
+        postQuietly(jobShardingEvent);
+    }
+    
+    /**
+     * Post job state event.
+     * 
+     * <p>
+     * The registry center is only read if a tracing listener receives the event, and a failure of reading it is ignored, as metrics must not fail the job.
+     * </p>
+     */
+    @Override
+    public void postJobStateEvent() {
+        if (!jobTracingEventBus.isRuntimeEventsEnabled()) {
+            return;
+        }
+        try {
+            JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+            int onlineInstanceCount = jobNodeStorage.getJobNodeChildrenKeys(InstanceNode.ROOT).size();
+            boolean paused = null != jobInstance
+                    && ServerStatus.DISABLED.name().equals(jobNodeStorage.getJobNodeData(new ServerNode(jobName).getServerNode(jobInstance.getServerIp())));
+            jobTracingEventBus.post(new JobStateEvent(jobName, onlineInstanceCount, paused));
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            log.debug("Elastic job: read the state of job '{}' for tracing failure, ignore it.", jobName, ex);
+        }
+    }
+    
+    /**
+     * Judge whether resharding is needed for the sharding event, without failing the job.
+     *
+     * @param shardingService sharding service
+     * @return whether resharding is needed
+     */
+    protected final boolean isNeedShardingForTracing(final ShardingService shardingService) {
+        if (!jobTracingEventBus.isRuntimeEventsEnabled()) {
+            return false;
+        }
+        try {
+            return shardingService.isNeedSharding();
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            log.debug("Elastic job: read the sharding flag of job '{}' for tracing failure, ignore it.", jobName, ex);
+            return false;
+        }
+    }
+    
+    /**
+     * Post the sharding event of the sharding contexts which are built for an execution.
+     *
+     * @param shardingContexts sharding contexts
+     * @param resharded whether the job has been resharded for the sharding contexts
+     */
+    protected final void postShardingEvent(final ShardingContexts shardingContexts, final boolean resharded) {
+        postQuietly(new JobShardingEvent(jobName, shardingContexts.getShardingItemParameters().size(), resharded));
+    }
+    
+    private void postQuietly(final JobEvent jobEvent) {
+        try {
+            jobTracingEventBus.post(jobEvent);
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            log.debug("Elastic job: post tracing event of job '{}' failure, ignore it.", jobName, ex);
+        }
     }
     
     /**

@@ -36,7 +36,6 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
-import org.apache.shardingsphere.elasticjob.kernel.tracing.event.JobTracingEventBus;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
@@ -62,15 +61,18 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
     
     private final Collection<ElasticJobListener> elasticJobListeners;
     
-    private final JobTracingEventBus jobTracingEventBus;
-    
     private final JobNodeStorage jobNodeStorage;
     
     private final InstanceService instanceService;
     
     public SingleShardingJobFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
                                    final TracingConfiguration<?> tracingConfig) {
-        super(regCenter, jobName, elasticJobListeners, tracingConfig);
+        this(regCenter, jobName, elasticJobListeners, null == tracingConfig ? Collections.emptyList() : Collections.singletonList(tracingConfig), true);
+    }
+    
+    private SingleShardingJobFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
+                                    final Collection<TracingConfiguration<?>> tracingConfigs, final boolean collectionMarker) {
+        super(regCenter, jobName, elasticJobListeners, tracingConfigs);
         
         configService = new ConfigurationService(regCenter, jobName);
         shardingService = new ShardingService(regCenter, jobName);
@@ -78,9 +80,23 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
         executionService = new ExecutionService(regCenter, jobName);
         failoverService = new FailoverService(regCenter, jobName);
         this.elasticJobListeners = elasticJobListeners.stream().sorted(Comparator.comparingInt(ElasticJobListener::order)).collect(Collectors.toList());
-        this.jobTracingEventBus = null == tracingConfig ? new JobTracingEventBus() : new JobTracingEventBus(tracingConfig);
         jobNodeStorage = new JobNodeStorage(regCenter, jobName);
         instanceService = new InstanceService(regCenter, jobName);
+    }
+    
+    /**
+     * Create a single sharding job facade with multiple tracing configurations.
+     *
+     * @param regCenter registry center
+     * @param jobName job name
+     * @param elasticJobListeners job listeners
+     * @param tracingConfigs tracing configurations
+     * @return single sharding job facade
+     */
+    public static SingleShardingJobFacade createWithTracingConfigurations(final CoordinatorRegistryCenter regCenter, final String jobName,
+                                                                          final Collection<ElasticJobListener> elasticJobListeners,
+                                                                          final Collection<TracingConfiguration<?>> tracingConfigs) {
+        return new SingleShardingJobFacade(regCenter, jobName, elasticJobListeners, tracingConfigs, true);
     }
     
     @Override
@@ -137,13 +153,16 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
         if (isFailover) {
             List<Integer> failoverShardingItems = failoverService.getLocalFailoverItems();
             if (!failoverShardingItems.isEmpty()) {
-                return executionContextService.getJobShardingContext(failoverShardingItems, ExecutionType.FAILOVER);
+                ShardingContexts result = executionContextService.getJobShardingContext(failoverShardingItems, ExecutionType.FAILOVER);
+                postShardingEvent(result, false);
+                return result;
             }
         }
         
         List<Integer> shardingItems;
         String nextJobInstIP = null;
-        if (isNeedSharding()) {
+        boolean resharded = isNeedSharding();
+        if (resharded) {
             shardingService.shardingIfNecessary();
             shardingItems = shardingService.getLocalShardingItems();
         } else {
@@ -165,7 +184,9 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
             shardingItems.removeAll(failoverService.getLocalTakeOffItems());
         }
         shardingItems.removeAll(executionService.getDisabledItems(shardingItems));
-        return executionContextService.getJobShardingContext(shardingItems);
+        ShardingContexts result = executionContextService.getJobShardingContext(shardingItems);
+        postShardingEvent(result, resharded);
+        return result;
     }
     
 }

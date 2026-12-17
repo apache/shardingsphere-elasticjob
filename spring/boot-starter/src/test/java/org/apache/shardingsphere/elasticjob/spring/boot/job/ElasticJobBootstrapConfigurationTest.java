@@ -27,9 +27,7 @@ import org.springframework.context.annotation.Configuration;
 
 import javax.sql.DataSource;
 
-import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.containsString;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class ElasticJobBootstrapConfigurationTest {
     
@@ -46,13 +44,7 @@ class ElasticJobBootstrapConfigurationTest {
                         "elasticjob.tracing.data-source.username=sa",
                         "elasticjob.tracing.data-source.password=password",
                         "elasticjob.tracing.data-source.driver-class-name=org.h2.Driver")
-                .run(context -> {
-                    Throwable startupFailure = context.getStartupFailure();
-                    assertNotNull(startupFailure);
-                    assertThat(startupFailure.getMessage(),
-                            containsString("More than one [org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration] beans found"));
-                    assertThat(startupFailure.getMessage(), containsString("[elasticjob.tracing.type]"));
-                });
+                .run(context -> assertNull(context.getStartupFailure()));
     }
     
     @Configuration(proxyBeanMethods = false)

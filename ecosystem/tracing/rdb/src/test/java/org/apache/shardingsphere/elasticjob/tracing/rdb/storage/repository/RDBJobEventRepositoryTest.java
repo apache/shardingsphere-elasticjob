@@ -143,6 +143,37 @@ class RDBJobEventRepositoryTest {
     }
     
     @Test
+    void assertAddJobStatusTraceEventExactlyOnce() throws SQLException {
+        JobStatusTraceEvent event = new JobStatusTraceEvent("test_job", "exactly_once_task", "fake_slave_id", ExecutionType.READY, "0", State.TASK_RUNNING, "message is empty.");
+        assertTrue(repository.addJobStatusTraceEvent(event));
+        assertTrue(repository.addJobStatusTraceEvent(event));
+        assertThat(findStatusTraceRowCount(event.getId()), is(1));
+    }
+    
+    @Test
+    void assertAddJobStatusTraceEventConcurrentlyExactlyOnce() throws InterruptedException, ExecutionException, SQLException {
+        JobStatusTraceEvent event = new JobStatusTraceEvent("test_job", "concurrent_exactly_once_task", "fake_slave_id", ExecutionType.READY,
+                "0", State.TASK_RUNNING, "message is empty.");
+        List<Callable<Boolean>> tasks = Arrays.asList(() -> repository.addJobStatusTraceEvent(event), () -> repository.addJobStatusTraceEvent(event));
+        for (Future<Boolean> each : invokeConcurrently(tasks)) {
+            assertTrue(each.get());
+        }
+        assertThat(findStatusTraceRowCount(event.getId()), is(1));
+    }
+    
+    private int findStatusTraceRowCount(final String eventId) throws SQLException {
+        try (
+                Connection connection = dataSource.getConnection();
+                PreparedStatement preparedStatement = connection.prepareStatement("SELECT COUNT(*) FROM JOB_STATUS_TRACE_LOG WHERE id = ?")) {
+            preparedStatement.setString(1, eventId);
+            try (ResultSet resultSet = preparedStatement.executeQuery()) {
+                resultSet.next();
+                return resultSet.getInt(1);
+            }
+        }
+    }
+    
+    @Test
     void assertAddJobEventsWithLargeNumberOfConsecutiveShardingItems() {
         List<Integer> shardingItems = IntStream.range(0, 1000).boxed().collect(Collectors.toList());
         String taskId = String.join("@-@", new MetaInfo("test_job", shardingItems).toString(), ExecutionType.READY.name(), "192.168.100.100@-@1234567");
