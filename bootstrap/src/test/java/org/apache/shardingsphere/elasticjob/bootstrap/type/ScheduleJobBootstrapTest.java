@@ -363,7 +363,8 @@ class ScheduleJobBootstrapTest {
             interrupted.set(Thread.currentThread().isInterrupted());
         });
         removing.start();
-        Thread.sleep(1000L);
+        // Interrupt the thread only once it waits for the running node, a fixed sleep is not enough on a slow machine.
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Thread.State.TIMED_WAITING == removing.getState());
         removing.interrupt();
         removing.join(15000L);
         assertFalse(removing.isAlive());
