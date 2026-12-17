@@ -81,9 +81,9 @@ abstract class AbstractJobFacade implements JobFacade {
     private final Collection<ElasticJobListener> elasticJobListeners;
     
     private final JobTracingEventBus jobTracingEventBus;
-
+    
     private final ServerService serverService;
-
+    
     AbstractJobFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
                       final TracingConfiguration<?> tracingConfig) {
         this(regCenter, jobName, elasticJobListeners, null == tracingConfig ? Collections.emptyList() : Collections.singletonList(tracingConfig));
@@ -268,7 +268,7 @@ abstract class AbstractJobFacade implements JobFacade {
         // Check server status in ZooKeeper
         return serverService.isEnableServer(jobInstance.getServerIp());
     }
-
+    
     /**
      * Get job tracing event bus.
      *

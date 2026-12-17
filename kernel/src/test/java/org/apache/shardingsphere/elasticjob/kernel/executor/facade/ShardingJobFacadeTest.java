@@ -404,7 +404,7 @@ class ShardingJobFacadeTest {
         assertThat(captor.getValue(), instanceOf(eventClass));
         return eventClass.cast(captor.getValue());
     }
-
+    
     @Test
     void assertIsJobEnabledWhenJobIsNotRegistered() {
         assertThat(shardingJobFacade.isJobEnabled(), is(false));
