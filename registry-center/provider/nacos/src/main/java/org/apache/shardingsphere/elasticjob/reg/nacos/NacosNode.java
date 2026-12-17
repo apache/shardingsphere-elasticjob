@@ -38,4 +38,9 @@ final class NacosNode {
      * Revision of the document which wrote the node last.
      */
     private final long modified;
+    
+    /**
+     * Session owning an ephemeral node, {@code null} for a persistent node.
+     */
+    private final String owner;
 }

@@ -54,6 +54,9 @@ public class NacosRegistryCenterConfiguration {
         if (0 != properties.getTimeoutMs()) {
             result.setTimeoutMs(properties.getTimeoutMs());
         }
+        if (0 != properties.getSessionTimeoutMilliseconds()) {
+            result.setSessionTimeoutMilliseconds(properties.getSessionTimeoutMilliseconds());
+        }
         return result;
     }
 }

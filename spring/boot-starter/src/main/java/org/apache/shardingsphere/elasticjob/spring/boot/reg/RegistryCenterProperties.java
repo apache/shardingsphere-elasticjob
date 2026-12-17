@@ -70,7 +70,7 @@ public class RegistryCenterProperties {
     private int maxRetries = 3;
     
     /**
-     * Session timeout milliseconds, used by ZooKeeper and etcd.
+     * Session timeout milliseconds, used by ZooKeeper, etcd and Nacos.
      */
     private int sessionTimeoutMilliseconds;
     

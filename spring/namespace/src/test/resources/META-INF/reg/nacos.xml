@@ -25,5 +25,5 @@
                            http://shardingsphere.apache.org/schema/elasticjob/elasticjob.xsd
                            ">
     <elasticjob:nacos id="nacosRegistryCenter" server-lists="127.0.0.1:8848,127.0.0.2:8848" namespace="elasticjob-namespace"
-                      tenant="public-namespace" username="nacos" password="nacos" timeout-ms="5000" />
+                      tenant="public-namespace" username="nacos" password="nacos" timeout-ms="5000" session-timeout-milliseconds="10000" />
 </beans>
