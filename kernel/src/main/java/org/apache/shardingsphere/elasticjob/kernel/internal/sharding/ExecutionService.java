@@ -134,6 +134,18 @@ public final class ExecutionService {
     }
     
     /**
+     * Clear running info only for items owned by the given job instance.
+     * 
+     * @param items sharding items which need to be cleared
+     * @param jobInstanceId job instance ID
+     */
+    public void clearRunningInfoIfOwned(final List<Integer> items, final String jobInstanceId) {
+        for (int each : items) {
+            releaseRunningNodeIfOwned(each, jobInstanceId);
+        }
+    }
+    
+    /**
      * Judge has running items or not.
      *
      * @param items sharding items need to be judged
