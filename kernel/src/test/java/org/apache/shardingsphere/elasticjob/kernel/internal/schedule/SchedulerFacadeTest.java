@@ -28,6 +28,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -70,6 +72,18 @@ class SchedulerFacadeTest {
         schedulerFacade.shutdownInstance();
         verify(leaderService, times(0)).removeLeader();
         verify(jobScheduleController).shutdown();
+    }
+    
+    @Test
+    void assertShutdownInstanceOfReplacedSchedulerKeepsNewScheduler() {
+        JobScheduleController replacedController = mock(JobScheduleController.class);
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        schedulerFacade.shutdownInstance(replacedController);
+        verify(leaderService, never()).isLeader();
+        verify(leaderService, never()).removeLeader();
+        verify(replacedController, never()).shutdown();
+        verify(jobScheduleController, never()).shutdown();
     }
     
     @Test

@@ -24,7 +24,6 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerNot
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 
 import java.util.Map;
-import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -70,7 +69,7 @@ public final class JobRegistry {
      * @param jobName job name
      * @param regCenter registry center
      */
-    public void registerRegistryCenter(final String jobName, final CoordinatorRegistryCenter regCenter) {
+    public synchronized void registerRegistryCenter(final String jobName, final CoordinatorRegistryCenter regCenter) {
         regCenterMap.put(jobName, regCenter);
         regCenter.addCacheData("/" + jobName);
     }
@@ -81,7 +80,7 @@ public final class JobRegistry {
      * @param jobName job name
      * @param jobScheduleController job schedule controller
      */
-    public void registerJob(final String jobName, final JobScheduleController jobScheduleController) {
+    public synchronized void registerJob(final String jobName, final JobScheduleController jobScheduleController) {
         schedulerMap.put(jobName, jobScheduleController);
     }
     
@@ -111,7 +110,7 @@ public final class JobRegistry {
      * @param jobName job name
      * @param jobInstance job instance
      */
-    public void addJobInstance(final String jobName, final JobInstance jobInstance) {
+    public synchronized void addJobInstance(final String jobName, final JobInstance jobInstance) {
         jobInstanceMap.put(jobName, jobInstance);
     }
     
@@ -141,7 +140,7 @@ public final class JobRegistry {
      * @param jobName job name
      * @param isRunning job running status
      */
-    public void setJobRunning(final String jobName, final boolean isRunning) {
+    public synchronized void setJobRunning(final String jobName, final boolean isRunning) {
         jobRunningMap.put(jobName, isRunning);
     }
     
@@ -161,7 +160,7 @@ public final class JobRegistry {
      * @param jobName job name
      * @param currentShardingTotalCount sharding total count which running on current job server
      */
-    public void setCurrentShardingTotalCount(final String jobName, final int currentShardingTotalCount) {
+    public synchronized void setCurrentShardingTotalCount(final String jobName, final int currentShardingTotalCount) {
         currentShardingTotalCountMap.put(jobName, currentShardingTotalCount);
     }
     
@@ -170,7 +169,7 @@ public final class JobRegistry {
      *
      * @param jobName job name
      */
-    public void markRegistryCenterUnavailable(final String jobName) {
+    public synchronized void markRegistryCenterUnavailable(final String jobName) {
         regCenterConnectionStateMap.computeIfAbsent(jobName, key -> new RegistryCenterConnectionState()).change(false);
     }
     
@@ -179,7 +178,7 @@ public final class JobRegistry {
      *
      * @param jobName job name
      */
-    public void markRegistryCenterReconnected(final String jobName) {
+    public synchronized void markRegistryCenterReconnected(final String jobName) {
         regCenterConnectionStateMap.computeIfAbsent(jobName, key -> new RegistryCenterConnectionState()).change(true);
     }
     
@@ -203,13 +202,62 @@ public final class JobRegistry {
      * @param jobName job name
      */
     public void shutdown(final String jobName) {
-        Optional.ofNullable(schedulerMap.remove(jobName)).ifPresent(JobScheduleController::shutdown);
-        Optional.ofNullable(regCenterMap.remove(jobName)).ifPresent(regCenter -> regCenter.evictCacheData("/" + jobName));
-        ListenerNotifierManager.getInstance().removeJobNotifyExecutor(jobName);
-        jobInstanceMap.remove(jobName);
-        jobRunningMap.remove(jobName);
-        currentShardingTotalCountMap.remove(jobName);
-        regCenterConnectionStateMap.remove(jobName);
+        shutdown(jobName, null);
+    }
+    
+    /**
+     * Shutdown job schedule if the job schedule controller is still the current one of the job.
+     * 
+     * @param jobName job name
+     * @param expectedJobScheduleController job schedule controller expected to be the current one, null to shut down the job regardless
+     */
+    public void shutdown(final String jobName, final JobScheduleController expectedJobScheduleController) {
+        shutdown(jobName, expectedJobScheduleController, null);
+    }
+    
+    /**
+     * Shutdown job schedule if the job schedule controller is still the current one of the job.
+     * 
+     * <p>A new scheduler of the same job may be created while the old one is shutting down.
+     * Its registration must be kept, so the old scheduler does not shut down the new scheduler or remove its data.</p>
+     * 
+     * @param jobName job name
+     * @param expectedJobScheduleController job schedule controller expected to be the current one, null to shut down the job regardless
+     * @param beforeShutdown task to run before unregistering the job schedule controller, null if none
+     */
+    public void shutdown(final String jobName, final JobScheduleController expectedJobScheduleController, final Runnable beforeShutdown) {
+        JobScheduleController jobScheduleController;
+        CoordinatorRegistryCenter regCenter;
+        synchronized (this) {
+            if (null != expectedJobScheduleController && schedulerMap.get(jobName) != expectedJobScheduleController) {
+                return;
+            }
+            if (null != beforeShutdown) {
+                beforeShutdown.run();
+            }
+            jobScheduleController = schedulerMap.remove(jobName);
+            regCenter = regCenterMap.remove(jobName);
+        }
+        if (null != jobScheduleController) {
+            jobScheduleController.shutdown();
+        }
+        synchronized (this) {
+            if (schedulerMap.containsKey(jobName)) {
+                return;
+            }
+            if (null != regCenter) {
+                regCenter.evictCacheData("/" + jobName);
+            }
+            // Evicting the cache can notify listeners and create a new scheduler of the job.
+            if (schedulerMap.containsKey(jobName)) {
+                return;
+            }
+            ListenerNotifierManager.getInstance().removeJobNotifyExecutor(jobName);
+            jobInstanceMap.remove(jobName);
+            jobRunningMap.remove(jobName);
+            currentShardingTotalCountMap.remove(jobName);
+            regCenterConnectionStateMap.remove(jobName);
+        }
     }
     
     /**

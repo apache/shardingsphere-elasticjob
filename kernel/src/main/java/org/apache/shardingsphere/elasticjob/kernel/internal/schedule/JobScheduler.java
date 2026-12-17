@@ -384,7 +384,7 @@ public final class JobScheduler {
             // Stop the schedule controller before tearing down the registry center.
             jobScheduleController.shutdown(false);
             setUpFacade.tearDown();
-            schedulerFacade.shutdownInstance();
+            schedulerFacade.shutdownInstance(jobScheduleController);
             jobExecutor.shutdown();
         } finally {
             releaseDistributeOnceListeners();
