@@ -1144,11 +1144,10 @@ class ElasticJobExecutorTest {
                 executeThread.interrupt();
                 executeThread.join(TimeUnit.SECONDS.toMillis(5L));
                 assertFalse(executeThread.isAlive());
-                // Sharding item 1 is queued behind the stuck sharding item 0. It is never run by this job instance. Its running node is removed the way master
-                // removes it on an interrupted job, with the interrupted flag set, so the registry center decides: ZooKeeper keeps it for the failover of another
-                // instance to take over, and the registry centers which do not ignore the removal remove it.
+                // Sharding item 1 is queued behind the stuck sharding item 0. It is never run by this job instance, so its running node is removed. The removal
+                // runs with the interrupted flag cleared, so that the registry center cannot skip it, whatever its check of an interrupted thread does.
                 verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(1))));
-                assertThat(removalInterruptedFlags, is(Collections.singletonList(true)));
+                assertThat(removalInterruptedFlags, is(Collections.singletonList(false)));
                 verify(jobFacade, never()).releaseRunningNodeIfOwned(eq(1), anyString());
             } finally {
                 stuckJob.release();
