@@ -87,7 +87,8 @@ class ShutdownAfterLastFireE2ETest extends BaseE2ETest {
     void assertReleaseResourcesOnceWhenShutDownAfterLastFire() {
         Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> JobRegistry.getInstance().isShutdown(getJobName()));
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> !hasLiveThreadOfJob());
-        verify(setUpFacade).tearDown();
+        // The scheduler is the current one of the job, so it releases the listeners of the job.
+        verify(setUpFacade).tearDown(true);
     }
     
     private boolean hasLiveThreadOfJob() {
