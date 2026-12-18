@@ -290,6 +290,8 @@ public final class JobScheduler {
             result = factory.getScheduler();
             // The shutdown hook plugin asks whether this scheduler still owns the job, before it removes the leader and the instance of the job.
             result.getContext().put(JobShutdownHookPlugin.CURRENT_SCHEDULER_CONTEXT_KEY, (BooleanSupplier) this::isCurrentOrNoScheduler);
+            // The plugin uses the registry center of its own scheduler, as the registry of the job may already have released it.
+            result.getContext().put(JobShutdownHookPlugin.REG_CENTER_CONTEXT_KEY, regCenter);
             result.getListenerManager().addTriggerListener(schedulerFacade.newJobTriggerListener());
             result.getListenerManager().addSchedulerListener(new LastFireShutdownListener(getJobConfig().getJobName(), this::isShutdownAfterLastFire, this::shutdownAfterLastFire));
             result.getListenerManager().addSchedulerListener(new SchedulerListenerSupport() {

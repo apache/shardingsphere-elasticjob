@@ -43,6 +43,11 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
      */
     public static final String CURRENT_SCHEDULER_CONTEXT_KEY = "elasticjob.current.scheduler";
     
+    /**
+     * Key of the scheduler context which holds the registry center of the job of this scheduler.
+     */
+    public static final String REG_CENTER_CONTEXT_KEY = "elasticjob.reg.center";
+    
     private String jobName;
     
     @Getter(AccessLevel.NONE)
@@ -88,7 +93,7 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
             log.info("Another scheduler of job '{}' is running, keep its instance and leader in the registry center.", jobName);
             return;
         }
-        CoordinatorRegistryCenter regCenter = JobRegistry.getInstance().getRegCenter(jobName);
+        CoordinatorRegistryCenter regCenter = findRegCenter();
         if (null == regCenter) {
             return;
         }
@@ -104,6 +109,20 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
             // Quartz stops shutting the scheduler down if a plugin of it fails, and its listeners are not notified. The nodes are ephemeral.
             log.error("Failed to remove the leader and the instance of job '{}' from the registry center.", jobName, ex);
         }
+    }
+    
+    private CoordinatorRegistryCenter findRegCenter() {
+        try {
+            Object value = scheduler.getContext().get(REG_CENTER_CONTEXT_KEY);
+            if (value instanceof CoordinatorRegistryCenter) {
+                return (CoordinatorRegistryCenter) value;
+            }
+            // CHECKSTYLE:OFF
+        } catch (final SchedulerException ignored) {
+            // CHECKSTYLE:ON
+            // The scheduler context is not available, so the registry center of the job is looked up as before.
+        }
+        return JobRegistry.getInstance().getRegCenter(jobName);
     }
     
     // A scheduler which has been replaced by a newer one of the same job must not remove the instance and the leader, which the newer one uses.

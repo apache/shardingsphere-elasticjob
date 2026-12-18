@@ -47,6 +47,8 @@ public final class JobRegistry {
     
     private final Map<String, RegistryCenterConnectionState> regCenterConnectionStateMap = new ConcurrentHashMap<>();
     
+    private final Map<String, Object> shutdownLocks = new ConcurrentHashMap<>();
+    
     /**
      * Get instance of job registry.
      * 
@@ -226,9 +228,11 @@ public final class JobRegistry {
      * @param beforeShutdown task to run before unregistering the job schedule controller, null if none
      */
     public void shutdown(final String jobName, final JobScheduleController expectedJobScheduleController, final Runnable beforeShutdown) {
+        // The lock is per job, so that the registry center calls of one job do not block the shutdown of the other jobs.
+        Object lock = shutdownLocks.computeIfAbsent(jobName, key -> new Object());
         JobScheduleController jobScheduleController;
         CoordinatorRegistryCenter regCenter;
-        synchronized (this) {
+        synchronized (lock) {
             if (null != expectedJobScheduleController && schedulerMap.get(jobName) != expectedJobScheduleController) {
                 return;
             }
@@ -238,25 +242,27 @@ public final class JobRegistry {
             jobScheduleController = schedulerMap.remove(jobName);
             regCenter = regCenterMap.remove(jobName);
         }
-        if (null != jobScheduleController) {
-            jobScheduleController.shutdown();
-        }
-        synchronized (this) {
-            if (schedulerMap.containsKey(jobName)) {
-                return;
+        try {
+            if (null != jobScheduleController) {
+                jobScheduleController.shutdown();
             }
-            if (null != regCenter) {
-                regCenter.evictCacheData("/" + jobName);
+        } finally {
+            synchronized (lock) {
+                // A new scheduler of the job registered meanwhile keeps the cache data and the registrations, which it uses.
+                if (!schedulerMap.containsKey(jobName)) {
+                    if (null != regCenter) {
+                        regCenter.evictCacheData("/" + jobName);
+                    }
+                    // Evicting the cache can notify listeners and create a new scheduler of the job.
+                    if (!schedulerMap.containsKey(jobName)) {
+                        ListenerNotifierManager.getInstance().removeJobNotifyExecutor(jobName);
+                        jobInstanceMap.remove(jobName);
+                        jobRunningMap.remove(jobName);
+                        currentShardingTotalCountMap.remove(jobName);
+                        regCenterConnectionStateMap.remove(jobName);
+                    }
+                }
             }
-            // Evicting the cache can notify listeners and create a new scheduler of the job.
-            if (schedulerMap.containsKey(jobName)) {
-                return;
-            }
-            ListenerNotifierManager.getInstance().removeJobNotifyExecutor(jobName);
-            jobInstanceMap.remove(jobName);
-            jobRunningMap.remove(jobName);
-            currentShardingTotalCountMap.remove(jobName);
-            regCenterConnectionStateMap.remove(jobName);
         }
     }
     
