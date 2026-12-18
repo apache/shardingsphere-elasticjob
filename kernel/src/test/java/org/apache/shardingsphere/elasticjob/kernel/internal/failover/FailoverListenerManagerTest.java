@@ -144,7 +144,7 @@ class FailoverListenerManagerTest {
     }
     
     @Test
-    void assertJobCrashedJobListenerWhenIsOtherInstanceCrashed() {
+    void assertJobCrashedJobListenerWhenOtherInstanceCrashed() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
@@ -155,6 +155,42 @@ class FailoverListenerManagerTest {
         verify(failoverService).setCrashedFailoverFlag(0);
         verify(failoverService).setCrashedFailoverFlag(2);
         verify(failoverService, times(2)).failoverIfNecessary();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertJobCrashedJobListenerWhenOtherInstanceShutsDownGracefully() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        when(shardingService.getCrashedShardingItems("127.0.0.1@-@1")).thenReturn(Arrays.asList(0, 2));
+        // The instance which shuts down gracefully still executes sharding item 0, but sharding item 2 has not started.
+        when(instanceService.getGracefulShutdownItems("127.0.0.1@-@1")).thenReturn(Collections.singletonList(0));
+        when(instanceNode.isInstancePath("/test_job/instances/127.0.0.1@-@1")).thenReturn(true);
+        when(instanceNode.getInstanceFullPath()).thenReturn("/test_job/instances");
+        failoverListenerManager.new JobCrashedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@1", ""));
+        verify(failoverService, times(0)).setCrashedFailoverFlag(0);
+        verify(failoverService).setCrashedFailoverFlag(2);
+        verify(failoverService).failoverIfNecessary();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertJobCrashedJobListenerWhenOtherInstanceShutsDownGracefullyWithItemsTakenOver() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        // Sharding item 1 was taken over by the instance which shuts down gracefully, and it still executes it; item 2 is taken over by it but has not started.
+        when(failoverService.getFailoveringItems("127.0.0.1@-@1")).thenReturn(Arrays.asList(1, 2));
+        when(instanceService.getGracefulShutdownItems("127.0.0.1@-@1")).thenReturn(Collections.singletonList(1));
+        when(instanceNode.isInstancePath("/test_job/instances/127.0.0.1@-@1")).thenReturn(true);
+        when(instanceNode.getInstanceFullPath()).thenReturn("/test_job/instances");
+        failoverListenerManager.new JobCrashedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@1", ""));
+        verify(failoverService, times(0)).setCrashedFailoverFlagDirectly(1);
+        verify(executionService, times(0)).clearRunningInfo(Collections.singletonList(1));
+        verify(failoverService).setCrashedFailoverFlagDirectly(2);
+        verify(executionService).clearRunningInfo(Collections.singletonList(2));
+        verify(failoverService).failoverIfNecessary();
         JobRegistry.getInstance().shutdown("test_job");
     }
     

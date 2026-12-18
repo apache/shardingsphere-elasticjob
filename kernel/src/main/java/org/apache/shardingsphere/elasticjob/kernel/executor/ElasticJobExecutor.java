@@ -51,11 +51,11 @@ import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -85,11 +85,14 @@ public final class ElasticJobExecutor {
     
     private final JobErrorHandlerReloader jobErrorHandlerReloader;
     
-    private final Set<Thread> itemProcessingThreads = ConcurrentHashMap.newKeySet();
+    private final Map<Thread, Integer> itemProcessingThreads = new ConcurrentHashMap<>();
     
     private final AtomicInteger rejectedTaskCount = new AtomicInteger();
     
     private volatile Thread shuttingDownThread;
+    
+    // Starting a sharding item and taking the shutdown into account are atomic, so that the graceful shutdown node lists every item which starts.
+    private final Object startLock = new Object();
     
     public ElasticJobExecutor(final ElasticJob elasticJob, final JobConfiguration jobConfig, final JobFacade jobFacade) {
         this(elasticJob, jobFacade, JobItemExecutorFactory.getExecutor(elasticJob.getClass()));
@@ -470,11 +473,13 @@ public final class ElasticJobExecutor {
     }
     
     private void processItem(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ShardingItemExecution execution, final Map<Integer, String> itemErrorMessages) {
-        if (!execution.markStarted()) {
+        synchronized (startLock) {
             // The sharding item has been abandoned before it started, so it never runs.
-            return;
+            if (!execution.markStarted()) {
+                return;
+            }
+            itemProcessingThreads.put(Thread.currentThread(), execution.getItem());
         }
-        itemProcessingThreads.add(Thread.currentThread());
         try {
             doProcessItem(jobConfig, shardingContexts, execution, itemErrorMessages);
         } finally {
@@ -557,7 +562,16 @@ public final class ElasticJobExecutor {
      * @return whether sharding items are being processed
      */
     public boolean isProcessingItems(final Collection<Thread> excludedThreads) {
-        return itemProcessingThreads.stream().anyMatch(each -> !excludedThreads.contains(each));
+        return itemProcessingThreads.keySet().stream().anyMatch(each -> !excludedThreads.contains(each));
+    }
+    
+    /**
+     * Get the sharding items which are being processed.
+     *
+     * @return sharding items which are being processed
+     */
+    public Collection<Integer> getProcessingItems() {
+        return new HashSet<>(itemProcessingThreads.values());
     }
     
     /**
@@ -568,7 +582,9 @@ public final class ElasticJobExecutor {
      * </p>
      */
     public void prepareShutdown() {
-        shuttingDownThread = Thread.currentThread();
+        synchronized (startLock) {
+            shuttingDownThread = Thread.currentThread();
+        }
     }
     
     private boolean isShuttingDown() {

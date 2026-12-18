@@ -21,6 +21,7 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
@@ -36,7 +37,15 @@ import org.quartz.spi.SchedulerPlugin;
 @Getter
 public final class JobShutdownHookPlugin implements SchedulerPlugin {
     
+    /**
+     * Key of the scheduler context which holds the executor of the job of this scheduler.
+     */
+    public static final String EXECUTOR_CONTEXT_KEY = "elasticjob.executor";
+    
     private String jobName;
+    
+    @Getter(AccessLevel.NONE)
+    private Scheduler scheduler;
     
     @Setter
     private boolean cleanShutdown = true;
@@ -47,6 +56,7 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
     @Override
     public void initialize(final String name, final Scheduler scheduler, final ClassLoadHelper classLoadHelper) throws SchedulerException {
         jobName = scheduler.getSchedulerName();
+        this.scheduler = scheduler;
         registerShutdownHook();
     }
     
@@ -77,6 +87,7 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
         if (null == regCenter) {
             return;
         }
+        persistGracefulShutdown(regCenter);
         try {
             LeaderService leaderService = new LeaderService(regCenter, jobName);
             if (leaderService.isLeader()) {
@@ -88,6 +99,22 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
             // CHECKSTYLE:ON
             // Quartz stops shutting the scheduler down if a plugin of it fails, and its listeners are not notified. The nodes are ephemeral.
             log.error("Failed to remove the leader and the instance of job '{}' from the registry center.", jobName, ex);
+        }
+    }
+    
+    // The graceful shutdown node lists the sharding items which this scheduler still processes. It is written before the instance node is removed, from the
+    // executor of this scheduler, so that it is written both when the job is shut down by shutdown() and when the JVM is terminated.
+    // A failure to write it must not stop the removal of the instance, which then means a takeover of the items which are still running, as before.
+    private void persistGracefulShutdown(final CoordinatorRegistryCenter regCenter) {
+        try {
+            Object executor = scheduler.getContext().get(EXECUTOR_CONTEXT_KEY);
+            if (executor instanceof ElasticJobExecutor && null != JobRegistry.getInstance().getJobInstance(jobName)) {
+                new InstanceService(regCenter, jobName).persistGracefulShutdown(((ElasticJobExecutor) executor).getProcessingItems());
+            }
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException | SchedulerException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to persist the graceful shutdown of job '{}', its sharding items which are still executing may be taken over by another instance.", jobName, ex);
         }
     }
     

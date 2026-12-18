@@ -34,6 +34,7 @@ import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent.Type;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -99,18 +100,33 @@ public final class FailoverListenerManager extends AbstractListenerManager {
                 if (jobInstanceId.equals(JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId())) {
                     return;
                 }
+                // The sharding items which the instance still executes when it shuts down gracefully are not taken over by either branch below.
+                // The resharding which the removal of the instance triggers assigns them again, once the instance has released their running nodes.
+                Collection<Integer> executingItems = instanceService.getGracefulShutdownItems(jobInstanceId);
                 List<Integer> failoverItems = failoverService.getFailoveringItems(jobInstanceId);
                 if (!failoverItems.isEmpty()) {
-                    for (int each : failoverItems) {
-                        failoverService.setCrashedFailoverFlagDirectly(each);
-                        executionService.clearRunningInfo(Collections.singletonList(each));
-                        failoverService.failoverIfNecessary();
-                    }
+                    failoverFailoveringItems(failoverItems, executingItems);
                 } else {
-                    for (int each : shardingService.getCrashedShardingItems(jobInstanceId)) {
-                        failoverService.setCrashedFailoverFlag(each);
-                        failoverService.failoverIfNecessary();
-                    }
+                    failoverCrashedItems(jobInstanceId, executingItems);
+                }
+            }
+        }
+        
+        private void failoverFailoveringItems(final List<Integer> failoverItems, final Collection<Integer> executingItems) {
+            for (int each : failoverItems) {
+                if (!executingItems.contains(each)) {
+                    failoverService.setCrashedFailoverFlagDirectly(each);
+                    executionService.clearRunningInfo(Collections.singletonList(each));
+                    failoverService.failoverIfNecessary();
+                }
+            }
+        }
+        
+        private void failoverCrashedItems(final String jobInstanceId, final Collection<Integer> executingItems) {
+            for (int each : shardingService.getCrashedShardingItems(jobInstanceId)) {
+                if (!executingItems.contains(each)) {
+                    failoverService.setCrashedFailoverFlag(each);
+                    failoverService.failoverIfNecessary();
                 }
             }
         }

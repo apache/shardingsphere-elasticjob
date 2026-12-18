@@ -72,6 +72,15 @@ public final class InstanceNode {
     }
     
     /**
+     * Get local instance ID.
+     *
+     * @return local instance ID
+     */
+    public String getLocalInstanceId() {
+        return JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId();
+    }
+    
+    /**
      * Get local instance value.
      *
      * @return local instance value

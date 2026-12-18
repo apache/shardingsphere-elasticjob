@@ -24,8 +24,12 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStora
 import org.apache.shardingsphere.elasticjob.kernel.internal.trigger.TriggerNode;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * Job instance service.
@@ -36,6 +40,8 @@ public final class InstanceService {
     
     private final InstanceNode instanceNode;
     
+    private final GracefulShutdownNode gracefulShutdownNode;
+    
     private final TriggerNode triggerNode;
     
     private final ServerService serverService;
@@ -43,6 +49,7 @@ public final class InstanceService {
     public InstanceService(final CoordinatorRegistryCenter regCenter, final String jobName) {
         jobNodeStorage = new JobNodeStorage(regCenter, jobName);
         instanceNode = new InstanceNode(jobName);
+        gracefulShutdownNode = new GracefulShutdownNode();
         triggerNode = new TriggerNode(jobName);
         serverService = new ServerService(regCenter, jobName);
     }
@@ -51,6 +58,8 @@ public final class InstanceService {
      * Persist job online status.
      */
     public void persistOnline() {
+        // A graceful shutdown node is left by an earlier scheduler of the same job in this JVM, which is not shutting down any more.
+        jobNodeStorage.removeJobNodeIfExisted(gracefulShutdownNode.getNodePath(instanceNode.getLocalInstanceId()));
         jobNodeStorage.fillEphemeralJobNode(instanceNode.getLocalInstancePath(), instanceNode.getLocalInstanceValue());
     }
     
@@ -59,6 +68,39 @@ public final class InstanceService {
      */
     public void removeInstance() {
         jobNodeStorage.removeJobNodeIfExisted(instanceNode.getLocalInstancePath());
+    }
+    
+    /**
+     * Persist the graceful shutdown of the local instance, with the sharding items it is still executing.
+     *
+     * <p>
+     * The node is ephemeral, so it disappears with the session of the registry center. The other instances read it when the instance node is removed,
+     * to know that the sharding items it lists are still executed by this instance, which is shutting down gracefully, and are not to be taken over.
+     * </p>
+     *
+     * @param executingItems sharding items which are still executed by the local instance
+     */
+    public void persistGracefulShutdown(final Collection<Integer> executingItems) {
+        String data = executingItems.stream().map(String::valueOf).collect(Collectors.joining(","));
+        jobNodeStorage.fillEphemeralJobNode(gracefulShutdownNode.getNodePath(instanceNode.getLocalInstanceId()), data);
+    }
+    
+    /**
+     * Get the sharding items which are still executed by an instance which shuts down gracefully.
+     *
+     * @param instanceId job instance ID
+     * @return sharding items which are still executed by the instance, empty if the instance did not shut down gracefully
+     */
+    public Collection<Integer> getGracefulShutdownItems(final String instanceId) {
+        String node = gracefulShutdownNode.getNodePath(instanceId);
+        if (!jobNodeStorage.isJobNodeExisted(node)) {
+            return Collections.emptyList();
+        }
+        String data = jobNodeStorage.getJobNodeDataDirectly(node);
+        if (null == data || data.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return Arrays.stream(data.split(",")).map(Integer::parseInt).collect(Collectors.toList());
     }
     
     /**
