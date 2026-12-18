@@ -100,24 +100,26 @@ public final class FailoverListenerManager extends AbstractListenerManager {
                 if (jobInstanceId.equals(JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId())) {
                     return;
                 }
+                // The sharding items which the instance still executes when it shuts down gracefully are not taken over by either branch below.
+                // They are taken over when the instance crashes, or when the sharding item returns and the instance releases its running node.
+                Collection<Integer> executingItems = instanceService.getGracefulShutdownItems(jobInstanceId);
                 List<Integer> failoverItems = failoverService.getFailoveringItems(jobInstanceId);
                 if (!failoverItems.isEmpty()) {
                     for (int each : failoverItems) {
-                        failoverService.setCrashedFailoverFlagDirectly(each);
-                        executionService.clearRunningInfo(Collections.singletonList(each));
-                        failoverService.failoverIfNecessary();
+                        if (!executingItems.contains(each)) {
+                            failoverService.setCrashedFailoverFlagDirectly(each);
+                            executionService.clearRunningInfo(Collections.singletonList(each));
+                            failoverService.failoverIfNecessary();
+                        }
                     }
                 } else {
-                    failoverCrashedItems(jobInstanceId);
+                    failoverCrashedItems(jobInstanceId, executingItems);
                 }
             }
         }
         
-        private void failoverCrashedItems(final String jobInstanceId) {
-            Collection<Integer> executingItems = instanceService.getGracefulShutdownItems(jobInstanceId);
+        private void failoverCrashedItems(final String jobInstanceId, final Collection<Integer> executingItems) {
             for (int each : shardingService.getCrashedShardingItems(jobInstanceId)) {
-                // The instance is shutting down gracefully and still executes this sharding item, so it is not taken over.
-                // It is taken over when the instance crashes, or when the sharding item returns and the instance releases its running node.
                 if (!executingItems.contains(each)) {
                     failoverService.setCrashedFailoverFlag(each);
                     failoverService.failoverIfNecessary();

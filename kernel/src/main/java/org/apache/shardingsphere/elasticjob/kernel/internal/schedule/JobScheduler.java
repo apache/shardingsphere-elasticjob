@@ -38,7 +38,6 @@ import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.listener.AbstractDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
-import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.ShutdownListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerStatus;
 import org.apache.shardingsphere.elasticjob.kernel.internal.setup.JobClassNameProviderFactory;
@@ -281,6 +280,8 @@ public final class JobScheduler {
             StdSchedulerFactory factory = new StdSchedulerFactory();
             factory.initialize(getQuartzProps());
             result = factory.getScheduler();
+            // The executor of this scheduler, which the shutdown hook plugin reads to write the graceful shutdown node of the job instance.
+            result.getContext().put(JobShutdownHookPlugin.EXECUTOR_CONTEXT_KEY, jobExecutor);
             result.getListenerManager().addTriggerListener(schedulerFacade.newJobTriggerListener());
             result.getListenerManager().addSchedulerListener(new LastFireShutdownListener(getJobConfig().getJobName(), this::isShutdownAfterLastFire, this::shutdownAfterLastFire));
             result.getListenerManager().addSchedulerListener(new SchedulerListenerSupport() {
@@ -382,26 +383,14 @@ public final class JobScheduler {
         shutdownStarted = true;
         jobExecutor.prepareShutdown();
         try {
-            // The sharding items which are still executed by this instance are written before the instance node is removed,
-            // so that the other instances do not take them over while this instance is still executing them.
-            persistGracefulShutdown();
             // Stop the schedule controller before tearing down the registry center.
+            // The scheduler plugin writes the graceful shutdown node before the instance node is removed, see JobShutdownHookPlugin.
             jobScheduleController.shutdown(false);
             setUpFacade.tearDown();
             schedulerFacade.shutdownInstance();
             jobExecutor.shutdown();
         } finally {
             releaseDistributeOnceListeners();
-        }
-    }
-    
-    private void persistGracefulShutdown() {
-        try {
-            new InstanceService(regCenter, jobConfig.getJobName()).persistGracefulShutdown(jobExecutor.getProcessingItems());
-            // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
-            // CHECKSTYLE:ON
-            log.warn("Failed to persist the graceful shutdown of job '{}', its sharding items which are still executing may be taken over by another instance.", jobConfig.getJobName(), ex);
         }
     }
     
