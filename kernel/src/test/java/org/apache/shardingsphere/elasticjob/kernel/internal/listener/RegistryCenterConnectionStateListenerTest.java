@@ -158,6 +158,7 @@ class RegistryCenterConnectionStateListenerTest {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
         regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
         verify(executionService, never()).clearRunningInfo(Arrays.asList(0, 1));
+        verify(executionService, never()).clearRunningInfoIfOwned(Arrays.asList(0, 1), "127.0.0.1@-@0");
         verify(jobScheduleController).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
     }
