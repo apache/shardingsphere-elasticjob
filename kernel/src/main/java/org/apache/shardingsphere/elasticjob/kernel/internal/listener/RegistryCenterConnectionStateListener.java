@@ -77,7 +77,8 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     // While the job is running on this instance, its running nodes belong to the sharding items it is executing, so they are kept.
     private void clearRunningInfoOfIdleJob() {
         if (!JobRegistry.getInstance().isJobRunning(jobName)) {
-            executionService.clearRunningInfo(shardingService.getLocalShardingItems());
+            String jobInstanceId = JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId();
+            executionService.clearRunningInfoIfOwned(shardingService.getLocalShardingItems(), jobInstanceId);
         }
     }
     

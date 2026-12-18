@@ -118,7 +118,7 @@ class RegistryCenterConnectionStateListenerTest {
         inOrder.verify(instanceService).persistOnline();
         inOrder.verify(serverService).persistOnlineIfAbsent(true);
         verify(serverService, never()).isEnableServer(anyString());
-        verify(executionService).clearRunningInfo(Arrays.asList(0, 1));
+        verify(executionService).clearRunningInfoIfOwned(Arrays.asList(0, 1), "127.0.0.1@-@0");
         verify(jobScheduleController).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
     }
@@ -143,7 +143,7 @@ class RegistryCenterConnectionStateListenerTest {
         regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
         verify(instanceService).persistOnline();
         verify(serverService, never()).persistOnlineIfAbsent(anyBoolean());
-        verify(executionService).clearRunningInfo(Arrays.asList(0, 1));
+        verify(executionService).clearRunningInfoIfOwned(Arrays.asList(0, 1), "127.0.0.1@-@0");
         verify(jobScheduleController).resumeJob();
         assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job"), is(OptionalLong.of(1L)));
         JobRegistry.getInstance().shutdown("test_job");
@@ -158,6 +158,7 @@ class RegistryCenterConnectionStateListenerTest {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
         regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
         verify(executionService, never()).clearRunningInfo(Arrays.asList(0, 1));
+        verify(executionService, never()).clearRunningInfoIfOwned(Arrays.asList(0, 1), "127.0.0.1@-@0");
         verify(jobScheduleController).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
     }
@@ -176,6 +177,17 @@ class RegistryCenterConnectionStateListenerTest {
         regCenterConnectionStateListener.onStateChanged(null, State.CONNECTED);
         verify(jobScheduleController, times(0)).pauseJob();
         verify(jobScheduleController, times(0)).resumeJob();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertClearRunningInfoIfOwnedOnlyClearsOwnRunningNodes() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(shardingService.getLocalShardingItems()).thenReturn(Arrays.asList(0, 1));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        verify(executionService).clearRunningInfoIfOwned(Arrays.asList(0, 1), "127.0.0.1@-@0");
         JobRegistry.getInstance().shutdown("test_job");
     }
 }
