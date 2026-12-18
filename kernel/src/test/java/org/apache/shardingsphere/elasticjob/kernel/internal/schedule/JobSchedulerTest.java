@@ -35,9 +35,11 @@ import org.quartz.impl.SchedulerRepository;
 
 import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -72,6 +74,30 @@ class JobSchedulerTest {
     void assertNewInstanceWithDuplicatedJobErrorHandlerTypes() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("test_job", 1).jobErrorHandlerType("FOO,foo").build();
         assertThrows(IllegalArgumentException.class, () -> new JobScheduler(regCenter, fooJob, jobConfig));
+    }
+    
+    @Test
+    void assertNewSchedulerCreatedWhileOldOneShutsDownKeepsRunning() {
+        stubJobConfiguration("repro_job");
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("repro_job"));
+        AtomicReference<JobScheduler> newScheduler = new AtomicReference<>();
+        // While the old scheduler tears down, a new scheduler of the same job is created.
+        doAnswer(invocation -> {
+            if (null == newScheduler.get()) {
+                newScheduler.set(new JobScheduler(regCenter, fooJob, createJobConfiguration("repro_job")));
+            }
+            return null;
+        }).when(regCenter).removeDataListeners("/repro_job");
+        try {
+            oldScheduler.shutdown();
+            assertNotNull(SchedulerRepository.getInstance().lookup("repro_job"), "The new scheduler of repro_job was shut down.");
+            assertThat(JobRegistry.getInstance().getJobScheduleController("repro_job"), is(newScheduler.get().getJobScheduleController()));
+            assertNotNull(JobRegistry.getInstance().getJobInstance("repro_job"));
+        } finally {
+            if (null != newScheduler.get()) {
+                newScheduler.get().shutdown();
+            }
+        }
     }
     
     @Test

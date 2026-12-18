@@ -17,16 +17,21 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
+import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.quartz.Scheduler;
+import org.quartz.SchedulerContext;
 import org.quartz.SchedulerException;
+
+import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -35,9 +40,13 @@ class JobShutdownHookPluginTest {
     @Mock
     private Scheduler scheduler;
     
+    @Mock
+    private CoordinatorRegistryCenter regCenter;
+    
     @Test
     void assertShutdownRemovesShutdownHook() throws SchedulerException {
         when(scheduler.getSchedulerName()).thenReturn("test_job_shutdown_hook_plugin");
+        when(scheduler.getContext()).thenReturn(new SchedulerContext());
         JobShutdownHookPlugin plugin = new JobShutdownHookPlugin();
         plugin.initialize("shutdownhook", scheduler, null);
         Thread shutdownHook = (Thread) ReflectionUtils.getFieldValue(plugin, "shutdownHook");
@@ -53,9 +62,24 @@ class JobShutdownHookPluginTest {
     @Test
     void assertShutdownTwice() throws SchedulerException {
         when(scheduler.getSchedulerName()).thenReturn("test_job_shutdown_hook_plugin_twice");
+        when(scheduler.getContext()).thenReturn(new SchedulerContext());
         JobShutdownHookPlugin plugin = new JobShutdownHookPlugin();
         plugin.initialize("shutdownhook", scheduler, null);
         plugin.shutdown();
         assertDoesNotThrow(plugin::shutdown);
+    }
+    
+    @Test
+    void assertShutdownKeepsInstanceAndLeaderOfAnotherSchedulerOfJob() throws SchedulerException {
+        when(scheduler.getSchedulerName()).thenReturn("test_job_shutdown_hook_plugin_not_current");
+        SchedulerContext context = new SchedulerContext();
+        // Another scheduler of the job has been created after this one, so this one does not own the instance and the leader any more.
+        context.put(JobShutdownHookPlugin.CURRENT_SCHEDULER_CONTEXT_KEY, (BooleanSupplier) () -> false);
+        context.put(JobShutdownHookPlugin.REG_CENTER_CONTEXT_KEY, regCenter);
+        when(scheduler.getContext()).thenReturn(context);
+        JobShutdownHookPlugin plugin = new JobShutdownHookPlugin();
+        plugin.initialize("shutdownhook", scheduler, null);
+        plugin.shutdown();
+        verifyNoInteractions(regCenter);
     }
 }

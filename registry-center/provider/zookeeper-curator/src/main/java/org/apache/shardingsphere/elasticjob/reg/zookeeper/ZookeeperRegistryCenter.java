@@ -430,7 +430,11 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
             // CHECKSTYLE:ON
             RegExceptionHandler.handleException(ex);
         }
-        caches.put(cachePath + "/", cache);
+        CuratorCache previous = caches.put(cachePath + "/", cache);
+        // A cache of the same path which is replaced is closed, otherwise its watches keep running.
+        if (null != previous) {
+            previous.close();
+        }
     }
     
     @Override

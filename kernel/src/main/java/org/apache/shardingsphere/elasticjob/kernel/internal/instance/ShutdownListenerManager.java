@@ -31,6 +31,7 @@ import java.util.OptionalLong;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 /**
  * Job instance shutdown listener manager.
@@ -60,13 +61,27 @@ public final class ShutdownListenerManager extends AbstractListenerManager {
     
     private final ScheduledExecutorService confirmationScheduler;
     
+    private final BooleanSupplier isCurrentScheduler;
+    
     public ShutdownListenerManager(final CoordinatorRegistryCenter regCenter, final String jobName) {
+        this(regCenter, jobName, () -> true);
+    }
+    
+    /**
+     * Construct the manager of a scheduler of the job.
+     *
+     * @param regCenter registry center
+     * @param jobName job name
+     * @param isCurrentScheduler whether the scheduler which owns this manager is still the current one of the job, or no scheduler is
+     */
+    public ShutdownListenerManager(final CoordinatorRegistryCenter regCenter, final String jobName, final BooleanSupplier isCurrentScheduler) {
         super(regCenter, jobName);
         this.jobName = jobName;
         instanceNode = new InstanceNode(jobName);
         instanceService = new InstanceService(regCenter, jobName);
         schedulerFacade = new SchedulerFacade(regCenter, jobName);
         confirmationScheduler = ListenerNotifierManager.getInstance().getJobNotifyScheduler(jobName);
+        this.isCurrentScheduler = isCurrentScheduler;
     }
     
     @Override
@@ -85,8 +100,13 @@ public final class ShutdownListenerManager extends AbstractListenerManager {
     private void confirmShutdown(final long connectionVersion) {
         try {
             if (isLocalInstanceRemovalConfirmed(connectionVersion)) {
+                // A scheduler of the job which was created after this one owns the job instance now, so the instance is not shut down.
+                if (!isCurrentScheduler.getAsBoolean()) {
+                    log.info("Elastic job: instance of job '{}' was removed, but another scheduler of the job is running, keep it running.", jobName);
+                    return;
+                }
                 log.info("Elastic job: instance of job '{}' was removed from registry center, shutting it down.", jobName);
-                schedulerFacade.shutdownInstance();
+                schedulerFacade.shutdownInstance(JobRegistry.getInstance().getJobScheduleController(jobName));
             } else {
                 log.debug("Elastic job: removal of the instance of job '{}' is not confirmed, keep it running.", jobName);
             }

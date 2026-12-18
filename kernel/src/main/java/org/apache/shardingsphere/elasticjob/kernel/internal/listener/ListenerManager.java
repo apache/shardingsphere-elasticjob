@@ -30,6 +30,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.trigger.TriggerListe
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 
 import java.util.Collection;
+import java.util.function.BooleanSupplier;
 
 /**
  * Listener manager facade.
@@ -57,13 +58,18 @@ public final class ListenerManager {
     private final RegistryCenterConnectionStateListener regCenterConnectionStateListener;
     
     public ListenerManager(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners) {
+        this(regCenter, jobName, elasticJobListeners, () -> true);
+    }
+    
+    public ListenerManager(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
+                           final BooleanSupplier isCurrentScheduler) {
         jobNodeStorage = new JobNodeStorage(regCenter, jobName);
         ListenerNotifierManager.getInstance().registerJobNotifyExecutor(jobName);
         electionListenerManager = new ElectionListenerManager(regCenter, jobName);
         shardingListenerManager = new ShardingListenerManager(regCenter, jobName);
         failoverListenerManager = new FailoverListenerManager(regCenter, jobName);
         monitorExecutionListenerManager = new MonitorExecutionListenerManager(regCenter, jobName);
-        shutdownListenerManager = new ShutdownListenerManager(regCenter, jobName);
+        shutdownListenerManager = new ShutdownListenerManager(regCenter, jobName, isCurrentScheduler);
         triggerListenerManager = new TriggerListenerManager(regCenter, jobName);
         rescheduleListenerManager = new RescheduleListenerManager(regCenter, jobName);
         guaranteeListenerManager = new GuaranteeListenerManager(regCenter, jobName, elasticJobListeners);

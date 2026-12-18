@@ -28,7 +28,9 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 class JobRegistryTest {
@@ -112,6 +114,45 @@ class JobRegistryTest {
         JobRegistry.getInstance().shutdown("test_job_for_shutdown");
         verify(jobScheduleController).shutdown();
         verify(regCenter).evictCacheData("/test_job_for_shutdown");
+    }
+    
+    @Test
+    void assertShutdownOnlyIfCurrentJobScheduleController() {
+        JobScheduleController currentController = mock(JobScheduleController.class);
+        JobScheduleController otherController = mock(JobScheduleController.class);
+        CoordinatorRegistryCenter regCenter = mock(CoordinatorRegistryCenter.class);
+        JobRegistry.getInstance().registerRegistryCenter("test_job_for_replaced_controller", regCenter);
+        JobRegistry.getInstance().registerJob("test_job_for_replaced_controller", currentController);
+        JobRegistry.getInstance().shutdown("test_job_for_replaced_controller", otherController);
+        assertThat(JobRegistry.getInstance().getJobScheduleController("test_job_for_replaced_controller"), is(currentController));
+        assertThat(JobRegistry.getInstance().getRegCenter("test_job_for_replaced_controller"), is(regCenter));
+        verify(currentController, never()).shutdown();
+        verify(otherController, never()).shutdown();
+        verify(regCenter, never()).evictCacheData("/test_job_for_replaced_controller");
+        JobRegistry.getInstance().shutdown("test_job_for_replaced_controller", currentController);
+    }
+    
+    @Test
+    void assertKeepNewSchedulerStateRegisteredWhileShutdownEvictsCache() {
+        JobScheduleController oldController = mock(JobScheduleController.class);
+        JobScheduleController newController = mock(JobScheduleController.class);
+        CoordinatorRegistryCenter regCenter = mock(CoordinatorRegistryCenter.class);
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@0");
+        JobRegistry.getInstance().registerRegistryCenter("test_job_for_evict_cache", regCenter);
+        JobRegistry.getInstance().registerJob("test_job_for_evict_cache", oldController);
+        doAnswer(invocation -> {
+            JobRegistry.getInstance().registerJob("test_job_for_evict_cache", newController);
+            JobRegistry.getInstance().addJobInstance("test_job_for_evict_cache", jobInstance);
+            JobRegistry.getInstance().setCurrentShardingTotalCount("test_job_for_evict_cache", 4);
+            return null;
+        }).when(regCenter).evictCacheData("/test_job_for_evict_cache");
+        JobRegistry.getInstance().shutdown("test_job_for_evict_cache", oldController);
+        assertThat(JobRegistry.getInstance().getJobScheduleController("test_job_for_evict_cache"), is(newController));
+        assertThat(JobRegistry.getInstance().getJobInstance("test_job_for_evict_cache"), is(jobInstance));
+        assertThat(JobRegistry.getInstance().getCurrentShardingTotalCount("test_job_for_evict_cache"), is(4));
+        verify(oldController).shutdown();
+        verify(newController, never()).shutdown();
+        JobRegistry.getInstance().shutdown("test_job_for_evict_cache");
     }
     
     @Test

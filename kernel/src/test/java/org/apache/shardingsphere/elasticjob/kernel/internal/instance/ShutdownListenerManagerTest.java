@@ -35,6 +35,7 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.function.BooleanSupplier;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -139,7 +140,16 @@ class ShutdownListenerManagerTest {
         removeLocalInstance();
         verify(schedulerFacade, times(0)).shutdownInstance();
         getShutdownConfirmation().run();
-        verify(schedulerFacade).shutdownInstance();
+        verify(schedulerFacade).shutdownInstance(ArgumentMatchers.any());
+    }
+    
+    @Test
+    void assertKeepLocalInstanceWhenAnotherSchedulerOfJobIsCurrent() {
+        ReflectionUtils.setFieldValue(shutdownListenerManager, "isCurrentScheduler", (BooleanSupplier) () -> false);
+        registerJob();
+        removeLocalInstance();
+        getShutdownConfirmation().run();
+        verify(schedulerFacade, times(0)).shutdownInstance(ArgumentMatchers.any());
     }
     
     @Test
@@ -149,7 +159,7 @@ class ShutdownListenerManagerTest {
         JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
         removeLocalInstance();
         getShutdownConfirmation().run();
-        verify(schedulerFacade).shutdownInstance();
+        verify(schedulerFacade).shutdownInstance(ArgumentMatchers.any());
     }
     
     @Test

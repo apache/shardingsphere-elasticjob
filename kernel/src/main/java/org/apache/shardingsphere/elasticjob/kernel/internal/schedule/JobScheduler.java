@@ -68,6 +68,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 /**
@@ -154,7 +155,7 @@ public final class JobScheduler {
         Collection<AbstractDistributeOnceElasticJobListener> newlyBoundListeners = setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
         boolean created = false;
         try {
-            setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners);
+            setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners, this::isCurrentOrNoScheduler);
             schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName());
             
             if (1 == this.jobConfig.getShardingTotalCount()
@@ -205,7 +206,7 @@ public final class JobScheduler {
         Collection<AbstractDistributeOnceElasticJobListener> newlyBoundListeners = setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
         boolean created = false;
         try {
-            setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners);
+            setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners, this::isCurrentOrNoScheduler);
             schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName());
             
             if (1 == this.jobConfig.getShardingTotalCount()
@@ -267,6 +268,13 @@ public final class JobScheduler {
         }
     }
     
+    // Another scheduler of the same job which is created while this one shuts down takes over the job registry, so the shared resources of the job are only
+    // released by the scheduler which is still the current one, or when no scheduler is registered for the job.
+    private boolean isCurrentOrNoScheduler() {
+        JobScheduleController current = JobRegistry.getInstance().getJobScheduleController(jobConfig.getJobName());
+        return null == current || current == jobScheduleController;
+    }
+    
     private JobScheduleController createJobScheduleController() {
         JobScheduleController result = new JobScheduleController(createScheduler(), createJobDetail(), getJobConfig().getJobName());
         JobRegistry.getInstance().registerJob(getJobConfig().getJobName(), result);
@@ -280,6 +288,10 @@ public final class JobScheduler {
             StdSchedulerFactory factory = new StdSchedulerFactory();
             factory.initialize(getQuartzProps());
             result = factory.getScheduler();
+            // The shutdown hook plugin asks whether this scheduler still owns the job, before it removes the leader and the instance of the job.
+            result.getContext().put(JobShutdownHookPlugin.CURRENT_SCHEDULER_CONTEXT_KEY, (BooleanSupplier) this::isCurrentOrNoScheduler);
+            // The plugin uses the registry center of its own scheduler, as the registry of the job may already have released it.
+            result.getContext().put(JobShutdownHookPlugin.REG_CENTER_CONTEXT_KEY, regCenter);
             result.getListenerManager().addTriggerListener(schedulerFacade.newJobTriggerListener());
             result.getListenerManager().addSchedulerListener(new LastFireShutdownListener(getJobConfig().getJobName(), this::isShutdownAfterLastFire, this::shutdownAfterLastFire));
             result.getListenerManager().addSchedulerListener(new SchedulerListenerSupport() {
@@ -383,8 +395,8 @@ public final class JobScheduler {
         try {
             // Stop the schedule controller before tearing down the registry center.
             jobScheduleController.shutdown(false);
-            setUpFacade.tearDown();
-            schedulerFacade.shutdownInstance();
+            setUpFacade.tearDown(isCurrentOrNoScheduler());
+            schedulerFacade.shutdownInstance(jobScheduleController);
             jobExecutor.shutdown();
         } finally {
             releaseDistributeOnceListeners();
@@ -408,7 +420,7 @@ public final class JobScheduler {
         // Unlike shutdown(), this does not remove the job from JobRegistry, as the scheduler is shut down without JobScheduler#shutdown(), for example by
         // the JVM shutdown hook. So its running state is reset here, or it would stay set.
         JobRegistry.getInstance().setJobRunning(jobConfig.getJobName(), false);
-        setUpFacade.tearDown();
+        setUpFacade.tearDown(isCurrentOrNoScheduler());
         jobExecutor.shutdown();
     }
     

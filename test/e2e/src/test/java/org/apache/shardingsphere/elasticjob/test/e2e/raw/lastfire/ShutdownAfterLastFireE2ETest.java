@@ -49,7 +49,7 @@ class ShutdownAfterLastFireE2ETest extends BaseE2ETest {
     
     @Override
     protected JobConfiguration getJobConfiguration(final String jobName) {
-        return JobConfiguration.newBuilder(jobName, 1).cron(OneShotCron.createFiringAfterSeconds(5)).shutdownAfterLastFire(true).overwrite(true).build();
+        return JobConfiguration.newBuilder(jobName, 1).cron(OneShotCron.createFiringAfterSeconds(20)).shutdownAfterLastFire(true).overwrite(true).build();
     }
     
     @Test
@@ -67,8 +67,8 @@ class ShutdownAfterLastFireE2ETest extends BaseE2ETest {
     @Test
     void assertJobIsShutdownWhenLastFireIsMissed() {
         ((ScheduleJobBootstrap) getJobBootstrap()).pause();
-        long lastFireTimePassed = System.currentTimeMillis() + 7000L;
-        Awaitility.await().atMost(15L, TimeUnit.SECONDS).until(() -> System.currentTimeMillis() > lastFireTimePassed);
+        long lastFireTimePassed = System.currentTimeMillis() + 22000L;
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> System.currentTimeMillis() > lastFireTimePassed);
         assertFalse(JobRegistry.getInstance().isShutdown(getJobName()));
         assertFalse(((E2EFixtureJobImpl) getElasticJob()).isCompleted(), "A paused job should not fire");
         ((ScheduleJobBootstrap) getJobBootstrap()).resume();
@@ -87,7 +87,8 @@ class ShutdownAfterLastFireE2ETest extends BaseE2ETest {
     void assertReleaseResourcesOnceWhenShutDownAfterLastFire() {
         Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> JobRegistry.getInstance().isShutdown(getJobName()));
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> !hasLiveThreadOfJob());
-        verify(setUpFacade).tearDown();
+        // The scheduler is the current one of the job, so it releases the listeners of the job.
+        verify(setUpFacade).tearDown(true);
     }
     
     private boolean hasLiveThreadOfJob() {

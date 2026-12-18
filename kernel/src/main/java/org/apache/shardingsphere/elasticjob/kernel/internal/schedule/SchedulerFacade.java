@@ -64,9 +64,19 @@ public final class SchedulerFacade {
      * Shutdown instance.
      */
     public void shutdownInstance() {
-        if (leaderService.isLeader()) {
-            leaderService.removeLeader();
-        }
-        JobRegistry.getInstance().shutdown(jobName);
+        shutdownInstance(null);
+    }
+    
+    /**
+     * Shutdown instance if the scheduler is still the current one of the job.
+     * 
+     * @param jobScheduleController job schedule controller of the scheduler being shut down, null to shut down the current scheduler
+     */
+    public void shutdownInstance(final JobScheduleController jobScheduleController) {
+        JobRegistry.getInstance().shutdown(jobName, jobScheduleController, () -> {
+            if (leaderService.isLeader()) {
+                leaderService.removeLeader();
+            }
+        });
     }
 }
