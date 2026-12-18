@@ -108,7 +108,7 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
     private void persistGracefulShutdown(final CoordinatorRegistryCenter regCenter) {
         try {
             Object executor = scheduler.getContext().get(EXECUTOR_CONTEXT_KEY);
-            if (executor instanceof ElasticJobExecutor) {
+            if (executor instanceof ElasticJobExecutor && null != JobRegistry.getInstance().getJobInstance(jobName)) {
                 new InstanceService(regCenter, jobName).persistGracefulShutdown(((ElasticJobExecutor) executor).getProcessingItems());
             }
             // CHECKSTYLE:OFF

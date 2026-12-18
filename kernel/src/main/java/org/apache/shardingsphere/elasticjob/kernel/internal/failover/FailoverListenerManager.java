@@ -101,7 +101,7 @@ public final class FailoverListenerManager extends AbstractListenerManager {
                     return;
                 }
                 // The sharding items which the instance still executes when it shuts down gracefully are not taken over by either branch below.
-                // They are taken over when the instance crashes, or when the sharding item returns and the instance releases its running node.
+                // The resharding which the removal of the instance triggers assigns them again, once the instance has released their running nodes.
                 Collection<Integer> executingItems = instanceService.getGracefulShutdownItems(jobInstanceId);
                 List<Integer> failoverItems = failoverService.getFailoveringItems(jobInstanceId);
                 if (!failoverItems.isEmpty()) {
