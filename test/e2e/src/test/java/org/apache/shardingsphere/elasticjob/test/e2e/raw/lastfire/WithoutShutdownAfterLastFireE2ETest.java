@@ -36,7 +36,7 @@ class WithoutShutdownAfterLastFireE2ETest extends BaseE2ETest {
     
     @Override
     protected JobConfiguration getJobConfiguration(final String jobName) {
-        return JobConfiguration.newBuilder(jobName, 1).cron(OneShotCron.createFiringAfterSeconds(5)).overwrite(true).build();
+        return JobConfiguration.newBuilder(jobName, 1).cron(OneShotCron.createFiringAfterSeconds(20)).overwrite(true).build();
     }
     
     @Test

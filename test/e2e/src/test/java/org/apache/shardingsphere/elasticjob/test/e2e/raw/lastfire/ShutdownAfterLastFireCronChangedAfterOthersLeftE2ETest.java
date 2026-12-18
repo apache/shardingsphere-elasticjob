@@ -40,7 +40,7 @@ class ShutdownAfterLastFireCronChangedAfterOthersLeftE2ETest extends BaseE2ETest
     
     @Override
     protected JobConfiguration getJobConfiguration(final String jobName) {
-        return JobConfiguration.newBuilder(jobName, 2).cron(OneShotCron.createFiringAfterSeconds(5)).shutdownAfterLastFire(true).overwrite(true).build();
+        return JobConfiguration.newBuilder(jobName, 2).cron(OneShotCron.createFiringAfterSeconds(20)).shutdownAfterLastFire(true).overwrite(true).build();
     }
     
     @Test
