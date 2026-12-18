@@ -23,6 +23,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.quartz.Scheduler;
+import org.quartz.SchedulerContext;
 import org.quartz.SchedulerException;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -38,6 +39,7 @@ class JobShutdownHookPluginTest {
     @Test
     void assertShutdownRemovesShutdownHook() throws SchedulerException {
         when(scheduler.getSchedulerName()).thenReturn("test_job_shutdown_hook_plugin");
+        when(scheduler.getContext()).thenReturn(new SchedulerContext());
         JobShutdownHookPlugin plugin = new JobShutdownHookPlugin();
         plugin.initialize("shutdownhook", scheduler, null);
         Thread shutdownHook = (Thread) ReflectionUtils.getFieldValue(plugin, "shutdownHook");
@@ -53,6 +55,7 @@ class JobShutdownHookPluginTest {
     @Test
     void assertShutdownTwice() throws SchedulerException {
         when(scheduler.getSchedulerName()).thenReturn("test_job_shutdown_hook_plugin_twice");
+        when(scheduler.getContext()).thenReturn(new SchedulerContext());
         JobShutdownHookPlugin plugin = new JobShutdownHookPlugin();
         plugin.initialize("shutdownhook", scheduler, null);
         plugin.shutdown();
