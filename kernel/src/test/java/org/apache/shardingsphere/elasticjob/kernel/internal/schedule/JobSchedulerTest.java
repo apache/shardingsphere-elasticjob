@@ -39,6 +39,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 
@@ -83,8 +84,7 @@ class JobSchedulerTest {
         // The old scheduler releases the listener when its Quartz scheduler shuts down. Then it removes the job from the job registry, which evicts the cache
         // of the registry center. In that call, a new scheduler of the same job binds the listener as its constructor does, and the old scheduler releases
         // the listener once more afterwards.
-        // Lenient: the eviction only happens while the old scheduler still holds the registry center of the job, so a run which does not reach it must not fail with UnnecessaryStubbingException.
-        lenient().doAnswer(invocation -> {
+        doAnswer(invocation -> {
             if (boundByNewScheduler.compareAndSet(false, true)) {
                 DistributeOnceListenerBinder.bind("shutdown_job", Collections.<ElasticJobListener>singletonList(listener), new GuaranteeService(regCenter, "shutdown_job"));
             }
