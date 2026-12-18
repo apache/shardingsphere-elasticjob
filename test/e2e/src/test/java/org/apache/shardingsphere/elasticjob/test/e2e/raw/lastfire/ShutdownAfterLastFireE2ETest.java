@@ -67,8 +67,8 @@ class ShutdownAfterLastFireE2ETest extends BaseE2ETest {
     @Test
     void assertJobIsShutdownWhenLastFireIsMissed() {
         ((ScheduleJobBootstrap) getJobBootstrap()).pause();
-        long lastFireTimePassed = System.currentTimeMillis() + 7000L;
-        Awaitility.await().atMost(15L, TimeUnit.SECONDS).until(() -> System.currentTimeMillis() > lastFireTimePassed);
+        long lastFireTimePassed = System.currentTimeMillis() + 22000L;
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> System.currentTimeMillis() > lastFireTimePassed);
         assertFalse(JobRegistry.getInstance().isShutdown(getJobName()));
         assertFalse(((E2EFixtureJobImpl) getElasticJob()).isCompleted(), "A paused job should not fire");
         ((ScheduleJobBootstrap) getJobBootstrap()).resume();
