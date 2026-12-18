@@ -105,15 +105,19 @@ public final class FailoverListenerManager extends AbstractListenerManager {
                 Collection<Integer> executingItems = instanceService.getGracefulShutdownItems(jobInstanceId);
                 List<Integer> failoverItems = failoverService.getFailoveringItems(jobInstanceId);
                 if (!failoverItems.isEmpty()) {
-                    for (int each : failoverItems) {
-                        if (!executingItems.contains(each)) {
-                            failoverService.setCrashedFailoverFlagDirectly(each);
-                            executionService.clearRunningInfo(Collections.singletonList(each));
-                            failoverService.failoverIfNecessary();
-                        }
-                    }
+                    failoverFailoveringItems(failoverItems, executingItems);
                 } else {
                     failoverCrashedItems(jobInstanceId, executingItems);
+                }
+            }
+        }
+        
+        private void failoverFailoveringItems(final List<Integer> failoverItems, final Collection<Integer> executingItems) {
+            for (int each : failoverItems) {
+                if (!executingItems.contains(each)) {
+                    failoverService.setCrashedFailoverFlagDirectly(each);
+                    executionService.clearRunningInfo(Collections.singletonList(each));
+                    failoverService.failoverIfNecessary();
                 }
             }
         }
