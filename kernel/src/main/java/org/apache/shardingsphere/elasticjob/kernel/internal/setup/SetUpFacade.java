@@ -26,6 +26,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 
 import java.util.Collection;
+import java.util.function.BooleanSupplier;
 
 /**
  * Set up facade.
@@ -53,11 +54,16 @@ public final class SetUpFacade {
     private final CoordinatorRegistryCenter regCenter;
     
     public SetUpFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners) {
+        this(regCenter, jobName, elasticJobListeners, () -> true);
+    }
+    
+    public SetUpFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
+                       final BooleanSupplier isCurrentScheduler) {
         leaderService = new LeaderService(regCenter, jobName);
         serverService = new ServerService(regCenter, jobName);
         instanceService = new InstanceService(regCenter, jobName);
         reconcileService = new ReconcileService(regCenter, jobName);
-        listenerManager = new ListenerManager(regCenter, jobName, elasticJobListeners);
+        listenerManager = new ListenerManager(regCenter, jobName, elasticJobListeners, isCurrentScheduler);
         this.jobName = jobName;
         this.regCenter = regCenter;
     }
@@ -84,8 +90,19 @@ public final class SetUpFacade {
      * Tear down.
      */
     public void tearDown() {
-        regCenter.removeConnStateListener("/" + this.jobName);
-        regCenter.removeDataListeners("/" + this.jobName);
+        tearDown(true);
+    }
+    
+    /**
+     * Tear down.
+     *
+     * @param removeListeners whether the listeners of the job are removed; only the current scheduler of the job removes them, as they are shared by all schedulers of the job
+     */
+    public void tearDown(final boolean removeListeners) {
+        if (removeListeners) {
+            regCenter.removeConnStateListener("/" + this.jobName);
+            regCenter.removeDataListeners("/" + this.jobName);
+        }
         if (reconcileService.isRunning()) {
             reconcileService.stopAsync();
         }
