@@ -182,7 +182,7 @@ public final class ElasticJobExecutor {
             // The flag is restored afterwards, as it is for the job.
             boolean interrupted = Thread.interrupted();
             try {
-                reportCompletion(jobConfig, shardingContexts, executions, itemsAwaited, interrupted, itemErrorMessages);
+                reportCompletion(jobConfig, shardingContexts, executions, itemsAwaited, itemErrorMessages);
                 if (itemErrorMessages.isEmpty()) {
                     jobFacade.postJobStatusTraceEvent(taskId, State.TASK_FINISHED, "");
                 } else {
@@ -202,7 +202,7 @@ public final class ElasticJobExecutor {
     // return. The ones which have not started are abandoned, so they never run on this job instance, and their running nodes are removed as described in
     // removeRunningNodesOfNotStartedItems.
     private void reportCompletion(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,
-                                  final boolean itemsAwaited, final boolean interrupted, final Map<Integer, String> itemErrorMessages) {
+                                  final boolean itemsAwaited, final Map<Integer, String> itemErrorMessages) {
         if (itemsAwaited) {
             jobFacade.registerJobCompleted(shardingContexts);
             return;
@@ -237,26 +237,16 @@ public final class ElasticJobExecutor {
             JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), false);
         }
         if (!notStartedItemParameters.isEmpty()) {
-            removeRunningNodesOfNotStartedItems(shardingContexts, notStartedItemParameters, interrupted);
+            removeRunningNodesOfNotStartedItems(shardingContexts, notStartedItemParameters);
         }
     }
     
-    // Master removes the running nodes of an interrupted job with the interrupted flag still set. The existence check of ZooKeeper and etcd fails under an
-    // interrupted thread, so their removal is skipped, and the nodes stay for the failover of another instance to take the sharding items over. The registry
-    // centers which do not fail the check remove them. The same removal is made here, with the flag in the same state as it was on master, so each registry
-    // center behaves as it does on master.
-    private void removeRunningNodesOfNotStartedItems(final ShardingContexts shardingContexts, final Map<Integer, String> itemParameters, final boolean interrupted) {
-        if (interrupted) {
-            Thread.currentThread().interrupt();
-        }
-        try {
-            jobFacade.registerShardingItemsCompleted(new ShardingContexts(shardingContexts.getTaskId(), shardingContexts.getJobName(),
-                    shardingContexts.getShardingTotalCount(), shardingContexts.getJobParameter(), itemParameters, shardingContexts.getJobEventSamplingCount()));
-        } finally {
-            if (interrupted) {
-                Thread.interrupted();
-            }
-        }
+    // The running nodes of the sharding items which have not started are removed, so that the sharding items are assigned again to the instances which remain.
+    // The removal runs with the interrupted flag cleared, which execute() does before reporting the completion. Otherwise an interrupted thread fails the
+    // existence check of ZooKeeper and etcd, the removal is skipped, and the nodes stay for good, which depends on the registry center and on timing.
+    private void removeRunningNodesOfNotStartedItems(final ShardingContexts shardingContexts, final Map<Integer, String> itemParameters) {
+        jobFacade.registerShardingItemsCompleted(new ShardingContexts(shardingContexts.getTaskId(), shardingContexts.getJobName(),
+                shardingContexts.getShardingTotalCount(), shardingContexts.getJobParameter(), itemParameters, shardingContexts.getJobEventSamplingCount()));
     }
     
     private ExecutionSource getExecutionSource(final String taskId) {

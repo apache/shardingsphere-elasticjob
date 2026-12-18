@@ -201,7 +201,7 @@ class OneOffJobBootstrapShutdownTest {
     }
     
     @Test
-    void assertShutdownKeepsRunningNodeOfQueuedShardingItemWhenFailoverIsEnabled() throws InterruptedException {
+    void assertShutdownReleasesRunningNodeOfQueuedShardingItemWhenFailoverIsEnabled() throws InterruptedException {
         String jobName = "test_one_off_job_shutdown_with_queued_item_and_failover";
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -214,11 +214,10 @@ class OneOffJobBootstrapShutdownTest {
         // Sharding item 1 is queued behind sharding item 0, so the shutdown drops it without running it.
         bootstrap.shutdown();
         release.countDown();
-        // The running node of sharding item 0 is removed once the job has reported the completion of its sharding items, so the running node of sharding item 1 is final by then.
+        // A queued sharding item never runs on this instance, so its running node is removed, and the instances which remain take it over.
         Awaitility.await().atMost(30L, TimeUnit.SECONDS).untilAsserted(() -> assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/0/running")));
-        // The job thread removes the running node of sharding item 1 after it has been interrupted, so give it time to finish before checking the node.
-        Uninterruptibles.sleepUninterruptibly(2L, TimeUnit.SECONDS);
-        assertTrue(zkRegCenter.isExisted("/" + jobName + "/sharding/1/running"), "ZooKeeper keeps the node of an item which has not started, so the failover of another instance can take it over");
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS)
+                .untilAsserted(() -> assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/1/running"), "item 1 has not started, so its running node is released"));
     }
     
     @Test
