@@ -34,8 +34,10 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
@@ -67,6 +69,13 @@ class FailoverGracefulShutdownTest {
             Files.createFile(dir.resolve("release"));
             stop(survivor);
             stop(victim);
+            deleteRecursively(dir);
+        }
+    }
+    
+    private static void deleteRecursively(final Path dir) throws IOException {
+        try (Stream<Path> paths = Files.walk(dir)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(each -> each.toFile().delete());
         }
     }
     

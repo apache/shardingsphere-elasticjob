@@ -91,6 +91,9 @@ public final class ElasticJobExecutor {
     
     private volatile Thread shuttingDownThread;
     
+    // Starting a sharding item and taking the shutdown into account are atomic, so that the graceful shutdown node lists every item which starts.
+    private final Object startLock = new Object();
+    
     public ElasticJobExecutor(final ElasticJob elasticJob, final JobConfiguration jobConfig, final JobFacade jobFacade) {
         this(elasticJob, jobFacade, JobItemExecutorFactory.getExecutor(elasticJob.getClass()));
     }
@@ -470,11 +473,13 @@ public final class ElasticJobExecutor {
     }
     
     private void processItem(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ShardingItemExecution execution, final Map<Integer, String> itemErrorMessages) {
-        if (!execution.markStarted()) {
-            // The sharding item has been abandoned before it started, so it never runs.
-            return;
+        synchronized (startLock) {
+            // The sharding item has been abandoned before it started, or the job is shut down, so it never runs.
+            if (isShuttingDown() || !execution.markStarted()) {
+                return;
+            }
+            itemProcessingThreads.put(Thread.currentThread(), execution.getItem());
         }
-        itemProcessingThreads.put(Thread.currentThread(), execution.getItem());
         try {
             doProcessItem(jobConfig, shardingContexts, execution, itemErrorMessages);
         } finally {
@@ -577,7 +582,9 @@ public final class ElasticJobExecutor {
      * </p>
      */
     public void prepareShutdown() {
-        shuttingDownThread = Thread.currentThread();
+        synchronized (startLock) {
+            shuttingDownThread = Thread.currentThread();
+        }
     }
     
     private boolean isShuttingDown() {

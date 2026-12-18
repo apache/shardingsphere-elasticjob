@@ -58,6 +58,8 @@ public final class InstanceService {
      * Persist job online status.
      */
     public void persistOnline() {
+        // A graceful shutdown node is left by an earlier scheduler of the same job in this JVM, which is not shutting down any more.
+        jobNodeStorage.removeJobNodeIfExisted(gracefulShutdownNode.getNodePath(instanceNode.getLocalInstanceId()));
         jobNodeStorage.fillEphemeralJobNode(instanceNode.getLocalInstancePath(), instanceNode.getLocalInstanceValue());
     }
     
