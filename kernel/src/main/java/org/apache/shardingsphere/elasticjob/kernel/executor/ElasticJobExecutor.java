@@ -474,8 +474,8 @@ public final class ElasticJobExecutor {
     
     private void processItem(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ShardingItemExecution execution, final Map<Integer, String> itemErrorMessages) {
         synchronized (startLock) {
-            // The sharding item has been abandoned before it started, or the job is shut down, so it never runs.
-            if (isShuttingDown() || !execution.markStarted()) {
+            // The sharding item has been abandoned before it started, so it never runs.
+            if (!execution.markStarted()) {
                 return;
             }
             itemProcessingThreads.put(Thread.currentThread(), execution.getItem());
