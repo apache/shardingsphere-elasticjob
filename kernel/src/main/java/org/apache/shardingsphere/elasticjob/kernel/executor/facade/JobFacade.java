@@ -136,6 +136,15 @@ public interface JobFacade {
     void afterJobExecuted(ShardingContexts shardingContexts);
     
     /**
+     * Judge if the job is enabled.
+     *
+     * @return true if the job is enabled, false otherwise
+     */
+    default boolean isJobEnabled() {
+        return true;
+    }
+    
+    /**
      * Post job execution event.
      *
      * @param jobExecutionEvent job execution event
