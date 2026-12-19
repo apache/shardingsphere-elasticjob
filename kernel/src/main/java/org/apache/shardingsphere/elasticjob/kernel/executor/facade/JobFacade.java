@@ -140,7 +140,9 @@ public interface JobFacade {
      *
      * @return true if the job is enabled, false otherwise
      */
-    boolean isJobEnabled();
+    default boolean isJobEnabled() {
+        return true;
+    }
     
     /**
      * Post job execution event.

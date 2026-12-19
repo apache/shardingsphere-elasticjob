@@ -422,6 +422,18 @@ class ElasticJobExecutorTest {
         verify(jobFacade, never()).beforeJobExecuted(any());
         verify(jobFacade, never()).afterJobExecuted(any());
         verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+        verify(jobFacade).postJobStateEvent();
+    }
+    
+    @Test
+    void assertExecuteWhenJobIsDisabledButHoldsFailoverItem() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.FAILOVER);
+        when(jobFacade.isJobEnabled()).thenReturn(false);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        elasticJobExecutor.execute();
+        verify(jobFacade).registerJobBegin(shardingContexts);
+        verify(jobItemExecutor).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+        verify(jobFacade).registerJobCompleted(shardingContexts);
     }
     
     @Test
