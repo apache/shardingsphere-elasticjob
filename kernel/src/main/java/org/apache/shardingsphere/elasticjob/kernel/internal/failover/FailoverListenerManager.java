@@ -159,7 +159,7 @@ public final class FailoverListenerManager extends AbstractListenerManager {
                 return;
             }
             for (Entry<Integer, JobInstance> entry : allFailoveringItems.entrySet()) {
-                if (!availableJobInstances.contains(entry.getValue())) {
+                if (!availableJobInstances.contains(entry.getValue()) && !isExecutingOnGracefulShutdown(entry.getKey(), entry.getValue())) {
                     int item = entry.getKey();
                     failoverService.setCrashedFailoverFlagDirectly(item);
                     failoverService.clearFailoveringItem(item);
@@ -168,12 +168,17 @@ public final class FailoverListenerManager extends AbstractListenerManager {
                 }
             }
             for (Entry<Integer, JobInstance> entry : allRunningItems.entrySet()) {
-                if (!availableJobInstances.contains(entry.getValue())) {
+                if (!availableJobInstances.contains(entry.getValue()) && !isExecutingOnGracefulShutdown(entry.getKey(), entry.getValue())) {
                     failoverService.setCrashedFailoverFlag(entry.getKey());
                     executionService.clearRunningInfo(Collections.singletonList(entry.getKey()));
                 }
             }
             failoverService.failoverIfNecessary();
+        }
+        
+        // The sharding items which an instance still executes when it shuts down gracefully are not taken over, the same as JobCrashedJobListener does.
+        private boolean isExecutingOnGracefulShutdown(final int item, final JobInstance owner) {
+            return instanceService.getGracefulShutdownItems(owner.getJobInstanceId()).contains(item);
         }
         
         private boolean isCurrentInstanceOnline(final DataChangedEvent event) {

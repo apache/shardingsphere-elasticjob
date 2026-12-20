@@ -94,6 +94,9 @@ public final class ElasticJobExecutor {
     // Starting a sharding item and taking the shutdown into account are atomic, so that the graceful shutdown node lists every item which starts.
     private final Object startLock = new Object();
     
+    // Set once the processing items are snapshotted for a graceful shutdown, guarded by startLock. No item starts afterwards, so the snapshot is complete.
+    private boolean processingItemsSnapshotTaken;
+    
     public ElasticJobExecutor(final ElasticJob elasticJob, final JobConfiguration jobConfig, final JobFacade jobFacade) {
         this(elasticJob, jobFacade, JobItemExecutorFactory.getExecutor(elasticJob.getClass()));
     }
@@ -474,8 +477,9 @@ public final class ElasticJobExecutor {
     
     private void processItem(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ShardingItemExecution execution, final Map<Integer, String> itemErrorMessages) {
         synchronized (startLock) {
-            // The sharding item has been abandoned before it started, so it never runs.
-            if (!execution.markStarted()) {
+            // The sharding item has been abandoned before it started, so it never runs. Once the graceful shutdown snapshot is taken, it must not start either,
+            // as the snapshot does not list it; its running node then belongs to the removed instance and is failed over.
+            if (processingItemsSnapshotTaken || !execution.markStarted()) {
                 return;
             }
             itemProcessingThreads.put(Thread.currentThread(), execution.getItem());
@@ -566,12 +570,19 @@ public final class ElasticJobExecutor {
     }
     
     /**
-     * Get the sharding items which are being processed.
+     * Get the sharding items which are being processed, and stop any sharding item from starting afterwards.
+     *
+     * <p>
+     * It is atomic with starting a sharding item, so the returned items are complete. It is meant for the graceful shutdown of the job instance only.
+     * </p>
      *
      * @return sharding items which are being processed
      */
     public Collection<Integer> getProcessingItems() {
-        return new HashSet<>(itemProcessingThreads.values());
+        synchronized (startLock) {
+            processingItemsSnapshotTaken = true;
+            return new HashSet<>(itemProcessingThreads.values());
+        }
     }
     
     /**
