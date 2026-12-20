@@ -478,7 +478,7 @@ public final class ElasticJobExecutor {
     private void processItem(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ShardingItemExecution execution, final Map<Integer, String> itemErrorMessages) {
         synchronized (startLock) {
             // The sharding item has been abandoned before it started, so it never runs. Once the graceful shutdown snapshot is taken, it must not start either,
-            // as the snapshot does not list it; its running node then belongs to the removed instance and is failed over.
+            // as the snapshot does not list it. It is then reassigned by the resharding which the removal of this instance triggers, not by failover.
             if (processingItemsSnapshotTaken || !execution.markStarted()) {
                 return;
             }
