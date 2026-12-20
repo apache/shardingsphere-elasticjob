@@ -79,15 +79,16 @@ class JobSchedulerTest {
     @Test
     void assertNewSchedulerCreatedWhileOldOneShutsDownKeepsRunning() {
         stubJobConfiguration("repro_job");
-        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("repro_job"));
         AtomicReference<JobScheduler> newScheduler = new AtomicReference<>();
         // While the old scheduler tears down, a new scheduler of the same job is created.
+        // The configuration is stored before the old scheduler starts its reconcile thread, which calls the registry center concurrently.
         doAnswer(invocation -> {
             if (null == newScheduler.get()) {
                 newScheduler.set(new JobScheduler(regCenter, fooJob, createJobConfiguration("repro_job")));
             }
             return null;
         }).when(regCenter).removeDataListeners("/repro_job");
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("repro_job"));
         try {
             oldScheduler.shutdown();
             assertNotNull(SchedulerRepository.getInstance().lookup("repro_job"), "The new scheduler of repro_job was shut down.");
@@ -105,17 +106,18 @@ class JobSchedulerTest {
         stubJobConfiguration("shutdown_job");
         stubJobConfiguration("other_shutdown_job");
         TestDistributeOnceElasticJobListener listener = new TestDistributeOnceElasticJobListener();
-        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("shutdown_job"), Collections.singletonList(listener));
         AtomicBoolean boundByNewScheduler = new AtomicBoolean();
         // The old scheduler releases the listener when its Quartz scheduler shuts down. Then it removes the job from the job registry, which evicts the cache
         // of the registry center. In that call, a new scheduler of the same job binds the listener as its constructor does, and the old scheduler releases
         // the listener once more afterwards.
+        // The configuration is stored before the old scheduler starts its reconcile thread, which calls the registry center concurrently.
         doAnswer(invocation -> {
             if (boundByNewScheduler.compareAndSet(false, true)) {
                 DistributeOnceListenerBinder.bind("shutdown_job", Collections.<ElasticJobListener>singletonList(listener), new GuaranteeService(regCenter, "shutdown_job"));
             }
             return null;
         }).when(regCenter).evictCacheData("/shutdown_job");
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("shutdown_job"), Collections.singletonList(listener));
         try {
             oldScheduler.shutdown();
             JobConfigurationException actual = assertThrows(JobConfigurationException.class,
