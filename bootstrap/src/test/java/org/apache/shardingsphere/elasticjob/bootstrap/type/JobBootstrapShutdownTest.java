@@ -17,6 +17,8 @@
 
 package org.apache.shardingsphere.elasticjob.bootstrap.type;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduler;
@@ -40,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.clearInvocations;
-import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -98,6 +100,15 @@ class JobBootstrapShutdownTest {
     void assertShutdownIsNotRepeatedAfterFailure() {
         String jobName = "test_schedule_job_shutdown_not_repeated_after_failure";
         CoordinatorRegistryCenter regCenter = spy(zkRegCenter);
+        AtomicBoolean unavailable = new AtomicBoolean();
+        // The stub is set up before the bootstrap starts its reconcile thread, which calls the registry center concurrently. Stubbing the spy while another thread
+        // calls it loses the stub, and the removal then runs for real, which made this test flaky.
+        doAnswer(invocation -> {
+            if (unavailable.get()) {
+                throw new RegException(new IllegalStateException("Registry center is unavailable"));
+            }
+            return null;
+        }).when(regCenter).removeDataListeners("/" + jobName);
         // The cron never fires during the test, so no execution runs while the shutdown is checked.
         ScheduleJobBootstrap bootstrap = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
         }, JobConfiguration.newBuilder(jobName, 1).cron("0 0 0 1 1 ? 2099").build());
@@ -107,7 +118,7 @@ class JobBootstrapShutdownTest {
             assertSame(((JobScheduler) ReflectionUtils.getFieldValue(bootstrap, "jobScheduler")).getJobScheduleController(),
                     JobRegistry.getInstance().getJobScheduleController(jobName));
             clearInvocations(regCenter);
-            doThrow(new RegException(new IllegalStateException("Registry center is unavailable"))).when(regCenter).removeDataListeners("/" + jobName);
+            unavailable.set(true);
             assertThrows(RegException.class, bootstrap::shutdown);
             assertDoesNotThrow(bootstrap::shutdown);
             verify(regCenter, times(1)).removeDataListeners("/" + jobName);

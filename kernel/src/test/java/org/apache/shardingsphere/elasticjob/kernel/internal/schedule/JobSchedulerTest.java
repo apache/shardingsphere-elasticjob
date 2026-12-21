@@ -50,10 +50,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -198,6 +200,9 @@ class JobSchedulerTest {
     @Test
     void assertOldSchedulerIsNotCurrentWhenNewSchedulerIsRegisteredWhileOldOneShutsDown() throws SchedulerException {
         stubJobConfiguration("window_job");
+        // The instance and the leader of the job exist, so that removing them is observable. The stub is set up before any scheduler is created, as the schedulers
+        // call the registry center from their own threads, and stubbing a mock which is called concurrently is not safe.
+        lenient().when(regCenter.isExisted(anyString())).thenAnswer(invocation -> isInstanceOrLeaderPath(invocation.getArgument(0)));
         JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("window_job"));
         Scheduler oldQuartzScheduler = quartzSchedulersOf("window_job").get(0);
         // The registry forgets the old scheduler before its controller is shut down, which JobRegistry#shutdown does outside the job lock. The new scheduler is
@@ -214,10 +219,22 @@ class JobSchedulerTest {
             assertNotNull(newQuartzScheduler);
             assertFalse(isCurrentOf(oldQuartzScheduler));
             assertTrue(isCurrentOf(newQuartzScheduler));
+            clearInvocations(regCenter);
+            // The shutdown plugin of the old Quartz scheduler runs now. It must leave the instance, the leader and the listeners of the job to the new scheduler.
+            oldQuartzScheduler.shutdown(false);
+            verify(regCenter, never()).remove(argThat(JobSchedulerTest::isInstanceOrLeaderPath));
+            verify(regCenter, never()).removeDataListeners("/window_job");
+            verify(regCenter, never()).removeConnStateListener("/window_job");
+            assertThat(JobRegistry.getInstance().getJobScheduleController("window_job"), is(newScheduler.getJobScheduleController()));
+            assertFalse(newQuartzScheduler.isShutdown());
         } finally {
             newScheduler.shutdown();
             oldScheduler.shutdown();
         }
+    }
+    
+    private static boolean isInstanceOrLeaderPath(final String path) {
+        return path.startsWith("/window_job/instances/") || "/window_job/leader/election/instance".equals(path);
     }
     
     private boolean isCurrentOf(final Scheduler quartzScheduler) throws SchedulerException {
