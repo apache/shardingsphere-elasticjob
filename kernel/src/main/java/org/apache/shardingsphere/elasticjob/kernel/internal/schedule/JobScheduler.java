@@ -401,12 +401,10 @@ public final class JobScheduler {
         }
         shutdownStarted = true;
         jobExecutor.prepareShutdown();
-        // The schedule controller is shut down before the job lock is taken, as its shutdown waits for the Quartz shutdown plugins, which take the job lock
-        // while the controller lock is held. Taking the job lock first would reverse that order and could deadlock.
-        jobScheduleController.shutdown(false);
         try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobConfig.getJobName())) {
             try {
-                // Tear down the registry center after the schedule controller is stopped.
+                // Stop the schedule controller before tearing down the registry center.
+                jobScheduleController.shutdown(false);
                 setUpFacade.tearDown(isCurrentOrNoScheduler());
                 schedulerFacade.shutdownInstance(jobScheduleController);
                 jobExecutor.shutdown();
