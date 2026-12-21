@@ -19,11 +19,13 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerNotifierManager;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -114,29 +116,72 @@ public final class JobRegistry {
      * @param jobScheduleController job schedule controller
      */
     public void registerJob(final String jobName, final JobScheduleController jobScheduleController) {
-        schedulerMap.put(jobName, jobScheduleController);
+        JobScheduleController replaced = schedulerMap.put(jobName, jobScheduleController);
+        // The replaced scheduler is no longer the current one of the job, so it must not run the job or release the resources which the job shares.
+        if (null != replaced && replaced != jobScheduleController) {
+            replaced.markSuperseded();
+        }
+    }
+    
+    /**
+     * Snapshot the registry state which a scheduler of the job writes when it registers its start up info.
+     *
+     * <p>It is taken while the job lock is held, before the scheduler writes its state, so that a failed scheduler can restore it.</p>
+     *
+     * @param jobName job name
+     * @return snapshot of the registry state of the job
+     */
+    StartUpState snapshotStartUpState(final String jobName) {
+        try (JobLock ignored = acquireJobLock(jobName)) {
+            return new StartUpState(regCenterMap.get(jobName), jobInstanceMap.get(jobName), currentShardingTotalCountMap.get(jobName));
+        }
     }
     
     /**
      * Restore the job schedule controller which was registered before a scheduler of the job failed to start.
      *
-     * <p>The failed scheduler is not returned, so it must not stay registered, otherwise the scheduler it replaces would no longer be the current one of the job.
-     * If the job had no scheduler before, it has none again.</p>
+     * <p>The failed scheduler is not returned, so it is marked as superseded and must not stay registered, otherwise the scheduler it replaces would no longer be
+     * the current one of the job. If the job had no scheduler before, it has none again. The registry state written by the failed scheduler is restored as well,
+     * so the scheduler it replaces keeps the sharding total count and the instance of the job.</p>
      *
      * @param jobName job name
      * @param failedJobScheduleController job schedule controller of the scheduler which failed to start
      * @param previousJobScheduleController job schedule controller registered before the failed one, null if none
+     * @param previousStartUpState registry state of the job before the failed scheduler wrote its state
      */
-    void restoreJobScheduleController(final String jobName, final JobScheduleController failedJobScheduleController, final JobScheduleController previousJobScheduleController) {
+    void restoreJobScheduleController(final String jobName, final JobScheduleController failedJobScheduleController,
+                                      final JobScheduleController previousJobScheduleController, final StartUpState previousStartUpState) {
         try (JobLock ignored = acquireJobLock(jobName)) {
-            if (failedJobScheduleController != schedulerMap.get(jobName)) {
-                return;
+            failedJobScheduleController.markSuperseded();
+            if (failedJobScheduleController == schedulerMap.get(jobName)) {
+                if (null == previousJobScheduleController) {
+                    schedulerMap.remove(jobName);
+                } else {
+                    schedulerMap.put(jobName, previousJobScheduleController);
+                    previousJobScheduleController.clearSuperseded();
+                }
             }
-            if (null == previousJobScheduleController) {
-                schedulerMap.remove(jobName);
-            } else {
-                schedulerMap.put(jobName, previousJobScheduleController);
-            }
+            restoreStartUpState(jobName, previousStartUpState);
+        }
+    }
+    
+    private void restoreStartUpState(final String jobName, final StartUpState previousStartUpState) {
+        if (null == previousStartUpState.regCenter) {
+            // The registry center of the failed scheduler is released as shutdown does, so the cache data of the job is evicted.
+            Optional.ofNullable(regCenterMap.remove(jobName)).ifPresent(regCenter -> regCenter.evictCacheData("/" + jobName));
+            ListenerNotifierManager.getInstance().removeJobNotifyExecutor(jobName);
+        } else {
+            regCenterMap.put(jobName, previousStartUpState.regCenter);
+        }
+        restoreValue(jobInstanceMap, jobName, previousStartUpState.jobInstance);
+        restoreValue(currentShardingTotalCountMap, jobName, previousStartUpState.currentShardingTotalCount);
+    }
+    
+    private <T> void restoreValue(final Map<String, T> map, final String jobName, final T previousValue) {
+        if (null == previousValue) {
+            map.remove(jobName);
+        } else {
+            map.put(jobName, previousValue);
         }
     }
     
@@ -344,6 +389,19 @@ public final class JobRegistry {
      */
     public boolean isShutdown(final String jobName) {
         return !schedulerMap.containsKey(jobName) || !jobInstanceMap.containsKey(jobName);
+    }
+    
+    /**
+     * Registry state of a job which a scheduler of the job writes when it registers its start up info.
+     */
+    @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
+    static final class StartUpState {
+        
+        private final CoordinatorRegistryCenter regCenter;
+        
+        private final JobInstance jobInstance;
+        
+        private final Integer currentShardingTotalCount;
     }
     
     /**

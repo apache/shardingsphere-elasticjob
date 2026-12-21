@@ -56,6 +56,28 @@ public final class JobScheduleController {
     
     private boolean scheduled;
     
+    // Set when another scheduler of the job replaces this one, or this one fails to start. A superseded scheduler is not the current one of the job, so it must
+    // neither run the job nor release the resources which the job shares with the current scheduler.
+    private volatile boolean superseded;
+    
+    /**
+     * Mark this scheduler as superseded, it is no longer the current one of the job.
+     */
+    void markSuperseded() {
+        superseded = true;
+    }
+    
+    /**
+     * Clear the superseded mark, this scheduler becomes the current one of the job again.
+     */
+    void clearSuperseded() {
+        superseded = false;
+    }
+    
+    boolean isSuperseded() {
+        return superseded;
+    }
+    
     /**
      * Schedule job.
      * 

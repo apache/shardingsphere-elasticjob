@@ -42,7 +42,9 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doAnswer;
@@ -178,8 +180,26 @@ class JobSchedulerTest {
             assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("restore_job")));
             // The scheduler which failed is not registered, so the old one is the current scheduler of the job again, and its Quartz scheduler keeps running.
             assertThat(JobRegistry.getInstance().getJobScheduleController("restore_job"), is(oldScheduler.getJobScheduleController()));
+            assertFalse(oldScheduler.getJobScheduleController().isSuperseded());
             assertThat(quartzSchedulersOf("restore_job").size(), is(1));
             assertTrue(hasRunningQuartzScheduler("restore_job"));
+        } finally {
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertReplacedSchedulerStaysNotCurrentAfterNewSchedulerShutsDown() {
+        stubJobConfiguration("replaced_job");
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("replaced_job"));
+        JobScheduler newScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("replaced_job"));
+        try {
+            assertTrue(oldScheduler.getJobScheduleController().isSuperseded());
+            assertFalse(newScheduler.getJobScheduleController().isSuperseded());
+            newScheduler.shutdown();
+            // The job is no longer registered, but the old scheduler was replaced, so it must not become the current one and run the job again.
+            assertTrue(oldScheduler.getJobScheduleController().isSuperseded());
+            assertNull(JobRegistry.getInstance().getJobScheduleController("replaced_job"));
         } finally {
             oldScheduler.shutdown();
         }
