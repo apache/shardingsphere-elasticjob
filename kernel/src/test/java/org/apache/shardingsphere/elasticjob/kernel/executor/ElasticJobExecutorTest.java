@@ -1124,7 +1124,7 @@ class ElasticJobExecutorTest {
     
     @Test
     @Timeout(10)
-    void assertExecuteReleasesQueuedShardingItemsOfFailoverJobWhenInterrupted() throws InterruptedException, ExecutionException, TimeoutException {
+    void assertExecuteKeepsQueuedShardingItemsOfFailoverJobWhenInterrupted() throws InterruptedException, ExecutionException, TimeoutException {
         ShardingContexts shardingContexts = createMultipleShardingContexts();
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         StuckJob stuckJob = new StuckJob(false, 0);
@@ -1139,9 +1139,9 @@ class ElasticJobExecutorTest {
                 executeThread.interrupt();
                 executeThread.join(TimeUnit.SECONDS.toMillis(5L));
                 assertFalse(executeThread.isAlive());
-                // Sharding item 1 is queued behind the stuck sharding item 0. It is never run by this job instance, and its running node is released by its owner,
-                // whatever the registry center does with an interrupted thread.
-                verify(jobFacade).releaseRunningNodeIfOwned(1, jobInstanceId);
+                // Sharding item 1 is queued behind the stuck sharding item 0. It is never run by this job instance, and its running node is kept for the failover
+                // of another instance, whatever the registry center does with an interrupted thread.
+                verify(jobFacade, never()).releaseRunningNodeIfOwned(eq(1), anyString());
                 verify(jobFacade, never()).registerShardingItemsCompleted(any());
             } finally {
                 stuckJob.release();
@@ -1149,7 +1149,7 @@ class ElasticJobExecutorTest {
             awaitExecutorIdle(executor);
             verify(jobItemExecutor, times(1)).process(any(), any(), any(), any());
             Awaitility.await().atMost(5L, TimeUnit.SECONDS).untilAsserted(() -> verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId));
-            verify(jobFacade, times(1)).releaseRunningNodeIfOwned(1, jobInstanceId);
+            verify(jobFacade, never()).releaseRunningNodeIfOwned(eq(1), anyString());
         } finally {
             JobRegistry.getInstance().shutdown("test_job");
         }
@@ -1157,18 +1157,17 @@ class ElasticJobExecutorTest {
     
     @Test
     @Timeout(10)
-    void assertExecuteReleasesRunningNodesOfShardingItemsOfFailoverJobWhenPoolIsShutDown() {
+    void assertExecuteKeepsRunningNodesOfShardingItemsOfFailoverJobWhenPoolIsShutDown() {
         ShardingContexts shardingContexts = createMultipleShardingContexts();
         prepareForIsNotMisfire(jobFacade, shardingContexts);
-        String jobInstanceId = addJobInstanceToRegistry();
+        addJobInstanceToRegistry();
         ElasticJobExecutor executor = createExecutorWithTimeout(0L, null, true);
         try {
             executor.shutdown();
             executor.execute();
             verify(jobItemExecutor, never()).process(any(), any(), any(), any());
-            // Neither sharding item runs on this job instance, and their running nodes are released by their owner.
-            verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId);
-            verify(jobFacade).releaseRunningNodeIfOwned(1, jobInstanceId);
+            // Neither sharding item runs on this job instance, and their running nodes are kept for the failover of another instance.
+            verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
             verify(jobFacade, never()).registerShardingItemsCompleted(any());
             verify(jobFacade, never()).registerJobCompleted(shardingContexts);
         } finally {

@@ -205,11 +205,12 @@ public final class ElasticJobExecutor {
     }
     
     // The sharding items which have returned report their completion. The ones still executing keep their running nodes, which are released when they
-    // return. The ones which have not started are abandoned, so they never run on this job instance, and their running nodes are released by their owner.
+    // return. The ones which have not started are abandoned, so they never run on this job instance. Their running nodes are released by their owner, or kept
+    // for the failover of another instance on a job with failover.
     private void reportCompletion(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,
                                   final boolean itemsAwaited, final Map<Integer, String> itemErrorMessages) {
         // A sharding item which has not started is refused, and it is not reported as completed with the others, as that would remove the running nodes of all
-        // the sharding items, including the ones which another instance has taken over meanwhile. It is released by its owner below instead.
+        // the sharding items, including the ones which another instance has taken over meanwhile. It is handled below instead.
         if (itemsAwaited && executions.stream().noneMatch(ShardingItemExecution::isNotStarted)) {
             jobFacade.registerJobCompleted(shardingContexts);
             return;
@@ -222,7 +223,9 @@ public final class ElasticJobExecutor {
                 finishedItemParameters.put(each.getItem(), shardingContexts.getShardingItemParameters().get(each.getItem()));
             } else {
                 hasKeptItem |= ShardingItemExecution.Outcome.KEPT == outcome;
-                if (ShardingItemExecution.Outcome.NOT_RUN == outcome) {
+                // A job with failover keeps the running node of an item which has not started, so that the failover of another instance takes the item over once
+                // this instance is removed.
+                if (ShardingItemExecution.Outcome.NOT_RUN == outcome && !jobConfig.isFailover()) {
                     releaseRunningNode(each);
                 }
                 itemErrorMessages.putIfAbsent(each.getItem(), ExceptionUtils.transform(new InterruptedException(String.format(
@@ -455,7 +458,7 @@ public final class ElasticJobExecutor {
     private void processItem(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ShardingItemExecution execution, final Map<Integer, String> itemErrorMessages) {
         synchronized (startLock) {
             // The sharding item has been abandoned before it started, so it never runs. Once the graceful shutdown snapshot is taken, it must not start either,
-            // as the snapshot does not list it. Its running node is released by its owner when the job completes.
+            // as the snapshot does not list it. Its running node is released by its owner when the job completes, or kept on a job with failover.
             if (processingItemsSnapshotTaken || !execution.markStarted()) {
                 return;
             }
