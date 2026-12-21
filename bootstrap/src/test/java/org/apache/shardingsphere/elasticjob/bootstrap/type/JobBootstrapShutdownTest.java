@@ -33,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
@@ -63,6 +64,8 @@ class JobBootstrapShutdownTest {
         ScheduleJobBootstrap bootstrap = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
         }, JobConfiguration.newBuilder(jobName, 1).cron("0/1 * * * * ?").build());
         bootstrap.schedule();
+        // Creating the scheduler also removes the listeners of the job, so only the removals of the shutdown are counted.
+        clearInvocations(regCenter);
         assertFalse(JobRegistry.getInstance().isShutdown(jobName));
         bootstrap.shutdown();
         bootstrap.shutdown();
@@ -76,6 +79,8 @@ class JobBootstrapShutdownTest {
         CoordinatorRegistryCenter regCenter = spy(zkRegCenter);
         OneOffJobBootstrap bootstrap = new OneOffJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
         }, JobConfiguration.newBuilder(jobName, 1).build());
+        // Creating the scheduler also removes the listeners of the job, so only the removals of the shutdown are counted.
+        clearInvocations(regCenter);
         assertFalse(JobRegistry.getInstance().isShutdown(jobName));
         bootstrap.shutdown();
         bootstrap.shutdown();
@@ -87,10 +92,11 @@ class JobBootstrapShutdownTest {
     void assertShutdownIsNotRepeatedAfterFailure() {
         String jobName = "test_schedule_job_shutdown_not_repeated_after_failure";
         CoordinatorRegistryCenter regCenter = spy(zkRegCenter);
-        doThrow(new RegException(new IllegalStateException("Registry center is unavailable"))).when(regCenter).removeDataListeners("/" + jobName);
         ScheduleJobBootstrap bootstrap = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
         }, JobConfiguration.newBuilder(jobName, 1).cron("0/1 * * * * ?").build());
         bootstrap.schedule();
+        clearInvocations(regCenter);
+        doThrow(new RegException(new IllegalStateException("Registry center is unavailable"))).when(regCenter).removeDataListeners("/" + jobName);
         try {
             assertThrows(RegException.class, bootstrap::shutdown);
             assertDoesNotThrow(bootstrap::shutdown);
