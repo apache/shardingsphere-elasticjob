@@ -39,12 +39,14 @@ import org.quartz.impl.SchedulerRepository;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -312,6 +314,20 @@ class JobSchedulerTest {
         } finally {
             oldScheduler.shutdown();
         }
+        // The shutdown of the old scheduler releases the connection state of the job, as it always does.
+        assertEquals(OptionalLong.of(0L), JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("connection_job"));
+    }
+    
+    @Test
+    void assertReleaseConnectionStateWhenNewSchedulerFailsWithoutOldOne() {
+        stubJobConfiguration("released_connection_job");
+        doAnswer(invocation -> {
+            JobRegistry.getInstance().markRegistryCenterUnavailable("released_connection_job");
+            throw new IllegalStateException("Registry center is unavailable.");
+        }).when(regCenter).watch(anyString(), any(), any());
+        assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("released_connection_job")));
+        // Nothing replaces the failed scheduler, so the connection state it recorded is released, as the shutdown of a job releases it.
+        assertEquals(OptionalLong.of(0L), JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("released_connection_job"));
     }
     
     private static boolean isInstanceOrLeaderPath(final String path, final String jobName) {

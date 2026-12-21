@@ -304,12 +304,28 @@ public final class JobScheduler {
         currentController.set(result);
         JobRegistry.getInstance().registerJob(jobName, result);
         boolean started = false;
+        RuntimeException startFailure = null;
         try {
             registerStartUpInfo();
             started = true;
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            startFailure = ex;
+            throw ex;
         } finally {
             if (!started) {
-                discardFailedJobScheduleController(jobName, result, previous, previousStartUpState);
+                try {
+                    discardFailedJobScheduleController(jobName, result, previous, previousStartUpState);
+                    // CHECKSTYLE:OFF
+                } catch (final RuntimeException ex) {
+                    // CHECKSTYLE:ON
+                    // A failure to discard the failed scheduler is attached to the failure which made its start fail, because that one is the one to report.
+                    if (null == startFailure) {
+                        throw ex;
+                    }
+                    startFailure.addSuppressed(ex);
+                }
             }
         }
         return result;

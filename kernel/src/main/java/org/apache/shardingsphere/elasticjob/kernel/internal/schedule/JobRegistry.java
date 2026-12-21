@@ -142,7 +142,8 @@ public final class JobRegistry {
      *
      * <p>The failed scheduler is not returned, so it is marked as superseded and must not stay registered, otherwise the scheduler it replaces would no longer be
      * the current one of the job. If the job had no scheduler before, it has none again. The registry state written by the failed scheduler is restored as well,
-     * so the scheduler it replaces keeps the sharding total count and the instance of the job.</p>
+     * so the scheduler it replaces keeps the sharding total count and the instance of the job, or the registry state is released as a shutdown releases it when
+     * there is no such scheduler. Nothing is restored when a newer scheduler of the job has registered meanwhile, as it keeps the registry state of the job.</p>
      *
      * @param jobName job name
      * @param failedJobScheduleController job schedule controller of the scheduler which failed to start
@@ -153,23 +154,25 @@ public final class JobRegistry {
                                       final JobScheduleController previousJobScheduleController, final StartUpState previousStartUpState) {
         try (JobLock ignored = acquireJobLock(jobName)) {
             failedJobScheduleController.markSuperseded();
-            if (failedJobScheduleController == schedulerMap.get(jobName)) {
-                if (null == previousJobScheduleController) {
-                    schedulerMap.remove(jobName);
-                } else {
-                    schedulerMap.put(jobName, previousJobScheduleController);
-                    previousJobScheduleController.clearSuperseded();
-                }
+            if (failedJobScheduleController != schedulerMap.get(jobName)) {
+                return;
+            }
+            if (null == previousJobScheduleController) {
+                schedulerMap.remove(jobName);
+            } else {
+                schedulerMap.put(jobName, previousJobScheduleController);
+                previousJobScheduleController.clearSuperseded();
             }
             restoreStartUpState(jobName, previousStartUpState);
         }
     }
     
     private void restoreStartUpState(final String jobName, final StartUpState previousStartUpState) {
+        CoordinatorRegistryCenter releasedRegCenter = null;
         if (null == previousStartUpState.regCenter) {
-            // The registry center of the failed scheduler is released as shutdown does, so the cache data of the job is evicted. The connection state is released
-            // too, so that a connection event which a failed scheduler has recorded does not stay. A live replaced scheduler keeps its own connection state.
-            Optional.ofNullable(regCenterMap.remove(jobName)).ifPresent(regCenter -> regCenter.evictCacheData("/" + jobName));
+            // The registry center of the failed scheduler is released as shutdown does, and so is the connection state, so that a connection event which a failed
+            // scheduler has recorded does not stay. A live replaced scheduler keeps its own connection state.
+            releasedRegCenter = regCenterMap.remove(jobName);
             ListenerNotifierManager.getInstance().removeJobNotifyExecutor(jobName);
             regCenterConnectionStateMap.remove(jobName);
         } else {
@@ -177,6 +180,8 @@ public final class JobRegistry {
         }
         restoreValue(jobInstanceMap, jobName, previousStartUpState.jobInstance);
         restoreValue(currentShardingTotalCountMap, jobName, previousStartUpState.currentShardingTotalCount);
+        // Evicting the cache can notify listeners, and a listener can create a new scheduler of the job, so the eviction is the last step.
+        Optional.ofNullable(releasedRegCenter).ifPresent(regCenter -> regCenter.evictCacheData("/" + jobName));
     }
     
     private <T> void restoreValue(final Map<String, T> map, final String jobName, final T previousValue) {
