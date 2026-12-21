@@ -268,6 +268,24 @@ class ExecutionServiceTest {
         verify(jobNodeStorage, times(0)).removeJobNodeIfExisted(any());
     }
     
+    @Test
+    void assertKeepMissingRunningNode() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn(null);
+        executionService.releaseRunningNodeIfOwned(0, "127.0.0.1@-@1");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted(any());
+    }
+    
+    @Test
+    void assertClearRunningInfoIfOwnedOnlyClearsOwnedItemsInMixedList() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@1");
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/running")).thenReturn("127.0.0.2@-@1");
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/2/running")).thenReturn(null);
+        executionService.clearRunningInfoIfOwned(Arrays.asList(0, 1, 2), "127.0.0.1@-@1");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/running");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted("sharding/1/running");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted("sharding/2/running");
+    }
+    
     private ShardingContexts getShardingContext() {
         Map<Integer, String> map = new HashMap<>(3, 1);
         map.put(0, "");
