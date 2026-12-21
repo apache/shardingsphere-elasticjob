@@ -17,14 +17,17 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.setup;
 
+import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.reconcile.ReconcileService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 
 import java.util.Collection;
 import java.util.function.BooleanSupplier;
@@ -33,6 +36,7 @@ import java.util.function.Supplier;
 /**
  * Set up facade.
  */
+@Slf4j
 public final class SetUpFacade {
     
     private final LeaderService leaderService;
@@ -56,6 +60,9 @@ public final class SetUpFacade {
     private final CoordinatorRegistryCenter regCenter;
     
     private final BooleanSupplier isCurrentScheduler;
+    
+    // Set once the listeners of the replaced scheduler are removed by this scheduler.
+    private volatile boolean listenersTakenOver;
     
     public SetUpFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners) {
         this(regCenter, jobName, elasticJobListeners, () -> true, () -> null);
@@ -85,14 +92,15 @@ public final class SetUpFacade {
      */
     public void registerStartUpInfo(final boolean enabled) {
         String previousServerStatus = serverService.getServerStatus();
-        boolean takenOver = false;
+        boolean serverStatusWritten = false;
         boolean started = false;
         try {
             // The listeners of the job belong to the scheduler which is current now, so the listeners of an older scheduler are replaced.
             listenerManager.takeOverListeners();
-            takenOver = true;
-            listenerManager.startAllListeners();
+            listenersTakenOver = true;
+            startListeners();
             leaderService.electLeader();
+            serverStatusWritten = true;
             serverService.persistOnline(enabled);
             instanceService.persistOnline();
             // Other instances may have removed the server node as an offline one before the instance node was persisted
@@ -104,20 +112,63 @@ public final class SetUpFacade {
             started = true;
         } finally {
             if (!started) {
-                rollbackStartUp(takenOver, previousServerStatus);
+                rollbackStartUp(serverStatusWritten, previousServerStatus);
             }
         }
     }
     
-    // A scheduler which fails to start must not leave its listeners and its server status behind. The takeover has removed the listeners of the scheduler it
-    // replaces, so the listeners which this scheduler has started are removed, and that scheduler is not registered again by this rollback. The status of the
-    // server node is restored, because an operator may have enabled or disabled the server before.
-    private void rollbackStartUp(final boolean takenOver, final String previousServerStatus) {
-        if (takenOver) {
-            regCenter.removeConnStateListener("/" + jobName);
-            regCenter.removeDataListeners("/" + jobName);
+    /**
+     * Start the listeners of the job.
+     */
+    public void startListeners() {
+        listenerManager.startAllListeners();
+    }
+    
+    /**
+     * Judge whether this scheduler has taken over the listeners of the job from the scheduler it replaces.
+     *
+     * @return taken over or not
+     */
+    public boolean isListenersTakenOver() {
+        return listenersTakenOver;
+    }
+    
+    /**
+     * Remove the leader and the instance of this JVM, for a scheduler which fails to start while no other scheduler of the job is registered. Nothing else
+     * removes them while the JVM is alive, and the others would keep this JVM as the leader.
+     */
+    public void removeInstanceAndLeader() {
+        // The instance is registered before the nodes of the instance are written, so nothing has been written without it.
+        if (null == JobRegistry.getInstance().getJobInstance(jobName)) {
+            return;
         }
-        serverService.restoreServerStatus(previousServerStatus);
+        try {
+            if (leaderService.isLeader()) {
+                leaderService.removeLeader();
+            }
+            instanceService.removeInstance();
+        } catch (final RegException ex) {
+            // The original failure is the one to report, so this one is only logged.
+            log.warn("Failed to remove the leader and the instance of job '{}' which failed to start.", jobName, ex);
+        }
+    }
+    
+    // A scheduler which fails to start must not leave its listeners and its server status behind. The takeover has removed the listeners of the scheduler it
+    // replaces, so the listeners which this scheduler has started are removed. The status of the server node is restored, because an operator may have
+    // enabled or disabled the server before, and it is only restored when this scheduler has written it.
+    private void rollbackStartUp(final boolean serverStatusWritten, final String previousServerStatus) {
+        try {
+            if (listenersTakenOver) {
+                regCenter.removeConnStateListener("/" + jobName);
+                regCenter.removeDataListeners("/" + jobName);
+            }
+            if (serverStatusWritten) {
+                serverService.restoreServerStatus(previousServerStatus);
+            }
+        } catch (final RegException ex) {
+            // The original failure is the one to report, so this one is only logged.
+            log.warn("Failed to roll back the start up of job '{}'.", jobName, ex);
+        }
     }
     
     /**

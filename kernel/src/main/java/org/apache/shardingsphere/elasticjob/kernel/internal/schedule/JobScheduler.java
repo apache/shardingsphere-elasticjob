@@ -300,6 +300,7 @@ public final class JobScheduler {
         JobScheduleController previous = JobRegistry.getInstance().getJobScheduleController(jobName);
         JobRegistry.StartUpState previousStartUpState = JobRegistry.getInstance().snapshotStartUpState(jobName);
         JobScheduleController result = new JobScheduleController(createScheduler(), createJobDetail(), jobName);
+        result.setListenersStarter(setUpFacade::startListeners);
         currentController.set(result);
         JobRegistry.getInstance().registerJob(jobName, result);
         boolean started = false;
@@ -318,7 +319,15 @@ public final class JobScheduler {
     // current one again and can still remove its instance when it shuts down.
     private void discardFailedJobScheduleController(final String jobName, final JobScheduleController failed, final JobScheduleController previous,
                                                     final JobRegistry.StartUpState previousStartUpState) {
+        if (null == previous) {
+            // Nothing else of the job in this JVM would remove the instance and the leader, which the failed scheduler may have written.
+            setUpFacade.removeInstanceAndLeader();
+        }
         JobRegistry.getInstance().restoreJobScheduleController(jobName, failed, previous, previousStartUpState);
+        if (null != previous && setUpFacade.isListenersTakenOver()) {
+            // The failed scheduler has removed the listeners which it started, and the previous one had lost its listeners when the failed one took them over.
+            previous.startListeners();
+        }
         // The constructor releases the listeners which it has bound, once, as it fails. The shutdown of the failed scheduler must not release them again.
         distributeOnceListenersReleased.set(true);
     }

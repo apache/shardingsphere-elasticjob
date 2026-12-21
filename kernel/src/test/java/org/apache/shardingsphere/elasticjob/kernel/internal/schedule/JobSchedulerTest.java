@@ -48,9 +48,15 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
 class JobSchedulerTest {
@@ -230,6 +236,32 @@ class JobSchedulerTest {
             // The job is no longer registered, but the old scheduler was replaced, so it must not become the current one and run the job again.
             assertTrue(oldScheduler.getJobScheduleController().isSuperseded());
             assertNull(JobRegistry.getInstance().getJobScheduleController("replaced_job"));
+        } finally {
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertStartListenersOfOldSchedulerWhenNewSchedulerFailsAfterTakingThemOver() {
+        stubJobConfiguration("takeover_job");
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        // The new scheduler takes the listeners over, and then fails at the first listener it starts, so the listeners of the old scheduler are removed by the
+        // takeover and must be started again for the old scheduler.
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("takeover_job"));
+        long watchCallsOfOldScheduler = mockingDetails(regCenter).getInvocations().stream().filter(each -> "watch".equals(each.getMethod().getName())).count();
+        clearInvocations(regCenter);
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("takeover_job")));
+            assertThat(JobRegistry.getInstance().getJobScheduleController("takeover_job"), is(oldScheduler.getJobScheduleController()));
+            // One call fails, and the listeners of the old scheduler are registered again, one call for each of them.
+            verify(regCenter, times((int) watchCallsOfOldScheduler + 1)).watch(anyString(), any(), any());
         } finally {
             oldScheduler.shutdown();
         }

@@ -60,6 +60,11 @@ public final class JobScheduleController {
     // neither run the job nor release the resources which the job shares with the current scheduler.
     private volatile boolean superseded;
     
+    // Starts the listeners of this scheduler again. The scheduler which replaces another one takes the listeners over, so when that one fails to start, the
+    // listeners of the scheduler which is registered again are started again by this method.
+    private volatile Runnable listenersStarter = () -> {
+    };
+    
     /**
      * Mark this scheduler as superseded, it is no longer the current one of the job.
      */
@@ -76,6 +81,14 @@ public final class JobScheduleController {
     
     boolean isSuperseded() {
         return superseded;
+    }
+    
+    void setListenersStarter(final Runnable listenersStarter) {
+        this.listenersStarter = listenersStarter;
+    }
+    
+    void startListeners() {
+        listenersStarter.run();
     }
     
     /**
