@@ -209,7 +209,9 @@ public final class ElasticJobExecutor {
     // removeRunningNodesOfNotStartedItems.
     private void reportCompletion(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,
                                   final boolean itemsAwaited, final boolean interrupted, final Map<Integer, String> itemErrorMessages) {
-        if (itemsAwaited) {
+        // A sharding item which has not started is refused, and it is not reported as completed with the others, as that would remove the running nodes of all
+        // the sharding items, including the ones which another instance has taken over meanwhile. It is released by its owner below instead.
+        if (itemsAwaited && executions.stream().noneMatch(ShardingItemExecution::isNotStarted)) {
             jobFacade.registerJobCompleted(shardingContexts);
             return;
         }
@@ -478,7 +480,7 @@ public final class ElasticJobExecutor {
     private void processItem(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ShardingItemExecution execution, final Map<Integer, String> itemErrorMessages) {
         synchronized (startLock) {
             // The sharding item has been abandoned before it started, so it never runs. Once the graceful shutdown snapshot is taken, it must not start either,
-            // as the snapshot does not list it. It is then reassigned by the resharding which the removal of this instance triggers, not by failover.
+            // as the snapshot does not list it. Its running node is released by its owner at completion, or kept for the failover of a job with failover.
             if (processingItemsSnapshotTaken || !execution.markStarted()) {
                 return;
             }

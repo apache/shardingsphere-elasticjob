@@ -52,7 +52,13 @@ public final class FailoverNode {
         return String.format(ITEMS, item);
     }
     
-    static String getExecutionFailoverNode(final int item) {
+    /**
+     * Get execution failover node path of a sharding item.
+     *
+     * @param item sharding item
+     * @return execution failover node path
+     */
+    public static String getExecutionFailoverNode(final int item) {
         return String.format(EXECUTION_FAILOVER, item);
     }
     

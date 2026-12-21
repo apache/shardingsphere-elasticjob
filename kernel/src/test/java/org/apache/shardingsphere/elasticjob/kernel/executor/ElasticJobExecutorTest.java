@@ -1239,6 +1239,8 @@ class ElasticJobExecutorTest {
         assertTrue(executor.getProcessingItems().isEmpty());
         executor.execute();
         verify(jobItemExecutor, never()).process(any(), any(), any(), any());
+        // The refused sharding item is not reported as completed together with the others, which would remove the running nodes of all of them.
+        verify(jobFacade, never()).registerJobCompleted(any());
     }
     
     private ExecutorService createRejectingExecutorService() {

@@ -133,6 +133,15 @@ final class ShardingItemExecution {
     }
     
     /**
+     * Judge whether the sharding item has not started, which is the case for one refused after the graceful shutdown snapshot.
+     *
+     * @return whether the sharding item has not started
+     */
+    synchronized boolean isNotStarted() {
+        return State.NEW == state;
+    }
+    
+    /**
      * Abandon the sharding item, if it has not started yet, so that it never runs.
      *
      * @return whether the sharding item has been abandoned by this call

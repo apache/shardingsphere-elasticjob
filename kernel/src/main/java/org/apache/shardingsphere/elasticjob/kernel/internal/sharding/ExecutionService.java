@@ -17,9 +17,9 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 
-import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverNode;
 import com.google.common.base.Strings;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverNode;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
@@ -28,6 +28,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStora
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -105,10 +106,12 @@ public final class ExecutionService {
         if (jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(runningNode))) {
             jobNodeStorage.removeJobNodeIfExisted(runningNode);
         }
-        // The executing failover node of an item which was kept for a graceful shutdown is left behind by the instance. The item is no longer executing, so it is cleared too.
-        String executingFailoverNode = FailoverNode.getExecutingFailoverNode(item);
-        if (jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(executingFailoverNode))) {
-            jobNodeStorage.removeJobNodeIfExisted(executingFailoverNode);
+        // The failover nodes of an item which the instance took over, and which it returns without finishing, are left behind otherwise. The item is no longer
+        // executing, so they are cleared too, under the same ownership check as the running node.
+        for (String each : Arrays.asList(FailoverNode.getExecutingFailoverNode(item), FailoverNode.getExecutionFailoverNode(item))) {
+            if (jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(each))) {
+                jobNodeStorage.removeJobNodeIfExisted(each);
+            }
         }
     }
     
