@@ -176,7 +176,7 @@ final class ShardingItemExecution {
     /**
      * Mark that the job has returned for the sharding item, whether it succeeded or failed.
      *
-     * @return whether the running node which was kept for the sharding item has to be released now
+     * @return whether the sharding item was kept at the completion of its execution, so its running node and its failover have to be completed now
      */
     synchronized boolean markReturned() {
         state = State.RETURNED;

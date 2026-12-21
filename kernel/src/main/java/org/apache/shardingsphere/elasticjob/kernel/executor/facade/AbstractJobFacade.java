@@ -148,14 +148,7 @@ abstract class AbstractJobFacade implements JobFacade {
      */
     @Override
     public void registerJobCompleted(final ShardingContexts shardingContexts) {
-        try {
-            executionService.registerJobCompleted(shardingContexts);
-        } finally {
-            // The items have run, so their failover is completed even if the registry center fails the removal of their running nodes.
-            if (configService.load(true).isFailover()) {
-                failoverService.updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
-            }
-        }
+        runThenCompleteFailover(shardingContexts, () -> executionService.registerJobCompleted(shardingContexts));
     }
     
     /**
@@ -165,12 +158,36 @@ abstract class AbstractJobFacade implements JobFacade {
      */
     @Override
     public void registerShardingItemsCompleted(final ShardingContexts shardingContexts) {
+        runThenCompleteFailover(shardingContexts, () -> executionService.registerShardingItemsCompleted(shardingContexts));
+    }
+    
+    // The items have run, so their failover is completed even if the registry center fails the removal of their running nodes. A failure of the completion
+    // does not hide the failure of the removal, which is the one reported.
+    private void runThenCompleteFailover(final ShardingContexts shardingContexts, final Runnable runningNodesRemoval) {
         try {
-            executionService.registerShardingItemsCompleted(shardingContexts);
-        } finally {
-            if (configService.load(true).isFailover()) {
-                failoverService.updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
-            }
+            runningNodesRemoval.run();
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            completeFailoverAfterFailure(shardingContexts, ex);
+            throw ex;
+        }
+        completeFailover(shardingContexts);
+    }
+    
+    private void completeFailoverAfterFailure(final ShardingContexts shardingContexts, final RuntimeException failure) {
+        try {
+            completeFailover(shardingContexts);
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            failure.addSuppressed(ex);
+        }
+    }
+    
+    private void completeFailover(final ShardingContexts shardingContexts) {
+        if (configService.load(true).isFailover()) {
+            failoverService.updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
         }
     }
     

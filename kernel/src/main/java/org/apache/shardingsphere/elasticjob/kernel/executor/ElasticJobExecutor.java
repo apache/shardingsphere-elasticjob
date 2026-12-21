@@ -89,6 +89,11 @@ public final class ElasticJobExecutor {
     
     private final AtomicInteger rejectedTaskCount = new AtomicInteger();
     
+    private final Object runningLock = new Object();
+    
+    // Guarded by runningLock.
+    private int executionsInProgress;
+    
     private volatile Thread shuttingDownThread;
     
     public ElasticJobExecutor(final ElasticJob elasticJob, final JobConfiguration jobConfig, final JobFacade jobFacade) {
@@ -113,6 +118,15 @@ public final class ElasticJobExecutor {
      */
     public void execute() {
         JobConfiguration jobConfig = jobFacade.loadJobConfiguration(true);
+        beginExecution();
+        try {
+            executeJob(jobConfig);
+        } finally {
+            endExecution(jobConfig.getJobName());
+        }
+    }
+    
+    private void executeJob(final JobConfiguration jobConfig) {
         executorServiceReloader.reloadIfNecessary(jobConfig);
         jobErrorHandlerReloader.reloadIfNecessary(jobConfig);
         JobErrorHandler jobErrorHandler = jobErrorHandlerReloader.getJobErrorHandler();
@@ -143,11 +157,11 @@ public final class ElasticJobExecutor {
             // CHECKSTYLE:ON
             jobErrorHandler.handleException(jobConfig.getJobName(), cause);
         }
-        execute(jobConfig, shardingContexts, getExecutionSource(shardingContexts.getTaskId()), connectionVersion);
+        executeItems(jobConfig, shardingContexts, getExecutionSource(shardingContexts.getTaskId()), connectionVersion);
         // Misfired executions are not started once the job is shut down, they are left to the next run of the job.
         while (!isShuttingDown() && jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())) {
             jobFacade.clearMisfire(shardingContexts.getShardingItemParameters().keySet());
-            execute(jobConfig, shardingContexts, ExecutionSource.MISFIRE, connectionVersion);
+            executeItems(jobConfig, shardingContexts, ExecutionSource.MISFIRE, connectionVersion);
         }
         jobFacade.failoverIfNecessary();
         jobFacade.postJobStateEvent();
@@ -160,13 +174,33 @@ public final class ElasticJobExecutor {
         }
     }
     
-    private void execute(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource,
-                         final long connectionVersion) {
+    // The job is running while an execution is in progress, and while a sharding item which an execution kept is still executing. The number of executions in
+    // progress and the running flag are changed under runningLock, so that a sharding item which returns does not reset the flag of an execution which has
+    // begun meanwhile.
+    private void beginExecution() {
+        synchronized (runningLock) {
+            executionsInProgress++;
+        }
+    }
+    
+    private void endExecution(final String jobName) {
+        synchronized (runningLock) {
+            executionsInProgress--;
+            resetJobRunningIfIdle(jobName, Collections.emptySet());
+        }
+    }
+    
+    // The job is not running any more once no execution is in progress and no sharding item is executing, unless the job is being shut down. The excluded
+    // threads are the ones which are about to stop executing. The caller holds runningLock.
+    private void resetJobRunningIfIdle(final String jobName, final Collection<Thread> excludedThreads) {
+        if (0 == executionsInProgress && !isShuttingDown() && !isProcessingItems(excludedThreads)) {
+            JobRegistry.getInstance().setJobRunning(jobName, false);
+        }
+    }
+    
+    private void executeItems(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource,
+                              final long connectionVersion) {
         if (shardingContexts.getShardingItemParameters().isEmpty()) {
-            // Sharding items kept by an earlier execution may still be running, in which case the job stays running. Otherwise it is not running any more, and must not be left so.
-            if (!isProcessingItems(Collections.emptySet())) {
-                JobRegistry.getInstance().setJobRunning(jobConfig.getJobName(), false);
-            }
             jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, String.format("Sharding item for job '%s' is empty.", jobConfig.getJobName()));
             return;
         }
@@ -514,6 +548,10 @@ public final class ElasticJobExecutor {
                 if (execution.markReturned()) {
                     releaseRunningNode(execution);
                     completeFailoverOfKeptItem(jobConfig, execution);
+                    // The job was kept running for the sharding item, so once the item has returned, the job is not running any more if nothing else executes.
+                    synchronized (runningLock) {
+                        resetJobRunningIfIdle(jobConfig.getJobName(), Collections.singleton(Thread.currentThread()));
+                    }
                 }
             }
         } finally {

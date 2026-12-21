@@ -55,6 +55,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -202,12 +203,25 @@ class ShardingJobFacadeTest {
     
     @Test
     void assertRegisterJobCompletedUpdatesFailoverWhenRunningNodesCannotBeRemoved() {
-        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap());
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.singletonMap(0, "A"));
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
         doThrow(new IllegalStateException("The registry center is unavailable.")).when(executionService).registerJobCompleted(shardingContexts);
         assertThrows(IllegalStateException.class, () -> shardingJobFacade.registerJobCompleted(shardingContexts));
         // The items have run, so their failover is completed all the same.
         verify(failoverService).updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
+    }
+    
+    @Test
+    void assertRegisterJobCompletedReportsFailureOfRunningNodesRemovalWhenFailoverCompletionFails() {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.singletonMap(0, "A"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        IllegalStateException removalFailure = new IllegalStateException("The running nodes cannot be removed.");
+        doThrow(removalFailure).when(executionService).registerJobCompleted(shardingContexts);
+        doThrow(new IllegalStateException("The failover cannot be completed.")).when(failoverService).updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
+        IllegalStateException actual = assertThrows(IllegalStateException.class, () -> shardingJobFacade.registerJobCompleted(shardingContexts));
+        assertSame(removalFailure, actual);
+        assertThat(actual.getSuppressed().length, is(1));
+        assertThat(actual.getSuppressed()[0].getMessage(), is("The failover cannot be completed."));
     }
     
     @Test

@@ -1178,6 +1178,8 @@ class ElasticJobExecutorTest {
             return stuckJob.answer(invocation);
         }).when(jobItemExecutor).process(any(), any(), any(), any());
         String jobInstanceId = addJobInstanceToRegistry();
+        // The running flag is set by the registration of the execution, which the facade mock does not do.
+        JobRegistry.getInstance().setJobRunning("test_job", true);
         try {
             Thread executeThread = new Thread(elasticJobExecutor::execute);
             executeThread.start();
@@ -1190,15 +1192,18 @@ class ElasticJobExecutorTest {
                 assertFalse(executeThread.isAlive());
                 verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(0))));
                 verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
+                // The job is still running, as the sharding item it kept is executing.
+                assertTrue(JobRegistry.getInstance().isJobRunning("test_job"));
             } finally {
                 stuckJob.release();
             }
             // Sharding item 1 returns after the execution has ended, so nobody runs it on this instance any more, and its running node is released. As it has
-            // returned, its failover is completed too, so that it is not taken over again.
+            // returned, its failover is completed too, so that it is not taken over again, and the job is not running any more.
             Awaitility.await().atMost(5L, TimeUnit.SECONDS).untilAsserted(() -> {
                 verify(jobFacade).releaseRunningNodeIfOwned(1, jobInstanceId);
                 verify(jobFacade).updateFailoverCompleteIfOwned(1, jobInstanceId);
             });
+            Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> !JobRegistry.getInstance().isJobRunning("test_job"));
         } finally {
             JobRegistry.getInstance().shutdown("test_job");
         }
