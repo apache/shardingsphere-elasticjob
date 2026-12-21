@@ -48,6 +48,8 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
      */
     public static final String REG_CENTER_CONTEXT_KEY = "elasticjob.reg.center";
     
+    // Set by the Quartz properties of the scheduler, as the name of the Quartz scheduler is not the name of the job.
+    @Setter
     private String jobName;
     
     @Getter(AccessLevel.NONE)
@@ -61,7 +63,6 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
     
     @Override
     public void initialize(final String name, final Scheduler scheduler, final ClassLoadHelper classLoadHelper) throws SchedulerException {
-        jobName = scheduler.getSchedulerName();
         this.scheduler = scheduler;
         registerShutdownHook();
     }

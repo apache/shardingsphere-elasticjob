@@ -369,6 +369,7 @@ public final class JobScheduler {
         // Quartz returns the scheduler of the same name from its repository, so schedulers of one job would share a Quartz scheduler, and the shutdown of an
         // older one would shut the newer one down. Each scheduler therefore has its own name.
         result.put("org.quartz.scheduler.instanceName", getJobConfig().getJobName() + "_" + UUID.randomUUID());
+        result.put("org.quartz.plugin.shutdownhook.jobName", getJobConfig().getJobName());
         result.put("org.quartz.jobStore.misfireThreshold", "1");
         result.put("org.quartz.plugin.shutdownhook.class", JobShutdownHookPlugin.class.getName());
         result.put("org.quartz.plugin.shutdownhook.cleanShutdown", Boolean.TRUE.toString());
