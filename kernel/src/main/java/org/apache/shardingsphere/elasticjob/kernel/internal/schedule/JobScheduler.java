@@ -283,11 +283,16 @@ public final class JobScheduler {
         return currentController.get();
     }
     
-    // Another scheduler of the same job which is created while this one shuts down supersedes it, so the shared resources of the job are only released by the
-    // scheduler which is still the current one. It stays superseded after the other scheduler shuts down, so it does not run the job any more.
+    // A scheduler is current while the job registry holds it. Another scheduler of the job which is registered while this one shuts down means it is not current,
+    // even though the registry is empty for a moment in between. While no scheduler is registered, a scheduler is current unless it has been superseded, so a
+    // superseded scheduler does not run the job any more after the scheduler which replaced it shuts down.
     private boolean isCurrent() {
-        JobScheduleController current = getCurrentController();
-        return null == current || !current.isSuperseded();
+        JobScheduleController self = getCurrentController();
+        if (null == self) {
+            return true;
+        }
+        JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobConfig.getJobName());
+        return null == registered ? !self.isSuperseded() : registered == self;
     }
     
     private JobScheduleController createJobScheduleController() {

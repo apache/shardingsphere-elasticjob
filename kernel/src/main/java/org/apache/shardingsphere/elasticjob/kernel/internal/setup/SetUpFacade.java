@@ -84,18 +84,40 @@ public final class SetUpFacade {
      * @param enabled enable job on startup
      */
     public void registerStartUpInfo(final boolean enabled) {
-        // The listeners of the job belong to the scheduler which is current now, so the listeners of an older scheduler are replaced.
-        listenerManager.takeOverListeners();
-        listenerManager.startAllListeners();
-        leaderService.electLeader();
-        serverService.persistOnline(enabled);
-        instanceService.persistOnline();
-        // Other instances may have removed the server node as an offline one before the instance node was persisted
-        serverService.persistOnlineIfAbsent(enabled);
-        if (!reconcileService.isRunning()) {
-            reconcileService.startAsync();
+        String previousServerStatus = serverService.getServerStatus();
+        boolean takenOver = false;
+        boolean started = false;
+        try {
+            // The listeners of the job belong to the scheduler which is current now, so the listeners of an older scheduler are replaced.
+            listenerManager.takeOverListeners();
+            takenOver = true;
+            listenerManager.startAllListeners();
+            leaderService.electLeader();
+            serverService.persistOnline(enabled);
+            instanceService.persistOnline();
+            // Other instances may have removed the server node as an offline one before the instance node was persisted
+            serverService.persistOnlineIfAbsent(enabled);
+            if (!reconcileService.isRunning()) {
+                reconcileService.startAsync();
+            }
+            serverService.removeOfflineServers();
+            started = true;
+        } finally {
+            if (!started) {
+                rollbackStartUp(takenOver, previousServerStatus);
+            }
         }
-        serverService.removeOfflineServers();
+    }
+    
+    // A scheduler which fails to start must not leave its listeners and its server status behind. The takeover has removed the listeners of the scheduler it
+    // replaces, so the listeners which this scheduler has started are removed, and that scheduler is not registered again by this rollback. The status of the
+    // server node is restored, because an operator may have enabled or disabled the server before.
+    private void rollbackStartUp(final boolean takenOver, final String previousServerStatus) {
+        if (takenOver) {
+            regCenter.removeConnStateListener("/" + jobName);
+            regCenter.removeDataListeners("/" + jobName);
+        }
+        serverService.restoreServerStatus(previousServerStatus);
     }
     
     /**

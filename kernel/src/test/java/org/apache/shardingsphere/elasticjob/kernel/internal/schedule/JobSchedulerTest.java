@@ -39,6 +39,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -186,6 +187,35 @@ class JobSchedulerTest {
         } finally {
             oldScheduler.shutdown();
         }
+    }
+    
+    @Test
+    void assertOldSchedulerIsNotCurrentWhenNewSchedulerIsRegisteredWhileOldOneShutsDown() throws SchedulerException {
+        stubJobConfiguration("window_job");
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("window_job"));
+        Scheduler oldQuartzScheduler = quartzSchedulersOf("window_job").get(0);
+        // The registry forgets the old scheduler before its controller is shut down, which JobRegistry#shutdown does outside the job lock. The new scheduler is
+        // registered in that window, so the old scheduler must not remove the instance and the leader of the new one.
+        JobRegistry.getInstance().shutdown("window_job", oldScheduler.getJobScheduleController(), null, false);
+        JobScheduler newScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("window_job"));
+        Scheduler newQuartzScheduler = null;
+        for (Scheduler each : quartzSchedulersOf("window_job")) {
+            if (each != oldQuartzScheduler) {
+                newQuartzScheduler = each;
+            }
+        }
+        try {
+            assertNotNull(newQuartzScheduler);
+            assertFalse(isCurrentOf(oldQuartzScheduler));
+            assertTrue(isCurrentOf(newQuartzScheduler));
+        } finally {
+            newScheduler.shutdown();
+            oldScheduler.shutdown();
+        }
+    }
+    
+    private boolean isCurrentOf(final Scheduler quartzScheduler) throws SchedulerException {
+        return ((BooleanSupplier) quartzScheduler.getContext().get(JobShutdownHookPlugin.CURRENT_SCHEDULER_CONTEXT_KEY)).getAsBoolean();
     }
     
     @Test

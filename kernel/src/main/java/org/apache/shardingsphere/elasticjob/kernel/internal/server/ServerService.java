@@ -63,6 +63,32 @@ public final class ServerService {
     }
     
     /**
+     * Get the status of the server node of this instance.
+     *
+     * @return status of the server node, null if the node is absent
+     */
+    public String getServerStatus() {
+        return jobNodeStorage.getJobNodeData(getServerNodePath());
+    }
+    
+    /**
+     * Restore the status of the server node of this instance, which a scheduler which failed to start may have overwritten.
+     *
+     * @param status status of the server node before, null if the node was absent
+     */
+    public void restoreServerStatus(final String status) {
+        if (null == status) {
+            jobNodeStorage.removeJobNodeIfExisted(getServerNodePath());
+        } else {
+            jobNodeStorage.fillJobNode(getServerNodePath(), status);
+        }
+    }
+    
+    private String getServerNodePath() {
+        return serverNode.getServerNode(JobRegistry.getInstance().getJobInstance(jobName).getServerIp());
+    }
+    
+    /**
      * Persist online status of job server only if the server node is absent.
      *
      * <p>
