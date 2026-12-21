@@ -133,7 +133,8 @@ public final class JobRegistry {
      */
     StartUpState snapshotStartUpState(final String jobName) {
         try (JobLock ignored = acquireJobLock(jobName)) {
-            return new StartUpState(regCenterMap.get(jobName), jobInstanceMap.get(jobName), currentShardingTotalCountMap.get(jobName));
+            return new StartUpState(regCenterMap.get(jobName), jobInstanceMap.get(jobName), currentShardingTotalCountMap.get(jobName),
+                    regCenterConnectionStateMap.get(jobName));
         }
     }
     
@@ -175,6 +176,7 @@ public final class JobRegistry {
         }
         restoreValue(jobInstanceMap, jobName, previousStartUpState.jobInstance);
         restoreValue(currentShardingTotalCountMap, jobName, previousStartUpState.currentShardingTotalCount);
+        restoreValue(regCenterConnectionStateMap, jobName, previousStartUpState.regCenterConnectionState);
     }
     
     private <T> void restoreValue(final Map<String, T> map, final String jobName, final T previousValue) {
@@ -392,7 +394,7 @@ public final class JobRegistry {
     }
     
     /**
-     * Registry state of a job which a scheduler of the job writes when it registers its start up info.
+     * Registry state of a job which a scheduler of the job writes when it registers its start up info, and the connection state its listeners keep.
      */
     @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
     static final class StartUpState {
@@ -402,6 +404,12 @@ public final class JobRegistry {
         private final JobInstance jobInstance;
         
         private final Integer currentShardingTotalCount;
+        
+        private final RegistryCenterConnectionState regCenterConnectionState;
+        
+        static StartUpState empty() {
+            return new StartUpState(null, null, null, null);
+        }
     }
     
     /**

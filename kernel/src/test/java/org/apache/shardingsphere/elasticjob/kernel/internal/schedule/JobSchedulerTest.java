@@ -271,9 +271,23 @@ class JobSchedulerTest {
             assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("shut_takeover_job")));
             // Only the failed call is made: the listeners of the shut down scheduler are not started again.
             verify(regCenter, times(1)).watch(anyString(), any(), any());
+            // The registry state of the job is released, as the shutdown of the job releases it, so the registry center of the shut down scheduler is not kept.
+            assertNull(JobRegistry.getInstance().getRegCenter("shut_takeover_job"));
+            verify(regCenter).evictCacheData("/shut_takeover_job");
         } finally {
             oldScheduler.shutdown();
         }
+    }
+    
+    @Test
+    void assertRollbackRemovesDataListenersWhenRemovingConnectionStateListenerFails() {
+        stubJobConfiguration("step_job");
+        // The takeover of the listeners fails at its first step, so the rollback runs. Each of its steps is tried on its own, so the data listeners are removed
+        // although the connection state listener cannot be removed.
+        doThrow(new RegException(new IllegalStateException("Registry center is unavailable."))).when(regCenter).removeConnStateListener(anyString());
+        assertThrows(RegException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("step_job")));
+        verify(regCenter).removeDataListeners("/step_job");
+        assertNull(JobRegistry.getInstance().getJobScheduleController("step_job"));
     }
     
     private static boolean isInstanceOrLeaderPath(final String path, final String jobName) {
