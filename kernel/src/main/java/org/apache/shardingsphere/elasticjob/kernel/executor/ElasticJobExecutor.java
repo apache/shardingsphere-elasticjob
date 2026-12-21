@@ -169,7 +169,7 @@ public final class ElasticJobExecutor {
         rejectedTaskCount.set(0);
         // The running nodes are written only while the connection is the one the execution began with. Once it has changed, the sharding items are fenced, and
         // another instance may have taken them over and written its own running nodes, which must not be overwritten.
-        if (connectionVersion == jobFacade.getRegistryCenterConnectionVersion()) {
+        if (isConnectionUnchangedSince(connectionVersion)) {
             jobFacade.registerJobBegin(shardingContexts);
         }
         String taskId = shardingContexts.getTaskId();
@@ -201,7 +201,7 @@ public final class ElasticJobExecutor {
                 // An interruption caused by the loss of the registry center connection is not restored, as it was meant for the sharding items, and the registry
                 // center calls which follow the job, such as the failover, need a thread which is not interrupted. The connection version tells such an
                 // interruption apart: it changes with the connection, and unlike a flag shared by the executions of the job, it is not reset by an overlapping one.
-                if (interrupted && connectionVersion == jobFacade.getRegistryCenterConnectionVersion()) {
+                if (interrupted && isConnectionUnchangedSince(connectionVersion)) {
                     Thread.currentThread().interrupt();
                 }
             }
@@ -238,7 +238,7 @@ public final class ElasticJobExecutor {
                 }
                 if (each.isFenced()) {
                     itemErrorMessages.putIfAbsent(each.getItem(), ExceptionUtils.transform(new JobSystemException(
-                            "Sharding item %d of job '%s' is not run, as its registry center connection has changed or it is not assigned to this instance.",
+                            "Sharding item %d of job '%s' is not run, as it is not confirmed to be assigned to this instance under the current registry center connection.",
                             each.getItem(), shardingContexts.getJobName())));
                 } else {
                     itemErrorMessages.putIfAbsent(each.getItem(), ExceptionUtils.transform(new InterruptedException(String.format(
@@ -257,7 +257,7 @@ public final class ElasticJobExecutor {
         } finally {
             // A job which is not shut down is not running any more, even if no sharding item has finished, e.g. as the thread executing it was interrupted.
             // The job keeps running while a kept sharding item is still executing, as the running node of the item is kept for it.
-            // The flag is reset even if the registry center fails the calls above, as a job which is left running misfires from then on.
+            // The flag is reset even if the registry center fails the calls above, as a job which is left running can neither fail over nor be triggered manually.
             if (finishedItemParameters.size() != executions.size() && !hasKeptItem && !isShuttingDown()) {
                 JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), false);
             }
@@ -528,6 +528,11 @@ public final class ElasticJobExecutor {
             return false;
         }
         return execution.markStarted();
+    }
+    
+    // Whether the registry center connection was available when the execution began, and has not changed since.
+    private boolean isConnectionUnchangedSince(final long connectionVersion) {
+        return JobFacade.UNAVAILABLE_CONNECTION_VERSION != connectionVersion && connectionVersion == jobFacade.getRegistryCenterConnectionVersion();
     }
     
     // A sharding item whose fencing cannot be checked, for example as the registry center fails, is fenced too, as it must not run without the check.

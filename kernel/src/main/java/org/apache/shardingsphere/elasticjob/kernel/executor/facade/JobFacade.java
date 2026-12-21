@@ -36,6 +36,11 @@ import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEven
 public interface JobFacade {
     
     /**
+     * Version of the registry center connection while it is unavailable. An execution which began with this version is fenced.
+     */
+    long UNAVAILABLE_CONNECTION_VERSION = -1L;
+    
+    /**
      * Load job configuration.
      * 
      * @param fromCache load from cache or not

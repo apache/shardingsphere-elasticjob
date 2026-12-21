@@ -149,6 +149,20 @@ class ShardingJobFacadeTest {
     }
     
     @Test
+    void assertIsExecutionFencedWhenConnectionChangesWhileOwnerIsRead() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
+        when(shardingService.getShardingItemInstance(0)).thenReturn("127.0.0.1@-@0");
+        when(failoverService.getFailoverInstance(0)).thenAnswer(invocation -> {
+            // The connection is reconnected after the owner has been read, so the execution is fenced all the same.
+            JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+            return null;
+        });
+        assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
     void assertIsExecutionFencedWhenShardingItemIsFailingOverToAnotherInstance() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
         long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();

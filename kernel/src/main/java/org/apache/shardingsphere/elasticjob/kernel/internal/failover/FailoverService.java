@@ -101,9 +101,18 @@ public final class FailoverService {
      * @param items sharding items of failover execution completed
      */
     public void updateFailoverComplete(final Collection<Integer> items) {
+        // The failover nodes of an item which another instance has taken over belong to that instance, so they are removed only if they belong to this job
+        // instance. Without a job instance the job is shut down, and its failover nodes are removed as they are.
+        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
         for (int each : items) {
-            jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getExecutionFailoverNode(each));
-            jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getExecutingFailoverNode(each));
+            removeFailoverNodeIfOwned(FailoverNode.getExecutionFailoverNode(each), jobInstance);
+            removeFailoverNodeIfOwned(FailoverNode.getExecutingFailoverNode(each), jobInstance);
+        }
+    }
+    
+    private void removeFailoverNodeIfOwned(final String node, final JobInstance jobInstance) {
+        if (null == jobInstance || jobInstance.getJobInstanceId().equals(jobNodeStorage.getJobNodeDataDirectly(node))) {
+            jobNodeStorage.removeJobNodeIfExisted(node);
         }
     }
     

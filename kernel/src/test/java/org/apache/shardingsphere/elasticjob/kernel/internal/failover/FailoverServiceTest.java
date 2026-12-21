@@ -216,9 +216,25 @@ class FailoverServiceTest {
     
     @Test
     void assertUpdateFailoverComplete() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failover")).thenReturn("127.0.0.1@-@0");
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failovering")).thenReturn("127.0.0.1@-@0");
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/failover")).thenReturn("127.0.0.1@-@0");
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/failovering")).thenReturn("127.0.0.1@-@0");
         failoverService.updateFailoverComplete(Arrays.asList(0, 1));
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failover");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failovering");
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/failover");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/failovering");
+    }
+    
+    @Test
+    void assertUpdateFailoverCompleteKeepsFailoverOfAnotherInstance() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failover")).thenReturn("127.0.0.1@-@1");
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failovering")).thenReturn("127.0.0.1@-@1");
+        failoverService.updateFailoverComplete(Arrays.asList(0));
+        // The item has been taken over by another instance, so its failover nodes are not removed, as they belong to that instance.
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted("sharding/0/failover");
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted("sharding/0/failovering");
     }
     
     @Test

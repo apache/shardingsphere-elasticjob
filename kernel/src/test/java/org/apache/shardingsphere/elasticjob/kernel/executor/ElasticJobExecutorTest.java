@@ -241,6 +241,57 @@ class ElasticJobExecutorTest {
     }
     
     @Test
+    void assertExecuteDoesNotRegisterJobBeginWhenConnectionIsUnavailable() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.getRegistryCenterConnectionVersion()).thenReturn(JobFacade.UNAVAILABLE_CONNECTION_VERSION);
+        when(jobFacade.isExecutionFenced(anyLong(), anyInt())).thenReturn(true);
+        elasticJobExecutor.execute();
+        // The running nodes cannot be written while the registry center is unavailable, and the sharding items of the execution are fenced.
+        verify(jobFacade, never()).registerJobBegin(shardingContexts);
+        verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertOverlappingExecutionDoesNotRestoreInterruptionOfConnectionLoss() throws InterruptedException {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        // The overlapping execution is misfired, so it returns before it processes any sharding item.
+        when(jobFacade.misfireIfRunning(shardingContexts.getShardingItemParameters().keySet())).thenReturn(false, true);
+        AtomicLong connectionVersion = new AtomicLong(0L);
+        when(jobFacade.getRegistryCenterConnectionVersion()).thenAnswer(invocation -> connectionVersion.get());
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch overlappingExecutionReturned = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            started.countDown();
+            try {
+                Thread.sleep(TimeUnit.MINUTES.toMillis(1L));
+            } catch (final InterruptedException ignored) {
+                // The item ignores the interruption and keeps the interrupted status until the overlapping execution has returned.
+                Thread.currentThread().interrupt();
+                Uninterruptibles.awaitUninterruptibly(overlappingExecutionReturned);
+            }
+            return null;
+        }).when(jobItemExecutor).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+        AtomicBoolean interruptedStatusAfterExecute = new AtomicBoolean(true);
+        Thread executingThread = new Thread(() -> {
+            elasticJobExecutor.execute();
+            interruptedStatusAfterExecute.set(Thread.currentThread().isInterrupted());
+        });
+        executingThread.start();
+        assertTrue(started.await(10L, TimeUnit.SECONDS));
+        connectionVersion.set(1L);
+        elasticJobExecutor.interruptRunningItems();
+        elasticJobExecutor.execute();
+        overlappingExecutionReturned.countDown();
+        executingThread.join(TimeUnit.SECONDS.toMillis(10L));
+        assertFalse(executingThread.isAlive());
+        // The overlapping execution must not reset the interruption of the connection loss, which the executing thread must not restore.
+        assertFalse(interruptedStatusAfterExecute.get());
+    }
+    
+    @Test
     void assertInterruptRunningItemsInterruptsExecutingShardingItem() throws InterruptedException {
         ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
         prepareForIsNotMisfire(jobFacade, shardingContexts);

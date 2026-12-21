@@ -64,8 +64,6 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 abstract class AbstractJobFacade implements JobFacade {
     
-    private static final long UNAVAILABLE_CONNECTION_VERSION = -1L;
-    
     private final ConfigurationService configService;
     
     private final ShardingService shardingService;
@@ -283,7 +281,9 @@ abstract class AbstractJobFacade implements JobFacade {
         String jobInstanceId = jobInstance.getJobInstanceId();
         String failoverInstance = failoverService.getFailoverInstance(shardingItem);
         // A sharding item which is failing over belongs to the instance which takes it over, whatever the sharding has assigned it to.
-        return null == failoverInstance ? !isAssignedBySharding(shardingItem, jobInstanceId) : !jobInstanceId.equals(failoverInstance);
+        boolean fenced = null == failoverInstance ? !isAssignedBySharding(shardingItem, jobInstanceId) : !jobInstanceId.equals(failoverInstance);
+        // The connection may change while the owner is read, so the version is checked again after it, and a change in between fences the execution as well.
+        return fenced || connectionVersion != getRegistryCenterConnectionVersion();
     }
     
     /**

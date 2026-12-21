@@ -61,7 +61,8 @@ public final class ExecutionService {
             // CHECKSTYLE:OFF
         } catch (final RuntimeException ex) {
             // CHECKSTYLE:ON
-            // The execution does not begin when the registry center fails the writes, so the job is not left running, or it would misfire from then on.
+            // The execution does not begin when the registry center fails the writes, so the job is not left running, as a running job can neither fail over
+            // nor be triggered manually, and its running nodes are not cleared on reconnection.
             JobRegistry.getInstance().setJobRunning(jobName, false);
             throw ex;
         }
@@ -77,12 +78,30 @@ public final class ExecutionService {
             return;
         }
         String jobInstanceId = jobInstance.getJobInstanceId();
-        for (int each : shardingContexts.getShardingItemParameters().keySet()) {
-            if (jobConfig.isFailover()) {
-                jobNodeStorage.fillJobNode(ShardingNode.getRunningNode(each), jobInstanceId);
-            } else {
-                jobNodeStorage.fillEphemeralJobNode(ShardingNode.getRunningNode(each), jobInstanceId);
+        List<Integer> writtenItems = new ArrayList<>(shardingContexts.getShardingItemParameters().size());
+        try {
+            for (int each : shardingContexts.getShardingItemParameters().keySet()) {
+                if (jobConfig.isFailover()) {
+                    jobNodeStorage.fillJobNode(ShardingNode.getRunningNode(each), jobInstanceId);
+                } else {
+                    jobNodeStorage.fillEphemeralJobNode(ShardingNode.getRunningNode(each), jobInstanceId);
+                }
+                writtenItems.add(each);
             }
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            // The execution does not begin, so the running nodes written so far are released, as far as they still belong to this job instance.
+            for (int each : writtenItems) {
+                try {
+                    releaseRunningNodeIfOwned(each, jobInstanceId);
+                    // CHECKSTYLE:OFF
+                } catch (final RuntimeException suppressed) {
+                    // CHECKSTYLE:ON
+                    ex.addSuppressed(suppressed);
+                }
+            }
+            throw ex;
         }
     }
     
@@ -128,8 +147,30 @@ public final class ExecutionService {
         if (!configService.load(true).isMonitorExecution()) {
             return;
         }
+        // The running node of a sharding item may belong to another instance by now, if the item has been taken over, so it is removed only if it belongs to
+        // this job instance. Without a job instance the job is shut down, and its running nodes are removed as they are.
+        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+        RuntimeException failure = null;
         for (int each : shardingContexts.getShardingItemParameters().keySet()) {
-            jobNodeStorage.removeJobNodeIfExisted(ShardingNode.getRunningNode(each));
+            try {
+                if (null == jobInstance) {
+                    jobNodeStorage.removeJobNodeIfExisted(ShardingNode.getRunningNode(each));
+                } else {
+                    releaseRunningNodeIfOwned(each, jobInstance.getJobInstanceId());
+                }
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                // The other running nodes are still removed, so that a failure leaves as few of them behind as possible.
+                if (null == failure) {
+                    failure = ex;
+                } else {
+                    failure.addSuppressed(ex);
+                }
+            }
+        }
+        if (null != failure) {
+            throw failure;
         }
     }
     
