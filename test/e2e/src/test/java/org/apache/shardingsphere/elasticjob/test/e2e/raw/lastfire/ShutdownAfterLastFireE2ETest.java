@@ -21,7 +21,6 @@ import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.setup.SetUpFacade;
-import org.apache.shardingsphere.elasticjob.test.e2e.raw.BaseE2ETest;
 import org.apache.shardingsphere.elasticjob.test.e2e.raw.fixture.job.E2EFixtureJobImpl;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
@@ -35,12 +34,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 
-class ShutdownAfterLastFireE2ETest extends BaseE2ETest {
+class ShutdownAfterLastFireE2ETest extends BaseLastFireE2ETest {
     
     private final SetUpFacade setUpFacade;
     
     ShutdownAfterLastFireE2ETest() {
-        super(TestType.SCHEDULE, new E2EFixtureJobImpl());
+        super(new E2EFixtureJobImpl());
         // The job is scheduled in setUp, so the spy is installed before the job can fire, however long the setup takes.
         Object jobScheduler = ReflectionUtils.getFieldValue(getJobBootstrap(), "jobScheduler");
         setUpFacade = spy((SetUpFacade) ReflectionUtils.getFieldValue(jobScheduler, "setUpFacade"));
@@ -49,11 +48,12 @@ class ShutdownAfterLastFireE2ETest extends BaseE2ETest {
     
     @Override
     protected JobConfiguration getJobConfiguration(final String jobName) {
-        return JobConfiguration.newBuilder(jobName, 1).cron(OneShotCron.createFiringAfterSeconds(5)).shutdownAfterLastFire(true).overwrite(true).build();
+        return JobConfiguration.newBuilder(jobName, 1).cron(OneShotCron.NEVER_FIRING).shutdownAfterLastFire(true).overwrite(true).build();
     }
     
     @Test
-    void assertJobIsShutdownAfterLastFire() {
+    void assertJobIsShutdownAfterLastFire() throws InterruptedException {
+        setOneShotFireTime(5);
         assertFalse(JobRegistry.getInstance().isShutdown(getJobName()));
         assertTrue(hasLiveThreadOfJob());
         String instanceId = JobRegistry.getInstance().getJobInstance(getJobName()).getJobInstanceId();
@@ -65,8 +65,9 @@ class ShutdownAfterLastFireE2ETest extends BaseE2ETest {
     }
     
     @Test
-    void assertJobIsShutdownWhenLastFireIsMissed() {
+    void assertJobIsShutdownWhenLastFireIsMissed() throws InterruptedException {
         ((ScheduleJobBootstrap) getJobBootstrap()).pause();
+        setOneShotFireTime(5);
         long lastFireTimePassed = System.currentTimeMillis() + 7000L;
         Awaitility.await().atMost(15L, TimeUnit.SECONDS).until(() -> System.currentTimeMillis() > lastFireTimePassed);
         assertFalse(JobRegistry.getInstance().isShutdown(getJobName()));
@@ -76,7 +77,8 @@ class ShutdownAfterLastFireE2ETest extends BaseE2ETest {
     }
     
     @Test
-    void assertShutdownAgainAfterShutdownAfterLastFire() {
+    void assertShutdownAgainAfterShutdownAfterLastFire() throws InterruptedException {
+        setOneShotFireTime(5);
         Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> JobRegistry.getInstance().isShutdown(getJobName()));
         assertDoesNotThrow(() -> getJobBootstrap().shutdown());
         assertDoesNotThrow(() -> getJobBootstrap().shutdown());
@@ -84,7 +86,8 @@ class ShutdownAfterLastFireE2ETest extends BaseE2ETest {
     }
     
     @Test
-    void assertReleaseResourcesOnceWhenShutDownAfterLastFire() {
+    void assertReleaseResourcesOnceWhenShutDownAfterLastFire() throws InterruptedException {
+        setOneShotFireTime(5);
         Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> JobRegistry.getInstance().isShutdown(getJobName()));
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> !hasLiveThreadOfJob());
         verify(setUpFacade).tearDown();
