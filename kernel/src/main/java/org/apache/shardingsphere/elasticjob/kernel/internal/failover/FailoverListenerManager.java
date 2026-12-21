@@ -17,12 +17,14 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.failover;
 
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.internal.instance.GracefulShutdownNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.AbstractListenerManager;
@@ -80,6 +82,7 @@ public final class FailoverListenerManager extends AbstractListenerManager {
         addDataListener(new JobCrashedJobListener());
         addDataListener(new FailoverSettingsChangedJobListener());
         addDataListener(new LegacyCrashedRunningItemListener());
+        addDataListener(new GracefulShutdownJobListener());
     }
     
     private boolean isFailoverEnabled() {
@@ -101,7 +104,8 @@ public final class FailoverListenerManager extends AbstractListenerManager {
                     return;
                 }
                 // The sharding items which the instance still executes when it shuts down gracefully are not taken over by either branch below.
-                // The resharding which the removal of the instance triggers assigns them again, once the instance has released their running nodes.
+                // The resharding which the removal of the instance triggers assigns them again, once the instance has released their running nodes, and
+                // GracefulShutdownJobListener takes them over if it never does.
                 Collection<Integer> executingItems = instanceService.getGracefulShutdownItems(jobInstanceId);
                 List<Integer> failoverItems = failoverService.getFailoveringItems(jobInstanceId);
                 if (!failoverItems.isEmpty()) {
@@ -125,6 +129,39 @@ public final class FailoverListenerManager extends AbstractListenerManager {
         private void failoverCrashedItems(final String jobInstanceId, final Collection<Integer> executingItems) {
             for (int each : shardingService.getCrashedShardingItems(jobInstanceId)) {
                 if (!executingItems.contains(each)) {
+                    failoverService.setCrashedFailoverFlag(each);
+                    failoverService.failoverIfNecessary();
+                }
+            }
+        }
+    }
+    
+    // The graceful shutdown node is ephemeral, so it is removed only once the instance which wrote it is gone, and the instance can no longer release the
+    // sharding items it still executed. Their running nodes keep the resharding from running them, so they are taken over here, as the crashed items are.
+    class GracefulShutdownJobListener implements DataChangedEventListener {
+        
+        @Override
+        public void onChange(final DataChangedEvent event) {
+            String gracefulShutdownPath = "/" + jobName + "/" + GracefulShutdownNode.ROOT + "/";
+            if (JobRegistry.getInstance().isShutdown(jobName) || Type.DELETED != event.getType() || !event.getKey().startsWith(gracefulShutdownPath)) {
+                return;
+            }
+            String jobInstanceId = event.getKey().substring(gracefulShutdownPath.length());
+            if (jobInstanceId.equals(JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId())) {
+                return;
+            }
+            JobConfiguration jobConfig;
+            try {
+                jobConfig = configService.load(true);
+            } catch (final JobConfigurationException ignored) {
+                // The job configuration has been removed, so there is nothing to fail over.
+                return;
+            }
+            if (!jobConfig.isFailover()) {
+                return;
+            }
+            for (int each = 0; each < jobConfig.getShardingTotalCount(); each++) {
+                if (executionService.isRunningOwnedBy(each, jobInstanceId)) {
                     failoverService.setCrashedFailoverFlag(each);
                     failoverService.failoverIfNecessary();
                 }

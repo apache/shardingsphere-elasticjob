@@ -1124,18 +1124,13 @@ class ElasticJobExecutorTest {
     
     @Test
     @Timeout(10)
-    void assertExecuteRemovesQueuedShardingItemsOfFailoverJobWithInterruptedFlagWhenInterrupted() throws InterruptedException, ExecutionException, TimeoutException {
+    void assertExecuteReleasesQueuedShardingItemsOfFailoverJobWhenInterrupted() throws InterruptedException, ExecutionException, TimeoutException {
         ShardingContexts shardingContexts = createMultipleShardingContexts();
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         StuckJob stuckJob = new StuckJob(false, 0);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
         String jobInstanceId = addJobInstanceToRegistry();
         ElasticJobExecutor executor = createExecutorWithTimeout(0L, "SINGLE_THREAD", true);
-        List<Boolean> removalInterruptedFlags = Collections.synchronizedList(new LinkedList<>());
-        doAnswer(invocation -> {
-            removalInterruptedFlags.add(Thread.currentThread().isInterrupted());
-            return null;
-        }).when(jobFacade).registerShardingItemsCompleted(any());
         try {
             Thread executeThread = new Thread(executor::execute);
             executeThread.start();
@@ -1144,19 +1139,17 @@ class ElasticJobExecutorTest {
                 executeThread.interrupt();
                 executeThread.join(TimeUnit.SECONDS.toMillis(5L));
                 assertFalse(executeThread.isAlive());
-                // Sharding item 1 is queued behind the stuck sharding item 0. It is never run by this job instance. Its running node is removed the way master
-                // removes it on an interrupted job, with the interrupted flag set, so the registry center decides: ZooKeeper keeps it for the failover of another
-                // instance to take over, and the registry centers which do not ignore the removal remove it.
-                verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(1))));
-                assertThat(removalInterruptedFlags, is(Collections.singletonList(true)));
-                verify(jobFacade, never()).releaseRunningNodeIfOwned(eq(1), anyString());
+                // Sharding item 1 is queued behind the stuck sharding item 0. It is never run by this job instance, and its running node is released by its owner,
+                // whatever the registry center does with an interrupted thread.
+                verify(jobFacade).releaseRunningNodeIfOwned(1, jobInstanceId);
+                verify(jobFacade, never()).registerShardingItemsCompleted(any());
             } finally {
                 stuckJob.release();
             }
             awaitExecutorIdle(executor);
             verify(jobItemExecutor, times(1)).process(any(), any(), any(), any());
             Awaitility.await().atMost(5L, TimeUnit.SECONDS).untilAsserted(() -> verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId));
-            verify(jobFacade, never()).releaseRunningNodeIfOwned(eq(1), anyString());
+            verify(jobFacade, times(1)).releaseRunningNodeIfOwned(1, jobInstanceId);
         } finally {
             JobRegistry.getInstance().shutdown("test_job");
         }
@@ -1164,19 +1157,19 @@ class ElasticJobExecutorTest {
     
     @Test
     @Timeout(10)
-    void assertExecuteRemovesRunningNodesOfShardingItemsOfFailoverJobWhenPoolIsShutDown() {
+    void assertExecuteReleasesRunningNodesOfShardingItemsOfFailoverJobWhenPoolIsShutDown() {
         ShardingContexts shardingContexts = createMultipleShardingContexts();
         prepareForIsNotMisfire(jobFacade, shardingContexts);
-        addJobInstanceToRegistry();
+        String jobInstanceId = addJobInstanceToRegistry();
         ElasticJobExecutor executor = createExecutorWithTimeout(0L, null, true);
         try {
             executor.shutdown();
             executor.execute();
             verify(jobItemExecutor, never()).process(any(), any(), any(), any());
-            // Neither sharding item runs on this job instance. Their running nodes are removed the way master removes them on a job which is not interrupted.
-            verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().size() == 2
-                    && each.getShardingItemParameters().containsKey(0) && each.getShardingItemParameters().containsKey(1)));
-            verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
+            // Neither sharding item runs on this job instance, and their running nodes are released by their owner.
+            verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId);
+            verify(jobFacade).releaseRunningNodeIfOwned(1, jobInstanceId);
+            verify(jobFacade, never()).registerShardingItemsCompleted(any());
             verify(jobFacade, never()).registerJobCompleted(shardingContexts);
         } finally {
             JobRegistry.getInstance().shutdown("test_job");

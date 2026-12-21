@@ -45,6 +45,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -95,7 +96,7 @@ class FailoverListenerManagerTest {
     @Test
     void assertStart() {
         failoverListenerManager.start();
-        verify(jobNodeStorage, times(3)).addDataListener(ArgumentMatchers.any(DataChangedEventListener.class));
+        verify(jobNodeStorage, times(4)).addDataListener(ArgumentMatchers.any(DataChangedEventListener.class));
     }
     
     @Test
@@ -283,5 +284,41 @@ class FailoverListenerManagerTest {
     void assertLegacyCrashedRunningItemListenerWhenJobInstanceAbsent() {
         failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "", ""));
         verifyNoInteractions(instanceNode);
+    }
+    
+    @Test
+    void assertGracefulShutdownJobListenerTakesOverItemsWhichDeletedInstanceStillRuns() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        when(executionService.isRunningOwnedBy(0, "127.0.0.1@-@1")).thenReturn(true);
+        when(executionService.isRunningOwnedBy(1, "127.0.0.1@-@1")).thenReturn(false);
+        when(executionService.isRunningOwnedBy(2, "127.0.0.1@-@1")).thenReturn(true);
+        failoverListenerManager.new GracefulShutdownJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/graceful-shutdown/127.0.0.1@-@1", ""));
+        verify(failoverService).setCrashedFailoverFlag(0);
+        verify(failoverService).setCrashedFailoverFlag(2);
+        verify(failoverService, times(2)).failoverIfNecessary();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertGracefulShutdownJobListenerKeepsItemsReleasedByDeletedInstance() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        failoverListenerManager.new GracefulShutdownJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/graceful-shutdown/127.0.0.1@-@1", ""));
+        verify(failoverService, never()).setCrashedFailoverFlag(anyInt());
+        verify(failoverService, never()).failoverIfNecessary();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertGracefulShutdownJobListenerWhenFailoverDisabled() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        failoverListenerManager.new GracefulShutdownJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/graceful-shutdown/127.0.0.1@-@1", ""));
+        verify(failoverService, never()).failoverIfNecessary();
+        JobRegistry.getInstance().shutdown("test_job");
     }
 }

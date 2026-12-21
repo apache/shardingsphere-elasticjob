@@ -23,6 +23,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.config.Configuration
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -266,6 +268,28 @@ class ExecutionServiceTest {
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.2@-@1");
         executionService.releaseRunningNodeIfOwned(0, "127.0.0.1@-@1");
         verify(jobNodeStorage, times(0)).removeJobNodeIfExisted(any());
+    }
+    
+    @Test
+    void assertReleaseFailoverNodesOwnedByJobInstance() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@1");
+        when(jobNodeStorage.getJobNodeDataDirectly(FailoverNode.getExecutingFailoverNode(0))).thenReturn("127.0.0.1@-@1");
+        when(jobNodeStorage.getJobNodeDataDirectly(FailoverNode.getExecutionFailoverNode(0))).thenReturn("127.0.0.1@-@1");
+        executionService.releaseRunningNodeIfOwned(0, "127.0.0.1@-@1");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/running");
+        verify(jobNodeStorage).removeJobNodeIfExisted(FailoverNode.getExecutingFailoverNode(0));
+        verify(jobNodeStorage).removeJobNodeIfExisted(FailoverNode.getExecutionFailoverNode(0));
+    }
+    
+    @Test
+    void assertKeepFailoverNodesOwnedByOtherJobInstance() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@1");
+        when(jobNodeStorage.getJobNodeDataDirectly(FailoverNode.getExecutingFailoverNode(0))).thenReturn("127.0.0.2@-@1");
+        when(jobNodeStorage.getJobNodeDataDirectly(FailoverNode.getExecutionFailoverNode(0))).thenReturn("127.0.0.2@-@1");
+        executionService.releaseRunningNodeIfOwned(0, "127.0.0.1@-@1");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/running");
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted(FailoverNode.getExecutingFailoverNode(0));
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted(FailoverNode.getExecutionFailoverNode(0));
     }
     
     private ShardingContexts getShardingContext() {

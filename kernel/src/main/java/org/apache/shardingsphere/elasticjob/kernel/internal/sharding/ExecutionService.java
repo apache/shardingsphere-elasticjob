@@ -115,6 +115,17 @@ public final class ExecutionService {
         }
     }
     
+    /**
+     * Judge whether the running node of a sharding item belongs to the job instance.
+     * 
+     * @param item sharding item
+     * @param jobInstanceId job instance ID
+     * @return whether the running node belongs to the job instance
+     */
+    public boolean isRunningOwnedBy(final int item, final String jobInstanceId) {
+        return jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getRunningNode(item)));
+    }
+    
     private void removeRunningNodes(final ShardingContexts shardingContexts) {
         if (!configService.load(true).isMonitorExecution()) {
             return;
