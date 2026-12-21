@@ -50,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -338,10 +339,12 @@ class JobSchedulerTest {
         stubJobConfiguration("newer_job");
         AtomicBoolean failNextWatch = new AtomicBoolean();
         AtomicReference<JobScheduler> newer = new AtomicReference<>();
+        AtomicReference<JobInstance> newerInstance = new AtomicReference<>();
         doAnswer(invocation -> {
             if (failNextWatch.getAndSet(false)) {
                 // A newer scheduler registers over the failed one while the failed one starts, and the failed one fails afterwards.
                 newer.set(new JobScheduler(regCenter, fooJob, createJobConfiguration("newer_job")));
+                newerInstance.set(JobRegistry.getInstance().getJobInstance("newer_job"));
                 clearInvocations(regCenter);
                 throw new IllegalStateException("Registry center is unavailable.");
             }
@@ -353,6 +356,8 @@ class JobSchedulerTest {
             assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("newer_job")));
             // The newer scheduler keeps the registry state, its listeners and its instance, which the failed one does not remove.
             assertThat(JobRegistry.getInstance().getJobScheduleController("newer_job"), is(newer.get().getJobScheduleController()));
+            assertNotNull(newerInstance.get());
+            assertSame(newerInstance.get(), JobRegistry.getInstance().getJobInstance("newer_job"));
             verify(regCenter, never()).removeDataListeners("/newer_job");
             verify(regCenter, never()).removeConnStateListener("/newer_job");
             verify(regCenter, never()).remove(argThat(path -> path.startsWith("/newer_job/instances/")));
@@ -368,8 +373,9 @@ class JobSchedulerTest {
         AtomicBoolean failNextWatch = new AtomicBoolean();
         doAnswer(invocation -> {
             if (failNextWatch.getAndSet(false)) {
-                // The job is shut down while the new scheduler starts, and the new scheduler fails afterwards.
+                // The job is shut down while the new scheduler starts, the connection state is recorded as unavailable, and the new scheduler fails afterwards.
                 JobRegistry.getInstance().shutdown("shut_job");
+                JobRegistry.getInstance().markRegistryCenterUnavailable("shut_job");
                 throw new IllegalStateException("Registry center is unavailable.");
             }
             return null;
@@ -382,10 +388,32 @@ class JobSchedulerTest {
             assertNull(JobRegistry.getInstance().getJobScheduleController("shut_job"));
             assertNull(JobRegistry.getInstance().getRegCenter("shut_job"));
             assertNull(JobRegistry.getInstance().getJobInstance("shut_job"));
+            assertEquals(OptionalLong.of(0L), JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("shut_job"));
             assertTrue(oldScheduler.getJobScheduleController().isSuperseded());
         } finally {
             oldScheduler.shutdown();
         }
+    }
+    
+    @Test
+    void assertRemoveListenersOfFailedSchedulerWhenNewerOneIsShutDownMeanwhile() {
+        stubJobConfiguration("nested_job");
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                // A newer scheduler registers over the failed one and shuts down again while the failed one starts, and the failed one fails afterwards.
+                new JobScheduler(regCenter, fooJob, createJobConfiguration("nested_job")).shutdown();
+                clearInvocations(regCenter);
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        failNextWatch.set(true);
+        assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("nested_job")));
+        assertNull(JobRegistry.getInstance().getJobScheduleController("nested_job"));
+        // Nothing else owns the listeners of the job now, so the failed scheduler removes them as it fails.
+        verify(regCenter).removeConnStateListener("/nested_job");
+        verify(regCenter).removeDataListeners("/nested_job");
     }
     
     private static boolean isInstanceOrLeaderPath(final String path, final String jobName) {

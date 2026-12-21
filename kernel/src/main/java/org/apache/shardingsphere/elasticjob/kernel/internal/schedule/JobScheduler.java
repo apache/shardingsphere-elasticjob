@@ -334,7 +334,7 @@ public final class JobScheduler {
     // The scheduler which failed to start is never returned. It is unregistered and the registry state it wrote is restored, so the scheduler it replaces is the
     // current one again and can still remove its instance when it shuts down. A replaced scheduler which is shut down is not restored, so the registry state of
     // the job is released as its shutdown releases it. Nothing else of the job in this JVM would remove the instance and the leader which the failed scheduler may
-    // have written, so they are removed here in that case.
+    // have written, so they are removed here in that case, unless the job was shut down meanwhile, as then the instance is no longer held (see removeInstanceAndLeader).
     private void discardFailedJobScheduleController(final String jobName, final JobScheduleController failed, final JobScheduleController previous,
                                                     final JobRegistry.StartUpState previousStartUpState) {
         // The constructor releases the listeners which it has bound, once, as it fails. The shutdown of the failed scheduler must not release them again.

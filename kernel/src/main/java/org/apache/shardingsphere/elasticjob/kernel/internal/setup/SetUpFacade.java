@@ -155,8 +155,9 @@ public final class SetUpFacade {
     // so that a failing one does not keep the others from running. The status of the server node is restored, because an operator may have enabled or disabled
     // the server before, and it is only restored when this scheduler has written it.
     private void rollbackStartUp(final boolean serverStatusWritten, final String previousServerStatus) {
-        // A newer scheduler of the job which registered meanwhile owns the listeners and the server status of the job, so they are left alone.
-        if (!isCurrentScheduler.getAsBoolean()) {
+        // A newer scheduler of the job which is registered meanwhile owns the listeners and the server status of the job, so they are left alone. Once that one has
+        // shut down, nothing is registered and nothing else owns them, so the failed scheduler removes them as usual.
+        if (null != JobRegistry.getInstance().getJobScheduleController(jobName) && !isCurrentScheduler.getAsBoolean()) {
             return;
         }
         rollbackStep(() -> regCenter.removeConnStateListener("/" + jobName), "remove the connection state listener");
