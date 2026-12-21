@@ -259,6 +259,8 @@ public final class JobRegistry {
      * @param beforeShutdown task to run before unregistering the job schedule controller, null if none
      */
     public void shutdown(final String jobName, final JobScheduleController expectedJobScheduleController, final Runnable beforeShutdown) {
+        JobScheduleController jobScheduleController;
+        CoordinatorRegistryCenter regCenter;
         try (JobLock ignored = acquireJobLock(jobName)) {
             if (null != expectedJobScheduleController && schedulerMap.get(jobName) != expectedJobScheduleController) {
                 return;
@@ -270,11 +272,15 @@ public final class JobRegistry {
             if (null != expectedJobScheduleController && schedulerMap.get(jobName) != expectedJobScheduleController) {
                 return;
             }
-            JobScheduleController jobScheduleController = schedulerMap.remove(jobName);
-            CoordinatorRegistryCenter regCenter = regCenterMap.remove(jobName);
-            if (null != jobScheduleController) {
-                jobScheduleController.shutdown();
-            }
+            jobScheduleController = schedulerMap.remove(jobName);
+            regCenter = regCenterMap.remove(jobName);
+        }
+        // The controller is shut down without the job lock. Its shutdown waits for the Quartz shutdown plugins, which take the job lock, and the
+        // controller lock is always taken before the job lock, so holding the job lock here could deadlock with them.
+        if (null != jobScheduleController) {
+            jobScheduleController.shutdown();
+        }
+        try (JobLock ignored = acquireJobLock(jobName)) {
             // A new scheduler of the job registered meanwhile keeps the cache data and the registrations, which it uses.
             if (schedulerMap.containsKey(jobName)) {
                 return;
