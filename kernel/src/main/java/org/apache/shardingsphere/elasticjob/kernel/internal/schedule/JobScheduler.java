@@ -330,18 +330,25 @@ public final class JobScheduler {
                 setUpFacade.removeInstanceAndLeader();
             }
         } finally {
-            JobRegistry.getInstance().restoreJobScheduleController(jobName, failed, alive, restoredStartUpState);
-            if (null != alive) {
-                // The failed scheduler has removed the listeners of the job from this JVM, so the replaced one starts them again. The original failure is the one to
-                // report, so a failure to start them is only logged, as an error, because the replaced scheduler keeps running without them.
-                try {
-                    alive.startListeners();
-                    // CHECKSTYLE:OFF
-                } catch (final RuntimeException ex) {
-                    // CHECKSTYLE:ON
-                    log.error("Failed to start the listeners of the restored scheduler of job '{}', which keeps running without them.", jobName, ex);
+            try {
+                JobRegistry.getInstance().restoreJobScheduleController(jobName, failed, alive, restoredStartUpState);
+            } finally {
+                if (null != alive) {
+                    restartListenersOf(jobName, alive);
                 }
             }
+        }
+    }
+    
+    // The failed scheduler has removed the listeners of the job from this JVM, so the replaced one starts them again. The original failure is the one to report, so a
+    // failure to start them is only logged, as an error, because the replaced scheduler keeps running without them.
+    private void restartListenersOf(final String jobName, final JobScheduleController alive) {
+        try {
+            alive.startListeners();
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.error("Failed to start the listeners of the restored scheduler of job '{}', which keeps running without them.", jobName, ex);
         }
     }
     

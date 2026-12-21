@@ -133,8 +133,7 @@ public final class JobRegistry {
      */
     StartUpState snapshotStartUpState(final String jobName) {
         try (JobLock ignored = acquireJobLock(jobName)) {
-            return new StartUpState(regCenterMap.get(jobName), jobInstanceMap.get(jobName), currentShardingTotalCountMap.get(jobName),
-                    regCenterConnectionStateMap.get(jobName));
+            return new StartUpState(regCenterMap.get(jobName), jobInstanceMap.get(jobName), currentShardingTotalCountMap.get(jobName));
         }
     }
     
@@ -168,15 +167,16 @@ public final class JobRegistry {
     
     private void restoreStartUpState(final String jobName, final StartUpState previousStartUpState) {
         if (null == previousStartUpState.regCenter) {
-            // The registry center of the failed scheduler is released as shutdown does, so the cache data of the job is evicted.
+            // The registry center of the failed scheduler is released as shutdown does, so the cache data of the job is evicted. The connection state is released
+            // too, so that a connection event which a failed scheduler has recorded does not stay. A live replaced scheduler keeps its own connection state.
             Optional.ofNullable(regCenterMap.remove(jobName)).ifPresent(regCenter -> regCenter.evictCacheData("/" + jobName));
             ListenerNotifierManager.getInstance().removeJobNotifyExecutor(jobName);
+            regCenterConnectionStateMap.remove(jobName);
         } else {
             regCenterMap.put(jobName, previousStartUpState.regCenter);
         }
         restoreValue(jobInstanceMap, jobName, previousStartUpState.jobInstance);
         restoreValue(currentShardingTotalCountMap, jobName, previousStartUpState.currentShardingTotalCount);
-        restoreValue(regCenterConnectionStateMap, jobName, previousStartUpState.regCenterConnectionState);
     }
     
     private <T> void restoreValue(final Map<String, T> map, final String jobName, final T previousValue) {
@@ -394,7 +394,7 @@ public final class JobRegistry {
     }
     
     /**
-     * Registry state of a job which a scheduler of the job writes when it registers its start up info, and the connection state its listeners keep.
+     * Registry state of a job which a scheduler of the job writes when it registers its start up info.
      */
     @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
     static final class StartUpState {
@@ -405,10 +405,8 @@ public final class JobRegistry {
         
         private final Integer currentShardingTotalCount;
         
-        private final RegistryCenterConnectionState regCenterConnectionState;
-        
         static StartUpState empty() {
-            return new StartUpState(null, null, null, null);
+            return new StartUpState(null, null, null);
         }
     }
     

@@ -283,11 +283,35 @@ class JobSchedulerTest {
     void assertRollbackRemovesDataListenersWhenRemovingConnectionStateListenerFails() {
         stubJobConfiguration("step_job");
         // The takeover of the listeners fails at its first step, so the rollback runs. Each of its steps is tried on its own, so the data listeners are removed
-        // although the connection state listener cannot be removed.
+        // although the connection state listener cannot be removed. The takeover does not reach its own removal of the data listeners, so it is the rollback which
+        // removes them, once.
         doThrow(new RegException(new IllegalStateException("Registry center is unavailable."))).when(regCenter).removeConnStateListener(anyString());
         assertThrows(RegException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("step_job")));
         verify(regCenter).removeDataListeners("/step_job");
         assertNull(JobRegistry.getInstance().getJobScheduleController("step_job"));
+    }
+    
+    @Test
+    void assertKeepConnectionStateRecordedWhileNewSchedulerFailsToStart() {
+        stubJobConfiguration("connection_job");
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                // The registry center becomes unavailable while the new scheduler starts, and the new scheduler fails afterwards.
+                JobRegistry.getInstance().markRegistryCenterUnavailable("connection_job");
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("connection_job"));
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("connection_job")));
+            // The old scheduler is alive, and the connection state recorded while the new one started is kept, so the connection is still unavailable.
+            assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("connection_job").isPresent());
+        } finally {
+            oldScheduler.shutdown();
+        }
     }
     
     private static boolean isInstanceOrLeaderPath(final String path, final String jobName) {
