@@ -41,6 +41,7 @@ import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent.
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
+import org.awaitility.core.ConditionTimeoutException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -142,6 +143,14 @@ class ElasticJobExecutorTest {
     @AfterEach
     void tearDown() {
         timeoutExecutors.forEach(ElasticJobExecutor::shutdown);
+        // The sharding items which a test released may still be leaving their executor. The one which leaves last resets the running state of the job, which
+        // the next test may be asserting on, so the executors are given a moment to go idle. A test which keeps an item stuck is not failed here.
+        try {
+            Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> !elasticJobExecutor.isProcessingItems(Collections.emptySet())
+                    && timeoutExecutors.stream().noneMatch(each -> each.isProcessingItems(Collections.emptySet())));
+        } catch (final ConditionTimeoutException ignored) {
+            // Some sharding item is still executing, which the test has left stuck on purpose.
+        }
     }
     
     private JobConfiguration createJobConfiguration() {

@@ -167,7 +167,7 @@ abstract class AbstractJobFacade implements JobFacade {
         try {
             runningNodesRemoval.run();
             // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
+        } catch (final RuntimeException | Error ex) {
             // CHECKSTYLE:ON
             completeFailoverAfterFailure(shardingContexts, ex);
             throw ex;
@@ -175,11 +175,11 @@ abstract class AbstractJobFacade implements JobFacade {
         completeFailover(shardingContexts);
     }
     
-    private void completeFailoverAfterFailure(final ShardingContexts shardingContexts, final RuntimeException failure) {
+    private void completeFailoverAfterFailure(final ShardingContexts shardingContexts, final Throwable failure) {
         try {
             completeFailover(shardingContexts);
             // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
+        } catch (final RuntimeException | Error ex) {
             // CHECKSTYLE:ON
             failure.addSuppressed(ex);
         }

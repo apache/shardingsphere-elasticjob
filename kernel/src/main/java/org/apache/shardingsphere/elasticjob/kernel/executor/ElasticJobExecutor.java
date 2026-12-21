@@ -186,14 +186,14 @@ public final class ElasticJobExecutor {
     private void endExecution(final String jobName) {
         synchronized (runningLock) {
             executionsInProgress--;
-            resetJobRunningIfIdle(jobName, Collections.emptySet());
+            resetJobRunningIfIdle(jobName);
         }
     }
     
-    // The job is not running any more once no execution is in progress and no sharding item is executing, unless the job is being shut down. The excluded
-    // threads are the ones which are about to stop executing. The caller holds runningLock.
-    private void resetJobRunningIfIdle(final String jobName, final Collection<Thread> excludedThreads) {
-        if (0 == executionsInProgress && !isShuttingDown() && !isProcessingItems(excludedThreads)) {
+    // The job is not running any more once no execution is in progress and no sharding item is executing, unless the job is being shut down. The caller holds
+    // runningLock.
+    private void resetJobRunningIfIdle(final String jobName) {
+        if (0 == executionsInProgress && !isShuttingDown() && !isProcessingItems(Collections.emptySet())) {
             JobRegistry.getInstance().setJobRunning(jobName, false);
         }
     }
@@ -251,7 +251,8 @@ public final class ElasticJobExecutor {
     // removeRunningNodesOfNotStartedItems.
     private void reportCompletion(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,
                                   final boolean itemsAwaited, final boolean interrupted, final Map<Integer, String> itemErrorMessages) {
-        // A fenced sharding item is not completed as the job is, as the job would then complete the failover of an item which has not run.
+        // A fenced sharding item is not completed as the job is, as the job would then complete the failover of an item which has not run. A sharding item which
+        // timed out is awaited too, so it is reported as completed even if its thread keeps running after the cancellation, as it is on master.
         if (itemsAwaited && executions.stream().noneMatch(ShardingItemExecution::isFenced)) {
             jobFacade.registerJobCompleted(shardingContexts);
             return;
@@ -548,14 +549,19 @@ public final class ElasticJobExecutor {
                 if (execution.markReturned()) {
                     releaseRunningNode(execution);
                     completeFailoverOfKeptItem(jobConfig, execution);
-                    // The job was kept running for the sharding item, so once the item has returned, the job is not running any more if nothing else executes.
-                    synchronized (runningLock) {
-                        resetJobRunningIfIdle(jobConfig.getJobName(), Collections.singleton(Thread.currentThread()));
-                    }
                 }
             }
         } finally {
+            leaveProcessingItems(jobConfig.getJobName());
+        }
+    }
+    
+    // The thread leaves the sharding items being processed, and the job is reset to not running if that was the last one. The removal and the check are under
+    // runningLock together, so that two sharding items which return at the same time cannot both see the other one, and neither reset the job.
+    private void leaveProcessingItems(final String jobName) {
+        synchronized (runningLock) {
             itemProcessingThreads.remove(Thread.currentThread());
+            resetJobRunningIfIdle(jobName);
         }
     }
     
