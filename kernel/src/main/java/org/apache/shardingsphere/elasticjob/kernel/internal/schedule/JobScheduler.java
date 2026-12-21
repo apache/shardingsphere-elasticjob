@@ -76,8 +76,6 @@ import java.util.stream.Collectors;
 @Slf4j
 public final class JobScheduler {
     
-    private static final String JOB_EXECUTOR_DATA_MAP_KEY = "jobExecutor";
-    
     // The node which is also used to read the time of the registry center.
     private static final String PROBE_NODE = "systemTime/current";
     
@@ -354,7 +352,7 @@ public final class JobScheduler {
     
     private JobDetail createJobDetail() {
         JobDetail result = JobBuilder.newJob(LiteJob.class).withIdentity(getJobConfig().getJobName()).build();
-        result.getJobDataMap().put(JOB_EXECUTOR_DATA_MAP_KEY, jobExecutor);
+        result.getJobDataMap().put(JobScheduleController.JOB_EXECUTOR_DATA_MAP_KEY, jobExecutor);
         return result;
     }
     

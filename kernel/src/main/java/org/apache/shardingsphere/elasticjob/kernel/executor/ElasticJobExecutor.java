@@ -87,6 +87,8 @@ public final class ElasticJobExecutor {
     
     private final Set<Thread> itemProcessingThreads = ConcurrentHashMap.newKeySet();
     
+    private volatile boolean interruptedByConnectionLoss;
+    
     private final AtomicInteger rejectedTaskCount = new AtomicInteger();
     
     private volatile Thread shuttingDownThread;
@@ -112,6 +114,7 @@ public final class ElasticJobExecutor {
      * Execute job.
      */
     public void execute() {
+        interruptedByConnectionLoss = false;
         JobConfiguration jobConfig = jobFacade.loadJobConfiguration(true);
         executorServiceReloader.reloadIfNecessary(jobConfig);
         jobErrorHandlerReloader.reloadIfNecessary(jobConfig);
@@ -121,6 +124,8 @@ public final class ElasticJobExecutor {
         } catch (final JobExecutionEnvironmentException cause) {
             jobErrorHandler.handleException(jobConfig.getJobName(), cause);
         }
+        // The version is taken before the sharding contexts are read, so that a change of the connection in between fences the executions.
+        final long connectionVersion = jobFacade.getRegistryCenterConnectionVersion();
         ShardingContexts shardingContexts = jobFacade.getShardingContexts();
         jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_STAGING, String.format("Job '%s' execute begin.", jobConfig.getJobName()));
         if (jobFacade.misfireIfRunning(shardingContexts.getShardingItemParameters().keySet())) {
@@ -141,11 +146,11 @@ public final class ElasticJobExecutor {
             // CHECKSTYLE:ON
             jobErrorHandler.handleException(jobConfig.getJobName(), cause);
         }
-        execute(jobConfig, shardingContexts, getExecutionSource(shardingContexts.getTaskId()));
+        execute(jobConfig, shardingContexts, getExecutionSource(shardingContexts.getTaskId()), connectionVersion);
         // Misfired executions are not started once the job is shut down, they are left to the next run of the job.
         while (!isShuttingDown() && jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())) {
             jobFacade.clearMisfire(shardingContexts.getShardingItemParameters().keySet());
-            execute(jobConfig, shardingContexts, ExecutionSource.MISFIRE);
+            execute(jobConfig, shardingContexts, ExecutionSource.MISFIRE, connectionVersion);
         }
         jobFacade.failoverIfNecessary();
         jobFacade.postJobStateEvent();
@@ -158,7 +163,8 @@ public final class ElasticJobExecutor {
         }
     }
     
-    private void execute(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource) {
+    private void execute(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource,
+                         final long connectionVersion) {
         if (shardingContexts.getShardingItemParameters().isEmpty()) {
             jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, String.format("Sharding item for job '%s' is empty.", jobConfig.getJobName()));
             return;
@@ -173,7 +179,7 @@ public final class ElasticJobExecutor {
         boolean itemsAwaited = true;
         try {
             for (int each : shardingContexts.getShardingItemParameters().keySet()) {
-                executions.add(createExecution(jobConfig, shardingContexts, executionSource, each));
+                executions.add(createExecution(jobConfig, shardingContexts, executionSource, each, connectionVersion));
             }
             itemsAwaited = process(jobConfig, shardingContexts, executions, itemErrorMessages);
         } finally {
@@ -191,7 +197,9 @@ public final class ElasticJobExecutor {
                 jobFacade.postJobExecutorEvent(new JobExecutorEvent(jobConfig.getJobName(), executorServiceReloader.getActiveThreadCount(),
                         executorServiceReloader.getPoolSize(), executorServiceReloader.getWorkQueueSize(), rejectedTaskCount.get()));
             } finally {
-                if (interrupted) {
+                // An interruption by the connection loss is not restored, as it was meant for the sharding items, and the registry center calls which follow
+                // the job, such as the failover, need a thread which is not interrupted.
+                if (interrupted && !interruptedByConnectionLoss) {
                     Thread.currentThread().interrupt();
                 }
             }
@@ -203,7 +211,8 @@ public final class ElasticJobExecutor {
     // removeRunningNodesOfNotStartedItems.
     private void reportCompletion(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,
                                   final boolean itemsAwaited, final boolean interrupted, final Map<Integer, String> itemErrorMessages) {
-        if (itemsAwaited) {
+        // A fenced sharding item is not completed as the job is, as the job would then complete the failover of an item which has not run.
+        if (itemsAwaited && executions.stream().noneMatch(ShardingItemExecution::isFenced)) {
             jobFacade.registerJobCompleted(shardingContexts);
             return;
         }
@@ -216,7 +225,11 @@ public final class ElasticJobExecutor {
                 finishedItemParameters.put(each.getItem(), shardingContexts.getShardingItemParameters().get(each.getItem()));
             } else {
                 hasKeptItem |= ShardingItemExecution.Outcome.KEPT == outcome;
-                if (ShardingItemExecution.Outcome.NOT_RUN == outcome && jobConfig.isFailover()) {
+                if (each.isFenced()) {
+                    // A fenced sharding item may have been taken over by another instance, so its running node is released only if this instance still owns it.
+                    // Its failover is left as it is, so that the next run of the job takes it over again.
+                    releaseRunningNode(each);
+                } else if (ShardingItemExecution.Outcome.NOT_RUN == outcome && jobConfig.isFailover()) {
                     notStartedItemParameters.put(each.getItem(), shardingContexts.getShardingItemParameters().get(each.getItem()));
                 } else if (ShardingItemExecution.Outcome.NOT_RUN == outcome) {
                     releaseRunningNode(each);
@@ -310,12 +323,14 @@ public final class ElasticJobExecutor {
         }
     }
     
-    private ShardingItemExecution createExecution(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource, final int item) {
+    private ShardingItemExecution createExecution(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource,
+                                                  final int item, final long connectionVersion) {
         JobExecutionEvent startEvent = new JobExecutionEvent(IpUtils.getHostName(), IpUtils.getIp(), shardingContexts.getTaskId(), jobConfig.getJobName(), executionSource, item);
         ShardingItemExecution result = new ShardingItemExecution(item, startEvent);
         // The job instance which runs the sharding item, as it is written to the running node, so that the node is released only if it is still this one.
         JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobConfig.getJobName());
         result.setJobInstanceId(null == jobInstance ? null : jobInstance.getJobInstanceId());
+        result.setConnectionVersion(connectionVersion);
         return result;
     }
     
@@ -470,18 +485,47 @@ public final class ElasticJobExecutor {
     }
     
     private void processItem(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ShardingItemExecution execution, final Map<Integer, String> itemErrorMessages) {
-        if (!execution.markStarted()) {
-            // The sharding item has been abandoned before it started, so it never runs.
-            return;
-        }
+        // The thread is registered before the fencing is checked, so that an interruption on a connection loss either finds the thread, or is seen by the check.
         itemProcessingThreads.add(Thread.currentThread());
         try {
-            doProcessItem(jobConfig, shardingContexts, execution, itemErrorMessages);
-        } finally {
-            if (execution.markReturned()) {
-                releaseRunningNode(execution);
+            if (!startItem(shardingContexts, execution, itemErrorMessages)) {
+                return;
             }
+            try {
+                doProcessItem(jobConfig, shardingContexts, execution, itemErrorMessages);
+            } finally {
+                if (execution.markReturned()) {
+                    releaseRunningNode(execution);
+                }
+            }
+        } finally {
             itemProcessingThreads.remove(Thread.currentThread());
+        }
+    }
+    
+    // A fenced sharding item is abandoned, so that it never runs. A sharding item which has been abandoned before it started never runs either.
+    private boolean startItem(final ShardingContexts shardingContexts, final ShardingItemExecution execution, final Map<Integer, String> itemErrorMessages) {
+        if (isFenced(execution)) {
+            if (execution.abandonAsFenced()) {
+                log.warn("Job '{}' sharding item {} is not run, as the registry center connection has changed since the execution began, or the sharding item has "
+                        + "been assigned to another job instance.", shardingContexts.getJobName(), execution.getItem());
+                itemErrorMessages.putIfAbsent(execution.getItem(), String.format("Sharding item %d of job '%s' is not run, as the registry center connection "
+                        + "has changed, or the sharding item has been assigned to another job instance.", execution.getItem(), shardingContexts.getJobName()));
+            }
+            return false;
+        }
+        return execution.markStarted();
+    }
+    
+    // A sharding item whose fencing cannot be checked, for example as the registry center fails, is fenced too, as it must not run without the check.
+    private boolean isFenced(final ShardingItemExecution execution) {
+        try {
+            return jobFacade.isExecutionFenced(execution.getConnectionVersion(), execution.getItem());
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to check the fencing of sharding item {}, which is not run.", execution.getItem(), ex);
+            return true;
         }
     }
     
@@ -548,6 +592,24 @@ public final class ElasticJobExecutor {
         failureEvent.setFailureException(cause.getClass().getName());
         jobFacade.postJobExecutionEvent(failureEvent);
         itemErrorMessages.put(execution.getItem(), failureCause);
+    }
+    
+    /**
+     * Interrupt the threads which are processing sharding items, except the current one.
+     *
+     * <p>
+     * It is called when the registry center connection is lost. The sharding items which have not started are fenced, as the connection version changes,
+     * so they do not run afterwards. A sharding item whose job ignores the interruption keeps running until it returns.
+     * </p>
+     */
+    public void interruptRunningItems() {
+        interruptedByConnectionLoss = true;
+        Thread currentThread = Thread.currentThread();
+        for (Thread each : itemProcessingThreads) {
+            if (each != currentThread) {
+                each.interrupt();
+            }
+        }
     }
     
     /**

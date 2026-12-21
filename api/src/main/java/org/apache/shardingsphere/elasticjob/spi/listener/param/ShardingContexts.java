@@ -54,6 +54,9 @@ public final class ShardingContexts implements Serializable {
     @Setter
     private boolean allowSendJobEvent = true;
     
+    @Setter
+    private long fencingToken;
+    
     public ShardingContexts(final String taskId, final String jobName, final int shardingTotalCount, final String jobParameter,
                             final Map<Integer, String> shardingItemParameters, final int jobEventSamplingCount) {
         this.taskId = taskId;
@@ -71,6 +74,6 @@ public final class ShardingContexts implements Serializable {
      * @return sharding context
      */
     public ShardingContext createShardingContext(final int shardingItem) {
-        return new ShardingContext(jobName, taskId, shardingTotalCount, jobParameter, shardingItem, shardingItemParameters.get(shardingItem));
+        return new ShardingContext(jobName, taskId, shardingTotalCount, jobParameter, shardingItem, shardingItemParameters.get(shardingItem), fencingToken);
     }
 }

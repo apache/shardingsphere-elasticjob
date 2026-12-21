@@ -40,6 +40,13 @@ class ShardingContextsTest {
         assertThat(actual.getShardingParameter(), is(shardingContexts.getShardingItemParameters().get(1)));
     }
     
+    @Test
+    void assertCreateShardingContextWithFencingToken() {
+        ShardingContexts shardingContexts = createShardingContexts();
+        shardingContexts.setFencingToken(3L);
+        assertThat(shardingContexts.createShardingContext(1).getFencingToken(), is(3L));
+    }
+    
     private ShardingContexts createShardingContexts() {
         Map<Integer, String> map = new HashMap<>(2, 1F);
         map.put(0, "A");

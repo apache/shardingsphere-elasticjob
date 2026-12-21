@@ -22,6 +22,7 @@ import com.google.common.base.Strings;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.OptionalLong;
 import java.util.stream.Collectors;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
@@ -62,6 +63,8 @@ import lombok.extern.slf4j.Slf4j;
  */
 @Slf4j
 abstract class AbstractJobFacade implements JobFacade {
+    
+    private static final long UNAVAILABLE_CONNECTION_VERSION = -1L;
     
     private final ConfigurationService configService;
     
@@ -243,6 +246,55 @@ abstract class AbstractJobFacade implements JobFacade {
         for (ElasticJobListener each : elasticJobListeners) {
             each.afterJobExecuted(shardingContexts);
         }
+    }
+    
+    /**
+     * Get the version of the registry center connection of the job.
+     *
+     * @return version of the available registry center connection, or -1 if the registry center connection is unavailable
+     */
+    @Override
+    public long getRegistryCenterConnectionVersion() {
+        OptionalLong result = JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName);
+        return result.isPresent() ? result.getAsLong() : UNAVAILABLE_CONNECTION_VERSION;
+    }
+    
+    /**
+     * Judge whether an execution of a sharding item is fenced, so that the sharding item must not run.
+     *
+     * <p>
+     * The sharding item is fenced if the registry center connection has changed since the execution began, or if it is assigned to neither the local job
+     * instance by sharding nor by failover.
+     * </p>
+     *
+     * @param connectionVersion version of the registry center connection when the execution began
+     * @param shardingItem sharding item
+     * @return whether the execution of the sharding item is fenced
+     */
+    @Override
+    public boolean isExecutionFenced(final long connectionVersion, final int shardingItem) {
+        if (UNAVAILABLE_CONNECTION_VERSION == connectionVersion || connectionVersion != getRegistryCenterConnectionVersion()) {
+            return true;
+        }
+        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+        if (null == jobInstance) {
+            return true;
+        }
+        String jobInstanceId = jobInstance.getJobInstanceId();
+        String failoverInstance = failoverService.getFailoverInstance(shardingItem);
+        // A sharding item which is failing over belongs to the instance which takes it over, whatever the sharding has assigned it to.
+        return null == failoverInstance ? !isAssignedBySharding(shardingItem, jobInstanceId) : !jobInstanceId.equals(failoverInstance);
+    }
+    
+    /**
+     * Judge whether the sharding item is assigned to the job instance by sharding.
+     *
+     * @param shardingItem sharding item
+     * @param jobInstanceId job instance ID
+     * @return whether the sharding item is assigned to the job instance by sharding
+     */
+    protected boolean isAssignedBySharding(final int shardingItem, final String jobInstanceId) {
+        return jobInstanceId.equals(shardingService.getShardingItemInstance(shardingItem));
     }
     
     /**

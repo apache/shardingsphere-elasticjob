@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.executor.facade;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -108,6 +109,14 @@ class SingleShardingJobFacadeTest {
         ReflectionUtils.setFieldValue(singleShardingJobFacade, "failoverService", failoverService);
         ReflectionUtils.setFieldValue(singleShardingJobFacade, "jobNodeStorage", jobNodeStorage);
         ReflectionUtils.setFieldValue(singleShardingJobFacade, "instanceService", instanceService);
+    }
+    
+    @Test
+    void assertIsNotExecutionFencedWhenItemIsRunByRotationOfSingleSharding() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        long connectionVersion = singleShardingJobFacade.getRegistryCenterConnectionVersion();
+        assertFalse(singleShardingJobFacade.isExecutionFenced(connectionVersion, 0));
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test

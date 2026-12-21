@@ -114,6 +114,15 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
         }
     }
     
+    /**
+     * The sharding item of a single sharding job is run by the instance which the rotation of the next job instance selects, and the sharding does not record it.
+     * So the rotation decides whether the local instance runs it, and the sharding does not fence the execution.
+     */
+    @Override
+    protected boolean isAssignedBySharding(final int shardingItem, final String jobInstanceId) {
+        return true;
+    }
+    
     private void rotateNextJobInstanceIp() {
         JobConfiguration jobConfig = configService.load(true);
         JobInstance jobInst = JobRegistry.getInstance().getJobInstance(jobConfig.getJobName());

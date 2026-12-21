@@ -210,6 +210,16 @@ public final class FailoverService {
         }
     }
     
+    /**
+     * Get the job instance ID which the failover of the sharding item is assigned to.
+     *
+     * @param item sharding item
+     * @return job instance ID, or null if the sharding item is not failing over
+     */
+    public String getFailoverInstance(final int item) {
+        return jobNodeStorage.getJobNodeDataDirectly(FailoverNode.getExecutionFailoverNode(item));
+    }
+    
     class FailoverLeaderExecutionCallback implements LeaderExecutionCallback {
         
         @Override
@@ -227,6 +237,8 @@ public final class FailoverService {
         private void failover(final JobScheduleController jobScheduleController) {
             int crashedItem = Integer.parseInt(jobNodeStorage.getJobNodeChildrenKeys(FailoverNode.ITEMS_ROOT).get(0));
             log.debug("Failover job '{}' begin, crashed item '{}'", jobName, crashedItem);
+            // The crashed item is assigned to another instance, so the executions started from now on carry a larger fencing token.
+            shardingService.increaseFencingToken();
             jobNodeStorage.fillEphemeralJobNode(FailoverNode.getExecutionFailoverNode(crashedItem), JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId());
             jobNodeStorage.fillJobNode(FailoverNode.getExecutingFailoverNode(crashedItem), JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId());
             jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getItemsNode(crashedItem));

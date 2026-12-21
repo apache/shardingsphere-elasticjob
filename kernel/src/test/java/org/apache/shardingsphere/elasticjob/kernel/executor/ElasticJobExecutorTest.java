@@ -86,6 +86,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -145,6 +146,59 @@ class ElasticJobExecutorTest {
     private JobConfiguration createJobConfiguration() {
         return JobConfiguration.newBuilder("test_job", 3)
                 .cron("0/1 * * * * ?").shardingItemParameters("0=A,1=B,2=C").jobParameter("param").failover(true).misfire(false).jobErrorHandlerType("FOO").description("desc").build();
+    }
+    
+    @Test
+    void assertExecuteChecksFencingWithConnectionVersionOfExecution() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.getRegistryCenterConnectionVersion()).thenReturn(7L);
+        elasticJobExecutor.execute();
+        verify(jobFacade).isExecutionFenced(7L, shardingContexts.getShardingItemParameters().keySet().iterator().next());
+        verify(jobItemExecutor).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+    }
+    
+    @Test
+    void assertExecuteDoesNotRunFencedShardingItem() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.isExecutionFenced(anyLong(), anyInt())).thenReturn(true);
+        elasticJobExecutor.execute();
+        verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+        verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), anyString());
+    }
+    
+    @Test
+    void assertExecuteDoesNotRegisterJobCompletedForFencedShardingItem() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.isExecutionFenced(anyLong(), anyInt())).thenReturn(true);
+        elasticJobExecutor.execute();
+        // The running node of a fenced sharding item may belong to another instance by now, so the job must not remove the nodes of all its items.
+        verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+    }
+    
+    @Test
+    void assertInterruptRunningItemsInterruptsExecutingShardingItem() throws InterruptedException {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch interrupted = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            started.countDown();
+            try {
+                Thread.sleep(TimeUnit.MINUTES.toMillis(1L));
+            } catch (final InterruptedException ignored) {
+                interrupted.countDown();
+            }
+            return null;
+        }).when(jobItemExecutor).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+        Thread executingThread = new Thread(elasticJobExecutor::execute);
+        executingThread.start();
+        assertTrue(started.await(10L, TimeUnit.SECONDS));
+        elasticJobExecutor.interruptRunningItems();
+        assertTrue(interrupted.await(10L, TimeUnit.SECONDS));
+        executingThread.join(TimeUnit.SECONDS.toMillis(10L));
     }
     
     @Test

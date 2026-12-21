@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.util.BlockUtils;
 import org.apache.shardingsphere.elasticjob.kernel.infra.util.BoundedWaitGuard;
 import org.apache.shardingsphere.elasticjob.kernel.infra.util.WaitTimeoutNotifier;
@@ -46,6 +47,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 /**
@@ -174,6 +176,7 @@ public final class ShardingService {
             return;
         }
         waitingOtherShardingItemCompleted();
+        increaseFencingToken();
         JobConfiguration jobConfig = configService.load(false);
         int shardingTotalCount = jobConfig.getShardingTotalCount();
         log.debug("Job '{}' sharding begin.", jobName);
@@ -313,6 +316,47 @@ public final class ShardingService {
     
     private boolean isRunningItem(final int item) {
         return jobNodeStorage.isJobNodeExisted(ShardingNode.getRunningNode(item));
+    }
+    
+    /**
+     * Increase the fencing token of the job, so that the executions started from now on carry a larger one than the executions started before.
+     *
+     * <p>
+     * It is increased whenever the sharding items are assigned again, by resharding or by failover. Sharding and failover may run on different instances
+     * at the same time, so the increase is serialized by a latch.
+     * </p>
+     */
+    public void increaseFencingToken() {
+        AtomicBoolean increased = new AtomicBoolean(false);
+        jobNodeStorage.executeInLeader(ShardingNode.FENCING_LATCH, () -> {
+            jobNodeStorage.fillJobNode(ShardingNode.FENCING_TOKEN, getFencingToken() + 1);
+            increased.set(true);
+        });
+        // The registry center may skip the callback, for example when the thread is interrupted. The assignment must not go on with the old token then,
+        // as the executions it starts would not be told apart from the ones of the previous assignment, so the failure is reported instead.
+        if (!increased.get()) {
+            throw new JobSystemException("The fencing token of job '%s' is not increased, as the registry center skipped the update.", jobName);
+        }
+    }
+    
+    /**
+     * Get the fencing token of the job.
+     *
+     * @return fencing token, which is zero if it has never been increased
+     */
+    public long getFencingToken() {
+        String result = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN);
+        return null == result || result.isEmpty() ? 0L : Long.parseLong(result);
+    }
+    
+    /**
+     * Get the job instance ID which the sharding item is assigned to by sharding.
+     *
+     * @param item sharding item
+     * @return job instance ID, or null if the sharding item is not assigned
+     */
+    public String getShardingItemInstance(final int item) {
+        return jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getInstanceNode(item));
     }
     
     /**

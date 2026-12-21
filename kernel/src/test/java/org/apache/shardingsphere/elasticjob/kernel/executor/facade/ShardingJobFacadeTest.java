@@ -54,6 +54,8 @@ import java.util.Collections;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.CoreMatchers.instanceOf;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -108,6 +110,51 @@ class ShardingJobFacadeTest {
         ReflectionUtils.setFieldValue(shardingJobFacade, "executionContextService", executionContextService);
         ReflectionUtils.setFieldValue(shardingJobFacade, "executionService", executionService);
         ReflectionUtils.setFieldValue(shardingJobFacade, "failoverService", failoverService);
+    }
+    
+    @Test
+    void assertIsExecutionFencedWhenConnectionVersionIsChanged() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertIsExecutionFencedWhenShardingItemIsAssignedToAnotherInstance() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
+        when(shardingService.getShardingItemInstance(0)).thenReturn("127.0.0.1@-@1");
+        assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertIsNotExecutionFencedWhenShardingItemIsAssignedToLocalInstance() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
+        when(shardingService.getShardingItemInstance(0)).thenReturn("127.0.0.1@-@0");
+        assertFalse(shardingJobFacade.isExecutionFenced(connectionVersion, 0));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertIsNotExecutionFencedWhenShardingItemIsFailingOverToLocalInstance() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
+        when(failoverService.getFailoverInstance(0)).thenReturn("127.0.0.1@-@0");
+        assertFalse(shardingJobFacade.isExecutionFenced(connectionVersion, 0));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertIsExecutionFencedWhenShardingItemIsFailingOverToAnotherInstance() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
+        when(failoverService.getFailoverInstance(0)).thenReturn("127.0.0.1@-@1");
+        assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0));
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test

@@ -92,6 +92,27 @@ public interface JobFacade {
     ShardingContexts getShardingContexts();
     
     /**
+     * Get the version of the registry center connection of the job.
+     *
+     * @return version of the available registry center connection, or -1 if the registry center connection is unavailable
+     */
+    long getRegistryCenterConnectionVersion();
+    
+    /**
+     * Judge whether an execution of a sharding item is fenced, so that the sharding item must not run.
+     *
+     * <p>
+     * The execution is fenced if the registry center connection has changed since the execution began, or if the sharding item is no longer assigned to the
+     * local job instance.
+     * </p>
+     *
+     * @param connectionVersion version of the registry center connection when the execution began
+     * @param shardingItem sharding item
+     * @return whether the execution of the sharding item is fenced
+     */
+    boolean isExecutionFenced(long connectionVersion, int shardingItem);
+    
+    /**
      * Set task misfire flag.
      *
      * @param shardingItems sharding items to be set misfire flag

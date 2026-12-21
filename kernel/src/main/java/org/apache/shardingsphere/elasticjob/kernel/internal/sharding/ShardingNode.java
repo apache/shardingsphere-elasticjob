@@ -47,6 +47,10 @@ public final class ShardingNode {
     
     static final String FINISHED_ROOT = LEADER_ROOT + "/finished";
     
+    static final String FENCING_TOKEN = LEADER_ROOT + "/fencing-token";
+    
+    static final String FENCING_LATCH = LEADER_ROOT + "/fencing-latch";
+    
     private static final String FINISHED = FINISHED_ROOT + "/%s";
     
     private final JobNodePath jobNodePath;

@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.listener;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
@@ -29,6 +30,9 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Registry center connection state listener.
@@ -46,6 +50,8 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     
     private final ShardingService shardingService;
     
+    private final FailoverService failoverService;
+    
     private final ExecutionService executionService;
     
     public RegistryCenterConnectionStateListener(final CoordinatorRegistryCenter regCenter, final String jobName) {
@@ -54,6 +60,7 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         serverService = new ServerService(regCenter, jobName);
         instanceService = new InstanceService(regCenter, jobName);
         shardingService = new ShardingService(regCenter, jobName);
+        failoverService = new FailoverService(regCenter, jobName);
         executionService = new ExecutionService(regCenter, jobName);
     }
     
@@ -66,6 +73,8 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         if (State.UNAVAILABLE == newState) {
             JobRegistry.getInstance().markRegistryCenterUnavailable(jobName);
             jobScheduleController.pauseJob();
+            // The sharding items executing on this instance are interrupted, as they may be taken over by others once the registry center session is lost.
+            jobScheduleController.interruptRunningItems();
         } else if (State.RECONNECTED == newState) {
             JobRegistry.getInstance().markRegistryCenterReconnected(jobName);
             instanceService.persistOnline();
@@ -80,7 +89,11 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
         // The job instance is removed when the job is shut down concurrently, in which case there is nothing to clear.
         if (null != jobInstance && !JobRegistry.getInstance().isJobRunning(jobName)) {
-            executionService.clearRunningInfoIfOwned(shardingService.getLocalShardingItems(), jobInstance.getJobInstanceId());
+            String jobInstanceId = jobInstance.getJobInstanceId();
+            List<Integer> items = new ArrayList<>(shardingService.getLocalShardingItems());
+            // A sharding item which is failing over to this instance is not assigned to it by sharding, but its running node may belong to this instance.
+            items.addAll(failoverService.getFailoveringItems(jobInstanceId));
+            executionService.clearRunningInfoIfOwned(items, jobInstanceId);
         }
     }
     

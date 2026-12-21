@@ -22,6 +22,7 @@ import com.google.common.base.Strings;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.quartz.CronScheduleBuilder;
 import org.quartz.CronTrigger;
@@ -45,6 +46,8 @@ import java.util.TimeZone;
 @Slf4j
 @RequiredArgsConstructor
 public final class JobScheduleController {
+    
+    static final String JOB_EXECUTOR_DATA_MAP_KEY = "jobExecutor";
     
     private final Object assignmentLock = new Object();
     
@@ -218,6 +221,21 @@ public final class JobScheduleController {
             }
         } catch (final SchedulerException ex) {
             throw new JobSystemException(ex);
+        }
+    }
+    
+    /**
+     * Interrupt the sharding items executing on the local job instance, as the registry center connection has been lost.
+     *
+     * <p>
+     * The sharding items which have not started are fenced once the connection version changes, so they do not run afterwards. A job which ignores the
+     * interruption keeps running until it returns.
+     * </p>
+     */
+    public void interruptRunningItems() {
+        Object jobExecutor = jobDetail.getJobDataMap().get(JOB_EXECUTOR_DATA_MAP_KEY);
+        if (jobExecutor instanceof ElasticJobExecutor) {
+            ((ElasticJobExecutor) jobExecutor).interruptRunningItems();
         }
     }
     

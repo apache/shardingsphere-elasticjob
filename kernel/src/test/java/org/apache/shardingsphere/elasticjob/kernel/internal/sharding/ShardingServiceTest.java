@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceNode;
@@ -27,6 +28,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
+import org.apache.shardingsphere.elasticjob.reg.base.LeaderExecutionCallback;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,8 +44,11 @@ import java.util.List;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -87,6 +92,32 @@ class ShardingServiceTest {
         ReflectionUtils.setFieldValue(shardingService, "instanceService", instanceService);
         ReflectionUtils.setFieldValue(shardingService, "serverService", serverService);
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", null, "127.0.0.1"));
+        lenient().doAnswer(invocation -> {
+            ((LeaderExecutionCallback) invocation.getArgument(1)).execute();
+            return null;
+        }).when(jobNodeStorage).executeInLeader(eq("leader/sharding/fencing-latch"), any(LeaderExecutionCallback.class));
+    }
+    
+    @Test
+    void assertIncreaseFencingTokenFromPersistedToken() {
+        when(jobNodeStorage.getJobNodeDataDirectly("leader/sharding/fencing-token")).thenReturn("4");
+        doAnswer(invocation -> {
+            ((LeaderExecutionCallback) invocation.getArgument(1)).execute();
+            return null;
+        }).when(jobNodeStorage).executeInLeader(eq("leader/sharding/fencing-latch"), any(LeaderExecutionCallback.class));
+        shardingService.increaseFencingToken();
+        verify(jobNodeStorage).fillJobNode("leader/sharding/fencing-token", 5L);
+    }
+    
+    @Test
+    void assertIncreaseFencingTokenFailsWhenLatchSkipsCallback() {
+        doAnswer(invocation -> null).when(jobNodeStorage).executeInLeader(eq("leader/sharding/fencing-latch"), any(LeaderExecutionCallback.class));
+        assertThrows(JobSystemException.class, () -> shardingService.increaseFencingToken());
+    }
+    
+    @Test
+    void assertGetFencingTokenWhenNeverIncreased() {
+        assertThat(shardingService.getFencingToken(), is(0L));
     }
     
     @Test

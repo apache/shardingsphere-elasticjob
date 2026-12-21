@@ -66,11 +66,17 @@ final class ShardingItemExecution {
     @Setter
     private String jobInstanceId;
     
+    @Getter
+    @Setter
+    private long connectionVersion;
+    
     private State state = State.NEW;
     
     private boolean completed;
     
     private boolean keptRunningNode;
+    
+    private boolean fenced;
     
     @Getter
     private volatile long startNanos;
@@ -143,6 +149,28 @@ final class ShardingItemExecution {
         }
         state = State.ABANDONED;
         return true;
+    }
+    
+    /**
+     * Abandon the sharding item as fenced, if it has not started yet, so that it never runs.
+     *
+     * @return whether the sharding item has been abandoned as fenced by this call
+     */
+    synchronized boolean abandonAsFenced() {
+        if (!abandonIfNotStarted()) {
+            return false;
+        }
+        fenced = true;
+        return true;
+    }
+    
+    /**
+     * Judge whether the sharding item has been abandoned as fenced.
+     *
+     * @return whether the sharding item has been fenced
+     */
+    synchronized boolean isFenced() {
+        return fenced;
     }
     
     /**
