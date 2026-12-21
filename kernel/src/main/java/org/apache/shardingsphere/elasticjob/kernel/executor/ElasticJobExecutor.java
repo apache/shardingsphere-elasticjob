@@ -223,8 +223,8 @@ public final class ElasticJobExecutor {
                 finishedItemParameters.put(each.getItem(), shardingContexts.getShardingItemParameters().get(each.getItem()));
             } else {
                 hasKeptItem |= ShardingItemExecution.Outcome.KEPT == outcome;
-                // A job with failover keeps the running node of an item which has not started, so that the failover of another instance takes the item over once
-                // this instance is removed.
+                // A job with failover keeps the running node of an item which has not started, so that another instance can take the item over once this instance
+                // is removed.
                 if (ShardingItemExecution.Outcome.NOT_RUN == outcome && !jobConfig.isFailover()) {
                     releaseRunningNode(each);
                 }
