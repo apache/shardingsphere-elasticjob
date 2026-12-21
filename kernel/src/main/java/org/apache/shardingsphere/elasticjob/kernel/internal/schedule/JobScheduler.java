@@ -300,7 +300,7 @@ public final class JobScheduler {
         JobScheduleController previous = JobRegistry.getInstance().getJobScheduleController(jobName);
         JobRegistry.StartUpState previousStartUpState = JobRegistry.getInstance().snapshotStartUpState(jobName);
         JobScheduleController result = new JobScheduleController(createScheduler(), createJobDetail(), jobName);
-        result.setListenersStarter(setUpFacade::startListeners);
+        result.setListenersStarter(setUpFacade::restartListeners);
         currentController.set(result);
         JobRegistry.getInstance().registerJob(jobName, result);
         boolean started = false;
@@ -316,17 +316,25 @@ public final class JobScheduler {
     }
     
     // The scheduler which failed to start is never returned. It is unregistered and the registry state it wrote is restored, so the scheduler it replaces is the
-    // current one again and can still remove its instance when it shuts down.
+    // current one again and can still remove its instance when it shuts down. A replaced scheduler which is shut down is not restored. Nothing else of the job
+    // in this JVM would remove the instance and the leader which the failed scheduler may have written, so they are removed here in that case.
     private void discardFailedJobScheduleController(final String jobName, final JobScheduleController failed, final JobScheduleController previous,
                                                     final JobRegistry.StartUpState previousStartUpState) {
-        if (null == previous) {
-            // Nothing else of the job in this JVM would remove the instance and the leader, which the failed scheduler may have written.
+        JobScheduleController alive = null == previous || previous.isShutdownStarted() ? null : previous;
+        if (null == alive) {
             setUpFacade.removeInstanceAndLeader();
         }
-        JobRegistry.getInstance().restoreJobScheduleController(jobName, failed, previous, previousStartUpState);
-        if (null != previous && setUpFacade.isListenersTakenOver()) {
-            // The failed scheduler has removed the listeners which it started, and the previous one had lost its listeners when the failed one took them over.
-            previous.startListeners();
+        JobRegistry.getInstance().restoreJobScheduleController(jobName, failed, alive, previousStartUpState);
+        if (null != alive) {
+            // The failed scheduler has removed the listeners of the job from this JVM, so the replaced one starts them again. The original failure is the one to
+            // report, so a failure to start them is only logged.
+            try {
+                alive.startListeners();
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                log.warn("Failed to start the listeners of the restored scheduler of job '{}'.", jobName, ex);
+            }
         }
         // The constructor releases the listeners which it has bound, once, as it fails. The shutdown of the failed scheduler must not release them again.
         distributeOnceListenersReleased.set(true);

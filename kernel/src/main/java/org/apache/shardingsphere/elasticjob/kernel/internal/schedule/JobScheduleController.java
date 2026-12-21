@@ -65,6 +65,9 @@ public final class JobScheduleController {
     private volatile Runnable listenersStarter = () -> {
     };
     
+    // Set when the shutdown of this scheduler starts. A scheduler which is shut down is not restored, and its listeners are not started again.
+    private volatile boolean shutdownStarted;
+    
     /**
      * Mark this scheduler as superseded, it is no longer the current one of the job.
      */
@@ -81,6 +84,10 @@ public final class JobScheduleController {
     
     boolean isSuperseded() {
         return superseded;
+    }
+    
+    boolean isShutdownStarted() {
+        return shutdownStarted;
     }
     
     void setListenersStarter(final Runnable listenersStarter) {
@@ -382,6 +389,7 @@ public final class JobScheduleController {
      * @param isCleanShutdown if wait jobs complete
      */
     public synchronized void shutdown(final boolean isCleanShutdown) {
+        shutdownStarted = true;
         try {
             if (!scheduler.isShutdown()) {
                 scheduler.shutdown(isCleanShutdown);

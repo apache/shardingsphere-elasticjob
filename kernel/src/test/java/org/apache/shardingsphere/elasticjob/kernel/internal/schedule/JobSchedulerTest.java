@@ -23,8 +23,10 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurat
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.TestDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -51,6 +53,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -202,7 +205,8 @@ class JobSchedulerTest {
         stubJobConfiguration("window_job");
         // The instance and the leader of the job exist, so that removing them is observable. The stub is set up before any scheduler is created, as the schedulers
         // call the registry center from their own threads, and stubbing a mock which is called concurrently is not safe.
-        lenient().when(regCenter.isExisted(anyString())).thenAnswer(invocation -> isInstanceOrLeaderPath(invocation.getArgument(0)));
+        lenient().when(regCenter.isExisted(anyString())).thenAnswer(invocation -> isInstanceOrLeaderPath(invocation.getArgument(0), "window_job"));
+        lenient().when(regCenter.get("/window_job/leader/election/instance")).thenReturn(JobInstance.createLocalInstance().getJobInstanceId());
         JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("window_job"));
         Scheduler oldQuartzScheduler = quartzSchedulersOf("window_job").get(0);
         // The registry forgets the old scheduler before its controller is shut down, which JobRegistry#shutdown does outside the job lock. The new scheduler is
@@ -222,7 +226,7 @@ class JobSchedulerTest {
             clearInvocations(regCenter);
             // The shutdown plugin of the old Quartz scheduler runs now. It must leave the instance, the leader and the listeners of the job to the new scheduler.
             oldQuartzScheduler.shutdown(false);
-            verify(regCenter, never()).remove(argThat(JobSchedulerTest::isInstanceOrLeaderPath));
+            verify(regCenter, never()).remove(argThat(path -> isInstanceOrLeaderPath(path, "window_job")));
             verify(regCenter, never()).removeDataListeners("/window_job");
             verify(regCenter, never()).removeConnStateListener("/window_job");
             assertThat(JobRegistry.getInstance().getJobScheduleController("window_job"), is(newScheduler.getJobScheduleController()));
@@ -233,8 +237,47 @@ class JobSchedulerTest {
         }
     }
     
-    private static boolean isInstanceOrLeaderPath(final String path) {
-        return path.startsWith("/window_job/instances/") || "/window_job/leader/election/instance".equals(path);
+    @Test
+    void assertRemoveInstanceAndLeaderWhenSchedulerFailsWithoutOldOne() {
+        stubJobConfiguration("leftover_job");
+        // The instance and the leader exist once the failed scheduler has written them, so that removing them is observable. The stubs are set up before the
+        // scheduler is created, as the scheduler calls the registry center from its own threads.
+        lenient().when(regCenter.isExisted(anyString())).thenAnswer(invocation -> isInstanceOrLeaderPath(invocation.getArgument(0), "leftover_job"));
+        lenient().when(regCenter.get("/leftover_job/leader/election/instance")).thenReturn(JobInstance.createLocalInstance().getJobInstanceId());
+        doThrow(new RegException(new IllegalStateException("Registry center is unavailable."))).when(regCenter).persistEphemeral(startsWith("/leftover_job/instances/"), anyString());
+        // The failed scheduler is the only one of the job in this JVM, so nothing else removes the instance and the leader it has written.
+        assertThrows(RegException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("leftover_job")));
+        verify(regCenter, times(1)).remove(argThat(path -> path.startsWith("/leftover_job/instances/")));
+        verify(regCenter, times(1)).remove("/leftover_job/leader/election/instance");
+        assertNull(JobRegistry.getInstance().getJobScheduleController("leftover_job"));
+    }
+    
+    @Test
+    void assertNotStartListenersOfShutDownOldSchedulerWhenNewSchedulerFailsAfterTakingThemOver() {
+        stubJobConfiguration("shut_takeover_job");
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("shut_takeover_job"));
+        // The old scheduler has shut down its Quartz scheduler, but the registry still holds its controller, as its shutdown did not unregister it.
+        oldScheduler.getJobScheduleController().shutdown();
+        clearInvocations(regCenter);
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("shut_takeover_job")));
+            // Only the failed call is made: the listeners of the shut down scheduler are not started again.
+            verify(regCenter, times(1)).watch(anyString(), any(), any());
+        } finally {
+            oldScheduler.shutdown();
+        }
+    }
+    
+    private static boolean isInstanceOrLeaderPath(final String path, final String jobName) {
+        return path.startsWith("/" + jobName + "/instances/") || ("/" + jobName + "/leader/election/instance").equals(path);
     }
     
     private boolean isCurrentOf(final Scheduler quartzScheduler) throws SchedulerException {

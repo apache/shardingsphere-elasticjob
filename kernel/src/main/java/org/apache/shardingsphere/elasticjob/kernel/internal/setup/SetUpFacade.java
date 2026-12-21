@@ -61,9 +61,6 @@ public final class SetUpFacade {
     
     private final BooleanSupplier isCurrentScheduler;
     
-    // Set once the listeners of the replaced scheduler are removed by this scheduler.
-    private volatile boolean listenersTakenOver;
-    
     public SetUpFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners) {
         this(regCenter, jobName, elasticJobListeners, () -> true, () -> null);
     }
@@ -97,7 +94,6 @@ public final class SetUpFacade {
         try {
             // The listeners of the job belong to the scheduler which is current now, so the listeners of an older scheduler are replaced.
             listenerManager.takeOverListeners();
-            listenersTakenOver = true;
             startListeners();
             leaderService.electLeader();
             serverStatusWritten = true;
@@ -125,12 +121,13 @@ public final class SetUpFacade {
     }
     
     /**
-     * Judge whether this scheduler has taken over the listeners of the job from the scheduler it replaces.
-     *
-     * @return taken over or not
+     * Start the listeners of the job again, for the scheduler which was current before a newer one failed to start. The listeners of the job are removed by the
+     * path first, so that none of them is registered twice.
      */
-    public boolean isListenersTakenOver() {
-        return listenersTakenOver;
+    public void restartListeners() {
+        regCenter.removeConnStateListener("/" + jobName);
+        regCenter.removeDataListeners("/" + jobName);
+        listenerManager.startAllListeners();
     }
     
     /**
@@ -153,21 +150,24 @@ public final class SetUpFacade {
         }
     }
     
-    // A scheduler which fails to start must not leave its listeners and its server status behind. The takeover has removed the listeners of the scheduler it
-    // replaces, so the listeners which this scheduler has started are removed. The status of the server node is restored, because an operator may have
-    // enabled or disabled the server before, and it is only restored when this scheduler has written it.
+    // A scheduler which fails to start must not leave its listeners and its server status behind. The listeners of the job are shared by the schedulers of the job
+    // in this JVM, and the scheduler which is registered again starts its own listeners again, so they are removed by the path. Each step is tried on its own,
+    // so that a failing one does not keep the others from running. The status of the server node is restored, because an operator may have enabled or disabled
+    // the server before, and it is only restored when this scheduler has written it.
     private void rollbackStartUp(final boolean serverStatusWritten, final String previousServerStatus) {
+        rollbackStep(() -> regCenter.removeConnStateListener("/" + jobName), "remove the connection state listener");
+        rollbackStep(() -> regCenter.removeDataListeners("/" + jobName), "remove the data listeners");
+        if (serverStatusWritten) {
+            rollbackStep(() -> serverService.restoreServerStatus(previousServerStatus), "restore the status of the server");
+        }
+    }
+    
+    private void rollbackStep(final Runnable step, final String description) {
         try {
-            if (listenersTakenOver) {
-                regCenter.removeConnStateListener("/" + jobName);
-                regCenter.removeDataListeners("/" + jobName);
-            }
-            if (serverStatusWritten) {
-                serverService.restoreServerStatus(previousServerStatus);
-            }
+            step.run();
         } catch (final RegException ex) {
             // The original failure is the one to report, so this one is only logged.
-            log.warn("Failed to roll back the start up of job '{}'.", jobName, ex);
+            log.warn("Failed to {} of job '{}' which failed to start.", description, jobName, ex);
         }
     }
     
