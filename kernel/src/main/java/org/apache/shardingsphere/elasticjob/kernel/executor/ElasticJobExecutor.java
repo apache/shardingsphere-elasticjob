@@ -87,8 +87,6 @@ public final class ElasticJobExecutor {
     
     private final Set<Thread> itemProcessingThreads = ConcurrentHashMap.newKeySet();
     
-    private volatile boolean interruptedByConnectionLoss;
-    
     private final AtomicInteger rejectedTaskCount = new AtomicInteger();
     
     private volatile Thread shuttingDownThread;
@@ -114,7 +112,6 @@ public final class ElasticJobExecutor {
      * Execute job.
      */
     public void execute() {
-        interruptedByConnectionLoss = false;
         JobConfiguration jobConfig = jobFacade.loadJobConfiguration(true);
         executorServiceReloader.reloadIfNecessary(jobConfig);
         jobErrorHandlerReloader.reloadIfNecessary(jobConfig);
@@ -170,7 +167,11 @@ public final class ElasticJobExecutor {
             return;
         }
         rejectedTaskCount.set(0);
-        jobFacade.registerJobBegin(shardingContexts);
+        // The running nodes are written only while the connection is the one the execution began with. Once it has changed, the sharding items are fenced, and
+        // another instance may have taken them over and written its own running nodes, which must not be overwritten.
+        if (connectionVersion == jobFacade.getRegistryCenterConnectionVersion()) {
+            jobFacade.registerJobBegin(shardingContexts);
+        }
         String taskId = shardingContexts.getTaskId();
         jobFacade.postJobStatusTraceEvent(taskId, State.TASK_RUNNING, "");
         Map<Integer, String> itemErrorMessages = new ConcurrentHashMap<>(shardingContexts.getShardingItemParameters().size(), 1);
@@ -197,9 +198,10 @@ public final class ElasticJobExecutor {
                 jobFacade.postJobExecutorEvent(new JobExecutorEvent(jobConfig.getJobName(), executorServiceReloader.getActiveThreadCount(),
                         executorServiceReloader.getPoolSize(), executorServiceReloader.getWorkQueueSize(), rejectedTaskCount.get()));
             } finally {
-                // An interruption by the connection loss is not restored, as it was meant for the sharding items, and the registry center calls which follow
-                // the job, such as the failover, need a thread which is not interrupted.
-                if (interrupted && !interruptedByConnectionLoss) {
+                // An interruption caused by the loss of the registry center connection is not restored, as it was meant for the sharding items, and the registry
+                // center calls which follow the job, such as the failover, need a thread which is not interrupted. The connection version tells such an
+                // interruption apart: it changes with the connection, and unlike a flag shared by the executions of the job, it is not reset by an overlapping one.
+                if (interrupted && connectionVersion == jobFacade.getRegistryCenterConnectionVersion()) {
                     Thread.currentThread().interrupt();
                 }
             }
@@ -234,20 +236,31 @@ public final class ElasticJobExecutor {
                 } else if (ShardingItemExecution.Outcome.NOT_RUN == outcome) {
                     releaseRunningNode(each);
                 }
-                itemErrorMessages.putIfAbsent(each.getItem(), ExceptionUtils.transform(new InterruptedException(String.format(
-                        "Sharding item %d of job '%s' has not finished when the job was shut down.", each.getItem(), shardingContexts.getJobName()))));
+                if (each.isFenced()) {
+                    itemErrorMessages.putIfAbsent(each.getItem(), ExceptionUtils.transform(new JobSystemException(
+                            "Sharding item %d of job '%s' is not run, as its registry center connection has changed or it is not assigned to this instance.",
+                            each.getItem(), shardingContexts.getJobName())));
+                } else {
+                    itemErrorMessages.putIfAbsent(each.getItem(), ExceptionUtils.transform(new InterruptedException(String.format(
+                            "Sharding item %d of job '%s' has not finished when the job was shut down or its thread was interrupted.",
+                            each.getItem(), shardingContexts.getJobName()))));
+                }
             }
         }
-        if (finishedItemParameters.size() == executions.size()) {
-            jobFacade.registerJobCompleted(shardingContexts);
-        } else if (!finishedItemParameters.isEmpty()) {
-            jobFacade.registerShardingItemsCompleted(new ShardingContexts(shardingContexts.getTaskId(), shardingContexts.getJobName(),
-                    shardingContexts.getShardingTotalCount(), shardingContexts.getJobParameter(), finishedItemParameters, shardingContexts.getJobEventSamplingCount()));
-        }
-        // A job which is not shut down is not running any more, even if no sharding item has finished, e.g. as the thread executing it was interrupted.
-        // The job keeps running while a kept sharding item is still executing, as the running node of the item is kept for it.
-        if (finishedItemParameters.size() != executions.size() && !hasKeptItem && !isShuttingDown()) {
-            JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), false);
+        try {
+            if (finishedItemParameters.size() == executions.size()) {
+                jobFacade.registerJobCompleted(shardingContexts);
+            } else if (!finishedItemParameters.isEmpty()) {
+                jobFacade.registerShardingItemsCompleted(new ShardingContexts(shardingContexts.getTaskId(), shardingContexts.getJobName(),
+                        shardingContexts.getShardingTotalCount(), shardingContexts.getJobParameter(), finishedItemParameters, shardingContexts.getJobEventSamplingCount()));
+            }
+        } finally {
+            // A job which is not shut down is not running any more, even if no sharding item has finished, e.g. as the thread executing it was interrupted.
+            // The job keeps running while a kept sharding item is still executing, as the running node of the item is kept for it.
+            // The flag is reset even if the registry center fails the calls above, as a job which is left running misfires from then on.
+            if (finishedItemParameters.size() != executions.size() && !hasKeptItem && !isShuttingDown()) {
+                JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), false);
+            }
         }
         if (!notStartedItemParameters.isEmpty()) {
             removeRunningNodesOfNotStartedItems(shardingContexts, notStartedItemParameters, interrupted);
@@ -603,7 +616,6 @@ public final class ElasticJobExecutor {
      * </p>
      */
     public void interruptRunningItems() {
-        interruptedByConnectionLoss = true;
         Thread currentThread = Thread.currentThread();
         for (Thread each : itemProcessingThreads) {
             if (each != currentThread) {

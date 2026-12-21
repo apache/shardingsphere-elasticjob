@@ -69,6 +69,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
@@ -176,6 +177,67 @@ class ElasticJobExecutorTest {
         elasticJobExecutor.execute();
         // The running node of a fenced sharding item may belong to another instance by now, so the job must not remove the nodes of all its items.
         verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+    }
+    
+    @Test
+    void assertExecuteResetsJobRunningWhenRegisteringCompletedItemsFails() {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.isExecutionFenced(anyLong(), eq(1))).thenReturn(true);
+        doThrow(new IllegalStateException("The registry center is unavailable.")).when(jobFacade).registerShardingItemsCompleted(any());
+        JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), true);
+        try {
+            assertThrows(IllegalStateException.class, () -> elasticJobExecutor.execute());
+            // The job is not left running though the registry center has failed to record the completion, as it would misfire from then on.
+            assertFalse(JobRegistry.getInstance().isJobRunning(shardingContexts.getJobName()));
+        } finally {
+            JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), false);
+        }
+    }
+    
+    @Test
+    void assertExecuteDoesNotRegisterJobBeginWhenConnectionChangedBeforeBegin() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.getRegistryCenterConnectionVersion()).thenReturn(0L, 1L);
+        when(jobFacade.isExecutionFenced(anyLong(), anyInt())).thenReturn(true);
+        elasticJobExecutor.execute();
+        // Another instance may have written the running nodes of the sharding items since the execution began, so they are not overwritten, and the items do not run.
+        verify(jobFacade, never()).registerJobBegin(shardingContexts);
+        verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertExecuteDoesNotRestoreInterruptedStatusWhenConnectionChanged() throws InterruptedException {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        AtomicLong connectionVersion = new AtomicLong(0L);
+        when(jobFacade.getRegistryCenterConnectionVersion()).thenAnswer(invocation -> connectionVersion.get());
+        CountDownLatch started = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            started.countDown();
+            try {
+                Thread.sleep(TimeUnit.MINUTES.toMillis(1L));
+            } catch (final InterruptedException ignored) {
+                // The item keeps the interrupted status, as a job which ignores the interruption does.
+                Thread.currentThread().interrupt();
+            }
+            return null;
+        }).when(jobItemExecutor).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+        AtomicBoolean interruptedStatusAfterExecute = new AtomicBoolean(true);
+        Thread executingThread = new Thread(() -> {
+            elasticJobExecutor.execute();
+            interruptedStatusAfterExecute.set(Thread.currentThread().isInterrupted());
+        });
+        executingThread.start();
+        assertTrue(started.await(10L, TimeUnit.SECONDS));
+        connectionVersion.set(1L);
+        elasticJobExecutor.interruptRunningItems();
+        executingThread.join(TimeUnit.SECONDS.toMillis(10L));
+        assertFalse(executingThread.isAlive());
+        // The interruption came with the change of the connection, so the registry center calls which follow the job are not made with the thread interrupted.
+        assertFalse(interruptedStatusAfterExecute.get());
     }
     
     @Test
