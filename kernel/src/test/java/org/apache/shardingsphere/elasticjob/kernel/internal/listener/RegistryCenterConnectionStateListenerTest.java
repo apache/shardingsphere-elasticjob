@@ -44,7 +44,9 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -181,13 +183,16 @@ class RegistryCenterConnectionStateListenerTest {
     }
     
     @Test
-    void assertClearRunningInfoIfOwnedOnlyClearsOwnRunningNodes() {
+    void assertSkipClearingRunningInfoWhenJobIsShutdownConcurrently() {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
-        when(shardingService.getLocalShardingItems()).thenReturn(Arrays.asList(0, 1));
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        // The job is shut down after the listener has checked it, so its job instance is gone when the running nodes are cleared.
+        doAnswer(invocation -> {
+            JobRegistry.getInstance().shutdown("test_job");
+            return null;
+        }).when(instanceService).persistOnline();
         regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
-        verify(executionService).clearRunningInfoIfOwned(Arrays.asList(0, 1), "127.0.0.1@-@0");
-        JobRegistry.getInstance().shutdown("test_job");
+        verify(executionService, never()).clearRunningInfoIfOwned(anyList(), anyString());
     }
 }
