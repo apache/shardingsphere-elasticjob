@@ -25,7 +25,6 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerNot
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 
 import java.util.Map;
-import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -143,7 +142,8 @@ public final class JobRegistry {
      * <p>The failed scheduler is not returned, so it is marked as superseded and must not stay registered, otherwise the scheduler it replaces would no longer be
      * the current one of the job. If the job had no scheduler before, it has none again. The registry state written by the failed scheduler is restored as well,
      * so the scheduler it replaces keeps the sharding total count and the instance of the job, or the registry state is released as a shutdown releases it when
-     * there is no such scheduler. Nothing is restored when a newer scheduler of the job has registered meanwhile, as it keeps the registry state of the job.</p>
+     * there is no such scheduler. Nothing is restored when a newer scheduler of the job has registered meanwhile, as it keeps the registry state of the job. When
+     * the job has been shut down meanwhile, nothing is registered, and the registry state written by the failed scheduler is released.</p>
      *
      * @param jobName job name
      * @param failedJobScheduleController job schedule controller of the scheduler which failed to start
@@ -154,14 +154,18 @@ public final class JobRegistry {
                                       final JobScheduleController previousJobScheduleController, final StartUpState previousStartUpState) {
         try (JobLock ignored = acquireJobLock(jobName)) {
             failedJobScheduleController.markSuperseded();
-            if (failedJobScheduleController != schedulerMap.get(jobName)) {
+            JobScheduleController registered = schedulerMap.get(jobName);
+            if (null != registered && registered != failedJobScheduleController) {
+                // A newer scheduler of the job has registered meanwhile, so the registry state of the job belongs to it, and nothing is restored.
                 return;
             }
-            if (null == previousJobScheduleController) {
-                schedulerMap.remove(jobName);
-            } else {
-                schedulerMap.put(jobName, previousJobScheduleController);
-                previousJobScheduleController.clearSuperseded();
+            if (failedJobScheduleController == registered) {
+                if (null == previousJobScheduleController) {
+                    schedulerMap.remove(jobName);
+                } else {
+                    schedulerMap.put(jobName, previousJobScheduleController);
+                    previousJobScheduleController.clearSuperseded();
+                }
             }
             restoreStartUpState(jobName, previousStartUpState);
         }
@@ -181,7 +185,9 @@ public final class JobRegistry {
         restoreValue(jobInstanceMap, jobName, previousStartUpState.jobInstance);
         restoreValue(currentShardingTotalCountMap, jobName, previousStartUpState.currentShardingTotalCount);
         // Evicting the cache can notify listeners, and a listener can create a new scheduler of the job, so the eviction is the last step.
-        Optional.ofNullable(releasedRegCenter).ifPresent(regCenter -> regCenter.evictCacheData("/" + jobName));
+        if (null != releasedRegCenter) {
+            releasedRegCenter.evictCacheData("/" + jobName);
+        }
     }
     
     private <T> void restoreValue(final Map<String, T> map, final String jobName, final T previousValue) {

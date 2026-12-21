@@ -321,13 +321,71 @@ class JobSchedulerTest {
     @Test
     void assertReleaseConnectionStateWhenNewSchedulerFailsWithoutOldOne() {
         stubJobConfiguration("released_connection_job");
+        AtomicBoolean unavailableRecorded = new AtomicBoolean();
         doAnswer(invocation -> {
             JobRegistry.getInstance().markRegistryCenterUnavailable("released_connection_job");
+            unavailableRecorded.set(!JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("released_connection_job").isPresent());
             throw new IllegalStateException("Registry center is unavailable.");
         }).when(regCenter).watch(anyString(), any(), any());
         assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("released_connection_job")));
+        assertTrue(unavailableRecorded.get());
         // Nothing replaces the failed scheduler, so the connection state it recorded is released, as the shutdown of a job releases it.
         assertEquals(OptionalLong.of(0L), JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("released_connection_job"));
+    }
+    
+    @Test
+    void assertKeepNewerSchedulerWhenFailedSchedulerIsReplacedMeanwhile() {
+        stubJobConfiguration("newer_job");
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        AtomicReference<JobScheduler> newer = new AtomicReference<>();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                // A newer scheduler registers over the failed one while the failed one starts, and the failed one fails afterwards.
+                newer.set(new JobScheduler(regCenter, fooJob, createJobConfiguration("newer_job")));
+                clearInvocations(regCenter);
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("newer_job"));
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("newer_job")));
+            // The newer scheduler keeps the registry state, its listeners and its instance, which the failed one does not remove.
+            assertThat(JobRegistry.getInstance().getJobScheduleController("newer_job"), is(newer.get().getJobScheduleController()));
+            verify(regCenter, never()).removeDataListeners("/newer_job");
+            verify(regCenter, never()).removeConnStateListener("/newer_job");
+            verify(regCenter, never()).remove(argThat(path -> path.startsWith("/newer_job/instances/")));
+        } finally {
+            newer.get().shutdown();
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertReleaseRegistryStateWhenJobIsShutDownWhileNewSchedulerStarts() {
+        stubJobConfiguration("shut_job");
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                // The job is shut down while the new scheduler starts, and the new scheduler fails afterwards.
+                JobRegistry.getInstance().shutdown("shut_job");
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("shut_job"));
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("shut_job")));
+            // Nothing is registered for the job any more, so the replaced scheduler is not restored, and the registry state written by the failed scheduler is released.
+            assertNull(JobRegistry.getInstance().getJobScheduleController("shut_job"));
+            assertNull(JobRegistry.getInstance().getRegCenter("shut_job"));
+            assertNull(JobRegistry.getInstance().getJobInstance("shut_job"));
+            assertTrue(oldScheduler.getJobScheduleController().isSuperseded());
+        } finally {
+            oldScheduler.shutdown();
+        }
     }
     
     private static boolean isInstanceOrLeaderPath(final String path, final String jobName) {

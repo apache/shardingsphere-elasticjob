@@ -304,12 +304,12 @@ public final class JobScheduler {
         currentController.set(result);
         JobRegistry.getInstance().registerJob(jobName, result);
         boolean started = false;
-        RuntimeException startFailure = null;
+        Throwable startFailure = null;
         try {
             registerStartUpInfo();
             started = true;
             // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
+        } catch (final Throwable ex) {
             // CHECKSTYLE:ON
             startFailure = ex;
             throw ex;
@@ -339,10 +339,14 @@ public final class JobScheduler {
                                                     final JobRegistry.StartUpState previousStartUpState) {
         // The constructor releases the listeners which it has bound, once, as it fails. The shutdown of the failed scheduler must not release them again.
         distributeOnceListenersReleased.set(true);
-        JobScheduleController alive = (null == previous || previous.isShutdownStarted()) ? null : previous;
+        JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobName);
+        // A newer scheduler of the job registered meanwhile owns the registry state, the instance and the listeners of the job, so none of them is touched here.
+        boolean replacedByNewer = null != registered && registered != failed;
+        // The job has been shut down meanwhile when no scheduler of the job is registered, so the replaced one is not restored either.
+        JobScheduleController alive = (replacedByNewer || null == registered || null == previous || previous.isShutdownStarted()) ? null : previous;
         JobRegistry.StartUpState restoredStartUpState = null == alive ? JobRegistry.StartUpState.empty() : previousStartUpState;
         try {
-            if (null == alive) {
+            if (null == alive && !replacedByNewer) {
                 setUpFacade.removeInstanceAndLeader();
             }
         } finally {
@@ -377,7 +381,9 @@ public final class JobScheduler {
         }
         try {
             failed.shutdown(false);
-        } catch (final JobSystemException ex) {
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
             // The original failure is the one to report, so this one is only logged.
             log.warn("Failed to shut down the scheduler of job '{}' which failed to start.", jobConfig.getJobName(), ex);
         }
