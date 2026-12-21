@@ -1124,18 +1124,13 @@ class ElasticJobExecutorTest {
     
     @Test
     @Timeout(10)
-    void assertExecuteRemovesQueuedShardingItemsOfFailoverJobWithInterruptedFlagWhenInterrupted() throws InterruptedException, ExecutionException, TimeoutException {
+    void assertExecuteKeepsRunningNodesOfQueuedShardingItemsOfFailoverJobWhenInterrupted() throws InterruptedException, ExecutionException, TimeoutException {
         ShardingContexts shardingContexts = createMultipleShardingContexts();
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         StuckJob stuckJob = new StuckJob(false, 0);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
         String jobInstanceId = addJobInstanceToRegistry();
         ElasticJobExecutor executor = createExecutorWithTimeout(0L, "SINGLE_THREAD", true);
-        List<Boolean> removalInterruptedFlags = Collections.synchronizedList(new LinkedList<>());
-        doAnswer(invocation -> {
-            removalInterruptedFlags.add(Thread.currentThread().isInterrupted());
-            return null;
-        }).when(jobFacade).registerShardingItemsCompleted(any());
         try {
             Thread executeThread = new Thread(executor::execute);
             executeThread.start();
@@ -1144,10 +1139,9 @@ class ElasticJobExecutorTest {
                 executeThread.interrupt();
                 executeThread.join(TimeUnit.SECONDS.toMillis(5L));
                 assertFalse(executeThread.isAlive());
-                // Sharding item 1 is queued behind the stuck sharding item 0. It is never run by this job instance, so its running node is removed. The removal
-                // runs with the interrupted flag cleared, so that the registry center cannot skip it, whatever its check of an interrupted thread does.
-                verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(1))));
-                assertThat(removalInterruptedFlags, is(Collections.singletonList(false)));
+                // Sharding item 1 is queued behind the stuck sharding item 0. It is never run by this job instance, and a job with failover keeps its running node,
+                // so that the failover of another instance takes it over. The node is kept deterministically, whatever the registry center does with an interrupted thread.
+                verify(jobFacade, never()).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(1))));
                 verify(jobFacade, never()).releaseRunningNodeIfOwned(eq(1), anyString());
             } finally {
                 stuckJob.release();
@@ -1163,7 +1157,7 @@ class ElasticJobExecutorTest {
     
     @Test
     @Timeout(10)
-    void assertExecuteRemovesRunningNodesOfShardingItemsOfFailoverJobWhenPoolIsShutDown() {
+    void assertExecuteKeepsRunningNodesOfShardingItemsOfFailoverJobWhenPoolIsShutDown() {
         ShardingContexts shardingContexts = createMultipleShardingContexts();
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         addJobInstanceToRegistry();
@@ -1172,9 +1166,8 @@ class ElasticJobExecutorTest {
             executor.shutdown();
             executor.execute();
             verify(jobItemExecutor, never()).process(any(), any(), any(), any());
-            // Neither sharding item runs on this job instance. Their running nodes are removed the way master removes them on a job which is not interrupted.
-            verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().size() == 2
-                    && each.getShardingItemParameters().containsKey(0) && each.getShardingItemParameters().containsKey(1)));
+            // Neither sharding item runs on this job instance. A job with failover keeps their running nodes for the failover of another instance.
+            verify(jobFacade, never()).registerShardingItemsCompleted(any());
             verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
             verify(jobFacade, never()).registerJobCompleted(shardingContexts);
         } finally {
