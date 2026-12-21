@@ -46,6 +46,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -252,6 +253,29 @@ class FailoverListenerManagerTest {
         verify(executionService).clearRunningInfo(Collections.singletonList(1));
         verify(failoverService).setCrashedFailoverFlag(0);
         verify(executionService).clearRunningInfo(Collections.singletonList(0));
+        verify(failoverService).failoverIfNecessary();
+    }
+    
+    @Test
+    void assertLegacyCrashedRunningItemListenerWhenItemsAreExecutingOnGracefulShutdown() {
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@1");
+        JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+        JobRegistry.getInstance().addJobInstance("test_job", jobInstance);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        when(instanceNode.getLocalInstancePath()).thenReturn("instances/127.0.0.1@-@1");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(jobInstance));
+        // Item 0 is still executed by the instance which shuts down gracefully, so it is not taken over, while item 1 is.
+        when(instanceService.getGracefulShutdownItems("127.0.0.1@-@2")).thenReturn(Collections.singletonList(0));
+        Map<Integer, JobInstance> allRunningItems = new LinkedHashMap<>(2, 1);
+        allRunningItems.put(0, new JobInstance("127.0.0.1@-@2"));
+        allRunningItems.put(1, new JobInstance("127.0.0.1@-@2"));
+        when(executionService.getAllRunningItems()).thenReturn(allRunningItems);
+        when(failoverService.getAllFailoveringItems()).thenReturn(Collections.emptyMap());
+        failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "/test_job/instances/127.0.0.1@-@1", ""));
+        verify(failoverService, never()).setCrashedFailoverFlag(0);
+        verify(executionService, never()).clearRunningInfo(Collections.singletonList(0));
+        verify(failoverService).setCrashedFailoverFlag(1);
+        verify(executionService).clearRunningInfo(Collections.singletonList(1));
         verify(failoverService).failoverIfNecessary();
     }
     

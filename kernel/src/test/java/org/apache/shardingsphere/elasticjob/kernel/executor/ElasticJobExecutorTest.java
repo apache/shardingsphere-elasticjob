@@ -1229,6 +1229,18 @@ class ElasticJobExecutorTest {
         verify(jobFacade, never()).clearMisfire(shardingContexts.getShardingItemParameters().keySet());
     }
     
+    @Test
+    @Timeout(10)
+    void assertExecuteDoesNotStartItemsOnceProcessingItemsAreSnapshotted() {
+        ShardingContexts shardingContexts = createSingleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        ElasticJobExecutor executor = createExecutorWithTimeout(0L, null);
+        // The graceful shutdown node lists the items which are processing when it is written, so an item which starts afterwards would be missing from it.
+        assertTrue(executor.getProcessingItems().isEmpty());
+        executor.execute();
+        verify(jobItemExecutor, never()).process(any(), any(), any(), any());
+    }
+    
     private ExecutorService createRejectingExecutorService() {
         ExecutorService result = mock(ExecutorService.class);
         when(result.submit(any(Runnable.class))).thenThrow(new RejectedExecutionException("The pool has been shut down."));
