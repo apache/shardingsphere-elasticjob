@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 
+import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverNode;
 import com.google.common.base.Strings;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
@@ -103,6 +104,11 @@ public final class ExecutionService {
         String runningNode = ShardingNode.getRunningNode(item);
         if (jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(runningNode))) {
             jobNodeStorage.removeJobNodeIfExisted(runningNode);
+        }
+        // The executing failover node of an item which was kept for a graceful shutdown is left behind by the instance. The item is no longer executing, so it is cleared too.
+        String executingFailoverNode = FailoverNode.getExecutingFailoverNode(item);
+        if (jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(executingFailoverNode))) {
+            jobNodeStorage.removeJobNodeIfExisted(executingFailoverNode);
         }
     }
     
