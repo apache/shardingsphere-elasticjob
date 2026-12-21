@@ -107,6 +107,25 @@ class JobBootstrapShutdownTest {
     }
     
     @Test
+    void assertShutdownOfOldSchedulerKeepsInstanceOfNewScheduler() {
+        String jobName = "test_schedule_job_shutdown_old_keeps_new";
+        ScheduleJobBootstrap oldBootstrap = new ScheduleJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder(jobName, 1).cron("0/1 * * * * ?").build());
+        oldBootstrap.schedule();
+        ScheduleJobBootstrap newBootstrap = new ScheduleJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder(jobName, 1).cron("0/1 * * * * ?").build());
+        newBootstrap.schedule();
+        try {
+            oldBootstrap.shutdown();
+            // The new scheduler is the current one of the job, so the instance it registered must stay in the registry center.
+            assertFalse(JobRegistry.getInstance().isShutdown(jobName));
+            assertFalse(zkRegCenter.getChildrenKeys("/" + jobName + "/instances").isEmpty());
+        } finally {
+            newBootstrap.shutdown();
+        }
+    }
+    
+    @Test
     void assertShutdownAfterRegistryCenterClosed() {
         String jobName = "test_schedule_job_shutdown_after_registry_center_closed";
         ZookeeperRegistryCenter regCenter = new ZookeeperRegistryCenter(new ZookeeperConfiguration(EMBED_TESTING_SERVER.getConnectionString(), JobBootstrapShutdownTest.class.getSimpleName()));

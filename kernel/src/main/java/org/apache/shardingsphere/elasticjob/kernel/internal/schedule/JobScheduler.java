@@ -58,6 +58,7 @@ import org.quartz.impl.StdSchedulerFactory;
 import org.quartz.listeners.SchedulerListenerSupport;
 import org.quartz.simpl.SimpleThreadPool;
 
+import java.util.UUID;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -365,7 +366,9 @@ public final class JobScheduler {
         Properties result = new Properties();
         result.put("org.quartz.threadPool.class", SimpleThreadPool.class.getName());
         result.put("org.quartz.threadPool.threadCount", "1");
-        result.put("org.quartz.scheduler.instanceName", getJobConfig().getJobName());
+        // Quartz returns the scheduler of the same name from its repository, so schedulers of one job would share a Quartz scheduler, and the shutdown of an
+        // older one would shut the newer one down. Each scheduler therefore has its own name.
+        result.put("org.quartz.scheduler.instanceName", getJobConfig().getJobName() + "_" + UUID.randomUUID());
         result.put("org.quartz.jobStore.misfireThreshold", "1");
         result.put("org.quartz.plugin.shutdownhook.class", JobShutdownHookPlugin.class.getName());
         result.put("org.quartz.plugin.shutdownhook.cleanShutdown", Boolean.TRUE.toString());

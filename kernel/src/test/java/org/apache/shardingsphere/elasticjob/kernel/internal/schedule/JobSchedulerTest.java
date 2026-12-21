@@ -30,10 +30,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
 import org.quartz.impl.SchedulerRepository;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -41,6 +44,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -77,7 +81,7 @@ class JobSchedulerTest {
     }
     
     @Test
-    void assertNewSchedulerCreatedWhileOldOneShutsDownKeepsRunning() {
+    void assertNewSchedulerCreatedWhileOldOneShutsDownKeepsRunning() throws SchedulerException {
         stubJobConfiguration("repro_job");
         AtomicReference<JobScheduler> newScheduler = new AtomicReference<>();
         AtomicBoolean oldSchedulerConstructed = new AtomicBoolean();
@@ -98,7 +102,7 @@ class JobSchedulerTest {
         oldSchedulerConstructed.set(true);
         try {
             oldScheduler.shutdown();
-            assertNotNull(SchedulerRepository.getInstance().lookup("repro_job"), "The new scheduler of repro_job was shut down.");
+            assertTrue(hasRunningQuartzScheduler("repro_job"), "The new scheduler of repro_job was shut down.");
             assertThat(JobRegistry.getInstance().getJobScheduleController("repro_job"), is(newScheduler.get().getJobScheduleController()));
             assertNotNull(JobRegistry.getInstance().getJobInstance("repro_job"));
         } finally {
@@ -147,7 +151,9 @@ class JobSchedulerTest {
         DistributeOnceListenerBinder.bind("leak_job", Collections.<ElasticJobListener>singletonList(listener), new GuaranteeService(regCenter, "leak_job"));
         try {
             // The Quartz scheduler of the failed construction stays registered, and it releases the listeners of its job when it shuts down.
-            SchedulerRepository.getInstance().lookup("leak_job").shutdown();
+            for (Scheduler each : quartzSchedulersOf("leak_job")) {
+                each.shutdown();
+            }
             JobConfigurationException actual = assertThrows(JobConfigurationException.class,
                     () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("other_leak_job"), Collections.singletonList(listener)));
             assertThat(actual.getMessage().contains("is bound to job `leak_job`"), is(true));
@@ -163,5 +169,25 @@ class JobSchedulerTest {
     // A job scheduler loads the job configuration from the registry center, which the mock does not keep.
     private void stubJobConfiguration(final String jobName) {
         lenient().when(regCenter.get("/" + jobName + "/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(createJobConfiguration(jobName))));
+    }
+    
+    // Each scheduler of a job has its own Quartz scheduler, whose name starts with the job name.
+    private boolean hasRunningQuartzScheduler(final String jobName) throws SchedulerException {
+        for (Scheduler each : quartzSchedulersOf(jobName)) {
+            if (!each.isShutdown()) {
+                return true;
+            }
+        }
+        return false;
+    }
+    
+    private List<Scheduler> quartzSchedulersOf(final String jobName) throws SchedulerException {
+        List<Scheduler> result = new ArrayList<>();
+        for (Scheduler each : SchedulerRepository.getInstance().lookupAll()) {
+            if (each.getSchedulerName().startsWith(jobName + "_")) {
+                result.add(each);
+            }
+        }
+        return result;
     }
 }
