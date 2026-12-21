@@ -21,6 +21,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderServi
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import java.util.function.BooleanSupplier;
 
 /**
  * Scheduler facade.
@@ -45,10 +46,11 @@ public final class SchedulerFacade {
     /**
      * Create job trigger listener.
      *
+     * @param isCurrentScheduler tells whether the scheduler of the listener is still the current one of the job
      * @return job trigger listener
      */
-    public JobTriggerListener newJobTriggerListener() {
-        return new JobTriggerListener(executionService, shardingService);
+    public JobTriggerListener newJobTriggerListener(final BooleanSupplier isCurrentScheduler) {
+        return new JobTriggerListener(executionService, shardingService, isCurrentScheduler);
     }
     
     /**
@@ -73,10 +75,20 @@ public final class SchedulerFacade {
      * @param jobScheduleController job schedule controller of the scheduler being shut down, null to shut down the current scheduler
      */
     public void shutdownInstance(final JobScheduleController jobScheduleController) {
+        shutdownInstance(jobScheduleController, true);
+    }
+    
+    /**
+     * Shutdown instance if the scheduler is still the current one of the job.
+     * 
+     * @param jobScheduleController job schedule controller of the scheduler being shut down
+     * @param shutdownController whether to shut the job schedule controller down here, false if the caller has shut it down already
+     */
+    public void shutdownInstance(final JobScheduleController jobScheduleController, final boolean shutdownController) {
         JobRegistry.getInstance().shutdown(jobName, jobScheduleController, () -> {
             if (leaderService.isLeader()) {
                 leaderService.removeLeader();
             }
-        });
+        }, shutdownController);
     }
 }

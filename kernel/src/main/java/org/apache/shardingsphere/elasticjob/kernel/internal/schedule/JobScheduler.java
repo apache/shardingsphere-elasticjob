@@ -267,6 +267,10 @@ public final class JobScheduler {
     }
     
     private void releaseDistributeOnceListeners() {
+        // A scheduler which has been replaced by a newer one of the job must not unbind the listeners which the newer one has bound.
+        if (!isCurrentOrNoScheduler()) {
+            return;
+        }
         // Released once only: a second release would unbind the listeners which a new scheduler of the same job has bound in the meantime.
         if (distributeOnceListenersReleased.compareAndSet(false, true)) {
             DistributeOnceListenerBinder.release(jobConfig.getJobName(), jobListeners);
@@ -302,7 +306,9 @@ public final class JobScheduler {
             result.getContext().put(JobShutdownHookPlugin.CURRENT_SCHEDULER_CONTEXT_KEY, (BooleanSupplier) this::isCurrentOrNoScheduler);
             // The plugin uses the registry center of its own scheduler, as the registry of the job may already have released it.
             result.getContext().put(JobShutdownHookPlugin.REG_CENTER_CONTEXT_KEY, regCenter);
-            result.getListenerManager().addTriggerListener(schedulerFacade.newJobTriggerListener());
+            // The plugin takes the name of the job from the context, as the name of the Quartz scheduler has a unique suffix.
+            result.getContext().put(JobShutdownHookPlugin.JOB_NAME_CONTEXT_KEY, getJobConfig().getJobName());
+            result.getListenerManager().addTriggerListener(schedulerFacade.newJobTriggerListener(this::isCurrentOrNoScheduler));
             result.getListenerManager().addSchedulerListener(new LastFireShutdownListener(getJobConfig().getJobName(), this::isShutdownAfterLastFire, this::shutdownAfterLastFire));
             result.getListenerManager().addSchedulerListener(new SchedulerListenerSupport() {
                 
@@ -369,7 +375,6 @@ public final class JobScheduler {
         // Quartz returns the scheduler of the same name from its repository, so schedulers of one job would share a Quartz scheduler, and the shutdown of an
         // older one would shut the newer one down. Each scheduler therefore has its own name.
         result.put("org.quartz.scheduler.instanceName", getJobConfig().getJobName() + "_" + UUID.randomUUID());
-        result.put("org.quartz.plugin.shutdownhook.jobName", getJobConfig().getJobName());
         result.put("org.quartz.jobStore.misfireThreshold", "1");
         result.put("org.quartz.plugin.shutdownhook.class", JobShutdownHookPlugin.class.getName());
         result.put("org.quartz.plugin.shutdownhook.cleanShutdown", Boolean.TRUE.toString());
@@ -412,7 +417,8 @@ public final class JobScheduler {
             try {
                 // Tear down the registry center after the schedule controller is stopped.
                 setUpFacade.tearDown(isCurrentOrNoScheduler());
-                schedulerFacade.shutdownInstance(jobScheduleController);
+                // The schedule controller has been shut down above, outside the job lock, so it is not shut down again here.
+                schedulerFacade.shutdownInstance(jobScheduleController, false);
                 jobExecutor.shutdown();
             } finally {
                 releaseDistributeOnceListeners();

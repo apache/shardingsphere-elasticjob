@@ -259,6 +259,19 @@ public final class JobRegistry {
      * @param beforeShutdown task to run before unregistering the job schedule controller, null if none
      */
     public void shutdown(final String jobName, final JobScheduleController expectedJobScheduleController, final Runnable beforeShutdown) {
+        shutdown(jobName, expectedJobScheduleController, beforeShutdown, true);
+    }
+    
+    /**
+     * Shutdown job schedule, see {@link #shutdown(String, JobScheduleController, Runnable)}.
+     *
+     * @param jobName job name
+     * @param expectedJobScheduleController job schedule controller expected to be the current one, null to shut down the job regardless
+     * @param beforeShutdown task to run before unregistering the job schedule controller, null if none
+     * @param shutdownController whether to shut the job schedule controller down here, false if the caller has shut it down already, outside the job lock,
+     *     as the controller lock must not be taken while the job lock is held
+     */
+    void shutdown(final String jobName, final JobScheduleController expectedJobScheduleController, final Runnable beforeShutdown, final boolean shutdownController) {
         JobScheduleController jobScheduleController;
         CoordinatorRegistryCenter regCenter;
         try (JobLock ignored = acquireJobLock(jobName)) {
@@ -277,7 +290,7 @@ public final class JobRegistry {
         }
         // The controller is shut down without the job lock. Its shutdown waits for the Quartz shutdown plugins, which take the job lock, and the
         // controller lock is always taken before the job lock, so holding the job lock here could deadlock with them.
-        if (null != jobScheduleController) {
+        if (shutdownController && null != jobScheduleController) {
             jobScheduleController.shutdown();
         }
         try (JobLock ignored = acquireJobLock(jobName)) {

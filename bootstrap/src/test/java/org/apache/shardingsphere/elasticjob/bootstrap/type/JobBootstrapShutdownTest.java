@@ -19,18 +19,22 @@ package org.apache.shardingsphere.elasticjob.bootstrap.type;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
 import org.apache.shardingsphere.elasticjob.test.util.EmbedTestingServer;
+import org.quartz.Scheduler;
+import org.quartz.SchedulerException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.clearInvocations;
@@ -107,16 +111,21 @@ class JobBootstrapShutdownTest {
     }
     
     @Test
-    void assertShutdownOfOldSchedulerKeepsInstanceOfNewScheduler() {
+    void assertShutdownOfOldSchedulerKeepsInstanceOfNewScheduler() throws SchedulerException {
         String jobName = "test_schedule_job_shutdown_old_keeps_new";
         ScheduleJobBootstrap oldBootstrap = new ScheduleJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
         }, JobConfiguration.newBuilder(jobName, 1).cron("0/1 * * * * ?").build());
         oldBootstrap.schedule();
+        Scheduler oldQuartzScheduler = findQuartzScheduler(jobName);
         ScheduleJobBootstrap newBootstrap = new ScheduleJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
         }, JobConfiguration.newBuilder(jobName, 1).cron("0/1 * * * * ?").build());
         newBootstrap.schedule();
+        Scheduler newQuartzScheduler = findQuartzScheduler(jobName);
         try {
             oldBootstrap.shutdown();
+            // The Quartz scheduler of the new scheduler must keep running, as it is not the one of the old scheduler, which shares nothing with it.
+            assertNotSame(oldQuartzScheduler, newQuartzScheduler);
+            assertFalse(newQuartzScheduler.isShutdown());
             // The new scheduler is the current one of the job, so the instance it registered must stay in the registry center.
             assertFalse(JobRegistry.getInstance().isShutdown(jobName));
             assertFalse(zkRegCenter.getChildrenKeys("/" + jobName + "/instances").isEmpty());
@@ -136,5 +145,9 @@ class JobBootstrapShutdownTest {
         regCenter.close();
         assertDoesNotThrow(bootstrap::shutdown);
         assertTrue(JobRegistry.getInstance().isShutdown(jobName));
+    }
+    
+    private Scheduler findQuartzScheduler(final String jobName) {
+        return (Scheduler) ReflectionUtils.getFieldValue(JobRegistry.getInstance().getJobScheduleController(jobName), "scheduler");
     }
 }

@@ -51,7 +51,17 @@ class JobTriggerListenerTest {
     
     @BeforeEach
     void setUp() {
-        jobTriggerListener = new JobTriggerListener(executionService, shardingService);
+        jobTriggerListener = new JobTriggerListener(executionService, shardingService, () -> true);
+    }
+    
+    @Test
+    void assertVetoJobExecutionWhenSchedulerIsReplaced() {
+        assertThat(new JobTriggerListener(executionService, shardingService, () -> false).vetoJobExecution(trigger, null), is(true));
+    }
+    
+    @Test
+    void assertNotVetoJobExecutionWhenSchedulerIsCurrent() {
+        assertThat(jobTriggerListener.vetoJobExecution(trigger, null), is(false));
     }
     
     @Test

@@ -20,8 +20,11 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 import lombok.RequiredArgsConstructor;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
+import org.quartz.JobExecutionContext;
 import org.quartz.Trigger;
 import org.quartz.listeners.TriggerListenerSupport;
+
+import java.util.function.BooleanSupplier;
 
 /**
  * Job trigger listener.
@@ -33,9 +36,18 @@ public final class JobTriggerListener extends TriggerListenerSupport {
     
     private final ShardingService shardingService;
     
+    private final BooleanSupplier isCurrentScheduler;
+    
     @Override
     public String getName() {
         return "JobTriggerListener";
+    }
+    
+    // A scheduler which has been replaced by a newer one of the job must not execute the job, as the newer one executes it. Its triggers are not removed,
+    // as the scheduler is shut down later, and each fire of them is vetoed meanwhile.
+    @Override
+    public boolean vetoJobExecution(final Trigger trigger, final JobExecutionContext context) {
+        return !isCurrentScheduler.getAsBoolean();
     }
     
     @Override

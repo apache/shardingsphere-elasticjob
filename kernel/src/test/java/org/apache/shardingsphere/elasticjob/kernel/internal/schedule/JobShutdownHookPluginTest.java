@@ -45,9 +45,10 @@ class JobShutdownHookPluginTest {
     
     @Test
     void assertShutdownRemovesShutdownHook() throws SchedulerException {
-        when(scheduler.getContext()).thenReturn(new SchedulerContext());
+        SchedulerContext context = new SchedulerContext();
+        context.put(JobShutdownHookPlugin.JOB_NAME_CONTEXT_KEY, "test_job_shutdown_hook_plugin");
+        when(scheduler.getContext()).thenReturn(context);
         JobShutdownHookPlugin plugin = new JobShutdownHookPlugin();
-        plugin.setJobName("test_job_shutdown_hook_plugin");
         plugin.initialize("shutdownhook", scheduler, null);
         Thread shutdownHook = (Thread) ReflectionUtils.getFieldValue(plugin, "shutdownHook");
         try {
@@ -61,9 +62,10 @@ class JobShutdownHookPluginTest {
     
     @Test
     void assertShutdownTwice() throws SchedulerException {
-        when(scheduler.getContext()).thenReturn(new SchedulerContext());
+        SchedulerContext context = new SchedulerContext();
+        context.put(JobShutdownHookPlugin.JOB_NAME_CONTEXT_KEY, "test_job_shutdown_hook_plugin_twice");
+        when(scheduler.getContext()).thenReturn(context);
         JobShutdownHookPlugin plugin = new JobShutdownHookPlugin();
-        plugin.setJobName("test_job_shutdown_hook_plugin_twice");
         plugin.initialize("shutdownhook", scheduler, null);
         plugin.shutdown();
         assertDoesNotThrow(plugin::shutdown);
@@ -72,12 +74,21 @@ class JobShutdownHookPluginTest {
     @Test
     void assertShutdownKeepsInstanceAndLeaderOfAnotherSchedulerOfJob() throws SchedulerException {
         SchedulerContext context = new SchedulerContext();
+        context.put(JobShutdownHookPlugin.JOB_NAME_CONTEXT_KEY, "test_job_shutdown_hook_plugin_not_current");
         // Another scheduler of the job has been created after this one, so this one does not own the instance and the leader any more.
         context.put(JobShutdownHookPlugin.CURRENT_SCHEDULER_CONTEXT_KEY, (BooleanSupplier) () -> false);
         context.put(JobShutdownHookPlugin.REG_CENTER_CONTEXT_KEY, regCenter);
         when(scheduler.getContext()).thenReturn(context);
         JobShutdownHookPlugin plugin = new JobShutdownHookPlugin();
-        plugin.setJobName("test_job_shutdown_hook_plugin_not_current");
+        plugin.initialize("shutdownhook", scheduler, null);
+        plugin.shutdown();
+        verifyNoInteractions(regCenter);
+    }
+    
+    @Test
+    void assertShutdownKeepsInstanceWhenJobNameIsMissing() throws SchedulerException {
+        when(scheduler.getContext()).thenReturn(new SchedulerContext());
+        JobShutdownHookPlugin plugin = new JobShutdownHookPlugin();
         plugin.initialize("shutdownhook", scheduler, null);
         plugin.shutdown();
         verifyNoInteractions(regCenter);
