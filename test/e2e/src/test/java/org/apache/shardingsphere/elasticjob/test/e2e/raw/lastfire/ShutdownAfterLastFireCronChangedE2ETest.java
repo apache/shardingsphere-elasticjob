@@ -45,7 +45,9 @@ class ShutdownAfterLastFireCronChangedE2ETest extends BaseE2ETest {
     
     @Override
     protected JobConfiguration getJobConfiguration(final String jobName) {
-        return JobConfiguration.newBuilder(jobName, 1).cron(OneShotCron.createFiringAfterSeconds(5)).shutdownAfterLastFire(true).overwrite(true).build();
+        // The cron is computed before the job scheduler is created and the job is scheduled in setUp, which takes time on a slow machine,
+        // so the only fire time has to be far enough away, otherwise the trigger will never fire by the time it is scheduled.
+        return JobConfiguration.newBuilder(jobName, 1).cron(OneShotCron.createFiringAfterSeconds(10)).shutdownAfterLastFire(true).overwrite(true).build();
     }
     
     @Test
