@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.listener;
 
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
@@ -76,9 +77,10 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     
     // While the job is running on this instance, its running nodes belong to the sharding items it is executing, so they are kept.
     private void clearRunningInfoOfIdleJob() {
-        if (!JobRegistry.getInstance().isJobRunning(jobName)) {
-            String jobInstanceId = JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId();
-            executionService.clearRunningInfoIfOwned(shardingService.getLocalShardingItems(), jobInstanceId);
+        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+        // The job instance is removed when the job is shut down concurrently, in which case there is nothing to clear.
+        if (null != jobInstance && !JobRegistry.getInstance().isJobRunning(jobName)) {
+            executionService.clearRunningInfoIfOwned(shardingService.getLocalShardingItems(), jobInstance.getJobInstanceId());
         }
     }
     
