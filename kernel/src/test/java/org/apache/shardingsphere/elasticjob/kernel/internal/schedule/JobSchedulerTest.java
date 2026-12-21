@@ -118,7 +118,7 @@ class JobSchedulerTest {
         // of the registry center. In that call, a new scheduler of the same job binds the listener as its constructor does, and the old scheduler releases
         // the listener once more afterwards.
         // The configuration is stored before the old scheduler starts its reconcile thread, which calls the registry center concurrently.
-        doAnswer(invocation -> {
+        lenient().doAnswer(invocation -> {
             if (boundByNewScheduler.compareAndSet(false, true)) {
                 DistributeOnceListenerBinder.bind("shutdown_job", Collections.<ElasticJobListener>singletonList(listener), new GuaranteeService(regCenter, "shutdown_job"));
             }
