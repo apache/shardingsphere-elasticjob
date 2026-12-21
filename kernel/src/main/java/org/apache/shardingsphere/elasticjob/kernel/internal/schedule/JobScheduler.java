@@ -289,11 +289,35 @@ public final class JobScheduler {
     }
     
     private JobScheduleController createJobScheduleController() {
-        JobScheduleController result = new JobScheduleController(createScheduler(), createJobDetail(), getJobConfig().getJobName());
+        String jobName = getJobConfig().getJobName();
+        JobScheduleController previous = JobRegistry.getInstance().getJobScheduleController(jobName);
+        JobScheduleController result = new JobScheduleController(createScheduler(), createJobDetail(), jobName);
         currentController.set(result);
-        JobRegistry.getInstance().registerJob(getJobConfig().getJobName(), result);
-        registerStartUpInfo();
+        JobRegistry.getInstance().registerJob(jobName, result);
+        boolean started = false;
+        try {
+            registerStartUpInfo();
+            started = true;
+        } finally {
+            if (!started) {
+                discardFailedJobScheduleController(jobName, result, previous);
+            }
+        }
         return result;
+    }
+    
+    // The scheduler which failed to start is never returned. It is unregistered, so the scheduler it replaces is the current one again and can still remove its
+    // instance when it shuts down, and its Quartz scheduler is shut down rather than left running without an owner.
+    private void discardFailedJobScheduleController(final String jobName, final JobScheduleController failed, final JobScheduleController previous) {
+        JobRegistry.getInstance().restoreJobScheduleController(jobName, failed, previous);
+        // The constructor releases the listeners which it has bound, once, as it fails. The shutdown below must not release them again.
+        distributeOnceListenersReleased.set(true);
+        try {
+            failed.shutdown(false);
+        } catch (final JobSystemException ex) {
+            // The original failure is the one to report, so this one is only logged.
+            log.warn("Failed to shut down the scheduler of job '{}' which failed to start.", jobName, ex);
+        }
     }
     
     private Scheduler createScheduler() {

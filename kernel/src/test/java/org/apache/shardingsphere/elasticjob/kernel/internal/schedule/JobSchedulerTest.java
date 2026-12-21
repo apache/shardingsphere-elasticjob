@@ -144,21 +144,44 @@ class JobSchedulerTest {
         stubJobConfiguration("leak_job");
         stubJobConfiguration("other_leak_job");
         TestDistributeOnceElasticJobListener listener = new TestDistributeOnceElasticJobListener();
-        // The construction fails after its Quartz scheduler is created and registered, and before the job is registered in the registry center.
+        // The construction fails after its Quartz scheduler is created and registered, when it adds the cache data of the job.
         doThrow(new IllegalStateException("Registry center is unavailable.")).when(regCenter).addCacheData("/leak_job");
         assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("leak_job"), Collections.singletonList(listener)));
+        // The construction shuts down the Quartz scheduler it has created, so none of them stays registered.
+        assertTrue(quartzSchedulersOf("leak_job").isEmpty(), "The Quartz scheduler of the failed construction stays registered.");
         // A new scheduler of the same job binds the listener after the failed construction released it.
         DistributeOnceListenerBinder.bind("leak_job", Collections.<ElasticJobListener>singletonList(listener), new GuaranteeService(regCenter, "leak_job"));
         try {
-            // The Quartz scheduler of the failed construction stays registered, and it releases the listeners of its job when it shuts down.
-            for (Scheduler each : quartzSchedulersOf("leak_job")) {
-                each.shutdown();
-            }
             JobConfigurationException actual = assertThrows(JobConfigurationException.class,
                     () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("other_leak_job"), Collections.singletonList(listener)));
             assertThat(actual.getMessage().contains("is bound to job `leak_job`"), is(true));
         } finally {
             DistributeOnceListenerBinder.release("leak_job", Collections.singletonList(listener));
+        }
+    }
+    
+    @Test
+    void assertRestoreOldSchedulerWhenNewSchedulerFailsToStart() throws SchedulerException {
+        stubJobConfiguration("restore_job");
+        AtomicBoolean unavailable = new AtomicBoolean();
+        // The new scheduler fails after it is registered in the job registry, when it adds the cache data of the job. The stub is set up before the old scheduler
+        // starts its reconcile thread, which calls the registry center concurrently.
+        doAnswer(invocation -> {
+            if (unavailable.get()) {
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).addCacheData("/restore_job");
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("restore_job"));
+        unavailable.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("restore_job")));
+            // The scheduler which failed is not registered, so the old one is the current scheduler of the job again, and its Quartz scheduler keeps running.
+            assertThat(JobRegistry.getInstance().getJobScheduleController("restore_job"), is(oldScheduler.getJobScheduleController()));
+            assertThat(quartzSchedulersOf("restore_job").size(), is(1));
+            assertTrue(hasRunningQuartzScheduler("restore_job"));
+        } finally {
+            oldScheduler.shutdown();
         }
     }
     

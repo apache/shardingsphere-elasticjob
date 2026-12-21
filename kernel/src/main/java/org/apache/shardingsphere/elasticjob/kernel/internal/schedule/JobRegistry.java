@@ -118,6 +118,29 @@ public final class JobRegistry {
     }
     
     /**
+     * Restore the job schedule controller which was registered before a scheduler of the job failed to start.
+     *
+     * <p>The failed scheduler is not returned, so it must not stay registered, otherwise the scheduler it replaces would no longer be the current one of the job.
+     * If the job had no scheduler before, it has none again.</p>
+     *
+     * @param jobName job name
+     * @param failedJobScheduleController job schedule controller of the scheduler which failed to start
+     * @param previousJobScheduleController job schedule controller registered before the failed one, null if none
+     */
+    void restoreJobScheduleController(final String jobName, final JobScheduleController failedJobScheduleController, final JobScheduleController previousJobScheduleController) {
+        try (JobLock ignored = acquireJobLock(jobName)) {
+            if (failedJobScheduleController != schedulerMap.get(jobName)) {
+                return;
+            }
+            if (null == previousJobScheduleController) {
+                schedulerMap.remove(jobName);
+            } else {
+                schedulerMap.put(jobName, previousJobScheduleController);
+            }
+        }
+    }
+    
+    /**
      * Get job schedule controller.
      * 
      * @param jobName job name
