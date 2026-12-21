@@ -30,6 +30,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingSer
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -43,6 +44,7 @@ import java.util.OptionalLong;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -79,6 +81,11 @@ class RegistryCenterConnectionStateListenerTest {
     private JobScheduleController jobScheduleController;
     
     private RegistryCenterConnectionStateListener regCenterConnectionStateListener;
+    
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().shutdown("test_job");
+    }
     
     @BeforeEach
     void setUp() {
@@ -121,6 +128,7 @@ class RegistryCenterConnectionStateListenerTest {
         inOrder.verify(serverService).persistOnlineIfAbsent(true);
         verify(serverService, never()).isEnableServer(anyString());
         verify(executionService).clearRunningInfoIfOwned(Arrays.asList(0, 1), "127.0.0.1@-@0");
+        verify(executionService, never()).clearRunningInfo(anyList());
         verify(jobScheduleController).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
     }
@@ -146,6 +154,7 @@ class RegistryCenterConnectionStateListenerTest {
         verify(instanceService).persistOnline();
         verify(serverService, never()).persistOnlineIfAbsent(anyBoolean());
         verify(executionService).clearRunningInfoIfOwned(Arrays.asList(0, 1), "127.0.0.1@-@0");
+        verify(executionService, never()).clearRunningInfo(anyList());
         verify(jobScheduleController).resumeJob();
         assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job"), is(OptionalLong.of(1L)));
         JobRegistry.getInstance().shutdown("test_job");
@@ -193,6 +202,6 @@ class RegistryCenterConnectionStateListenerTest {
             return null;
         }).when(instanceService).persistOnline();
         regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
-        verify(executionService, never()).clearRunningInfoIfOwned(anyList(), anyString());
+        verify(executionService, never()).clearRunningInfoIfOwned(anyList(), any());
     }
 }

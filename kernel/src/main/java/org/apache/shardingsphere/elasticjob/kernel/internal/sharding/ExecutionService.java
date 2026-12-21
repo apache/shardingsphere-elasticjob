@@ -97,8 +97,9 @@ public final class ExecutionService {
      * Release the running node of a sharding item, if it still belongs to the job instance.
      * 
      * <p>
-     * The check and the removal are not atomic, as the registry center offers no conditional removal. If another instance takes the item over between
-     * them, its running node may be removed by this call. The window is small, but it is real.
+     * The check and the removal are not atomic, as the {@code RegistryCenter} API has no conditional removal. If another instance takes the item over between
+     * them, its running node may be removed by this call. The window is small, but it is real. A job which is created again in the same JVM has the same job
+     * instance ID, so a running node of an execution of the old job is owned by the new one as well.
      * </p>
      * 
      * @param item sharding item
