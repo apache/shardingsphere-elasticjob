@@ -22,11 +22,13 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderServi
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.reconcile.ReconcileService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 
 import java.util.Collection;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * Set up facade.
@@ -53,19 +55,27 @@ public final class SetUpFacade {
      */
     private final CoordinatorRegistryCenter regCenter;
     
+    private final BooleanSupplier isCurrentScheduler;
+    
     public SetUpFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners) {
-        this(regCenter, jobName, elasticJobListeners, () -> true);
+        this(regCenter, jobName, elasticJobListeners, () -> true, () -> null);
     }
     
     public SetUpFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
                        final BooleanSupplier isCurrentScheduler) {
+        this(regCenter, jobName, elasticJobListeners, isCurrentScheduler, () -> null);
+    }
+    
+    public SetUpFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
+                       final BooleanSupplier isCurrentScheduler, final Supplier<JobScheduleController> currentController) {
         leaderService = new LeaderService(regCenter, jobName);
         serverService = new ServerService(regCenter, jobName);
         instanceService = new InstanceService(regCenter, jobName);
         reconcileService = new ReconcileService(regCenter, jobName);
-        listenerManager = new ListenerManager(regCenter, jobName, elasticJobListeners, isCurrentScheduler);
+        listenerManager = new ListenerManager(regCenter, jobName, elasticJobListeners, isCurrentScheduler, currentController);
         this.jobName = jobName;
         this.regCenter = regCenter;
+        this.isCurrentScheduler = isCurrentScheduler;
     }
     
     /**
@@ -74,6 +84,8 @@ public final class SetUpFacade {
      * @param enabled enable job on startup
      */
     public void registerStartUpInfo(final boolean enabled) {
+        // The listeners of the job belong to the scheduler which is current now, so the listeners of an older scheduler are replaced.
+        listenerManager.takeOverListeners();
         listenerManager.startAllListeners();
         leaderService.electLeader();
         serverService.persistOnline(enabled);
@@ -99,9 +111,12 @@ public final class SetUpFacade {
      * @param removeListeners whether the listeners of the job are removed; only the current scheduler of the job removes them, as they are shared by all schedulers of the job
      */
     public void tearDown(final boolean removeListeners) {
-        if (removeListeners) {
+        // The ownership is checked again before each removal, because the registry center can call back into the application and create a new scheduler of the job.
+        if (removeListeners && isCurrentScheduler.getAsBoolean()) {
             regCenter.removeConnStateListener("/" + this.jobName);
-            regCenter.removeDataListeners("/" + this.jobName);
+            if (isCurrentScheduler.getAsBoolean()) {
+                regCenter.removeDataListeners("/" + this.jobName);
+            }
         }
         if (reconcileService.isRunning()) {
             reconcileService.stopAsync();

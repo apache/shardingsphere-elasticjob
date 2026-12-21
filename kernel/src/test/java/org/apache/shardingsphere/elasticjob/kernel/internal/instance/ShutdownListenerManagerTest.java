@@ -35,10 +35,11 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.util.function.BooleanSupplier;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
@@ -145,9 +146,12 @@ class ShutdownListenerManagerTest {
     
     @Test
     void assertKeepLocalInstanceWhenAnotherSchedulerOfJobIsCurrent() {
-        ReflectionUtils.setFieldValue(shutdownListenerManager, "isCurrentScheduler", (BooleanSupplier) () -> false);
+        final JobScheduleController otherJobScheduleController = org.mockito.Mockito.mock(JobScheduleController.class);
+        AtomicReference<JobScheduleController> currentController = new AtomicReference<>(jobScheduleController);
+        ReflectionUtils.setFieldValue(shutdownListenerManager, "currentController", (Supplier<JobScheduleController>) currentController::get);
         registerJob();
         removeLocalInstance();
+        currentController.set(otherJobScheduleController);
         getShutdownConfirmation().run();
         verify(schedulerFacade, times(0)).shutdownInstance(ArgumentMatchers.any());
     }

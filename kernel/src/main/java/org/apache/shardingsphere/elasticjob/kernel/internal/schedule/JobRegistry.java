@@ -26,6 +26,7 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Job registry.
@@ -47,7 +48,7 @@ public final class JobRegistry {
     
     private final Map<String, RegistryCenterConnectionState> regCenterConnectionStateMap = new ConcurrentHashMap<>();
     
-    private final Map<String, Object> shutdownLocks = new ConcurrentHashMap<>();
+    private final Map<String, JobLock> jobLocks = new ConcurrentHashMap<>();
     
     /**
      * Get instance of job registry.
@@ -66,12 +67,42 @@ public final class JobRegistry {
     }
     
     /**
+     * Acquire the lock which serializes the lifecycle operations of a job.
+     *
+     * <p>A scheduler registers itself and starts its listeners while it holds the lock, and an older scheduler of the same job shuts down while it holds the lock.
+     * So a new scheduler of the job cannot be registered in the middle of the shutdown of the older one, and the older one cannot remove the registrations of the new one.</p>
+     *
+     * @param jobName job name
+     * @return lock of the job, which is released by {@link JobLock#close()}
+     */
+    public JobLock acquireJobLock(final String jobName) {
+        JobLock result = jobLocks.compute(jobName, (key, existing) -> {
+            JobLock lock = null == existing ? new JobLock(key) : existing;
+            lock.references++;
+            return lock;
+        });
+        result.lock.lock();
+        return result;
+    }
+    
+    private void releaseJobLock(final String jobName, final JobLock jobLock) {
+        jobLock.lock.unlock();
+        jobLocks.computeIfPresent(jobName, (key, existing) -> {
+            if (existing != jobLock) {
+                return existing;
+            }
+            existing.references--;
+            return 0 == existing.references ? null : existing;
+        });
+    }
+    
+    /**
      * Register registry center.
      *
      * @param jobName job name
      * @param regCenter registry center
      */
-    public synchronized void registerRegistryCenter(final String jobName, final CoordinatorRegistryCenter regCenter) {
+    public void registerRegistryCenter(final String jobName, final CoordinatorRegistryCenter regCenter) {
         regCenterMap.put(jobName, regCenter);
         regCenter.addCacheData("/" + jobName);
     }
@@ -82,7 +113,7 @@ public final class JobRegistry {
      * @param jobName job name
      * @param jobScheduleController job schedule controller
      */
-    public synchronized void registerJob(final String jobName, final JobScheduleController jobScheduleController) {
+    public void registerJob(final String jobName, final JobScheduleController jobScheduleController) {
         schedulerMap.put(jobName, jobScheduleController);
     }
     
@@ -112,7 +143,7 @@ public final class JobRegistry {
      * @param jobName job name
      * @param jobInstance job instance
      */
-    public synchronized void addJobInstance(final String jobName, final JobInstance jobInstance) {
+    public void addJobInstance(final String jobName, final JobInstance jobInstance) {
         jobInstanceMap.put(jobName, jobInstance);
     }
     
@@ -142,7 +173,7 @@ public final class JobRegistry {
      * @param jobName job name
      * @param isRunning job running status
      */
-    public synchronized void setJobRunning(final String jobName, final boolean isRunning) {
+    public void setJobRunning(final String jobName, final boolean isRunning) {
         jobRunningMap.put(jobName, isRunning);
     }
     
@@ -162,7 +193,7 @@ public final class JobRegistry {
      * @param jobName job name
      * @param currentShardingTotalCount sharding total count which running on current job server
      */
-    public synchronized void setCurrentShardingTotalCount(final String jobName, final int currentShardingTotalCount) {
+    public void setCurrentShardingTotalCount(final String jobName, final int currentShardingTotalCount) {
         currentShardingTotalCountMap.put(jobName, currentShardingTotalCount);
     }
     
@@ -171,7 +202,7 @@ public final class JobRegistry {
      *
      * @param jobName job name
      */
-    public synchronized void markRegistryCenterUnavailable(final String jobName) {
+    public void markRegistryCenterUnavailable(final String jobName) {
         regCenterConnectionStateMap.computeIfAbsent(jobName, key -> new RegistryCenterConnectionState()).change(false);
     }
     
@@ -180,7 +211,7 @@ public final class JobRegistry {
      *
      * @param jobName job name
      */
-    public synchronized void markRegistryCenterReconnected(final String jobName) {
+    public void markRegistryCenterReconnected(final String jobName) {
         regCenterConnectionStateMap.computeIfAbsent(jobName, key -> new RegistryCenterConnectionState()).change(true);
     }
     
@@ -228,52 +259,70 @@ public final class JobRegistry {
      * @param beforeShutdown task to run before unregistering the job schedule controller, null if none
      */
     public void shutdown(final String jobName, final JobScheduleController expectedJobScheduleController, final Runnable beforeShutdown) {
-        // The lock is per job, so that the registry center calls of one job do not block the shutdown of the other jobs.
-        Object lock = shutdownLocks.computeIfAbsent(jobName, key -> new Object());
-        JobScheduleController jobScheduleController;
-        CoordinatorRegistryCenter regCenter;
-        synchronized (lock) {
+        try (JobLock ignored = acquireJobLock(jobName)) {
             if (null != expectedJobScheduleController && schedulerMap.get(jobName) != expectedJobScheduleController) {
                 return;
             }
             if (null != beforeShutdown) {
                 beforeShutdown.run();
             }
-            jobScheduleController = schedulerMap.remove(jobName);
-            regCenter = regCenterMap.remove(jobName);
-        }
-        try {
+            // The task can create a new scheduler of the job, which must keep its controller and its registry center.
+            if (null != expectedJobScheduleController && schedulerMap.get(jobName) != expectedJobScheduleController) {
+                return;
+            }
+            JobScheduleController jobScheduleController = schedulerMap.remove(jobName);
+            CoordinatorRegistryCenter regCenter = regCenterMap.remove(jobName);
             if (null != jobScheduleController) {
                 jobScheduleController.shutdown();
             }
-        } finally {
-            synchronized (lock) {
-                // A new scheduler of the job registered meanwhile keeps the cache data and the registrations, which it uses.
-                if (!schedulerMap.containsKey(jobName)) {
-                    if (null != regCenter) {
-                        regCenter.evictCacheData("/" + jobName);
-                    }
-                    // Evicting the cache can notify listeners and create a new scheduler of the job.
-                    if (!schedulerMap.containsKey(jobName)) {
-                        ListenerNotifierManager.getInstance().removeJobNotifyExecutor(jobName);
-                        jobInstanceMap.remove(jobName);
-                        jobRunningMap.remove(jobName);
-                        currentShardingTotalCountMap.remove(jobName);
-                        regCenterConnectionStateMap.remove(jobName);
-                    }
-                }
+            // A new scheduler of the job registered meanwhile keeps the cache data and the registrations, which it uses.
+            if (schedulerMap.containsKey(jobName)) {
+                return;
             }
+            if (null != regCenter) {
+                regCenter.evictCacheData("/" + jobName);
+            }
+            // Evicting the cache can notify listeners and create a new scheduler of the job.
+            if (schedulerMap.containsKey(jobName)) {
+                return;
+            }
+            ListenerNotifierManager.getInstance().removeJobNotifyExecutor(jobName);
+            jobInstanceMap.remove(jobName);
+            jobRunningMap.remove(jobName);
+            currentShardingTotalCountMap.remove(jobName);
+            regCenterConnectionStateMap.remove(jobName);
         }
     }
     
     /**
      * Judge job is shutdown or not.
-     * 
+     *
      * @param jobName job name
      * @return job is shutdown or not
      */
     public boolean isShutdown(final String jobName) {
         return !schedulerMap.containsKey(jobName) || !jobInstanceMap.containsKey(jobName);
+    }
+    
+    /**
+     * Lock which serializes the lifecycle operations of a job.
+     */
+    public static final class JobLock implements AutoCloseable {
+        
+        private final String jobName;
+        
+        private final ReentrantLock lock = new ReentrantLock();
+        
+        private int references;
+        
+        private JobLock(final String jobName) {
+            this.jobName = jobName;
+        }
+        
+        @Override
+        public void close() {
+            JobRegistry.getInstance().releaseJobLock(jobName, this);
+        }
     }
     
     private static final class RegistryCenterConnectionState {

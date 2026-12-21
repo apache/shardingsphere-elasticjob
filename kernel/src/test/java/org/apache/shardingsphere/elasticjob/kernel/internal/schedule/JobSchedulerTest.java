@@ -80,15 +80,22 @@ class JobSchedulerTest {
     void assertNewSchedulerCreatedWhileOldOneShutsDownKeepsRunning() {
         stubJobConfiguration("repro_job");
         AtomicReference<JobScheduler> newScheduler = new AtomicReference<>();
+        AtomicBoolean oldSchedulerConstructed = new AtomicBoolean();
+        AtomicBoolean creatingNewScheduler = new AtomicBoolean();
         // While the old scheduler tears down, a new scheduler of the same job is created.
         // The configuration is stored before the old scheduler starts its reconcile thread, which calls the registry center concurrently.
         doAnswer(invocation -> {
-            if (null == newScheduler.get()) {
-                newScheduler.set(new JobScheduler(regCenter, fooJob, createJobConfiguration("repro_job")));
+            if (oldSchedulerConstructed.get() && creatingNewScheduler.compareAndSet(false, true)) {
+                try {
+                    newScheduler.set(new JobScheduler(regCenter, fooJob, createJobConfiguration("repro_job")));
+                } finally {
+                    creatingNewScheduler.set(false);
+                }
             }
             return null;
         }).when(regCenter).removeDataListeners("/repro_job");
         JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("repro_job"));
+        oldSchedulerConstructed.set(true);
         try {
             oldScheduler.shutdown();
             assertNotNull(SchedulerRepository.getInstance().lookup("repro_job"), "The new scheduler of repro_job was shut down.");

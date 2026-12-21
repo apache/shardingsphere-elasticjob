@@ -21,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.AbstractListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerNotifierManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.SchedulerFacade;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
@@ -31,7 +32,7 @@ import java.util.OptionalLong;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * Job instance shutdown listener manager.
@@ -61,10 +62,10 @@ public final class ShutdownListenerManager extends AbstractListenerManager {
     
     private final ScheduledExecutorService confirmationScheduler;
     
-    private final BooleanSupplier isCurrentScheduler;
+    private final Supplier<JobScheduleController> currentController;
     
     public ShutdownListenerManager(final CoordinatorRegistryCenter regCenter, final String jobName) {
-        this(regCenter, jobName, () -> true);
+        this(regCenter, jobName, () -> JobRegistry.getInstance().getJobScheduleController(jobName));
     }
     
     /**
@@ -72,16 +73,16 @@ public final class ShutdownListenerManager extends AbstractListenerManager {
      *
      * @param regCenter registry center
      * @param jobName job name
-     * @param isCurrentScheduler whether the scheduler which owns this manager is still the current one of the job, or no scheduler is
+     * @param currentController controller of the scheduler which owns this manager
      */
-    public ShutdownListenerManager(final CoordinatorRegistryCenter regCenter, final String jobName, final BooleanSupplier isCurrentScheduler) {
+    public ShutdownListenerManager(final CoordinatorRegistryCenter regCenter, final String jobName, final Supplier<JobScheduleController> currentController) {
         super(regCenter, jobName);
         this.jobName = jobName;
         instanceNode = new InstanceNode(jobName);
         instanceService = new InstanceService(regCenter, jobName);
         schedulerFacade = new SchedulerFacade(regCenter, jobName);
         confirmationScheduler = ListenerNotifierManager.getInstance().getJobNotifyScheduler(jobName);
-        this.isCurrentScheduler = isCurrentScheduler;
+        this.currentController = currentController;
     }
     
     @Override
@@ -100,13 +101,14 @@ public final class ShutdownListenerManager extends AbstractListenerManager {
     private void confirmShutdown(final long connectionVersion) {
         try {
             if (isLocalInstanceRemovalConfirmed(connectionVersion)) {
+                JobScheduleController owner = currentController.get();
                 // A scheduler of the job which was created after this one owns the job instance now, so the instance is not shut down.
-                if (!isCurrentScheduler.getAsBoolean()) {
+                if (null == owner || JobRegistry.getInstance().getJobScheduleController(jobName) != owner) {
                     log.info("Elastic job: instance of job '{}' was removed, but another scheduler of the job is running, keep it running.", jobName);
                     return;
                 }
                 log.info("Elastic job: instance of job '{}' was removed from registry center, shutting it down.", jobName);
-                schedulerFacade.shutdownInstance(JobRegistry.getInstance().getJobScheduleController(jobName));
+                schedulerFacade.shutdownInstance(owner);
             } else {
                 log.debug("Elastic job: removal of the instance of job '{}' is not confirmed, keep it running.", jobName);
             }
@@ -140,7 +142,8 @@ public final class ShutdownListenerManager extends AbstractListenerManager {
             }
             // Take the connection version before checking whether the job is paused, so that a connection change after this point is noticed by the confirmation.
             OptionalLong connectionVersion = JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName);
-            if (connectionVersion.isPresent() && !JobRegistry.getInstance().getJobScheduleController(jobName).isPaused()) {
+            JobScheduleController owner = currentController.get();
+            if (connectionVersion.isPresent() && null != owner && JobRegistry.getInstance().getJobScheduleController(jobName) == owner && !owner.isPaused()) {
                 scheduleShutdownConfirmation(connectionVersion.getAsLong());
             }
         }

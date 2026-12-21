@@ -254,6 +254,13 @@ public final class JobNodeStorage {
     }
     
     /**
+     * Remove the connection state listeners of the job.
+     */
+    public void removeConnStateListener() {
+        regCenter.removeConnStateListener("/" + jobName);
+    }
+    
+    /**
      * Add data listener.
      * 
      * @param listener data listener
@@ -261,6 +268,13 @@ public final class JobNodeStorage {
     public void addDataListener(final DataChangedEventListener listener) {
         Executor executor = ListenerNotifierManager.getInstance().getJobNotifyExecutor(jobName);
         regCenter.watch("/" + jobName, listener, executor);
+    }
+    
+    /**
+     * Remove the data listeners of the job.
+     */
+    public void removeDataListeners() {
+        regCenter.removeDataListeners("/" + jobName);
     }
     
     /**

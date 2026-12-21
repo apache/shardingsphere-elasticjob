@@ -89,25 +89,33 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
     @Override
     public void shutdown() {
         removeShutdownHook();
-        if (!isCurrentScheduler()) {
-            log.info("Another scheduler of job '{}' is running, keep its instance and leader in the registry center.", jobName);
-            return;
-        }
-        CoordinatorRegistryCenter regCenter = findRegCenter();
-        if (null == regCenter) {
-            return;
-        }
-        try {
-            LeaderService leaderService = new LeaderService(regCenter, jobName);
-            if (leaderService.isLeader()) {
-                leaderService.removeLeader();
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobName)) {
+            if (!isCurrentScheduler()) {
+                log.info("Another scheduler of job '{}' is running, keep its instance and leader in the registry center.", jobName);
+                return;
             }
-            new InstanceService(regCenter, jobName).removeInstance();
-            // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
-            // CHECKSTYLE:ON
-            // Quartz stops shutting the scheduler down if a plugin of it fails, and its listeners are not notified. The nodes are ephemeral.
-            log.error("Failed to remove the leader and the instance of job '{}' from the registry center.", jobName, ex);
+            CoordinatorRegistryCenter regCenter = findRegCenter();
+            if (null == regCenter) {
+                return;
+            }
+            try {
+                LeaderService leaderService = new LeaderService(regCenter, jobName);
+                // The registry center call can notify a listener which creates a new scheduler of the job, so the ownership is checked again.
+                if (isCurrentScheduler() && leaderService.isLeader()) {
+                    if (!isCurrentScheduler()) {
+                        return;
+                    }
+                    leaderService.removeLeader();
+                }
+                if (isCurrentScheduler()) {
+                    new InstanceService(regCenter, jobName).removeInstance();
+                }
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                // Quartz stops shutting the scheduler down if a plugin of it fails, and its listeners are not notified. The nodes are ephemeral.
+                log.error("Failed to remove the leader and the instance of job '{}' from the registry center.", jobName, ex);
+            }
         }
     }
     
@@ -126,12 +134,13 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
     }
     
     // A scheduler which has been replaced by a newer one of the same job must not remove the instance and the leader, which the newer one uses.
+    // The scheduler context is not available only when the scheduler is shut down without the context of a job scheduler, so it fails closed.
     private boolean isCurrentScheduler() {
         try {
             Object check = scheduler.getContext().get(CURRENT_SCHEDULER_CONTEXT_KEY);
-            return !(check instanceof BooleanSupplier) || ((BooleanSupplier) check).getAsBoolean();
+            return check instanceof BooleanSupplier && ((BooleanSupplier) check).getAsBoolean();
         } catch (final SchedulerException ex) {
-            return true;
+            return false;
         }
     }
     
