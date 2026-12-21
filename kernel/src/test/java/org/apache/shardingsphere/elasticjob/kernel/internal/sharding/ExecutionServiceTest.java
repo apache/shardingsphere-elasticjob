@@ -38,8 +38,10 @@ import java.util.Map;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -85,6 +87,16 @@ class ExecutionServiceTest {
         verify(jobNodeStorage).fillEphemeralJobNode("sharding/1/running", jobInstanceId);
         verify(jobNodeStorage).fillEphemeralJobNode("sharding/2/running", jobInstanceId);
         assertTrue(JobRegistry.getInstance().isJobRunning("test_job"));
+    }
+    
+    @Test
+    void assertRegisterJobBeginResetsJobRunningWhenRunningNodesCannotBeWritten() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@1"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
+        doThrow(new IllegalStateException("The registry center is unavailable.")).when(jobNodeStorage).fillEphemeralJobNode(any(), any());
+        assertThrows(IllegalStateException.class, () -> executionService.registerJobBegin(getShardingContext()));
+        // The execution does not begin, so the job must not be left running, or it would misfire from then on.
+        assertFalse(JobRegistry.getInstance().isJobRunning("test_job"));
     }
     
     @Test

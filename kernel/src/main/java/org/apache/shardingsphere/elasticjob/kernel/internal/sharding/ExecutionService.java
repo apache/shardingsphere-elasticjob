@@ -56,6 +56,18 @@ public final class ExecutionService {
      */
     public void registerJobBegin(final ShardingContexts shardingContexts) {
         JobRegistry.getInstance().setJobRunning(jobName, true);
+        try {
+            writeRunningNodes(shardingContexts);
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            // The execution does not begin when the registry center fails the writes, so the job is not left running, or it would misfire from then on.
+            JobRegistry.getInstance().setJobRunning(jobName, false);
+            throw ex;
+        }
+    }
+    
+    private void writeRunningNodes(final ShardingContexts shardingContexts) {
         JobConfiguration jobConfig = configService.load(true);
         if (!jobConfig.isMonitorExecution()) {
             return;
