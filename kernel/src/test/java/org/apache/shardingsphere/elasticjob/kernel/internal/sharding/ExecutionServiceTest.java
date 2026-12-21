@@ -175,11 +175,13 @@ class ExecutionServiceTest {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@1"));
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@1");
-        // The first running node is written, and the second one fails.
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/running")).thenReturn("127.0.0.1@-@1");
+        // The first running node is written, and the second one fails, though the failed write may have taken effect.
         doNothing().doThrow(new IllegalStateException("The registry center is unavailable.")).when(jobNodeStorage).fillEphemeralJobNode(anyString(), anyString());
         assertThrows(IllegalStateException.class, () -> executionService.registerJobBegin(getShardingContext()));
-        // The running node written before the failure belongs to this job instance, so it is released, and the execution does not begin.
+        // The running nodes which may have been written belong to this job instance, so they are released, and the execution does not begin.
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/running");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/running");
         verify(jobNodeStorage, never()).fillEphemeralJobNode("sharding/2/running", "127.0.0.1@-@1");
         assertFalse(JobRegistry.getInstance().isJobRunning("test_job"));
     }

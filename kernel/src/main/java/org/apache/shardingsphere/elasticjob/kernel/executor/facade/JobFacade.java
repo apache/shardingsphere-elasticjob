@@ -90,6 +90,14 @@ public interface JobFacade {
     void releaseRunningNodeIfOwned(int item, String jobInstanceId);
     
     /**
+     * Complete the failover of a sharding item, if its failover nodes still belong to the job instance.
+     *
+     * @param item sharding item
+     * @param jobInstanceId job instance which had the sharding item running
+     */
+    void updateFailoverCompleteIfOwned(int item, String jobInstanceId);
+    
+    /**
      * Get sharding contexts.
      *
      * @return sharding contexts

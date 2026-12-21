@@ -241,6 +241,20 @@ class ElasticJobExecutorTest {
     }
     
     @Test
+    void assertExecuteResetsJobRunningWhenShardingItemsAreEmpty() {
+        ShardingContexts shardingContexts = new ShardingContexts("test_job@-@0@-@READY@-@127.0.0.1@-@1", "test_job", 1, "", Collections.emptyMap());
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        JobRegistry.getInstance().setJobRunning(jobConfig.getJobName(), true);
+        try {
+            elasticJobExecutor.execute();
+            // No sharding item is executing, so the job which kept items on an earlier execution is not running any more.
+            assertFalse(JobRegistry.getInstance().isJobRunning(jobConfig.getJobName()));
+        } finally {
+            JobRegistry.getInstance().setJobRunning(jobConfig.getJobName(), false);
+        }
+    }
+    
+    @Test
     void assertExecuteDoesNotRegisterJobBeginWhenConnectionIsUnavailable() {
         ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
         prepareForIsNotMisfire(jobFacade, shardingContexts);
@@ -1179,8 +1193,12 @@ class ElasticJobExecutorTest {
             } finally {
                 stuckJob.release();
             }
-            // Sharding item 1 returns after the execution has ended, so nobody runs it on this instance any more, and its running node is released.
-            Awaitility.await().atMost(5L, TimeUnit.SECONDS).untilAsserted(() -> verify(jobFacade).releaseRunningNodeIfOwned(1, jobInstanceId));
+            // Sharding item 1 returns after the execution has ended, so nobody runs it on this instance any more, and its running node is released. As it has
+            // returned, its failover is completed too, so that it is not taken over again.
+            Awaitility.await().atMost(5L, TimeUnit.SECONDS).untilAsserted(() -> {
+                verify(jobFacade).releaseRunningNodeIfOwned(1, jobInstanceId);
+                verify(jobFacade).updateFailoverCompleteIfOwned(1, jobInstanceId);
+            });
         } finally {
             JobRegistry.getInstance().shutdown("test_job");
         }

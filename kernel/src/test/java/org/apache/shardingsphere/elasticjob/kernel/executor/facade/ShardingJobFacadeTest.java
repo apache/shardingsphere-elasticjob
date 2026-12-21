@@ -55,10 +55,12 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -196,6 +198,16 @@ class ShardingJobFacadeTest {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).monitorExecution(true).build());
         shardingJobFacade.failoverIfNecessary();
         verify(failoverService).failoverIfNecessary();
+    }
+    
+    @Test
+    void assertRegisterJobCompletedUpdatesFailoverWhenRunningNodesCannotBeRemoved() {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap());
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        doThrow(new IllegalStateException("The registry center is unavailable.")).when(executionService).registerJobCompleted(shardingContexts);
+        assertThrows(IllegalStateException.class, () -> shardingJobFacade.registerJobCompleted(shardingContexts));
+        // The items have run, so their failover is completed all the same.
+        verify(failoverService).updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
     }
     
     @Test

@@ -78,30 +78,43 @@ public final class ExecutionService {
             return;
         }
         String jobInstanceId = jobInstance.getJobInstanceId();
-        List<Integer> writtenItems = new ArrayList<>(shardingContexts.getShardingItemParameters().size());
+        List<Integer> candidateItems = new ArrayList<>(shardingContexts.getShardingItemParameters().size());
         try {
             for (int each : shardingContexts.getShardingItemParameters().keySet()) {
+                // A write which fails may have taken effect, so the item is a candidate for the release before it is written.
+                candidateItems.add(each);
                 if (jobConfig.isFailover()) {
                     jobNodeStorage.fillJobNode(ShardingNode.getRunningNode(each), jobInstanceId);
                 } else {
                     jobNodeStorage.fillEphemeralJobNode(ShardingNode.getRunningNode(each), jobInstanceId);
                 }
-                writtenItems.add(each);
             }
             // CHECKSTYLE:OFF
         } catch (final RuntimeException ex) {
             // CHECKSTYLE:ON
-            // The execution does not begin, so the running nodes written so far are released, as far as they still belong to this job instance.
-            for (int each : writtenItems) {
+            // The execution does not begin, so the running nodes which may have been written are released, as far as they still belong to this job instance.
+            releaseCandidateRunningNodes(candidateItems, jobInstanceId, ex);
+            throw ex;
+        }
+    }
+    
+    // The interruption is cleared for the registry center calls, as in the release of a running node, and restored afterwards.
+    private void releaseCandidateRunningNodes(final List<Integer> items, final String jobInstanceId, final RuntimeException failure) {
+        boolean interrupted = Thread.interrupted();
+        try {
+            for (int each : items) {
                 try {
                     releaseRunningNodeIfOwned(each, jobInstanceId);
                     // CHECKSTYLE:OFF
                 } catch (final RuntimeException suppressed) {
                     // CHECKSTYLE:ON
-                    ex.addSuppressed(suppressed);
+                    failure.addSuppressed(suppressed);
                 }
             }
-            throw ex;
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
     

@@ -45,11 +45,13 @@ import java.util.OptionalLong;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -164,6 +166,19 @@ class RegistryCenterConnectionStateListenerTest {
         verify(executionService, never()).clearRunningInfo(anyList());
         verify(jobScheduleController).resumeJob();
         assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job"), is(OptionalLong.of(1L)));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertResumeJobWhenClearingRunningInfoFails() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(shardingService.getLocalShardingItems()).thenReturn(Arrays.asList(0, 1));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        doThrow(new IllegalStateException("The registry center is unavailable.")).when(executionService).clearRunningInfoIfOwned(anyList(), anyString());
+        assertThrows(IllegalStateException.class, () -> regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED));
+        // The job is resumed all the same, or it would stay paused.
+        verify(jobScheduleController).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
     }
     

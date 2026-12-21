@@ -238,6 +238,16 @@ class FailoverServiceTest {
     }
     
     @Test
+    void assertUpdateFailoverCompleteIfOwnedRemovesOnlyOwnedFailoverNodes() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failover")).thenReturn("127.0.0.1@-@0");
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failovering")).thenReturn("127.0.0.1@-@1");
+        failoverService.updateFailoverCompleteIfOwned(0, "127.0.0.1@-@0");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failover");
+        // The executing failover node belongs to another instance, so it is kept.
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted("sharding/0/failovering");
+    }
+    
+    @Test
     void assertGetFailoverItems() {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);

@@ -79,8 +79,12 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
             JobRegistry.getInstance().markRegistryCenterReconnected(jobName);
             instanceService.persistOnline();
             restoreServerNode();
-            clearRunningInfoOfIdleJob();
-            jobScheduleController.resumeJob();
+            try {
+                clearRunningInfoOfIdleJob();
+            } finally {
+                // The job is resumed even if the registry center fails the clearing, or the job would stay paused.
+                jobScheduleController.resumeJob();
+            }
         }
     }
     

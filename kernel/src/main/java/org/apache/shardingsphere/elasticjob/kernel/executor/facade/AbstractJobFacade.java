@@ -148,9 +148,13 @@ abstract class AbstractJobFacade implements JobFacade {
      */
     @Override
     public void registerJobCompleted(final ShardingContexts shardingContexts) {
-        executionService.registerJobCompleted(shardingContexts);
-        if (configService.load(true).isFailover()) {
-            failoverService.updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
+        try {
+            executionService.registerJobCompleted(shardingContexts);
+        } finally {
+            // The items have run, so their failover is completed even if the registry center fails the removal of their running nodes.
+            if (configService.load(true).isFailover()) {
+                failoverService.updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
+            }
         }
     }
     
@@ -161,9 +165,12 @@ abstract class AbstractJobFacade implements JobFacade {
      */
     @Override
     public void registerShardingItemsCompleted(final ShardingContexts shardingContexts) {
-        executionService.registerShardingItemsCompleted(shardingContexts);
-        if (configService.load(true).isFailover()) {
-            failoverService.updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
+        try {
+            executionService.registerShardingItemsCompleted(shardingContexts);
+        } finally {
+            if (configService.load(true).isFailover()) {
+                failoverService.updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
+            }
         }
     }
     
@@ -176,6 +183,17 @@ abstract class AbstractJobFacade implements JobFacade {
     @Override
     public void releaseRunningNodeIfOwned(final int item, final String jobInstanceId) {
         executionService.releaseRunningNodeIfOwned(item, jobInstanceId);
+    }
+    
+    /**
+     * Complete the failover of a sharding item, if its failover nodes still belong to the job instance.
+     *
+     * @param item sharding item
+     * @param jobInstanceId job instance which had the sharding item running
+     */
+    @Override
+    public void updateFailoverCompleteIfOwned(final int item, final String jobInstanceId) {
+        failoverService.updateFailoverCompleteIfOwned(item, jobInstanceId);
     }
     
     public abstract ShardingContexts getShardingContexts();

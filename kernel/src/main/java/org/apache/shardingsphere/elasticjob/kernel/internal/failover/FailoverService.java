@@ -30,6 +30,7 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.base.LeaderExecutionCallback;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -107,6 +108,20 @@ public final class FailoverService {
         for (int each : items) {
             removeFailoverNodeIfOwned(FailoverNode.getExecutionFailoverNode(each), jobInstance);
             removeFailoverNodeIfOwned(FailoverNode.getExecutingFailoverNode(each), jobInstance);
+        }
+    }
+    
+    /**
+     * Update sharding item status when the failover of a sharding item which has returned is complete, if its failover nodes still belong to the job instance.
+     *
+     * @param item sharding item
+     * @param jobInstanceId job instance which had the sharding item running
+     */
+    public void updateFailoverCompleteIfOwned(final int item, final String jobInstanceId) {
+        for (String each : Arrays.asList(FailoverNode.getExecutionFailoverNode(item), FailoverNode.getExecutingFailoverNode(item))) {
+            if (jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(each))) {
+                jobNodeStorage.removeJobNodeIfExisted(each);
+            }
         }
     }
     

@@ -163,6 +163,10 @@ public final class ElasticJobExecutor {
     private void execute(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource,
                          final long connectionVersion) {
         if (shardingContexts.getShardingItemParameters().isEmpty()) {
+            // Sharding items kept by an earlier execution may still be running, in which case the job stays running. Otherwise it is not running any more, and must not be left so.
+            if (!isProcessingItems(Collections.emptySet())) {
+                JobRegistry.getInstance().setJobRunning(jobConfig.getJobName(), false);
+            }
             jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, String.format("Sharding item for job '%s' is empty.", jobConfig.getJobName()));
             return;
         }
@@ -509,6 +513,7 @@ public final class ElasticJobExecutor {
             } finally {
                 if (execution.markReturned()) {
                     releaseRunningNode(execution);
+                    completeFailoverOfKeptItem(jobConfig, execution);
                 }
             }
         } finally {
@@ -562,6 +567,27 @@ public final class ElasticJobExecutor {
         } catch (final RuntimeException ex) {
             // CHECKSTYLE:ON
             log.warn("Failed to release the running node of sharding item {}, which may be left behind.", execution.getItem(), ex);
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+    
+    // A sharding item which was kept while it was executing has returned, so it is finished, as the items which have returned in time are. Its failover is
+    // completed like theirs, or the next run of the job would take the item over again. The failover nodes are removed only if they still belong to this job
+    // instance, as another instance may have taken the item over in the meantime.
+    private void completeFailoverOfKeptItem(final JobConfiguration jobConfig, final ShardingItemExecution execution) {
+        if (!jobConfig.isFailover() || null == execution.getJobInstanceId()) {
+            return;
+        }
+        boolean interrupted = Thread.interrupted();
+        try {
+            jobFacade.updateFailoverCompleteIfOwned(execution.getItem(), execution.getJobInstanceId());
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to complete the failover of sharding item {}, which may be run again.", execution.getItem(), ex);
         } finally {
             if (interrupted) {
                 Thread.currentThread().interrupt();
