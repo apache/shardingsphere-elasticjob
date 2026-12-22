@@ -79,17 +79,19 @@ class JobSchedulerTest {
         stubJobConfiguration("shutdown_job");
         stubJobConfiguration("other_shutdown_job");
         TestDistributeOnceElasticJobListener listener = new TestDistributeOnceElasticJobListener();
-        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("shutdown_job"), Collections.singletonList(listener));
         AtomicBoolean boundByNewScheduler = new AtomicBoolean();
         // The old scheduler releases the listener when its Quartz scheduler shuts down. Then it removes the job from the job registry, which evicts the cache
         // of the registry center. In that call, a new scheduler of the same job binds the listener as its constructor does, and the old scheduler releases
         // the listener once more afterwards.
+        // The stub is set up before the old scheduler is created, as the scheduler calls the registry center from its own threads, and a stub set up while
+        // another thread calls the mock can be lost, so the eviction would not bind the listener.
         doAnswer(invocation -> {
             if (boundByNewScheduler.compareAndSet(false, true)) {
                 DistributeOnceListenerBinder.bind("shutdown_job", Collections.<ElasticJobListener>singletonList(listener), new GuaranteeService(regCenter, "shutdown_job"));
             }
             return null;
         }).when(regCenter).evictCacheData("/shutdown_job");
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("shutdown_job"), Collections.singletonList(listener));
         try {
             oldScheduler.shutdown();
             JobConfigurationException actual = assertThrows(JobConfigurationException.class,
