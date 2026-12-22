@@ -1192,14 +1192,16 @@ class ElasticJobExecutorTest {
         try {
             assertTrue(timeoutHandled.await(5L, TimeUnit.SECONDS));
             verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+            slowErrorHandlerReleased.countDown();
+            executeThread.join(TimeUnit.SECONDS.toMillis(5L));
+            assertFalse(executeThread.isAlive());
+            // The timed out sharding item is still running, so the job is not completed while it runs, whether the failed one has returned yet or not.
+            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+            verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), argThat(message -> message.contains("0=") && message.contains("1=")));
         } finally {
             slowErrorHandlerReleased.countDown();
             stuckJob.release();
         }
-        executeThread.join(TimeUnit.SECONDS.toMillis(5L));
-        assertFalse(executeThread.isAlive());
-        verify(jobFacade).registerJobCompleted(shardingContexts);
-        verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), argThat(message -> message.contains("0=") && message.contains("1=")));
     }
     
     @Test
