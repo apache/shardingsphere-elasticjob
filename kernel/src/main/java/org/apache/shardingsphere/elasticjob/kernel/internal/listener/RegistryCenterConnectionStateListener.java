@@ -67,10 +67,20 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
             jobScheduleController.pauseJob();
         } else if (State.RECONNECTED == newState) {
             JobRegistry.getInstance().markRegistryCenterReconnected(jobName);
-            instanceService.persistOnline();
+            persistInstanceOnline();
             restoreServerNode();
             clearRunningInfoOfIdleJob();
             jobScheduleController.resumeJob();
+        }
+    }
+    
+    // The job is checked and the instance is persisted under the job lock, which a rollback of a failed scheduler holds while it removes the instance. So the instance
+    // is not persisted after such a rollback has removed it, and is not left behind for a job which has been shut down.
+    private void persistInstanceOnline() {
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobName)) {
+            if (!JobRegistry.getInstance().isShutdown(jobName)) {
+                instanceService.persistOnline();
+            }
         }
     }
     

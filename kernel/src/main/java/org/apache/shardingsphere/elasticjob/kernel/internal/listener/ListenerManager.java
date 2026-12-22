@@ -17,6 +17,8 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.listener;
 
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
+import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.RescheduleListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.ElectionListenerManager;
@@ -59,6 +61,11 @@ public final class ListenerManager {
     
     private final RegistryCenterConnectionStateListener regCenterConnectionStateListener;
     
+    private final BooleanSupplier isCurrentScheduler;
+    
+    private volatile Runnable staleListenerHandler = () -> {
+    };
+    
     public ListenerManager(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners) {
         this(regCenter, jobName, elasticJobListeners, () -> true, () -> null);
     }
@@ -81,6 +88,7 @@ public final class ListenerManager {
         rescheduleListenerManager = new RescheduleListenerManager(regCenter, jobName);
         guaranteeListenerManager = new GuaranteeListenerManager(regCenter, jobName, elasticJobListeners);
         regCenterConnectionStateListener = new RegistryCenterConnectionStateListener(regCenter, jobName);
+        this.isCurrentScheduler = isCurrentScheduler;
     }
     
     /**
@@ -93,16 +101,59 @@ public final class ListenerManager {
     
     /**
      * Start all listeners.
+     *
+     * <p>Each listener is started only while the scheduler is the current one of the job. A newer scheduler of the job which is registered in between owns the
+     * listeners, so the scheduler stops registering its own, rather than registering them next to the ones of the newer scheduler.</p>
+     *
+     * @throws JobSystemException if the scheduler is no longer the current one of the job
      */
     public void startAllListeners() {
-        electionListenerManager.start();
-        shardingListenerManager.start();
-        failoverListenerManager.start();
-        monitorExecutionListenerManager.start();
-        shutdownListenerManager.start();
-        triggerListenerManager.start();
-        rescheduleListenerManager.start();
-        guaranteeListenerManager.start();
-        jobNodeStorage.addConnectionStateListener(regCenterConnectionStateListener);
+        startListener(electionListenerManager::start);
+        startListener(shardingListenerManager::start);
+        startListener(failoverListenerManager::start);
+        startListener(monitorExecutionListenerManager::start);
+        startListener(shutdownListenerManager::start);
+        startListener(triggerListenerManager::start);
+        startListener(rescheduleListenerManager::start);
+        startListener(guaranteeListenerManager::start);
+        startListener(() -> jobNodeStorage.addConnectionStateListener(regCenterConnectionStateListener));
+    }
+    
+    private void startListener(final Runnable listenerStarter) {
+        if (!isCurrentScheduler.getAsBoolean()) {
+            throw new JobSystemException("The listeners of job are not started, as another scheduler of the job has replaced the one which starts them.");
+        }
+        listenerStarter.run();
+        // A newer scheduler may have taken the listeners over while the listener was registered, for example from a callback of the registry center. The listener
+        // which was registered after the takeover is then left next to the listeners of the newer scheduler, so the stale handler removes them again.
+        if (!isCurrentScheduler.getAsBoolean()) {
+            staleListenerHandler.run();
+            throw new JobSystemException("The listeners of job are not started, as another scheduler of the job has replaced the one which starts them.");
+        }
+    }
+    
+    /**
+     * Set the handler of a listener which is registered after another scheduler of the job has replaced this one.
+     *
+     * @param staleListenerHandler handler which removes the listener registered too late
+     */
+    public void setStaleListenerHandler(final Runnable staleListenerHandler) {
+        this.staleListenerHandler = staleListenerHandler;
+    }
+    
+    /**
+     * Deliver the changes of the registry center which the listeners may have missed while they were removed.
+     */
+    public void replayChanges() {
+        shardingListenerManager.replayChanges();
+    }
+    
+    /**
+     * Deliver a reconnection of the registry center to the connection state listener, as the reconnection may have happened while the listener was removed.
+     *
+     * @param regCenter registry center
+     */
+    public void replayRegistryCenterReconnected(final CoordinatorRegistryCenter regCenter) {
+        regCenterConnectionStateListener.onStateChanged(regCenter, ConnectionStateChangedEventListener.State.RECONNECTED);
     }
 }

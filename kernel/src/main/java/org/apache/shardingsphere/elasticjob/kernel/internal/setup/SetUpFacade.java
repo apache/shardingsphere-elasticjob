@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.setup;
 
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerManager;
@@ -77,6 +78,7 @@ public final class SetUpFacade {
         instanceService = new InstanceService(regCenter, jobName);
         reconcileService = new ReconcileService(regCenter, jobName);
         listenerManager = new ListenerManager(regCenter, jobName, elasticJobListeners, isCurrentScheduler, currentController);
+        listenerManager.setStaleListenerHandler(this::removeStaleListeners);
         this.jobName = jobName;
         this.regCenter = regCenter;
         this.isCurrentScheduler = isCurrentScheduler;
@@ -95,12 +97,19 @@ public final class SetUpFacade {
             // The listeners of the job belong to the scheduler which is current now, so the listeners of an older scheduler are replaced.
             listenerManager.takeOverListeners();
             startListeners();
+            // Each write is made only while this scheduler is the current one. A newer scheduler of the job which registered meanwhile owns the instance, the leader
+            // and the server status, and once it has shut down, the job is no longer held by this scheduler, so it must not write them then.
+            ensureCurrent();
             leaderService.electLeader();
             serverStatusWritten = true;
+            ensureCurrent();
             serverService.persistOnline(enabled);
+            ensureCurrent();
             instanceService.persistOnline();
+            ensureCurrent();
             // Other instances may have removed the server node as an offline one before the instance node was persisted
             serverService.persistOnlineIfAbsent(enabled);
+            ensureCurrent();
             if (!reconcileService.isRunning()) {
                 reconcileService.startAsync();
             }
@@ -128,6 +137,45 @@ public final class SetUpFacade {
         regCenter.removeConnStateListener("/" + jobName);
         regCenter.removeDataListeners("/" + jobName);
         listenerManager.startAllListeners();
+    }
+    
+    /**
+     * Deliver the registry state to the listeners which have been started again, which may have missed the events of the registry center while they were removed.
+     *
+     * <p>The connection state is delivered as reconnected only if the job recorded it as unavailable and the job node is reachable now. A connection which was lost in
+     * between is delivered by the registry center once it is reconnected, so nothing is delivered for it. The instance, the server status and the configuration are
+     * delivered as well.</p>
+     */
+    public void replayRegistryState() {
+        if (!JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName).isPresent() && regCenter.isExisted("/" + jobName)) {
+            listenerManager.replayRegistryCenterReconnected(regCenter);
+        }
+        listenerManager.replayChanges();
+    }
+    
+    // The listener which was registered after a newer scheduler took the listeners over is removed. The listeners of the job are removed by the path, so the
+    // listeners of the scheduler which is registered now are started again, as they are removed as well. Nothing is left when no scheduler is registered.
+    // This runs under the job lock of the caller, and a failure is only logged, as the caller reports the takeover.
+    private void removeStaleListeners() {
+        try {
+            JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobName);
+            if (null == registered) {
+                regCenter.removeConnStateListener("/" + jobName);
+                regCenter.removeDataListeners("/" + jobName);
+            } else {
+                registered.startListeners();
+            }
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to remove the listeners of job '{}' which were registered after another scheduler took them over.", jobName, ex);
+        }
+    }
+    
+    private void ensureCurrent() {
+        if (!isCurrentScheduler.getAsBoolean()) {
+            throw new JobSystemException("Job '%s' is not started by this scheduler, which is replaced by a newer one.", jobName);
+        }
     }
     
     /**

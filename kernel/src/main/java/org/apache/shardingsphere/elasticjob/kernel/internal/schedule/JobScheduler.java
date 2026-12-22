@@ -157,9 +157,11 @@ public final class JobScheduler {
         localTracingConfigurations = findLocalTracingConfigurations(jobConfig);
         this.jobConfig = setUpJobConfiguration(regCenter, jobClassName, jobConfig);
         jobListeners = ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates);
-        Collection<AbstractDistributeOnceElasticJobListener> newlyBoundListeners = setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
+        JobScheduleController replaced = null;
         boolean created = false;
         try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(this.jobConfig.getJobName())) {
+            // The listeners are bound under the job lock, so that a scheduler of the job which releases them cannot do so between the binding and the registration.
+            setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
             setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners, this::isCurrent, this::getCurrentController);
             schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName(), this::isCurrent);
             
@@ -172,17 +174,19 @@ public final class JobScheduler {
             
             validateJobProperties();
             jobExecutor = new ElasticJobExecutor(elasticJob, this.jobConfig, jobFacade);
+            replaced = JobRegistry.getInstance().getJobScheduleController(this.jobConfig.getJobName());
             jobScheduleController = createJobScheduleController();
             created = true;
         } finally {
             if (!created) {
-                // Only release what is bound here, the other listeners can be used by a scheduler of the same job.
-                DistributeOnceListenerBinder.release(this.jobConfig.getJobName(), newlyBoundListeners);
                 // The scheduler is not returned, but its Quartz scheduler stays registered, so shutting it down later must not release the listeners of the job again.
                 distributeOnceListenersReleased.set(true);
+                releaseDistributeOnceListenersUnusedByRegistered(jobListeners);
                 shutdownFailedJobScheduleController();
             }
         }
+        shutdownReplacedJobScheduleController(replaced);
+        shutdownIfSuperseded();
     }
     
     public JobScheduler(final CoordinatorRegistryCenter regCenter, final String elasticJobType, final JobConfiguration jobConfig) {
@@ -209,9 +213,11 @@ public final class JobScheduler {
         localTracingConfigurations = findLocalTracingConfigurations(jobConfig);
         this.jobConfig = setUpJobConfiguration(regCenter, elasticJobType, jobConfig);
         jobListeners = ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates);
-        Collection<AbstractDistributeOnceElasticJobListener> newlyBoundListeners = setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
+        JobScheduleController replaced = null;
         boolean created = false;
         try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(this.jobConfig.getJobName())) {
+            // The listeners are bound under the job lock, so that a scheduler of the job which releases them cannot do so between the binding and the registration.
+            setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
             setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners, this::isCurrent, this::getCurrentController);
             schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName(), this::isCurrent);
             
@@ -224,17 +230,19 @@ public final class JobScheduler {
             
             validateJobProperties();
             jobExecutor = new ElasticJobExecutor(elasticJobType, this.jobConfig, jobFacade);
+            replaced = JobRegistry.getInstance().getJobScheduleController(this.jobConfig.getJobName());
             jobScheduleController = createJobScheduleController();
             created = true;
         } finally {
             if (!created) {
-                // Only release what is bound here, the other listeners can be used by a scheduler of the same job.
-                DistributeOnceListenerBinder.release(this.jobConfig.getJobName(), newlyBoundListeners);
                 // The scheduler is not returned, but its Quartz scheduler stays registered, so shutting it down later must not release the listeners of the job again.
                 distributeOnceListenersReleased.set(true);
+                releaseDistributeOnceListenersUnusedByRegistered(jobListeners);
                 shutdownFailedJobScheduleController();
             }
         }
+        shutdownReplacedJobScheduleController(replaced);
+        shutdownIfSuperseded();
     }
     
     private JobConfiguration setUpJobConfiguration(final CoordinatorRegistryCenter regCenter, final String jobClassName, final JobConfiguration jobConfig) {
@@ -268,14 +276,24 @@ public final class JobScheduler {
         return DistributeOnceListenerBinder.bind(jobConfig.getJobName(), elasticJobListeners, new GuaranteeService(regCenter, jobConfig.getJobName()));
     }
     
+    // Releases the distribute once listeners of this scheduler once only. The listeners which another scheduler of the job uses are kept, and the other ones are
+    // released, so that a replaced scheduler which shuts down does not keep the listeners bound to the job name.
     private void releaseDistributeOnceListeners() {
-        // A scheduler which has been replaced by a newer one of the job must not unbind the listeners which the newer one has bound.
-        if (!isCurrent()) {
-            return;
-        }
-        // Released once only: a second release would unbind the listeners which a new scheduler of the same job has bound in the meantime.
         if (distributeOnceListenersReleased.compareAndSet(false, true)) {
-            DistributeOnceListenerBinder.release(jobConfig.getJobName(), jobListeners);
+            releaseDistributeOnceListenersUnusedByRegistered(jobListeners);
+        }
+    }
+    
+    // Releases the listeners which the scheduler registered for the job does not use. Nothing is released while another scheduler of the job uses them, and the
+    // scheduler which uses them releases them when it shuts down or fails. The job lock is taken, so the registration and the binding of a scheduler are not
+    // interleaved with the release. This may run while the lock of a schedule controller is held, which is taken before the job lock.
+    private void releaseDistributeOnceListenersUnusedByRegistered(final Collection<ElasticJobListener> listeners) {
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobConfig.getJobName())) {
+            JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobConfig.getJobName());
+            Collection<? extends ElasticJobListener> inUse = null == registered || registered == getCurrentController()
+                    ? Collections.emptyList() : registered.getJobListeners();
+            List<ElasticJobListener> releasable = listeners.stream().filter(each -> inUse.stream().noneMatch(other -> other == each)).collect(Collectors.toList());
+            DistributeOnceListenerBinder.release(jobConfig.getJobName(), releasable);
         }
     }
     
@@ -301,12 +319,25 @@ public final class JobScheduler {
         return null != self && JobRegistry.getInstance().getJobScheduleController(jobConfig.getJobName()) == self;
     }
     
+    // An execution vetoed because this scheduler is not the current one is handed over to the scheduler, which fires it again if it is restored.
+    private void recordVetoedExecution() {
+        JobScheduleController self = getCurrentController();
+        if (null != self) {
+            self.markFireVetoed();
+        }
+    }
+    
     private JobScheduleController createJobScheduleController() {
         String jobName = getJobConfig().getJobName();
         JobScheduleController previous = JobRegistry.getInstance().getJobScheduleController(jobName);
         JobRegistry.StartUpState previousStartUpState = JobRegistry.getInstance().snapshotStartUpState(jobName);
         JobScheduleController result = new JobScheduleController(createScheduler(), createJobDetail(), jobName);
         result.setListenersStarter(setUpFacade::restartListeners);
+        result.setStateReplayer(setUpFacade::replayRegistryState);
+        result.setOwnerShutdown(this::shutdown);
+        result.setJobListeners(jobListeners);
+        result.setStarting(true);
+        result.setReplaced(previous, previousStartUpState);
         currentController.set(result);
         JobRegistry.getInstance().registerJob(jobName, result);
         boolean started = false;
@@ -320,6 +351,7 @@ public final class JobScheduler {
             startFailure = ex;
             throw ex;
         } finally {
+            result.setStarting(false);
             if (!started) {
                 try {
                     discardFailedJobScheduleController(jobName, result, previous, previousStartUpState);
@@ -338,43 +370,103 @@ public final class JobScheduler {
     }
     
     // The scheduler which failed to start is never returned. It is unregistered and the registry state it wrote is restored, so the scheduler it replaces is the
-    // current one again and can still remove its instance when it shuts down. A replaced scheduler which is shut down is not restored, so the registry state of
-    // the job is released as its shutdown releases it. Nothing else of the job in this JVM would remove the instance and the leader which the failed scheduler may
-    // have written, so they are removed here in that case, unless the job was shut down meanwhile, as then the instance is no longer held (see removeInstanceAndLeader).
+    // current one again and can still remove its instance when it shuts down. A replaced scheduler which is shut down or still starting is not restored, so the
+    // registry state of the job is released as a shutdown releases it. Nothing else of the job in this JVM would remove the instance and the leader which the failed
+    // scheduler may have written, so they are removed here in that case, unless the job was shut down meanwhile, as then the instance is no longer held.
+    // The decision, the restoration and the start of the listeners of the restored scheduler are made under the job lock, so that a shutdown of the restored
+    // scheduler is either before the decision or after the listeners are started, and it removes them then.
     private void discardFailedJobScheduleController(final String jobName, final JobScheduleController failed, final JobScheduleController previous,
                                                     final JobRegistry.StartUpState previousStartUpState) {
         // The constructor releases the listeners which it has bound, once, as it fails. The shutdown of the failed scheduler must not release them again.
         distributeOnceListenersReleased.set(true);
-        JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobName);
-        // A newer scheduler of the job registered meanwhile owns the registry state, the instance and the listeners of the job, so none of them is touched here.
-        boolean replacedByNewer = null != registered && registered != failed;
-        // The job has been shut down meanwhile when no scheduler of the job is registered, so the replaced one is not restored either.
-        JobScheduleController alive = (replacedByNewer || null == registered || null == previous || previous.isShutdownStarted()) ? null : previous;
-        JobRegistry.StartUpState restoredStartUpState = null == alive ? JobRegistry.StartUpState.empty() : previousStartUpState;
-        try {
+        JobScheduleController alive = null;
+        boolean listenersStarted = false;
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobName)) {
+            JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobName);
+            // A newer scheduler of the job registered meanwhile owns the registry state, the instance and the listeners of the job, so none of them is touched here.
+            boolean replacedByNewer = null != registered && registered != failed;
+            // A scheduler which replaced this one while it is still starting is not restored, as it has not finished its start. The scheduler it replaces is restored
+            // instead, with the registry state which that one had before, as this failure is the failure of the job's start.
+            JobScheduleController candidate = previous;
+            JobRegistry.StartUpState candidateStartUpState = previousStartUpState;
+            while (null != candidate && candidate.isStarting()) {
+                candidateStartUpState = candidate.getReplacedStartUpState();
+                candidate = candidate.getReplaced();
+            }
+            // The job has been shut down meanwhile when no scheduler of the job is registered, so the replaced one is not restored either.
+            alive = replacedByNewer || null == registered || null == candidate || candidate.isShutdownStarted() ? null : candidate;
+            JobRegistry.StartUpState restoredStartUpState = null == alive ? JobRegistry.StartUpState.empty() : candidateStartUpState;
             if (null == alive && !replacedByNewer) {
                 setUpFacade.removeInstanceAndLeader();
             }
-        } finally {
-            try {
-                JobRegistry.getInstance().restoreJobScheduleController(jobName, failed, alive, restoredStartUpState);
-            } finally {
-                if (null != alive) {
-                    restartListenersOf(jobName, alive);
-                }
+            JobRegistry.getInstance().restoreJobScheduleController(jobName, failed, alive, restoredStartUpState);
+            if (null != alive) {
+                listenersStarted = startListenersOf(jobName, alive);
             }
+        }
+        if (null == alive) {
+            // The replaced scheduler is not restored, so nothing else of the job runs it. It is shut down, as the job is replaced or shut down, unless it is
+            // registered, which means it is the one which runs the job.
+            if (null != previous && !previous.isShutdownStarted() && !previous.isStarting() && previous != JobRegistry.getInstance().getJobScheduleController(jobName)) {
+                shutdownOf(jobName, previous);
+            }
+            return;
+        }
+        if (listenersStarted) {
+            replayListenersStateOf(jobName, alive);
+            if (alive.takeFireVetoed()) {
+                triggerAgain(jobName, alive);
+            }
+        } else {
+            // The replaced scheduler cannot run without its listeners, so it is shut down, which is done outside the job lock.
+            shutdownOf(jobName, alive);
         }
     }
     
     // The failed scheduler has removed the listeners of the job from this JVM, so the replaced one starts them again. The original failure is the one to report, so a
-    // failure to start them is only logged, as an error, because the replaced scheduler keeps running without them.
-    private void restartListenersOf(final String jobName, final JobScheduleController alive) {
+    // failure to start them is only logged, and reported to the caller as false.
+    private boolean startListenersOf(final String jobName, final JobScheduleController alive) {
         try {
             alive.startListeners();
+            return true;
             // CHECKSTYLE:OFF
         } catch (final RuntimeException ex) {
             // CHECKSTYLE:ON
-            log.error("Failed to start the listeners of the restored scheduler of job '{}', which keeps running without them.", jobName, ex);
+            log.error("Failed to start the listeners of the restored scheduler of job '{}', which is shut down as it cannot run without them.", jobName, ex);
+            return false;
+        }
+    }
+    
+    // The restored scheduler has missed the events of the registry center while its listeners were removed, so the state is delivered to them.
+    private void replayListenersStateOf(final String jobName, final JobScheduleController alive) {
+        try {
+            alive.replayListenersState();
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to deliver the registry state of job '{}' to the restored scheduler.", jobName, ex);
+        }
+    }
+    
+    // The execution which was vetoed while the failed scheduler was starting is not lost, as the restored scheduler runs the job again.
+    private void triggerAgain(final String jobName, final JobScheduleController alive) {
+        try {
+            alive.triggerJob();
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to trigger the vetoed execution of job '{}' again.", jobName, ex);
+        }
+    }
+    
+    // The scheduler is shut down outside the job lock, as its shutdown takes its own monitor and the job lock. A failure is only logged, as the caller goes on.
+    private void shutdownOf(final String jobName, final JobScheduleController controller) {
+        try {
+            controller.shutdownOwner();
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.error("Failed to shut down a scheduler of job '{}' which is replaced or cannot run.", jobName, ex);
         }
     }
     
@@ -395,40 +487,83 @@ public final class JobScheduler {
         }
     }
     
+    // The scheduler which this one replaces is no longer the current one of the job, so it is shut down, unless it is shut down already. It is done after the job
+    // lock is released, as its shutdown takes its own monitor and the job lock. A replaced scheduler keeps the resources it shares with nobody, so they are released.
+    // A replaced scheduler which is still starting is not shut down here, as its own start is not over, and it is shut down once it is over (see shutdownIfSuperseded).
+    private void shutdownReplacedJobScheduleController(final JobScheduleController replaced) {
+        if (null == replaced || replaced == jobScheduleController || replaced.isStarting()) {
+            return;
+        }
+        shutdownOf(jobConfig.getJobName(), replaced);
+    }
+    
+    // A scheduler which is replaced while it starts is shut down when its start is over, as the scheduler which replaced it could not shut it down then.
+    private void shutdownIfSuperseded() {
+        if (jobScheduleController.isSuperseded()) {
+            shutdownOf(jobConfig.getJobName(), jobScheduleController);
+        }
+    }
+    
     private Scheduler createScheduler() {
-        Scheduler result;
+        Scheduler result = createQuartzScheduler();
+        boolean configured = false;
+        try {
+            configureScheduler(result);
+            configured = true;
+        } catch (final SchedulerException ex) {
+            throw new JobSystemException(ex);
+        } finally {
+            if (!configured) {
+                shutdownUnconfiguredScheduler(result);
+            }
+        }
+        return result;
+    }
+    
+    private Scheduler createQuartzScheduler() {
         try {
             StdSchedulerFactory factory = new StdSchedulerFactory();
             factory.initialize(getQuartzProps());
-            result = factory.getScheduler();
-            // The shutdown hook plugin asks whether this scheduler is still registered for the job, before it removes the leader and the instance of the job.
-            // A shutdown of the job which unregisters the scheduler first removes them itself, while the scheduler is registered.
-            result.getContext().put(JobShutdownHookPlugin.CURRENT_SCHEDULER_CONTEXT_KEY, (BooleanSupplier) this::isRegistered);
-            // The plugin uses the registry center of its own scheduler, as the registry of the job may already have released it.
-            result.getContext().put(JobShutdownHookPlugin.REG_CENTER_CONTEXT_KEY, regCenter);
-            // The plugin takes the name of the job from the context, as the name of the Quartz scheduler has a unique suffix.
-            result.getContext().put(JobShutdownHookPlugin.JOB_NAME_CONTEXT_KEY, getJobConfig().getJobName());
-            result.getListenerManager().addTriggerListener(schedulerFacade.newJobTriggerListener(this::isCurrent));
-            result.getListenerManager().addSchedulerListener(new LastFireShutdownListener(getJobConfig().getJobName(), this::isShutdownAfterLastFire, this::shutdownAfterLastFire));
-            result.getListenerManager().addSchedulerListener(new SchedulerListenerSupport() {
-                
-                // The scheduler is also shut down without shutdown(), for example when the instance of the job is removed from the registry center.
-                // Quartz calls this before it shuts the plugins down, which can fail if the registry center fails.
-                // The lock of the schedule controller is held here, which shutdown() takes while holding the lock of this object, so this must not lock this object.
-                @Override
-                public void schedulerShuttingdown() {
-                    releaseDistributeOnceListeners();
-                }
-                
-                @Override
-                public void schedulerShutdown() {
-                    releaseResourcesOfRemoteShutdown();
-                }
-            });
+            return factory.getScheduler();
         } catch (final SchedulerException ex) {
             throw new JobSystemException(ex);
         }
-        return result;
+    }
+    
+    // Quartz keeps a scheduler which is created in its repository until it is shut down, so one which cannot be configured is shut down, and removed with it.
+    private void shutdownUnconfiguredScheduler(final Scheduler scheduler) {
+        try {
+            scheduler.shutdown();
+        } catch (final SchedulerException ex) {
+            log.warn("Failed to shut down the Quartz scheduler of job '{}' which failed to be configured.", jobConfig.getJobName(), ex);
+        }
+    }
+    
+    private void configureScheduler(final Scheduler scheduler) throws SchedulerException {
+        // The shutdown hook plugin asks whether this scheduler is still registered for the job, before it removes the leader and the instance of the job.
+        // A shutdown of the job which unregisters the scheduler first removes them itself, while the scheduler is registered.
+        scheduler.getContext().put(JobShutdownHookPlugin.CURRENT_SCHEDULER_CONTEXT_KEY, (BooleanSupplier) this::isRegistered);
+        // The plugin uses the registry center of its own scheduler, as the registry of the job may already have released it.
+        scheduler.getContext().put(JobShutdownHookPlugin.REG_CENTER_CONTEXT_KEY, regCenter);
+        // The plugin takes the name of the job from the context, as the name of the Quartz scheduler has a unique suffix.
+        scheduler.getContext().put(JobShutdownHookPlugin.JOB_NAME_CONTEXT_KEY, getJobConfig().getJobName());
+        scheduler.getListenerManager().addTriggerListener(schedulerFacade.newJobTriggerListener(this::isCurrent, this::recordVetoedExecution));
+        scheduler.getListenerManager().addSchedulerListener(new LastFireShutdownListener(getJobConfig().getJobName(), this::isShutdownAfterLastFire, this::shutdownAfterLastFire));
+        scheduler.getListenerManager().addSchedulerListener(new SchedulerListenerSupport() {
+            
+            // The scheduler is also shut down without shutdown(), for example when the instance of the job is removed from the registry center.
+            // Quartz calls this before it shuts the plugins down, which can fail if the registry center fails.
+            // The lock of the schedule controller is held here, which shutdown() takes while holding the lock of this object, so this must not lock this object.
+            @Override
+            public void schedulerShuttingdown() {
+                releaseDistributeOnceListeners();
+            }
+            
+            @Override
+            public void schedulerShutdown() {
+                releaseResourcesOfRemoteShutdown();
+            }
+        });
     }
     
     private boolean isShutdownAfterLastFire() {
@@ -510,6 +645,11 @@ public final class JobScheduler {
         }
         shutdownStarted = true;
         jobExecutor.prepareShutdown();
+        // The start of the shutdown is recorded under the job lock, so that a rollback of a failed scheduler, which decides under the same lock whether to restore
+        // the scheduler, either sees the shutdown or is done before it.
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobConfig.getJobName())) {
+            jobScheduleController.markShutdownStarted();
+        }
         // The schedule controller is shut down before the job lock is taken, as its shutdown waits for the Quartz shutdown plugins, which take the job lock
         // while the controller lock is held. Taking the job lock first would reverse that order and could deadlock.
         jobScheduleController.shutdown(false);

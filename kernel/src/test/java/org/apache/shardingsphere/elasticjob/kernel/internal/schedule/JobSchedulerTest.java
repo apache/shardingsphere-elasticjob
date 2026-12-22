@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
@@ -31,16 +32,24 @@ import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
+import org.mockito.MockedConstruction;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.quartz.JobExecutionContext;
 import org.quartz.Scheduler;
+import org.quartz.SchedulerContext;
 import org.quartz.SchedulerException;
 import org.quartz.impl.SchedulerRepository;
+import org.quartz.impl.StdSchedulerFactory;
+import org.quartz.listeners.JobListenerSupport;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -58,14 +67,18 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class JobSchedulerTest {
@@ -440,6 +453,294 @@ class JobSchedulerTest {
         // Nothing else owns the listeners of the job now, so the failed scheduler removes them as it fails.
         verify(regCenter).removeConnStateListener("/nested_job");
         verify(regCenter).removeDataListeners("/nested_job");
+    }
+    
+    @Test
+    void assertShutDownReplacedSchedulerWhenNewerSchedulerIsCreated() throws SchedulerException {
+        stubJobConfiguration("replace_job");
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("replace_job"));
+        Scheduler oldQuartzScheduler = quartzSchedulersOf("replace_job").get(0);
+        JobScheduler newScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("replace_job"));
+        try {
+            // The replaced scheduler is shut down by the one which replaces it, so it does not keep its Quartz threads.
+            assertTrue(oldQuartzScheduler.isShutdown());
+            assertTrue(oldScheduler.getJobScheduleController().isShutdownStarted());
+            assertFalse(newScheduler.getJobScheduleController().isShutdownStarted());
+            assertFalse(newScheduler.getJobScheduleController().isSuperseded());
+            assertSame(newScheduler.getJobScheduleController(), JobRegistry.getInstance().getJobScheduleController("replace_job"));
+        } finally {
+            newScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertShutDownQuartzSchedulerWhenItFailsToBeConfigured() throws SchedulerException {
+        stubJobConfiguration("config_fail_job");
+        Scheduler quartzScheduler = mock(Scheduler.class);
+        when(quartzScheduler.getContext()).thenThrow(new SchedulerException("Quartz scheduler is unavailable."));
+        try (MockedConstruction<StdSchedulerFactory> ignored = mockConstruction(StdSchedulerFactory.class, (factory, context) -> when(factory.getScheduler()).thenReturn(quartzScheduler))) {
+            assertThrows(JobSystemException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("config_fail_job")));
+        }
+        // The Quartz scheduler is registered with Quartz until it is shut down, so it must be shut down even though no controller is created for it.
+        verify(quartzScheduler).shutdown();
+    }
+    
+    @Test
+    void assertShutDownRestoredSchedulerWhenItsListenersCannotStart() throws SchedulerException {
+        stubJobConfiguration("restart_fail_job");
+        AtomicBoolean unavailable = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (unavailable.get()) {
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("restart_fail_job"));
+        Scheduler oldQuartzScheduler = quartzSchedulersOf("restart_fail_job").get(0);
+        unavailable.set(true);
+        // The new scheduler fails at its first listener, and the replaced one cannot start its listeners again, so it is shut down rather than run without them.
+        assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("restart_fail_job")));
+        assertTrue(oldScheduler.getJobScheduleController().isShutdownStarted());
+        assertTrue(oldQuartzScheduler.isShutdown());
+        assertNull(JobRegistry.getInstance().getJobScheduleController("restart_fail_job"));
+    }
+    
+    @Test
+    void assertFireVetoedExecutionAgainWhenReplacedSchedulerIsRestored() throws SchedulerException, InterruptedException {
+        stubJobConfiguration("veto_job");
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        AtomicReference<JobScheduleController> oldController = new AtomicReference<>();
+        CountDownLatch vetoed = new CountDownLatch(1);
+        CountDownLatch executed = new CountDownLatch(1);
+        // A trigger of the replaced scheduler is vetoed while the new one starts, and the new one fails afterwards.
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                oldController.get().triggerJob();
+                assertTrue(vetoed.await(5, TimeUnit.SECONDS), "The trigger of the replaced scheduler was not vetoed.");
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("veto_job"));
+        oldController.set(oldScheduler.getJobScheduleController());
+        quartzSchedulersOf("veto_job").get(0).getListenerManager().addJobListener(new JobListenerSupport() {
+            
+            @Override
+            public String getName() {
+                return "veto_job_listener";
+            }
+            
+            @Override
+            public void jobToBeExecuted(final JobExecutionContext context) {
+                executed.countDown();
+            }
+            
+            @Override
+            public void jobExecutionVetoed(final JobExecutionContext context) {
+                vetoed.countDown();
+            }
+        });
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("veto_job")));
+            // The vetoed execution is fired again once the replaced scheduler is restored, so the execution is not lost.
+            assertTrue(executed.await(5, TimeUnit.SECONDS), "The vetoed execution was not fired again.");
+        } finally {
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertNotRestoreSchedulerWhoseShutdownStartsWhileNewerSchedulerFails() throws SchedulerException, InterruptedException {
+        stubJobConfiguration("race_job");
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        AtomicBoolean restoring = new AtomicBoolean();
+        AtomicReference<JobScheduler> replaced = new AtomicReference<>();
+        AtomicReference<Thread> shutdownThread = new AtomicReference<>();
+        AtomicBoolean blockedWhileRestoring = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                restoring.set(true);
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            if (restoring.getAndSet(false)) {
+                // The replaced scheduler is restored, and its listeners are started again under the job lock. Its shutdown starts meanwhile, and must wait for the lock.
+                Thread thread = new Thread(() -> replaced.get().shutdown());
+                shutdownThread.set(thread);
+                thread.start();
+                thread.join(500L);
+                blockedWhileRestoring.set(thread.isAlive());
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("race_job"));
+        replaced.set(oldScheduler);
+        Scheduler oldQuartzScheduler = quartzSchedulersOf("race_job").get(0);
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("race_job")));
+            assertNotNull(shutdownThread.get(), "The replaced scheduler was not restored.");
+            shutdownThread.get().join(5000L);
+            assertTrue(blockedWhileRestoring.get(), "The shutdown did not wait for the job lock while the replaced scheduler was restored.");
+            assertFalse(shutdownThread.get().isAlive());
+            assertNull(JobRegistry.getInstance().getJobScheduleController("race_job"));
+            assertTrue(oldQuartzScheduler.isShutdown());
+        } finally {
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertNotLeaveListenerRegisteredAfterNewerSchedulerTookOverWhileStarting() throws InterruptedException {
+        stubJobConfiguration("stale_job");
+        List<String> watchedPaths = new CopyOnWriteArrayList<>();
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        AtomicBoolean armed = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            if (armed.getAndSet(false)) {
+                // A newer scheduler takes the listeners over from a callback of the registry center, while the failed one registers its listener, and it fails then.
+                failNextWatch.set(true);
+                assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("stale_job")));
+            }
+            watchedPaths.add(invocation.getArgument(0));
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        doAnswer(invocation -> {
+            watchedPaths.removeIf(each -> each.equals(invocation.getArgument(0)));
+            return null;
+        }).when(regCenter).removeDataListeners(anyString());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("stale_job"));
+        int listenersOfReplaced = watchedPaths.size();
+        armed.set(true);
+        try {
+            assertThrows(JobSystemException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("stale_job")));
+            // The listener which the failed scheduler registered after the takeover is removed, so only the listeners of the restored scheduler are left.
+            assertThat(watchedPaths.size(), is(listenersOfReplaced));
+            assertThat(JobRegistry.getInstance().getJobScheduleController("stale_job"), is(oldScheduler.getJobScheduleController()));
+        } finally {
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertNotWriteRegistryStateOfFailedSchedulerAfterNewerSchedulerShutsDown() {
+        stubJobConfiguration("shut_write_job");
+        AtomicBoolean armed = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            if (armed.getAndSet(false)) {
+                // The newer scheduler starts and shuts down from a callback of the registry center, while the failed one is starting.
+                new JobScheduler(regCenter, fooJob, createJobConfiguration("shut_write_job")).shutdown();
+                clearInvocations(regCenter);
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        assertThrows(JobSystemException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("shut_write_job")));
+        // Nothing is written for the job once the newer scheduler has shut down, as the failed one does not own it any more.
+        verify(regCenter, never()).persistEphemeral(argThat(path -> path.startsWith("/shut_write_job/instances/") || path.startsWith("/shut_write_job/leader/")), anyString());
+        verify(regCenter, never()).persist(argThat(path -> path.startsWith("/shut_write_job/servers/") || path.startsWith("/shut_write_job/leader/")), anyString());
+        verify(regCenter, never()).update(argThat(path -> path.startsWith("/shut_write_job/servers/")), anyString());
+        assertNull(JobRegistry.getInstance().getJobScheduleController("shut_write_job"));
+    }
+    
+    @Test
+    void assertKeepDistributeOnceListenersUsedByNewerSchedulerWhenNewSchedulerFailsToStart() {
+        stubJobConfiguration("keep_job");
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        // The stub is set up before any scheduler is created, as the schedulers call the registry center from their own threads.
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        TestDistributeOnceElasticJobListener listener = new TestDistributeOnceElasticJobListener();
+        JobScheduler newerScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("keep_job"), Collections.<ElasticJobListener>singletonList(listener));
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("keep_job"), Collections.<ElasticJobListener>singletonList(listener)));
+            assertThat(JobRegistry.getInstance().getJobScheduleController("keep_job"), is(newerScheduler.getJobScheduleController()));
+            // The newer scheduler uses the listener, so the failed one does not release it.
+            JobConfigurationException actual = assertThrows(JobConfigurationException.class,
+                    () -> DistributeOnceListenerBinder.bind("other_keep_job", Collections.<ElasticJobListener>singletonList(listener), new GuaranteeService(regCenter, "other_keep_job")));
+            assertTrue(actual.getMessage().contains("is bound to job `keep_job`"));
+        } finally {
+            newerScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertReleaseListenersOfShuttingDownSchedulerWhenNewerSchedulerFails() {
+        stubJobConfiguration("shutting_job");
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        AtomicReference<JobScheduler> replaced = new AtomicReference<>();
+        // The stub is set up before any scheduler is created, as the schedulers call the registry center from their own threads.
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                // The replaced scheduler is shut down while the newer one starts, and the newer one fails afterwards.
+                replaced.get().shutdown();
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        TestDistributeOnceElasticJobListener listener = new TestDistributeOnceElasticJobListener();
+        replaced.set(new JobScheduler(regCenter, fooJob, createJobConfiguration("shutting_job"), Collections.<ElasticJobListener>singletonList(listener)));
+        failNextWatch.set(true);
+        assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("shutting_job"), Collections.<ElasticJobListener>singletonList(listener)));
+        // Nothing uses the listener any more, so it is released, and another job can bind it.
+        assertThat(DistributeOnceListenerBinder.bind("other_shutting_job", Collections.<ElasticJobListener>singletonList(listener), new GuaranteeService(regCenter, "other_shutting_job")).size(), is(1));
+        DistributeOnceListenerBinder.release("other_shutting_job", Collections.<ElasticJobListener>singletonList(listener));
+    }
+    
+    @Test
+    void assertPersistReshardingFlagWhenRestoredSchedulerReplaysInstanceChange() {
+        stubJobConfiguration("replay_job");
+        String leaderPath = "/replay_job/leader/election/instance";
+        // The restored scheduler is the leader, so the changes it replays set the resharding flag.
+        lenient().when(regCenter.isExisted(anyString())).thenAnswer(invocation -> "/replay_job".equals(invocation.getArgument(0)) || leaderPath.equals(invocation.getArgument(0)));
+        lenient().when(regCenter.get(leaderPath)).thenReturn(JobInstance.createLocalInstance().getJobInstanceId());
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("replay_job"));
+        clearInvocations(regCenter);
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("replay_job")));
+            verify(regCenter, atLeastOnce()).persist(argThat(path -> "/replay_job/leader/sharding/necessary".equals(path)), anyString());
+        } finally {
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertDeliverReconnectionToRestoredSchedulerWhenNewerSchedulerFails() {
+        stubJobConfiguration("reconnect_job");
+        lenient().when(regCenter.isExisted("/reconnect_job")).thenReturn(true);
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                // The registry center is lost while the newer scheduler starts, and the reconnection is missed by the restored scheduler.
+                JobRegistry.getInstance().markRegistryCenterUnavailable("reconnect_job");
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("reconnect_job"));
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("reconnect_job")));
+            // The job node is reachable, so the reconnection is delivered to the restored scheduler, and the connection is available again.
+            assertTrue(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("reconnect_job").isPresent());
+        } finally {
+            oldScheduler.shutdown();
+        }
     }
     
     private static boolean isInstanceOrLeaderPath(final String path, final String jobName) {
