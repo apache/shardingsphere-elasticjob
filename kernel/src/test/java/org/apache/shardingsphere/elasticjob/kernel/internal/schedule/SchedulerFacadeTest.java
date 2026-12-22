@@ -66,6 +66,14 @@ class SchedulerFacadeTest {
     }
     
     @Test
+    void assertNotSetFinishedFlagOfReplacedScheduler() {
+        SchedulerFacade replacedFacade = new SchedulerFacade(null, "test_job", () -> false);
+        ReflectionUtils.setFieldValue(replacedFacade, "shardingService", shardingService);
+        replacedFacade.setFinishedFlag("0/1 * * * * ?");
+        verify(shardingService, never()).setFinishedFlag("0/1 * * * * ?");
+    }
+    
+    @Test
     void assertShutdownInstanceIfNotLeaderAndReconcileServiceIsNotRunning() {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);

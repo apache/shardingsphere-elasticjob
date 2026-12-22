@@ -21,6 +21,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderServi
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+
 import java.util.function.BooleanSupplier;
 
 /**
@@ -36,11 +37,25 @@ public final class SchedulerFacade {
     
     private final ExecutionService executionService;
     
+    private final BooleanSupplier isCurrentScheduler;
+    
     public SchedulerFacade(final CoordinatorRegistryCenter regCenter, final String jobName) {
+        this(regCenter, jobName, () -> true);
+    }
+    
+    /**
+     * Create scheduler facade.
+     *
+     * @param regCenter registry center
+     * @param jobName job name
+     * @param isCurrentScheduler tells whether the scheduler which uses this facade is still the current one of the job
+     */
+    public SchedulerFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final BooleanSupplier isCurrentScheduler) {
         this.jobName = jobName;
         leaderService = new LeaderService(regCenter, jobName);
         shardingService = new ShardingService(regCenter, jobName);
         executionService = new ExecutionService(regCenter, jobName);
+        this.isCurrentScheduler = isCurrentScheduler;
     }
     
     /**
@@ -56,10 +71,14 @@ public final class SchedulerFacade {
     /**
      * Set finished flag of this instance, which has executed the last fire of the CRON expression.
      *
+     * <p>The flag belongs to the instance, which the current scheduler of the job shares with the schedulers it replaces, so a replaced scheduler does not write it.</p>
+     *
      * @param cron CRON expression
      */
     public void setFinishedFlag(final String cron) {
-        shardingService.setFinishedFlag(cron);
+        if (isCurrentScheduler.getAsBoolean()) {
+            shardingService.setFinishedFlag(cron);
+        }
     }
     
     /**

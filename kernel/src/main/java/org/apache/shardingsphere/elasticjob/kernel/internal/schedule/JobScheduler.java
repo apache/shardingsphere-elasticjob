@@ -161,7 +161,7 @@ public final class JobScheduler {
         boolean created = false;
         try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(this.jobConfig.getJobName())) {
             setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners, this::isCurrent, this::getCurrentController);
-            schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName());
+            schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName(), this::isCurrent);
             
             if (1 == this.jobConfig.getShardingTotalCount()
                     && "SINGLE_SHARDING_BALANCE".equals(this.jobConfig.getJobShardingStrategyType())) {
@@ -213,7 +213,7 @@ public final class JobScheduler {
         boolean created = false;
         try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(this.jobConfig.getJobName())) {
             setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners, this::isCurrent, this::getCurrentController);
-            schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName());
+            schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName(), this::isCurrent);
             
             if (1 == this.jobConfig.getShardingTotalCount()
                     && "SINGLE_SHARDING_BALANCE".equals(this.jobConfig.getJobShardingStrategyType())) {
