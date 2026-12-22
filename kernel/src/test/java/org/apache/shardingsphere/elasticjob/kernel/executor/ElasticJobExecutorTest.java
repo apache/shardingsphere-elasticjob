@@ -1311,8 +1311,10 @@ class ElasticJobExecutorTest {
         ElasticJobExecutor executor = createExecutorWithTimeout(300L, "SINGLE_THREAD");
         executor.execute();
         verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), anyString());
-        CompletableFuture<Void> nextRound = CompletableFuture.runAsync(executor::execute);
         stuckJob.release();
+        // The timed-out sharding item returns after the release, and a trigger which comes before its thread has returned is missed, so the next round starts after it.
+        Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> !executor.isProcessingItems(Collections.emptySet()));
+        CompletableFuture<Void> nextRound = CompletableFuture.runAsync(executor::execute);
         nextRound.get(5, TimeUnit.SECONDS);
         verify(jobFacade, times(1)).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), anyString());
         verify(jobFacade, times(1)).postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, "");
