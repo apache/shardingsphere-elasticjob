@@ -189,8 +189,10 @@ public final class DependencyService {
             return result;
         }
         boolean itemMode = JobDependencyMode.ITEM == jobConfig.getDependencyMode();
-        long jobRound = itemMode ? 0L : findJobRound(jobConfig.getDependsOn());
+        // The generation is read before the rounds, so that a round which is read after the generation is renewed is stored under the earlier generation, which
+        // is ignored, rather than being skipped.
         String generation = getGeneration();
+        long jobRound = itemMode ? 0L : findJobRound(jobConfig.getDependsOn());
         for (int each : shardingItems) {
             long round = itemMode ? findItemRound(jobConfig.getDependsOn(), each) : jobRound;
             long consumedRound = getConsumedRound(each, generation);
@@ -243,7 +245,8 @@ public final class DependencyService {
     public void registerItemSucceeded(final int item) {
         ReadyRound readyRound = readyRounds.remove(item);
         RuntimeException failure = null;
-        if (null != readyRound) {
+        // A removed job is not written to again, as writing its consumed round would create its root node again.
+        if (null != readyRound && isSetUp()) {
             try {
                 // The round is stored with the generation it was ready under. Once the generation is renewed, readers ignore the round, so a sharding item which
                 // was still running cannot count its round as consumed in the new generation.
@@ -316,7 +319,7 @@ public final class DependencyService {
      */
     public void registerAsDownstream(final Collection<String> upstreamJobNames) {
         // A job which is not set up, for example a removed one, is not registered, as writing its nodes would create its root node again.
-        if (!isSetUp()) {
+        if (upstreamJobNames.isEmpty() || !isSetUp()) {
             return;
         }
         for (String each : upstreamJobNames) {
