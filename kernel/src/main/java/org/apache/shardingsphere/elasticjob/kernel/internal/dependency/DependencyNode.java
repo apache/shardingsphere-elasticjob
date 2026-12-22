@@ -35,7 +35,7 @@ public final class DependencyNode {
     
     private static final String CONSUMED = ROOT + "/consumed/%s";
     
-    private static final String CONSUMED_ROOT = ROOT + "/consumed";
+    private static final String GENERATION = ROOT + "/generation";
     
     private static final String DOWNSTREAMS = ROOT + "/downstreams";
     
@@ -80,12 +80,12 @@ public final class DependencyNode {
     }
     
     /**
-     * Get the node of the rounds which the sharding items have consumed.
+     * Get the node of the generation of the consumed rounds, which is renewed when an upstream job is set up again or added.
      *
-     * @return node of the consumed rounds of all sharding items
+     * @return node of the generation
      */
-    public static String getConsumedRootNode() {
-        return CONSUMED_ROOT;
+    public static String getGenerationNode() {
+        return GENERATION;
     }
     
     /**

@@ -20,19 +20,24 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.dependency;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
+import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerNotifierManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledFuture;
 import java.util.stream.Collectors;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -92,5 +97,24 @@ class DependencyListenerManagerTest {
         // The next synchronization registers the downstream job with the upstream job which has been set up afterwards.
         downstream.synchronizeUpstreamJobs();
         assertThat(registry.get(marker), is("downstream_job"));
+    }
+    
+    @Test
+    void assertUpstreamSynchronizationIsCancelledWhenStopped() throws ReflectiveOperationException {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        ListenerNotifierManager.getInstance().registerJobNotifyExecutor("downstream_job");
+        try {
+            DependencyListenerManager downstream = new DependencyListenerManager(regCenter, "downstream_job");
+            downstream.start();
+            Field field = DependencyListenerManager.class.getDeclaredField("upstreamSynchronization");
+            field.setAccessible(true);
+            ScheduledFuture<?> synchronization = (ScheduledFuture<?>) field.get(downstream);
+            assertNotNull(synchronization);
+            downstream.stop();
+            assertTrue(synchronization.isCancelled());
+        } finally {
+            ListenerNotifierManager.getInstance().removeJobNotifyExecutor("downstream_job");
+        }
     }
 }

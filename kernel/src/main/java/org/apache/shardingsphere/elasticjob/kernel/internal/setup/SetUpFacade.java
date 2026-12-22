@@ -84,6 +84,7 @@ public final class SetUpFacade {
      * Tear down.
      */
     public void tearDown() {
+        listenerManager.stopDependencyListeners();
         regCenter.removeConnStateListener("/" + this.jobName);
         regCenter.removeDataListeners("/" + this.jobName);
         if (reconcileService.isRunning()) {

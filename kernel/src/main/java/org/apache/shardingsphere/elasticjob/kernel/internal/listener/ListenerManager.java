@@ -89,4 +89,11 @@ public final class ListenerManager {
         guaranteeListenerManager.start();
         jobNodeStorage.addConnectionStateListener(regCenterConnectionStateListener);
     }
+    
+    /**
+     * Stop the listeners which keep a schedule, when the job is torn down.
+     */
+    public void stopDependencyListeners() {
+        dependencyListenerManager.stop();
+    }
 }

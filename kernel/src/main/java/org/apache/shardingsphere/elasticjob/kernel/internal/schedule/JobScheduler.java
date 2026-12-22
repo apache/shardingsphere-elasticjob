@@ -539,8 +539,10 @@ public final class JobScheduler {
     
     private void removeJobData() {
         String jobPath = "/" + jobConfig.getJobName();
-        new DependencyService(regCenter, jobConfig.getJobName()).unregisterFromUpstreamJobs(jobConfig.getDependsOn());
+        // The job data is removed before the job is unregistered from its upstream jobs, so that a listener of an upstream job, which still runs in this JVM, does
+        // not register the job again while its data exists.
         regCenter.remove(jobPath);
+        new DependencyService(regCenter, jobConfig.getJobName()).unregisterFromUpstreamJobs(jobConfig.getDependsOn());
         // The registry center may have become unavailable in the meantime and ignored the removal.
         if (!regCenter.isExisted("/") || regCenter.isExisted(jobPath)) {
             throw new JobSystemException("Cannot remove job '%s', its data may be left in the registry center.", jobConfig.getJobName());

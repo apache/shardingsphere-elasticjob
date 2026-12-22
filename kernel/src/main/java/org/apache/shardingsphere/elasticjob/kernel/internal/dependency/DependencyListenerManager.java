@@ -34,6 +34,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -69,8 +70,10 @@ public final class DependencyListenerManager extends AbstractListenerManager {
     // A watch cannot be removed, so an upstream job which is no longer one of the upstream jobs of the job is only ignored.
     private final Set<String> watchedUpstreamJobNames = ConcurrentHashMap.newKeySet();
     
-    // Whether the periodic synchronization of the upstream jobs has been scheduled, which only a job with upstream jobs does.
-    private boolean upstreamSynchronizationScheduled;
+    // The periodic synchronization of the upstream jobs, which only a job with upstream jobs has. It is cancelled when the job is torn down.
+    private ScheduledFuture<?> upstreamSynchronization;
+    
+    private boolean stopped;
     
     public DependencyListenerManager(final CoordinatorRegistryCenter regCenter, final String jobName) {
         super(regCenter, jobName);
@@ -114,9 +117,19 @@ public final class DependencyListenerManager extends AbstractListenerManager {
     // The schedule of the job keeps a thread while it has tasks, so only a job with upstream jobs schedules the synchronization, and it is scheduled once.
     private void scheduleUpstreamSynchronization() {
         ScheduledExecutorService scheduler = ListenerNotifierManager.getInstance().getJobNotifyScheduler(jobName);
-        if (!upstreamSynchronizationScheduled && null != scheduler) {
-            upstreamSynchronizationScheduled = true;
-            scheduler.scheduleWithFixedDelay(this::synchronizeUpstreamJobsIfRunning, UPSTREAM_SYNCHRONIZATION_MINUTES, UPSTREAM_SYNCHRONIZATION_MINUTES, TimeUnit.MINUTES);
+        if (!stopped && null == upstreamSynchronization && null != scheduler) {
+            upstreamSynchronization = scheduler.scheduleWithFixedDelay(this::synchronizeUpstreamJobsIfRunning, UPSTREAM_SYNCHRONIZATION_MINUTES, UPSTREAM_SYNCHRONIZATION_MINUTES, TimeUnit.MINUTES);
+        }
+    }
+    
+    /**
+     * Stop the periodic synchronization of the upstream jobs, as the job is torn down, so that its thread does not keep running it.
+     */
+    public synchronized void stop() {
+        stopped = true;
+        if (null != upstreamSynchronization) {
+            upstreamSynchronization.cancel(false);
+            upstreamSynchronization = null;
         }
     }
     
