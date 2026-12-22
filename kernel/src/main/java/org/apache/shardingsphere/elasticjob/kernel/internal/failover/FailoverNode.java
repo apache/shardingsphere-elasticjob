@@ -48,15 +48,33 @@ public final class FailoverNode {
         jobNodePath = new JobNodePath(jobName);
     }
     
-    static String getItemsNode(final int item) {
+    /**
+     * Get the failover items node of a sharding item.
+     *
+     * @param item sharding item
+     * @return path of the failover items node
+     */
+    public static String getItemsNode(final int item) {
         return String.format(ITEMS, item);
     }
     
-    static String getExecutionFailoverNode(final int item) {
+    /**
+     * Get the execution failover node of a sharding item.
+     *
+     * @param item sharding item
+     * @return path of the execution failover node
+     */
+    public static String getExecutionFailoverNode(final int item) {
         return String.format(EXECUTION_FAILOVER, item);
     }
     
-    static String getExecutingFailoverNode(final int item) {
+    /**
+     * Get the executing failover node of a sharding item.
+     *
+     * @param item sharding item
+     * @return path of the executing failover node
+     */
+    public static String getExecutingFailoverNode(final int item) {
         return String.format(EXECUTING_FAILOVER, item);
     }
     

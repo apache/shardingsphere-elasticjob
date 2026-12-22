@@ -28,6 +28,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.strategy.Jo
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
@@ -245,6 +246,11 @@ public final class ShardingService {
             jobNodeStorage.removeJobNodeIfExisted(ShardingNode.getInstanceNode(i));
             // The fence is written again with the sharding result, in the same transaction as the instance node, so an empty fence is never read as an assignment.
             jobNodeStorage.removeJobNodeIfExisted(ShardingNode.getFenceNode(i));
+            // The failover state of the item belongs to the assignment which is replaced. Left behind, a failover of the item would run it on the instance which
+            // the sharding has assigned it to, in addition to the execution of that instance.
+            jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getItemsNode(i));
+            jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getExecutionFailoverNode(i));
+            jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getExecutingFailoverNode(i));
             jobNodeStorage.createJobNodeIfNeeded(ShardingNode.ROOT + "/" + i);
         }
         int actualShardingTotalCount = jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.ROOT).size();

@@ -196,6 +196,15 @@ class ShardingServiceTest {
         verify(jobNodeStorage).createJobNodeIfNeeded("sharding/1");
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/2/instance");
         verify(jobNodeStorage).createJobNodeIfNeeded("sharding/2");
+        verify(jobNodeStorage).removeJobNodeIfExisted("leader/failover/items/0");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failover");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failovering");
+        verify(jobNodeStorage).removeJobNodeIfExisted("leader/failover/items/1");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/failover");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/failovering");
+        verify(jobNodeStorage).removeJobNodeIfExisted("leader/failover/items/2");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/2/failover");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/2/failovering");
         verify(jobNodeStorage).fillEphemeralJobNode("leader/sharding/processing", "");
         verify(jobNodeStorage).executeInTransactionStrict(any(List.class));
     }
