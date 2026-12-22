@@ -107,6 +107,17 @@ For example: `0=a,1=b,2=c`
 With this parameter, user can pass parameters for the business method of job scheduling, which is used to implement the job with parameters.
 For example: `Amount of data acquired each time`, `Primary key of the job instance read from the database`, etc.
 
+**failover:**
+
+When an instance goes offline while it holds a failed-over sharding item, another instance takes the item over without waiting for the reconciliation of the job:
+
+- With `staticSharding` disabled, the instance leaving triggers resharding, which the job runs at its next execution.
+- With `staticSharding` enabled, the failover of the job takes the item over, which requires both `failover` and `monitorExecution`, see `staticSharding`. The reconciliation is not needed for it. It runs every `reconcileIntervalMinutes` minutes (`10` by default) to calibrate the consistency of the registry center.
+
+When the registry center connection of an instance is re-established, the instance node is created again, so the other instances see the instance leave and join. With `staticSharding` disabled, the job is then resharded, and the fencing token of the executions increases.
+
+On the Nacos registry center, the latches of leader election, failover and guarantee are local to the JVM, so they do not exclude job instances in other JVMs. The fencing token is not affected, as it is increased by a compare-and-set on the registry center.
+
 **monitorExecution:**
 
 When the execution time and interval of each job are very short, it is recommended not to monitor the running status of the job to improve efficiency.
