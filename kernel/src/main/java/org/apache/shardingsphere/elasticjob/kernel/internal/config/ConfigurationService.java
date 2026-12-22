@@ -26,6 +26,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStora
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.kernel.infra.time.TimeService;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
+import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
 
 /**
  * Configuration service.
@@ -34,9 +35,12 @@ public final class ConfigurationService {
     
     private final TimeService timeService;
     
+    private final CoordinatorRegistryCenter regCenter;
+    
     private final JobNodeStorage jobNodeStorage;
     
     public ConfigurationService(final CoordinatorRegistryCenter regCenter, final String jobName) {
+        this.regCenter = regCenter;
         jobNodeStorage = new JobNodeStorage(regCenter, jobName);
         timeService = new TimeService();
     }
@@ -76,6 +80,8 @@ public final class ConfigurationService {
         if (!jobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT) || jobConfig.isOverwrite()) {
             // Reject invalid job error handler types before they are stored, as every instance reads the stored job configuration.
             JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());
+            // Dependencies are validated where the configuration is stored, so that the configuration which is used is the one validated, even if it is not overwritten.
+            DependencyService.validate(regCenter, jobConfig);
             jobNodeStorage.replaceJobNode(ConfigurationNode.ROOT, YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
             jobNodeStorage.replaceJobRootNode(jobClassName);
             return jobConfig;

@@ -23,6 +23,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -194,10 +195,34 @@ abstract class AbstractJobFacade implements JobFacade {
      */
     @Override
     public final ShardingContexts getShardingContexts() {
-        return retainReadyShardingItems(createShardingContexts());
+        if (configService.load(true).isDependent()) {
+            releaseFailoverItemsNotReady();
+        }
+        return retainReadyShardingContexts(createShardingContexts());
     }
     
-    private ShardingContexts retainReadyShardingItems(final ShardingContexts shardingContexts) {
+    // A failover item which is not ready has completed its round before its instance crashed, so its failover is complete. Releasing it here keeps it from
+    // taking the job over the other sharding items, which are then created as usual.
+    private void releaseFailoverItemsNotReady() {
+        if (!configService.load(true).isFailover()) {
+            return;
+        }
+        List<Integer> failoverItems = failoverService.getLocalFailoverItems();
+        if (failoverItems.isEmpty()) {
+            return;
+        }
+        Collection<Integer> readyItems = dependencyService.retainReadyShardingItems(failoverItems);
+        failoverService.updateFailoverComplete(failoverItems.stream().filter(each -> !readyItems.contains(each)).collect(Collectors.toList()));
+    }
+    
+    /**
+     * Retain the sharding items of the sharding contexts which are ready to run.
+     *
+     * @param shardingContexts sharding contexts to be checked
+     * @return sharding contexts of the sharding items which are ready to run, the sharding contexts as they are if the job does not depend on other jobs
+     */
+    @Override
+    public ShardingContexts retainReadyShardingContexts(final ShardingContexts shardingContexts) {
         if (!configService.load(true).isDependent()) {
             return shardingContexts;
         }

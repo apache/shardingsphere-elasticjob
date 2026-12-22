@@ -22,6 +22,7 @@ import org.apache.shardingsphere.elasticjob.api.JobDependencyMode;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,6 +55,8 @@ class DependencyServiceTest {
     
     @BeforeEach
     void setUp() {
+        // The job is marked as having no downstream jobs, as the registration of its downstream jobs makes it, see addDownstream().
+        JobRegistry.getInstance().setHasDownstreamJobs("upstream_job", false);
         regCenter = mock(CoordinatorRegistryCenter.class);
         when(regCenter.get(anyString())).thenAnswer(invocation -> registry.get(invocation.getArgument(0)));
         when(regCenter.getDirectly(anyString())).thenAnswer(invocation -> registry.get(invocation.getArgument(0)));
@@ -88,8 +91,12 @@ class DependencyServiceTest {
         registry.put(new JobNodePath(jobConfig.getJobName()).getConfigNodePath(), YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
     }
     
+    // Registers the downstream job, and refreshes whether the upstream jobs have downstream jobs, as their dependency listeners do.
     private void addDownstream(final DependencyService downstream, final String... upstreamJobNames) {
         downstream.registerAsDownstream(Arrays.asList(upstreamJobNames));
+        for (String each : upstreamJobNames) {
+            new DependencyService(regCenter, each).refreshHasDownstreamJobs();
+        }
     }
     
     @Test
@@ -207,5 +214,51 @@ class DependencyServiceTest {
     void assertValidateAcceptsJobModeWithDifferentShardingTotalCount() {
         persistConfig(JobConfiguration.newBuilder("job_a", 2).build());
         DependencyService.validate(regCenter, JobConfiguration.newBuilder("job_b", 3).dependsOn("job_a").build());
+    }
+    
+    @Test
+    void assertRoundsOfUpstreamJobAreNewWhenItIsSetUpAgain() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        addDownstream(downstream, "upstream_job");
+        upstream.registerItemSucceeded(0);
+        upstream.registerItemSucceeded(0);
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+        downstream.registerItemSucceeded(0);
+        assertFalse(downstream.hasReadyShardingItem());
+        // The upstream job is removed and set up again, so its completed rounds start from zero, and it notifies the downstream job once it is registered again.
+        regCenter.remove("/upstream_job");
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        addDownstream(downstream, "upstream_job");
+        upstream.registerItemSucceeded(0);
+        assertThat(registry.get("/downstream_job/dependency/trigger"), is("1"));
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+    }
+    
+    @Test
+    void assertRemovedDownstreamJobIsNotNotifiedAndItsMarkerIsRemoved() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        addDownstream(new DependencyService(regCenter, "downstream_job"), "upstream_job");
+        upstream.registerItemSucceeded(0);
+        assertNull(registry.get("/upstream_job/dependency/downstreams/downstream_job"));
+        assertFalse(registry.keySet().stream().anyMatch(each -> each.startsWith("/downstream_job/")));
+    }
+    
+    @Test
+    void assertUpstreamJobNotSetUpIsNotRegisteredWith() {
+        new DependencyService(regCenter, "downstream_job").registerAsDownstream(Collections.singletonList("upstream_job"));
+        assertFalse(registry.keySet().stream().anyMatch(each -> each.startsWith("/upstream_job")));
+    }
+    
+    @Test
+    void assertValidateRejectsUpstreamJobChangedAgainstItemModeDownstreamJob() {
+        persistConfig(JobConfiguration.newBuilder("job_a", 2).build());
+        persistConfig(JobConfiguration.newBuilder("job_b", 2).dependsOn("job_a").dependencyMode(JobDependencyMode.ITEM).build());
+        addDownstream(new DependencyService(regCenter, "job_b"), "job_a");
+        JobConfiguration candidate = JobConfiguration.newBuilder("job_a", 3).build();
+        assertThrows(JobConfigurationException.class, () -> DependencyService.validate(regCenter, candidate));
     }
 }

@@ -150,7 +150,6 @@ public final class JobScheduler {
         this.regCenter = regCenter;
         String jobClassName = JobClassNameProviderFactory.getProvider().getJobClassName(elasticJob);
         localTracingConfigurations = findLocalTracingConfigurations(jobConfig);
-        DependencyService.validate(regCenter, jobConfig);
         this.jobConfig = setUpJobConfiguration(regCenter, jobClassName, jobConfig);
         jobListeners = ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates);
         Collection<AbstractDistributeOnceElasticJobListener> newlyBoundListeners = setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
@@ -203,7 +202,6 @@ public final class JobScheduler {
         Preconditions.checkNotNull(listenerCandidates, "Listener candidates cannot be null.");
         this.regCenter = regCenter;
         localTracingConfigurations = findLocalTracingConfigurations(jobConfig);
-        DependencyService.validate(regCenter, jobConfig);
         this.jobConfig = setUpJobConfiguration(regCenter, elasticJobType, jobConfig);
         jobListeners = ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates);
         Collection<AbstractDistributeOnceElasticJobListener> newlyBoundListeners = setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
@@ -368,10 +366,16 @@ public final class JobScheduler {
         if (!jobConfig.isDependent()) {
             return;
         }
-        DependencyService dependencyService = new DependencyService(regCenter, jobConfig.getJobName());
-        dependencyService.registerAsDownstream(jobConfig.getDependsOn());
-        if (dependencyService.hasReadyShardingItem()) {
-            jobScheduleController.triggerJob();
+        // The job is registered with its upstream jobs by its dependency listener, which is started with the other listeners. Here its ready sharding items are
+        // checked once, as an upstream job may have completed a round while the job was not running. A failure is logged, as the job is already set up.
+        try {
+            if (new DependencyService(regCenter, jobConfig.getJobName()).hasReadyShardingItem()) {
+                jobScheduleController.triggerJob();
+            }
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to check the ready sharding items of job '{}', they are checked when an upstream job completes a round.", jobConfig.getJobName(), ex);
         }
     }
     

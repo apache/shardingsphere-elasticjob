@@ -123,7 +123,9 @@ public final class ElasticJobExecutor {
         }
         ShardingContexts shardingContexts = jobFacade.getShardingContexts();
         if (jobConfig.isDependent() && shardingContexts.getShardingItemParameters().isEmpty()) {
-            // A dependent job without a ready sharding item has nothing to run, so it is not started, and its listeners are not called.
+            // A dependent job without a ready sharding item has nothing to run, so it is not started, and its listeners are not called. Its failover is still
+            // checked, as it is for a job which runs nothing.
+            jobFacade.failoverIfNecessary();
             return;
         }
         jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_STAGING, String.format("Job '%s' execute begin.", jobConfig.getJobName()));
@@ -147,9 +149,15 @@ public final class ElasticJobExecutor {
         }
         execute(jobConfig, shardingContexts, getExecutionSource(shardingContexts.getTaskId()));
         // Misfired executions are not started once the job is shut down, they are left to the next run of the job.
-        while (!isShuttingDown() && jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())) {
-            jobFacade.clearMisfire(shardingContexts.getShardingItemParameters().keySet());
-            execute(jobConfig, shardingContexts, ExecutionSource.MISFIRE);
+        ShardingContexts misfiredContexts = shardingContexts;
+        while (!isShuttingDown() && jobFacade.isExecuteMisfired(misfiredContexts.getShardingItemParameters().keySet())) {
+            jobFacade.clearMisfire(misfiredContexts.getShardingItemParameters().keySet());
+            // The sharding items of a dependent job are checked again, as another instance may have consumed their rounds meanwhile, so that a round is not
+            // completed twice.
+            if (jobConfig.isDependent()) {
+                misfiredContexts = jobFacade.retainReadyShardingContexts(misfiredContexts);
+            }
+            execute(jobConfig, misfiredContexts, ExecutionSource.MISFIRE);
         }
         jobFacade.failoverIfNecessary();
         jobFacade.postJobStateEvent();
@@ -543,7 +551,8 @@ public final class ElasticJobExecutor {
             // CHECKSTYLE:OFF
         } catch (final RuntimeException ex) {
             // CHECKSTYLE:ON
-            log.warn("Failed to register the completion of sharding item {} of job '{}', the jobs which depend on it may not be notified of it.", item, jobConfig.getJobName(), ex);
+            log.error("Failed to register the completion of sharding item {} of job '{}', the jobs which depend on it may miss the round until its next completion.",
+                    item, jobConfig.getJobName(), ex);
         }
     }
     

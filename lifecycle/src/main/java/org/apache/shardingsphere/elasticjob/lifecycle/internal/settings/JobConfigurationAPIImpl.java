@@ -75,6 +75,11 @@ public final class JobConfigurationAPIImpl implements JobConfigurationAPI {
     
     @Override
     public void removeJobConfiguration(final String jobName) {
+        JobConfigurationPOJO jobConfig = getJobConfiguration(jobName);
+        if (null != jobConfig && null != jobConfig.getDependsOn() && !jobConfig.getDependsOn().isEmpty()) {
+            // Removed from the downstream jobs of its upstream jobs, so that they do not keep the marker of a job which no longer exists.
+            new DependencyService(regCenter, jobName).unregisterFromUpstreamJobs(jobConfig.getDependsOn());
+        }
         regCenter.remove("/" + jobName);
     }
 }

@@ -104,6 +104,20 @@ public interface JobFacade {
     ShardingContexts getShardingContexts();
     
     /**
+     * Retain the sharding items of the sharding contexts which are ready to run, checked again as the rounds of the upstream jobs may have been consumed meanwhile.
+     *
+     * <p>
+     * A job which does not depend on other jobs returns the sharding contexts as they are.
+     * </p>
+     *
+     * @param shardingContexts sharding contexts to be checked
+     * @return sharding contexts of the sharding items which are ready to run
+     */
+    default ShardingContexts retainReadyShardingContexts(final ShardingContexts shardingContexts) {
+        return shardingContexts;
+    }
+    
+    /**
      * Set task misfire flag.
      *
      * @param shardingItems sharding items to be set misfire flag
