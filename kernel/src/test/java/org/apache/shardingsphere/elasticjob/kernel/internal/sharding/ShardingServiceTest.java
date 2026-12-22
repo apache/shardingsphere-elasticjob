@@ -34,6 +34,7 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -49,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -199,7 +201,10 @@ class ShardingServiceTest {
         when(jobNodeStorage.getJobNodeChildrenKeys("leader/sharding/finished")).thenReturn(Collections.emptyList());
         when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
         shardingService.shardingIfNecessary();
-        verify(jobNodeStorage).removeJobNodeIfExisted(ShardingNode.NEXT_JOB_INSTANCE_IP);
+        // The sharding result, which also removes the necessary flag, is written after the rotation is cleared.
+        InOrder inOrder = inOrder(jobNodeStorage);
+        inOrder.verify(jobNodeStorage).removeJobNodeIfExisted(ShardingNode.NEXT_JOB_INSTANCE_IP);
+        inOrder.verify(jobNodeStorage).executeInTransactionStrict(any(List.class));
     }
     
     @Test

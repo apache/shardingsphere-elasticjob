@@ -20,7 +20,9 @@ package org.apache.shardingsphere.elasticjob.kernel.executor.facade;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -118,6 +120,8 @@ class SingleShardingJobFacadeTest {
         when(shardingService.getShardingItemInstance(0)).thenReturn("127.0.0.1@-@0");
         long connectionVersion = singleShardingJobFacade.getRegistryCenterConnectionVersion();
         assertFalse(singleShardingJobFacade.isExecutionFenced(connectionVersion, 0));
+        when(shardingService.getShardingItemInstance(0)).thenReturn("192.168.1.3@-@0");
+        assertTrue(singleShardingJobFacade.isExecutionFenced(connectionVersion, 0));
         JobRegistry.getInstance().shutdown("test_job");
     }
     
@@ -202,6 +206,7 @@ class SingleShardingJobFacadeTest {
         final ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap());
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
         singleShardingJobFacade.registerShardingItemsCompleted(shardingContexts);
+        verify(instanceService, never()).getAvailableJobInstances();
         verify(jobNodeStorage, times(0)).fillEphemeralJobNode(anyString(), anyString());
     }
     
@@ -239,10 +244,13 @@ class SingleShardingJobFacadeTest {
         assertThat(singleShardingJobFacade.isAssignedBySharding(0, "127.0.0.1@-@0"), is(true));
         when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.NEXT_JOB_INSTANCE_IP)).thenReturn("192.168.1.3");
         assertFalse(singleShardingJobFacade.isAssignedBySharding(0, "127.0.0.1@-@0"));
+        when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.NEXT_JOB_INSTANCE_IP)).thenReturn("192.168.1.2");
+        JobRegistry.getInstance().shutdown("test_job");
+        assertFalse(singleShardingJobFacade.isAssignedBySharding(0, "127.0.0.1@-@0"));
     }
     
     @Test
-    void assertRegisterJobCompletedWhenRunningOnOtherHost() {
+    void assertRegisterRunCompletedHandsOverWhenLocalInstanceIsNotAvailable() {
         final ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap());
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").failover(true).monitorExecution(true).build());
         JobInstance jobInstance = new JobInstance();
@@ -253,12 +261,31 @@ class SingleShardingJobFacadeTest {
         JobInstance jobInstance2 = new JobInstance();
         jobInstance2.setServerIp("192.168.1.3");
         availJobInst.add(jobInstance2);
+        when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
         
         singleShardingJobFacade.registerJobCompleted(shardingContexts);
         
         verify(executionService).registerJobCompleted(shardingContexts);
         verify(failoverService).updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
-        verify(jobNodeStorage, times(0)).fillEphemeralJobNode("next-job-instance-ip", availJobInst.get(0).getServerIp());
+        verify(jobNodeStorage, never()).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.3");
+        singleShardingJobFacade.registerRunCompleted();
+        verify(jobNodeStorage).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.3");
+    }
+    
+    @Test
+    void assertRegisterRunCompletedHandsOverWhenLocalInstanceIsNotRegistered() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
+        JobRegistry.getInstance().shutdown("test_job");
+        List<JobInstance> availJobInst = new ArrayList<>();
+        JobInstance jobInstance = new JobInstance();
+        jobInstance.setServerIp("192.168.1.3");
+        availJobInst.add(jobInstance);
+        JobInstance jobInstance2 = new JobInstance();
+        jobInstance2.setServerIp("192.168.1.4");
+        availJobInst.add(jobInstance2);
+        when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
+        singleShardingJobFacade.registerRunCompleted();
+        verify(jobNodeStorage).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.3");
     }
     
     @Test

@@ -66,6 +66,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -157,15 +158,20 @@ public final class ElasticJobExecutor {
             // CHECKSTYLE:ON
             jobErrorHandler.handleException(jobConfig.getJobName(), cause);
         }
-        boolean completed = executeItems(jobConfig, shardingContexts, getExecutionSource(shardingContexts.getTaskId()), connectionVersion);
-        // Misfired executions are not started once the job is shut down, they are left to the next run of the job.
-        while (!isShuttingDown() && jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())) {
-            jobFacade.clearMisfire(shardingContexts.getShardingItemParameters().keySet());
-            completed |= executeItems(jobConfig, shardingContexts, ExecutionSource.MISFIRE, connectionVersion);
-        }
-        // The run is registered as completed only after its misfired executions, so that they run on the instance which the run was started on.
-        if (completed) {
-            registerRunCompleted();
+        // Whether a sharding item has completed is recorded as the run goes, so that the run is registered even if one of its executions throws.
+        AtomicBoolean runCompleted = new AtomicBoolean();
+        try {
+            executeItems(jobConfig, shardingContexts, getExecutionSource(shardingContexts.getTaskId()), connectionVersion, runCompleted);
+            // Misfired executions are not started once the job is shut down, they are left to the next run of the job.
+            while (!isShuttingDown() && jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())) {
+                jobFacade.clearMisfire(shardingContexts.getShardingItemParameters().keySet());
+                executeItems(jobConfig, shardingContexts, ExecutionSource.MISFIRE, connectionVersion, runCompleted);
+            }
+        } finally {
+            // The run is registered only after its misfired executions, so that they run on the instance which the run was started on.
+            if (runCompleted.get()) {
+                registerRunCompleted();
+            }
         }
         jobFacade.failoverIfNecessary();
         jobFacade.postJobStateEvent();
@@ -202,12 +208,11 @@ public final class ElasticJobExecutor {
         }
     }
     
-    // Returns whether the completion of sharding items has been registered.
-    private boolean executeItems(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource,
-                                 final long connectionVersion) {
+    private void executeItems(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource,
+                              final long connectionVersion, final AtomicBoolean runCompleted) {
         if (shardingContexts.getShardingItemParameters().isEmpty()) {
             jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, String.format("Sharding item for job '%s' is empty.", jobConfig.getJobName()));
-            return false;
+            return;
         }
         rejectedTaskCount.set(0);
         // The running nodes are written only while the connection is the one the execution began with. Once it has changed, the sharding items are fenced, and
@@ -221,7 +226,6 @@ public final class ElasticJobExecutor {
         // Sharding items are created in the try block, so that the completion is still reported if creating them fails.
         List<ShardingItemExecution> executions = new ArrayList<>(shardingContexts.getShardingItemParameters().size());
         boolean itemsAwaited = true;
-        boolean completed = false;
         try {
             for (int each : shardingContexts.getShardingItemParameters().keySet()) {
                 executions.add(createExecution(jobConfig, shardingContexts, executionSource, each, connectionVersion));
@@ -233,7 +237,7 @@ public final class ElasticJobExecutor {
             // The flag is restored afterwards, as it is for the job.
             boolean interrupted = Thread.interrupted();
             try {
-                completed = reportCompletion(jobConfig, shardingContexts, executions, itemsAwaited, interrupted, itemErrorMessages);
+                reportCompletion(jobConfig, shardingContexts, executions, itemsAwaited, interrupted, itemErrorMessages, runCompleted);
                 if (itemErrorMessages.isEmpty()) {
                     jobFacade.postJobStatusTraceEvent(taskId, State.TASK_FINISHED, "");
                 } else {
@@ -250,20 +254,21 @@ public final class ElasticJobExecutor {
                 }
             }
         }
-        return completed;
     }
     
     // The sharding items which have returned report their completion. The ones still executing keep their running nodes, which are released when they
     // return. The ones which have not started are abandoned, so they never run on this job instance, and their running nodes are removed as described in
     // removeRunningNodesOfNotStartedItems.
-    // Returns whether the completion of sharding items has been registered.
-    private boolean reportCompletion(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,
-                                     final boolean itemsAwaited, final boolean interrupted, final Map<Integer, String> itemErrorMessages) {
+    // Records in runCompleted that the completion of sharding items has been registered.
+    private void reportCompletion(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,
+                                  final boolean itemsAwaited, final boolean interrupted, final Map<Integer, String> itemErrorMessages,
+                                  final AtomicBoolean runCompleted) {
         // A fenced sharding item is not completed as the job is, as the job would then complete the failover of an item which has not run. A sharding item which
         // timed out is awaited too, so it is reported as completed even if its thread keeps running after the cancellation, as it is on master.
         if (itemsAwaited && executions.stream().noneMatch(ShardingItemExecution::isFenced)) {
             jobFacade.registerJobCompleted(shardingContexts);
-            return true;
+            runCompleted.set(true);
+            return;
         }
         Map<Integer, String> finishedItemParameters = new LinkedHashMap<>(executions.size(), 1);
         Map<Integer, String> notStartedItemParameters = new LinkedHashMap<>(executions.size(), 1);
@@ -297,9 +302,11 @@ public final class ElasticJobExecutor {
         try {
             if (finishedItemParameters.size() == executions.size()) {
                 jobFacade.registerJobCompleted(shardingContexts);
+                runCompleted.set(true);
             } else if (!finishedItemParameters.isEmpty()) {
                 jobFacade.registerShardingItemsCompleted(new ShardingContexts(shardingContexts.getTaskId(), shardingContexts.getJobName(),
                         shardingContexts.getShardingTotalCount(), shardingContexts.getJobParameter(), finishedItemParameters, shardingContexts.getJobEventSamplingCount()));
+                runCompleted.set(true);
             }
         } finally {
             // A job which is not shut down is not running any more, even if no sharding item has finished, e.g. as the thread executing it was interrupted.
@@ -312,7 +319,6 @@ public final class ElasticJobExecutor {
         if (!notStartedItemParameters.isEmpty()) {
             removeRunningNodesOfNotStartedItems(shardingContexts, notStartedItemParameters, interrupted);
         }
-        return !finishedItemParameters.isEmpty();
     }
     
     // The run is registered as completed with the registry center called without the interrupted flag, as the completion of the sharding items is.

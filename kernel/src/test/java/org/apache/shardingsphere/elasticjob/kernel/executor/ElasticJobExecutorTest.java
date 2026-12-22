@@ -188,6 +188,25 @@ class ElasticJobExecutorTest {
         elasticJobExecutor.execute();
         // The running node of a fenced sharding item may belong to another instance by now, so the job must not remove the nodes of all its items.
         verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+        verify(jobFacade, never()).registerRunCompleted();
+    }
+    
+    @Test
+    void assertRegisterRunCompletedWithoutInterruptedFlag() {
+        prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
+        AtomicBoolean interruptedWhenRegistered = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            interruptedWhenRegistered.set(Thread.currentThread().isInterrupted());
+            return null;
+        }).when(jobFacade).registerRunCompleted();
+        Thread.currentThread().interrupt();
+        try {
+            elasticJobExecutor.execute();
+        } finally {
+            Thread.interrupted();
+        }
+        // The registry center is called without the interrupted flag, as the completion of the sharding items is.
+        assertFalse(interruptedWhenRegistered.get());
     }
     
     @Test
@@ -703,6 +722,8 @@ class ElasticJobExecutorTest {
         assertThrows(JobSystemException.class, executor::execute);
         verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), anyString());
         verify(jobFacade).registerJobCompleted(shardingContexts);
+        // The run is still registered, so that the rotation of a single sharding job moves on even though the execution has thrown.
+        verify(jobFacade).registerRunCompleted();
         verify(jobFacade, never()).afterJobExecuted(shardingContexts);
     }
     
@@ -1459,6 +1480,7 @@ class ElasticJobExecutorTest {
         // The misfired items are left to the next run of the job, instead of being started again while the job is shut down.
         verify(jobItemExecutor, times(2)).process(any(), any(), any(), any());
         verify(jobFacade, never()).clearMisfire(shardingContexts.getShardingItemParameters().keySet());
+        verify(jobFacade).registerRunCompleted();
     }
     
     private ExecutorService createRejectingExecutorService() {

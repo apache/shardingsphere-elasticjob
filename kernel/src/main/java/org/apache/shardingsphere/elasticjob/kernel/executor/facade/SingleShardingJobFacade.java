@@ -135,24 +135,23 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
         return null != jobInst && nextJobInstIP.equals(jobInst.getServerIp());
     }
     
+    // The rotation moves on from the local instance. An instance which has left, for example one which is being shut down, is not among the available instances,
+    // so the first available instance takes the rotation over, as the rotation would otherwise stay on an instance which no longer runs the item.
     private void rotateNextJobInstanceIp() {
         JobConfiguration jobConfig = configService.load(true);
         JobInstance jobInst = JobRegistry.getInstance().getJobInstance(jobConfig.getJobName());
         if (null == jobInst) {
-            log.warn("Error! Can't find the job instance with name:{}", jobConfig.getJobName());
-            return;
+            log.warn("Error! Can't find the job instance with name:{}, the rotation is handed over to the first available instance.", jobConfig.getJobName());
         }
-        Integer nextIndex = null;
         List<JobInstance> availJobInst = instanceService.getAvailableJobInstances();
-        for (int i = 0; i < availJobInst.size(); i++) {
-            JobInstance temp = availJobInst.get(i);
-            if (temp.getServerIp().equals(jobInst.getServerIp())) {
-                nextIndex = i + 1;
+        int nextIndex = 0;
+        for (int i = 0; null != jobInst && i < availJobInst.size(); i++) {
+            if (availJobInst.get(i).getServerIp().equals(jobInst.getServerIp())) {
+                nextIndex = i + 1 >= availJobInst.size() ? 0 : i + 1;
                 break;
             }
         }
-        if (nextIndex != null) {
-            nextIndex = nextIndex >= availJobInst.size() ? 0 : nextIndex;
+        if (!availJobInst.isEmpty()) {
             jobNodeStorage.fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, availJobInst.get(nextIndex).getServerIp());
         }
         
