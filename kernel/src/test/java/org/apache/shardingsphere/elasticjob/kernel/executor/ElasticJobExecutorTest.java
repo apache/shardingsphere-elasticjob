@@ -847,7 +847,7 @@ class ElasticJobExecutorTest {
             assertDoesNotThrow(executor::execute);
             assertTrue(stuckJob.awaitInterrupted());
             assertThat(getHandledTimeoutExceptions().stream().map(JobExecutionTimeoutException::getShardingItem).collect(Collectors.toList()), containsInAnyOrder(0, 1));
-            verify(jobFacade).registerJobCompleted(shardingContexts);
+            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
             verify(jobFacade).failoverIfNecessary();
             verify(jobFacade).afterJobExecuted(shardingContexts);
         } finally {
@@ -866,7 +866,9 @@ class ElasticJobExecutorTest {
         try {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
-            verify(jobFacade).registerJobCompleted(shardingContexts);
+            // The thread of the sharding item keeps running, so the sharding item is kept, and neither the job nor the sharding item is completed yet.
+            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+            verify(jobFacade, never()).registerShardingItemsCompleted(any());
             verify(jobFacade).afterJobExecuted(shardingContexts);
             verify(jobFacade, never()).postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, "");
             verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR),
@@ -882,6 +884,38 @@ class ElasticJobExecutorTest {
         } finally {
             stuckJob.release();
         }
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertExecuteKeepsRunningNodeOfTimedOutShardingItemUntilItReturns() throws InterruptedException {
+        ShardingContexts shardingContexts = createSingleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        StuckJob stuckJob = new StuckJob(false, 0);
+        doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
+        String jobInstanceId = addJobInstanceToRegistry();
+        // The running flag is set by the registration of the execution, which the facade mock does not do.
+        JobRegistry.getInstance().setJobRunning("test_job", true);
+        ElasticJobExecutor executor = createExecutorWithTimeout(50L, null, true);
+        try {
+            executor.execute();
+            assertTrue(stuckJob.awaitInterrupted());
+            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+            verify(jobFacade, never()).registerShardingItemsCompleted(any());
+            verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
+            verify(jobFacade, never()).updateFailoverCompleteIfOwned(anyInt(), anyString());
+            // The thread still runs the sharding item, so the job is still running, and nobody runs the sharding item while its running node exists.
+            assertTrue(JobRegistry.getInstance().isJobRunning("test_job"));
+        } finally {
+            stuckJob.release();
+        }
+        // The sharding item returns after its timeout, so its running node and its failover are completed then, and the job is not running any more.
+        Awaitility.await().atMost(5L, TimeUnit.SECONDS).untilAsserted(() -> {
+            verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId);
+            verify(jobFacade).updateFailoverCompleteIfOwned(0, jobInstanceId);
+        });
+        Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> !JobRegistry.getInstance().isJobRunning("test_job"));
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -914,7 +948,9 @@ class ElasticJobExecutorTest {
         try {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
-            verify(jobFacade).registerJobCompleted(shardingContexts);
+            // Sharding item 1 has returned, so it is completed, while sharding item 0 keeps running, so the job is not completed.
+            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+            verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(1))));
             verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR),
                     argThat(message -> message.startsWith("{0=") && message.contains("timed out after 300 milliseconds") && !message.contains(", 1=")));
             Map<Integer, JobExecutionEvent> completeEvents = getPostedCompleteEvents().stream().collect(Collectors.toMap(JobExecutionEvent::getShardingItem, each -> each));
@@ -941,7 +977,9 @@ class ElasticJobExecutorTest {
         try {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
-            verify(jobFacade).registerJobCompleted(shardingContexts);
+            // Both sharding items keep running, so neither is completed yet.
+            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+            verify(jobFacade, never()).registerShardingItemsCompleted(any());
             verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), argThat(message -> message.contains("0=") && message.contains(", 1=")));
             assertThat(getPostedCompleteEvents().stream().filter(each -> !each.isSuccess()).count(), is(2L));
             assertThat(getHandledTimeoutExceptions().stream().map(JobExecutionTimeoutException::getShardingItem).collect(Collectors.toList()), containsInAnyOrder(0, 1));
@@ -1237,7 +1275,7 @@ class ElasticJobExecutorTest {
         try {
             assertThrows(JobSystemException.class, executor::execute);
             assertTrue(stuckJob.awaitInterrupted());
-            verify(jobFacade).registerJobCompleted(shardingContexts);
+            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
             verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), anyString());
         } finally {
             stuckJob.release();

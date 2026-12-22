@@ -142,6 +142,7 @@ execute from source : ejob, shardingContext : {"jobName":"scriptElasticDemoJob",
 
 If the property `executionTimeoutMillis` is configured, the thread executing a sharding item is interrupted when the sharding item is still running after the timeout.
 Java cannot stop a thread forcibly, so the job has to respond to the interruption, otherwise it keeps running and occupying its thread.
+Until the thread returns, the triggers of the job on this job instance are missed, so a job which ignores the interruption stops running on this instance until the blocking call returns.
 For details, see [Configuration](/en/user-manual/configuration).
 
 Blocking operations such as `Thread.sleep()`, `Object.wait()` and `BlockingQueue.take()` throw `InterruptedException` when the thread is interrupted. Let it propagate out of the job.

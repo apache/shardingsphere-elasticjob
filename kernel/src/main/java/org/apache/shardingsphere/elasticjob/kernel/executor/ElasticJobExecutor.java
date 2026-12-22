@@ -273,8 +273,9 @@ public final class ElasticJobExecutor {
                                   final boolean itemsAwaited, final boolean interrupted, final Map<Integer, String> itemErrorMessages,
                                   final AtomicBoolean runCompleted) {
         // A fenced sharding item is not completed as the job is, as the job would then complete the failover of an item which has not run. A sharding item which
-        // timed out is awaited too, so it is reported as completed even if its thread keeps running after the cancellation, as it is on master.
-        if (itemsAwaited && executions.stream().noneMatch(ShardingItemExecution::isFenced)) {
+        // timed out and whose thread is still running is not completed either, so that its running node and its failover are kept until the thread returns, and
+        // the item is not run again while the thread runs. Reported as failed, it is not completed as if it had succeeded.
+        if (itemsAwaited && executions.stream().noneMatch(each -> each.isFenced() || each.isExecuting())) {
             jobFacade.registerJobCompleted(shardingContexts);
             runCompleted.set(true);
             return;

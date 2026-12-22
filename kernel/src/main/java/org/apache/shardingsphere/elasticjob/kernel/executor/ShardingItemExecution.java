@@ -174,6 +174,15 @@ final class ShardingItemExecution {
     }
     
     /**
+     * Judge whether the sharding item has started and has not returned yet, so its thread may still be running it, even if its execution has ended.
+     *
+     * @return whether the sharding item is still executing
+     */
+    synchronized boolean isExecuting() {
+        return State.STARTED == state;
+    }
+    
+    /**
      * Mark that the job has returned for the sharding item, whether it succeeded or failed.
      *
      * @return whether the sharding item was kept at the completion of its execution, so its running node and its failover have to be completed now

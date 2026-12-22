@@ -51,6 +51,22 @@ class ShardingItemExecutionTest {
     }
     
     @Test
+    void assertIsExecutingUntilReturned() {
+        ShardingItemExecution execution = createExecution(0);
+        assertFalse(execution.isExecuting());
+        execution.start(new LinkedBlockingQueue<>());
+        assertFalse(execution.isExecuting());
+        assertTrue(execution.markStarted());
+        assertTrue(execution.isExecuting());
+        // The execution may have ended by its timeout, but the thread is still executing the sharding item until it returns.
+        assertTrue(execution.complete(() -> {
+        }));
+        assertTrue(execution.isExecuting());
+        execution.markReturned();
+        assertFalse(execution.isExecuting());
+    }
+    
+    @Test
     void assertCompleteSucceedsOnlyOnce() {
         ShardingItemExecution execution = createExecution(0);
         AtomicInteger reportCount = new AtomicInteger();

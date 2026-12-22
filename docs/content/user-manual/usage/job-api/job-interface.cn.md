@@ -142,6 +142,7 @@ execute from source : ejob, shardingContext : {"jobName":"scriptElasticDemoJob",
 
 配置了属性 `executionTimeoutMillis` 后，分片项超过超时时间仍在执行时，执行该分片项的线程会被中断。
 Java 无法强制停止线程，因此作业需要响应中断，否则作业会继续运行并占用其线程。
+线程返回之前，本实例上该作业的触发会被错过，因此忽略中断的作业在线程返回前不会再在本实例上运行。
 详情请参见[配置手册](/cn/user-manual/configuration)。
 
 `Thread.sleep()`、`Object.wait()`、`BlockingQueue.take()` 等阻塞操作会在线程被中断时抛出 `InterruptedException`，应让它向上抛出作业。
