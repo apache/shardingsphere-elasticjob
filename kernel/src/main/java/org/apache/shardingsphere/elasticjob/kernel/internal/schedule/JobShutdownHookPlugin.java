@@ -107,8 +107,13 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
     // A failure to write it must not stop the removal of the instance, which then means a takeover of the items which are still running, as before.
     private void persistGracefulShutdown(final CoordinatorRegistryCenter regCenter) {
         try {
+            if (null == JobRegistry.getInstance().getJobInstance(jobName)) {
+                // The node is keyed by the job instance ID, which does not exist, so the node is not written.
+                log.warn("Job '{}' has no job instance, the graceful shutdown node is not written.", jobName);
+                return;
+            }
             Object executor = scheduler.getContext().get(EXECUTOR_CONTEXT_KEY);
-            if (executor instanceof ElasticJobExecutor && null != JobRegistry.getInstance().getJobInstance(jobName)) {
+            if (executor instanceof ElasticJobExecutor) {
                 new InstanceService(regCenter, jobName).persistGracefulShutdown(((ElasticJobExecutor) executor).getProcessingItems());
             }
             // CHECKSTYLE:OFF
