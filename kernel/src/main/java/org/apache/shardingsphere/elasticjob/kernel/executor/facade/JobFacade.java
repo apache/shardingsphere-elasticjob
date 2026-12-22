@@ -145,6 +145,14 @@ public interface JobFacade {
     }
     
     /**
+     * Release failover items which were claimed by this job instance, so that other instances can take them over.
+     *
+     * @param shardingContexts sharding contexts of the failover execution to release
+     */
+    default void releaseFailoverItems(final ShardingContexts shardingContexts) {
+    }
+    
+    /**
      * Post job execution event.
      *
      * @param jobExecutionEvent job execution event

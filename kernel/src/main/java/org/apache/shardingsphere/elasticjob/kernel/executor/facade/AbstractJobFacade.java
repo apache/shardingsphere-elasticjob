@@ -134,6 +134,11 @@ abstract class AbstractJobFacade implements JobFacade {
         }
     }
     
+    @Override
+    public void releaseFailoverItems(final ShardingContexts shardingContexts) {
+        failoverService.releaseFailoverItems(shardingContexts.getShardingItemParameters().keySet());
+    }
+    
     /**
      * Register job begin.
      *

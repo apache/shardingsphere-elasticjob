@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.failover;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
@@ -30,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentMatchers;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -42,7 +44,9 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -65,6 +69,9 @@ class FailoverServiceTest {
     @Mock
     private ConfigurationService configService;
     
+    @Mock
+    private ServerService serverService;
+    
     private final FailoverService failoverService = new FailoverService(null, "test_job");
     
     @BeforeEach
@@ -73,7 +80,9 @@ class FailoverServiceTest {
         ReflectionUtils.setFieldValue(failoverService, "shardingService", shardingService);
         ReflectionUtils.setFieldValue(failoverService, "jobName", "test_job");
         ReflectionUtils.setFieldValue(failoverService, "configService", configService);
+        ReflectionUtils.setFieldValue(failoverService, "serverService", serverService);
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        lenient().when(serverService.isEnableServer(any())).thenReturn(true);
     }
     
     @Test
@@ -280,5 +289,29 @@ class FailoverServiceTest {
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failover");
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/failover");
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/2/failover");
+    }
+    
+    @Test
+    void assertFailoverLeaderExecutionCallbackDoesNotClaimWhenServerIsDisabled() {
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setJobRunning("test_job", false);
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Collections.singletonList("0"));
+        String serverIp = JobRegistry.getInstance().getJobInstance("test_job").getServerIp();
+        when(serverService.isEnableServer(serverIp)).thenReturn(false);
+        failoverService.new FailoverLeaderExecutionCallback().execute();
+        verify(jobScheduleController, never()).assignExecution(any());
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted(any());
+    }
+    
+    @Test
+    void assertReleaseFailoverItems() {
+        failoverService.releaseFailoverItems(Arrays.asList(0, 2));
+        InOrder inOrder = inOrder(jobNodeStorage);
+        inOrder.verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failover");
+        inOrder.verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failovering");
+        inOrder.verify(jobNodeStorage).createJobNodeIfNeeded("leader/failover/items/0");
+        inOrder.verify(jobNodeStorage).removeJobNodeIfExisted("sharding/2/failover");
+        inOrder.verify(jobNodeStorage).removeJobNodeIfExisted("sharding/2/failovering");
+        inOrder.verify(jobNodeStorage).createJobNodeIfNeeded("leader/failover/items/2");
     }
 }

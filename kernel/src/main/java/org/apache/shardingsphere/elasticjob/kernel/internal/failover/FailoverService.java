@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.failover;
 
 import com.google.common.base.Strings;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
@@ -50,11 +51,14 @@ public final class FailoverService {
     
     private final ConfigurationService configService;
     
+    private final ServerService serverService;
+    
     public FailoverService(final CoordinatorRegistryCenter regCenter, final String jobName) {
         this.jobName = jobName;
         jobNodeStorage = new JobNodeStorage(regCenter, jobName);
         shardingService = new ShardingService(regCenter, jobName);
         configService = new ConfigurationService(regCenter, jobName);
+        serverService = new ServerService(regCenter, jobName);
     }
     
     /**
@@ -104,6 +108,19 @@ public final class FailoverService {
         for (int each : items) {
             jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getExecutionFailoverNode(each));
             jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getExecutingFailoverNode(each));
+        }
+    }
+    
+    /**
+     * Release failover items which were claimed by this job instance, so that other instances can take them over.
+     *
+     * @param items sharding items of the failover execution to release
+     */
+    public void releaseFailoverItems(final Collection<Integer> items) {
+        for (int each : items) {
+            jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getExecutionFailoverNode(each));
+            jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getExecutingFailoverNode(each));
+            setCrashedFailoverFlagDirectly(each);
         }
     }
     
@@ -214,7 +231,7 @@ public final class FailoverService {
         
         @Override
         public void execute() {
-            if (JobRegistry.getInstance().isShutdown(jobName) || !needFailover()) {
+            if (JobRegistry.getInstance().isShutdown(jobName) || !needFailover() || !serverService.isEnableServer(JobRegistry.getInstance().getJobInstance(jobName).getServerIp())) {
                 return;
             }
             JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
