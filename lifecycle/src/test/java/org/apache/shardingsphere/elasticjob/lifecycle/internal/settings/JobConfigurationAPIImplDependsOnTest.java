@@ -122,7 +122,6 @@ class JobConfigurationAPIImplDependsOnTest {
     
     @Test
     void assertUpdateJobConfigWithDependencyCycleIsRejected() {
-        when(regCenter.isExisted("/upstream_job/config")).thenReturn(true);
         when(regCenter.getDirectly("/upstream_job/config")).thenReturn("jobName: upstream_job\nshardingTotalCount: 3\ndependsOn:\n- test_job\n");
         JobConfigurationPOJO jobConfig = createJobConfiguration();
         jobConfig.setDependsOn(Collections.singletonList("upstream_job"));
