@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
+import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
@@ -49,6 +50,9 @@ class SchedulerFacadeTest {
     @Mock
     private ShardingService shardingService;
     
+    @Mock
+    private InstanceService instanceService;
+    
     private SchedulerFacade schedulerFacade;
     
     @BeforeEach
@@ -57,6 +61,7 @@ class SchedulerFacadeTest {
         schedulerFacade = new SchedulerFacade(null, "test_job");
         ReflectionUtils.setFieldValue(schedulerFacade, "leaderService", leaderService);
         ReflectionUtils.setFieldValue(schedulerFacade, "shardingService", shardingService);
+        ReflectionUtils.setFieldValue(schedulerFacade, "instanceService", instanceService);
     }
     
     @Test
@@ -79,6 +84,7 @@ class SchedulerFacadeTest {
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         schedulerFacade.shutdownInstance();
         verify(leaderService, times(0)).removeLeader();
+        verify(instanceService).removeInstance();
         verify(jobScheduleController).shutdown();
     }
     

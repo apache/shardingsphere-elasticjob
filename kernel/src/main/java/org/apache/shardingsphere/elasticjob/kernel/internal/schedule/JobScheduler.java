@@ -295,6 +295,12 @@ public final class JobScheduler {
         return null == registered ? !self.isSuperseded() : registered == self;
     }
     
+    // Whether this scheduler is the one the job registry holds for the job. Unlike isCurrent(), an empty registry means that nothing owns the job.
+    private boolean isRegistered() {
+        JobScheduleController self = getCurrentController();
+        return null != self && JobRegistry.getInstance().getJobScheduleController(jobConfig.getJobName()) == self;
+    }
+    
     private JobScheduleController createJobScheduleController() {
         String jobName = getJobConfig().getJobName();
         JobScheduleController previous = JobRegistry.getInstance().getJobScheduleController(jobName);
@@ -395,8 +401,9 @@ public final class JobScheduler {
             StdSchedulerFactory factory = new StdSchedulerFactory();
             factory.initialize(getQuartzProps());
             result = factory.getScheduler();
-            // The shutdown hook plugin asks whether this scheduler still owns the job, before it removes the leader and the instance of the job.
-            result.getContext().put(JobShutdownHookPlugin.CURRENT_SCHEDULER_CONTEXT_KEY, (BooleanSupplier) this::isCurrent);
+            // The shutdown hook plugin asks whether this scheduler is still registered for the job, before it removes the leader and the instance of the job.
+            // A shutdown of the job which unregisters the scheduler first removes them itself, while the scheduler is registered.
+            result.getContext().put(JobShutdownHookPlugin.CURRENT_SCHEDULER_CONTEXT_KEY, (BooleanSupplier) this::isRegistered);
             // The plugin uses the registry center of its own scheduler, as the registry of the job may already have released it.
             result.getContext().put(JobShutdownHookPlugin.REG_CENTER_CONTEXT_KEY, regCenter);
             // The plugin takes the name of the job from the context, as the name of the Quartz scheduler has a unique suffix.

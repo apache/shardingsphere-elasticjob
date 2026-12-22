@@ -39,7 +39,7 @@ import java.util.function.BooleanSupplier;
 public final class JobShutdownHookPlugin implements SchedulerPlugin {
     
     /**
-     * Key of the scheduler context which holds a {@link BooleanSupplier} that tells whether the scheduler is still the current one of the job.
+     * Key of the scheduler context which holds a {@link BooleanSupplier} that tells whether the scheduler is still registered for its job.
      */
     public static final String CURRENT_SCHEDULER_CONTEXT_KEY = "elasticjob.current.scheduler";
     
@@ -101,8 +101,10 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
             return;
         }
         try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobName)) {
+            // A scheduler which is not registered any more has been shut down by the job registry, which has removed the leader and the instance under the job lock,
+            // or it has been replaced by another scheduler of the job, which owns them now.
             if (!isCurrentScheduler()) {
-                log.info("Another scheduler of job '{}' is running, keep its instance and leader in the registry center.", jobName);
+                log.info("Scheduler of job '{}' is not registered any more, keep the instance and leader in the registry center.", jobName);
                 return;
             }
             CoordinatorRegistryCenter regCenter = findRegCenter(jobName);

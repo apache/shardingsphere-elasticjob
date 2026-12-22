@@ -37,6 +37,7 @@ import org.quartz.SchedulerException;
 import org.quartz.impl.SchedulerRepository;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.OptionalLong;
@@ -237,6 +238,31 @@ class JobSchedulerTest {
         } finally {
             newScheduler.shutdown();
             oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertRemoveInstanceAndLeaderWhileRegisteredWhenJobIsShutDownByRegistry() throws SchedulerException {
+        stubJobConfiguration("registry_shutdown_job");
+        lenient().when(regCenter.isExisted(anyString())).thenAnswer(invocation -> isInstanceOrLeaderPath(invocation.getArgument(0), "registry_shutdown_job"));
+        lenient().when(regCenter.get("/registry_shutdown_job/leader/election/instance")).thenReturn(JobInstance.createLocalInstance().getJobInstanceId());
+        JobScheduler scheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("registry_shutdown_job"));
+        JobScheduleController controller = scheduler.getJobScheduleController();
+        // The registry shutdown unregisters the scheduler before its Quartz scheduler is shut down, so the instance and the leader must be removed before that,
+        // while the scheduler is still registered, as they are for a shutdown of the job.
+        List<Boolean> registeredWhenRemoved = new ArrayList<>();
+        doAnswer(invocation -> {
+            registeredWhenRemoved.add(JobRegistry.getInstance().getJobScheduleController("registry_shutdown_job") == controller);
+            return null;
+        }).when(regCenter).remove(argThat(path -> isInstanceOrLeaderPath(path, "registry_shutdown_job")));
+        Scheduler quartzScheduler = quartzSchedulersOf("registry_shutdown_job").get(0);
+        try {
+            new SchedulerFacade(regCenter, "registry_shutdown_job").shutdownInstance(controller);
+            assertThat(registeredWhenRemoved, is(Arrays.asList(true, true)));
+            assertTrue(quartzScheduler.isShutdown());
+            assertNull(JobRegistry.getInstance().getJobScheduleController("registry_shutdown_job"));
+        } finally {
+            scheduler.shutdown();
         }
     }
     

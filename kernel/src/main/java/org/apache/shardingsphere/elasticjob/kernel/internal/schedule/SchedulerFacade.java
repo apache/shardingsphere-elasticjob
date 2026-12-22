@@ -17,16 +17,20 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
+import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 
 import java.util.function.BooleanSupplier;
 
 /**
  * Scheduler facade.
  */
+@Slf4j
 public final class SchedulerFacade {
     
     private final String jobName;
@@ -36,6 +40,8 @@ public final class SchedulerFacade {
     private final ShardingService shardingService;
     
     private final ExecutionService executionService;
+    
+    private final InstanceService instanceService;
     
     private final BooleanSupplier isCurrentScheduler;
     
@@ -55,6 +61,7 @@ public final class SchedulerFacade {
         leaderService = new LeaderService(regCenter, jobName);
         shardingService = new ShardingService(regCenter, jobName);
         executionService = new ExecutionService(regCenter, jobName);
+        instanceService = new InstanceService(regCenter, jobName);
         this.isCurrentScheduler = isCurrentScheduler;
     }
     
@@ -104,10 +111,20 @@ public final class SchedulerFacade {
      * @param shutdownController whether to shut the job schedule controller down here, false if the caller has shut it down already
      */
     public void shutdownInstance(final JobScheduleController jobScheduleController, final boolean shutdownController) {
-        JobRegistry.getInstance().shutdown(jobName, jobScheduleController, () -> {
+        // The leader and the instance are removed while the scheduler is still registered, under the job lock, the same as the shutdown plugin of the scheduler
+        // does for a shutdown which goes through the Quartz scheduler first. The registry center may have become unavailable, the instance and the leader are
+        // ephemeral then, and the shutdown must still release the job, so the failure is only logged.
+        JobRegistry.getInstance().shutdown(jobName, jobScheduleController, this::removeLeaderAndInstance, shutdownController);
+    }
+    
+    private void removeLeaderAndInstance() {
+        try {
             if (leaderService.isLeader()) {
                 leaderService.removeLeader();
             }
-        }, shutdownController);
+            instanceService.removeInstance();
+        } catch (final RegException ex) {
+            log.warn("Failed to remove the leader and the instance of job '{}' while shutting it down.", jobName, ex);
+        }
     }
 }
