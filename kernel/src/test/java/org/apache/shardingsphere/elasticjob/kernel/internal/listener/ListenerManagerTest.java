@@ -22,11 +22,13 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.election.ElectionLis
 import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.ShutdownListenerManager;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.MonitorExecutionListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.kernel.internal.trigger.TriggerListenerManager;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -35,6 +37,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Collections;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
@@ -97,5 +101,25 @@ class ListenerManagerTest {
         verify(rescheduleListenerManager).start();
         verify(guaranteeListenerManager).start();
         verify(jobNodeStorage).addConnectionStateListener(regCenterConnectionStateListener);
+    }
+    
+    @Test
+    void assertNotAddConnectionStateListenerWhenItIsRegisteredByAnotherScheduler() {
+        JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job");
+        listenerManager.startAllListeners();
+        // The connection state listener of the job is registered once, so the scheduler which starts after another one does not register it again.
+        verify(jobNodeStorage, never()).addConnectionStateListener(any());
+    }
+    
+    @Test
+    void assertKeepConnectionStateListenerWhenTakingOverListeners() {
+        listenerManager.takeOverListeners();
+        verify(jobNodeStorage).removeDataListeners();
+        verify(jobNodeStorage, never()).removeConnStateListener();
+    }
+    
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().unmarkConnectionStateListenerRegistered("test_job");
     }
 }

@@ -32,6 +32,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -55,6 +56,8 @@ public final class JobRegistry {
     private final Map<String, Integer> currentShardingTotalCountMap = new ConcurrentHashMap<>();
     
     private final Map<String, RegistryCenterConnectionState> regCenterConnectionStateMap = new ConcurrentHashMap<>();
+    
+    private final Set<String> connectionStateListenerJobs = ConcurrentHashMap.newKeySet();
     
     private final Map<String, JobLock> jobLocks = new ConcurrentHashMap<>();
     
@@ -330,6 +333,34 @@ public final class JobRegistry {
     }
     
     /**
+     * Judge whether the connection state listener of the job is registered in the registry center.
+     *
+     * @param jobName job name
+     * @return whether the connection state listener of the job is registered
+     */
+    public boolean isConnectionStateListenerRegistered(final String jobName) {
+        return connectionStateListenerJobs.contains(jobName);
+    }
+    
+    /**
+     * Mark the connection state listener of the job as registered in the registry center.
+     *
+     * @param jobName job name
+     */
+    public void markConnectionStateListenerRegistered(final String jobName) {
+        connectionStateListenerJobs.add(jobName);
+    }
+    
+    /**
+     * Mark the connection state listener of the job as removed from the registry center.
+     *
+     * @param jobName job name
+     */
+    public void unmarkConnectionStateListenerRegistered(final String jobName) {
+        connectionStateListenerJobs.remove(jobName);
+    }
+    
+    /**
      * Find version of the available registry center connection of the job.
      *
      * <p>The version changes every time the registry center connection of the job becomes unavailable or is re-established,
@@ -424,6 +455,7 @@ public final class JobRegistry {
             jobRunningMap.remove(jobName);
             currentShardingTotalCountMap.remove(jobName);
             regCenterConnectionStateMap.remove(jobName);
+            connectionStateListenerJobs.remove(jobName);
         }
     }
     

@@ -329,13 +329,45 @@ class JobSchedulerTest {
     @Test
     void assertRollbackRemovesDataListenersWhenRemovingConnectionStateListenerFails() {
         stubJobConfiguration("step_job");
-        // The takeover of the listeners fails at its first step, so the rollback runs. Each of its steps is tried on its own, so the data listeners are removed
-        // although the connection state listener cannot be removed. The takeover does not reach its own removal of the data listeners, so it is the rollback which
-        // removes them, once.
+        AtomicBoolean failNextWatch = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        // The start fails at its first listener, so the rollback runs. Each of its steps is tried on its own, so the data listeners are removed although the
+        // connection state listener cannot be removed, and the failure of that removal is only logged.
         doThrow(new RegException(new IllegalStateException("Registry center is unavailable."))).when(regCenter).removeConnStateListener(anyString());
-        assertThrows(RegException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("step_job")));
-        verify(regCenter).removeDataListeners("/step_job");
+        assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("step_job")));
+        // Once by the takeover of the listeners, which runs before the start, and once by the rollback.
+        verify(regCenter, times(2)).removeDataListeners("/step_job");
         assertNull(JobRegistry.getInstance().getJobScheduleController("step_job"));
+    }
+    
+    @Test
+    void assertKeepConnectionStateListenerOfReplacedSchedulerWhenNewSchedulerFailsToStart() {
+        stubJobConfiguration("kept_listener_job");
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("kept_listener_job"));
+        clearInvocations(regCenter);
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("kept_listener_job")));
+            // The connection state listener stays registered, as the replaced scheduler is alive, so a connection change in between reaches it. It is not registered
+            // again either, as it is still registered.
+            verify(regCenter, never()).removeConnStateListener("/kept_listener_job");
+            verify(regCenter, never()).addConnectionStateChangedEventListener(anyString(), any());
+            assertThat(JobRegistry.getInstance().getJobScheduleController("kept_listener_job"), is(oldScheduler.getJobScheduleController()));
+        } finally {
+            oldScheduler.shutdown();
+        }
     }
     
     @Test
@@ -376,6 +408,9 @@ class JobSchedulerTest {
         assertTrue(unavailableRecorded.get());
         // Nothing replaces the failed scheduler, so the connection state it recorded is released, as the shutdown of a job releases it.
         assertEquals(OptionalLong.of(0L), JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("released_connection_job"));
+        // The connection state listener is removed as well, as nothing of the job is left to use it.
+        verify(regCenter).removeConnStateListener("/released_connection_job");
+        assertFalse(JobRegistry.getInstance().isConnectionStateListenerRegistered("released_connection_job"));
     }
     
     @Test

@@ -398,6 +398,8 @@ public final class JobScheduler {
             JobRegistry.StartUpState restoredStartUpState = null == alive ? JobRegistry.StartUpState.empty() : candidateStartUpState;
             if (null == alive && !replacedByNewer) {
                 setUpFacade.removeInstanceAndLeader();
+                // The connection state listener is kept while a replaced scheduler is alive, and released here when nothing of the job is left to use it.
+                setUpFacade.removeConnectionStateListenerOfUnusedJob();
             }
             JobRegistry.getInstance().restoreJobScheduleController(jobName, failed, alive, restoredStartUpState);
             if (null != alive) {

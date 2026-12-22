@@ -28,6 +28,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.instance.ShutdownLis
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.MonitorExecutionListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.trigger.TriggerListenerManager;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
@@ -40,6 +41,8 @@ import java.util.function.Supplier;
  * Listener manager facade.
  */
 public final class ListenerManager {
+    
+    private final String jobName;
     
     private final JobNodeStorage jobNodeStorage;
     
@@ -77,6 +80,7 @@ public final class ListenerManager {
     
     public ListenerManager(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
                            final BooleanSupplier isCurrentScheduler, final Supplier<JobScheduleController> currentController) {
+        this.jobName = jobName;
         jobNodeStorage = new JobNodeStorage(regCenter, jobName);
         ListenerNotifierManager.getInstance().registerJobNotifyExecutor(jobName);
         electionListenerManager = new ElectionListenerManager(regCenter, jobName);
@@ -92,10 +96,11 @@ public final class ListenerManager {
     }
     
     /**
-     * Replace the listeners of the job, so that only the listeners of the current scheduler of the job are registered.
+     * Replace the data listeners of the job, so that only the data listeners of the current scheduler of the job are registered.
+     *
+     * <p>The connection state listener is not removed, as it stays registered while the job is shared by schedulers, so a connection change in between reaches it.</p>
      */
     public void takeOverListeners() {
-        jobNodeStorage.removeConnStateListener();
         jobNodeStorage.removeDataListeners();
     }
     
@@ -116,7 +121,16 @@ public final class ListenerManager {
         startListener(triggerListenerManager::start);
         startListener(rescheduleListenerManager::start);
         startListener(guaranteeListenerManager::start);
-        startListener(() -> jobNodeStorage.addConnectionStateListener(regCenterConnectionStateListener));
+        startListener(this::startConnectionStateListener);
+    }
+    
+    // The connection state listener is registered once for the job, and it is not registered again by a scheduler which replaces another one, as the registered one
+    // reads the state of the job from the job registry, not from the scheduler which registered it.
+    private void startConnectionStateListener() {
+        if (!JobRegistry.getInstance().isConnectionStateListenerRegistered(jobName)) {
+            jobNodeStorage.addConnectionStateListener(regCenterConnectionStateListener);
+            JobRegistry.getInstance().markConnectionStateListenerRegistered(jobName);
+        }
     }
     
     private void startListener(final Runnable listenerStarter) {

@@ -129,11 +129,10 @@ public final class SetUpFacade {
     }
     
     /**
-     * Start the listeners of the job again, for the scheduler which was current before a newer one failed to start. The listeners of the job are removed by the
-     * path first, so that none of them is registered twice.
+     * Start the listeners of the job again, for the scheduler which was current before a newer one failed to start. The data listeners of the job are removed by
+     * the path first, so that none of them is registered twice. The connection state listener is registered once for the job, so it is not removed.
      */
     public void restartListeners() {
-        regCenter.removeConnStateListener("/" + jobName);
         regCenter.removeDataListeners("/" + jobName);
         listenerManager.startAllListeners();
     }
@@ -159,7 +158,7 @@ public final class SetUpFacade {
         try {
             JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobName);
             if (null == registered) {
-                regCenter.removeConnStateListener("/" + jobName);
+                removeConnectionStateListener();
                 regCenter.removeDataListeners("/" + jobName);
             } else {
                 registered.startListeners();
@@ -207,11 +206,29 @@ public final class SetUpFacade {
         if (null != JobRegistry.getInstance().getJobScheduleController(jobName) && !isCurrentScheduler.getAsBoolean()) {
             return;
         }
-        rollbackStep(() -> regCenter.removeConnStateListener("/" + jobName), "remove the connection state listener");
         rollbackStep(() -> regCenter.removeDataListeners("/" + jobName), "remove the data listeners");
         if (null != serverStatusReplacement) {
             rollbackStep(() -> serverService.restoreServerStatus(serverStatusReplacement), "restore the status of the server");
         }
+    }
+    
+    /**
+     * Remove the connection state listener of the job, for a scheduler which fails to start while no other scheduler of the job is registered. Nothing else
+     * removes it while the JVM is alive, and it is not registered again by a scheduler of the job which starts later, as it is still registered.
+     */
+    public void removeConnectionStateListenerOfUnusedJob() {
+        try {
+            removeConnectionStateListener();
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to remove the connection state listener of job '{}' which failed to start.", jobName, ex);
+        }
+    }
+    
+    private void removeConnectionStateListener() {
+        regCenter.removeConnStateListener("/" + jobName);
+        JobRegistry.getInstance().unmarkConnectionStateListenerRegistered(jobName);
     }
     
     private void rollbackStep(final Runnable step, final String description) {
@@ -238,7 +255,7 @@ public final class SetUpFacade {
     public void tearDown(final boolean removeListeners) {
         // The ownership is checked again before each removal, because the registry center can call back into the application and create a new scheduler of the job.
         if (removeListeners && isCurrentScheduler.getAsBoolean()) {
-            regCenter.removeConnStateListener("/" + this.jobName);
+            removeConnectionStateListener();
             if (isCurrentScheduler.getAsBoolean()) {
                 regCenter.removeDataListeners("/" + this.jobName);
             }
