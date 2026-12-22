@@ -51,6 +51,7 @@ import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
@@ -154,7 +155,10 @@ public final class ElasticJobExecutor {
         Set<Integer> keptItems = findKeptItems();
         boolean keptItemExecuting = !keptItems.isEmpty();
         if (keptItemExecuting) {
-            jobFacade.setMisfire(keptItems);
+            // The sharding items of the trigger are set misfire too, as a kept sharding item may be sharded away from this instance before the misfired execution.
+            Set<Integer> misfiredItems = new HashSet<>(shardingItems);
+            misfiredItems.addAll(keptItems);
+            jobFacade.setMisfire(misfiredItems);
         }
         if (keptItemExecuting || jobFacade.misfireIfRunning(shardingItems)) {
             jobFacade.postJobMisfireEvent(new JobMisfireEvent(jobConfig.getJobName()));
@@ -547,17 +551,20 @@ public final class ElasticJobExecutor {
         cause.setStackTrace(execution.getThread().getStackTrace());
         // A sharding item which has not started yet, for example as its fencing check is still running, is abandoned, so that its thread never runs it.
         // The execution is locked here, so it either starts before this, and is kept as it is executing, or does not start at all.
-        // An execution which has started is kept until its thread returns, see findKeptItems().
-        if (!execution.abandonIfNotStarted()) {
+        execution.abandonIfNotStarted();
+        // An execution which is still executing on its thread is kept until the thread returns, see findKeptItems(). An execution which was abandoned as fenced
+        // before its timeout never starts, and its thread does not return it, so it is not kept.
+        if (execution.isExecuting()) {
             keptExecutions.add(execution);
         }
         execution.getFuture().cancel(true);
         reportFailure(execution, cause, itemErrorMessages);
     }
     
-    // The sharding items whose threads still run them after their timeouts. An execution is removed once its thread has returned.
+    // The sharding items whose threads still execute them after their timeouts. An execution is removed once it is no longer executing, as its thread has returned,
+    // or it was abandoned before it started.
     private Set<Integer> findKeptItems() {
-        keptExecutions.removeIf(ShardingItemExecution::isReturned);
+        keptExecutions.removeIf(each -> !each.isExecuting());
         return keptExecutions.stream().map(ShardingItemExecution::getItem).collect(Collectors.toSet());
     }
     

@@ -56,6 +56,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.mockito.stubbing.Answer;
 
+import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -63,10 +64,12 @@ import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -920,6 +923,47 @@ class ElasticJobExecutorTest {
         } finally {
             JobRegistry.getInstance().shutdown("test_job");
         }
+    }
+    
+    @Test
+    void assertTimedOutExecutionAbandonedAsFencedIsNotKept() throws ReflectiveOperationException {
+        ShardingItemExecution execution = new ShardingItemExecution(0, new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", ExecutionSource.NORMAL_TRIGGER, 0));
+        execution.start(new LinkedBlockingQueue<>());
+        execution.setFuture(CompletableFuture.completedFuture(null));
+        // The fencing check abandons the sharding item before its timeout, so its thread returns without executing it, and the timeout must not keep it.
+        assertTrue(execution.abandonAsFenced());
+        ElasticJobExecutor executor = new ElasticJobExecutor(fooJob, jobConfig, jobFacade);
+        Method reportTimeout = ElasticJobExecutor.class.getDeclaredMethod("reportTimeout", ShardingItemExecution.class, JobExecutionTimeoutException.class, Map.class);
+        reportTimeout.setAccessible(true);
+        reportTimeout.invoke(executor, execution, new JobExecutionTimeoutException("test_job", 0, 50L), new HashMap<Integer, String>());
+        assertTrue(findKeptItems(executor).isEmpty());
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertTriggerIsMissedForEveryShardingItemWhileKeptItemIsExecuting() throws InterruptedException, ExecutionException, TimeoutException {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        StuckJob stuckJob = new StuckJob(false, 0);
+        doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
+        ElasticJobExecutor executor = createExecutorWithTimeout(50L, null);
+        try {
+            executor.execute();
+            assertTrue(stuckJob.awaitInterrupted());
+            // The other sharding item of the trigger is missed as well, as the kept sharding item may be sharded away from this instance before the misfired execution.
+            executor.execute();
+            verify(jobFacade).setMisfire(shardingContexts.getShardingItemParameters().keySet());
+        } finally {
+            stuckJob.release();
+        }
+        awaitExecutorIdle(executor);
+    }
+    
+    @SuppressWarnings("unchecked")
+    private Set<Integer> findKeptItems(final ElasticJobExecutor executor) throws ReflectiveOperationException {
+        Method method = ElasticJobExecutor.class.getDeclaredMethod("findKeptItems");
+        method.setAccessible(true);
+        return (Set<Integer>) method.invoke(executor);
     }
     
     @Test

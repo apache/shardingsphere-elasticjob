@@ -73,6 +73,28 @@ class ShardingItemExecutionTest {
     }
     
     @Test
+    void assertIsExecutingOnlyWhileStartedAndNotReturned() {
+        ShardingItemExecution execution = createExecution(0);
+        execution.start(new LinkedBlockingQueue<>());
+        assertFalse(execution.isExecuting());
+        assertTrue(execution.markStarted());
+        assertTrue(execution.isExecuting());
+        assertTrue(execution.complete(() -> {
+        }));
+        assertTrue(execution.isExecuting());
+        execution.markReturned();
+        assertFalse(execution.isExecuting());
+    }
+    
+    @Test
+    void assertAbandonedAsFencedIsNotExecuting() {
+        ShardingItemExecution execution = createExecution(0);
+        execution.start(new LinkedBlockingQueue<>());
+        assertTrue(execution.abandonAsFenced());
+        assertFalse(execution.isExecuting());
+    }
+    
+    @Test
     void assertCompleteSucceedsOnlyOnce() {
         ShardingItemExecution execution = createExecution(0);
         AtomicInteger reportCount = new AtomicInteger();
