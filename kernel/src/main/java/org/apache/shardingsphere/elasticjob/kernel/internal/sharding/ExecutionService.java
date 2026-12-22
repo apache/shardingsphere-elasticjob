@@ -61,9 +61,8 @@ public final class ExecutionService {
             // CHECKSTYLE:OFF
         } catch (final RuntimeException ex) {
             // CHECKSTYLE:ON
-            // The execution does not begin when the registry center fails the writes, so the job is not left running, as a running job can neither fail over
-            // nor be triggered manually, and its running nodes are not cleared on reconnection.
-            JobRegistry.getInstance().setJobRunning(jobName, false);
+            // The execution does not begin when the registry center fails the writes. The running state is reset by the executor which ends the execution, so the job is
+            // not left running, as a running job can neither fail over nor be triggered manually, and its running nodes are not cleared on reconnection.
             throw ex;
         }
     }
@@ -124,7 +123,7 @@ public final class ExecutionService {
      * @param shardingContexts sharding contexts
      */
     public void registerJobCompleted(final ShardingContexts shardingContexts) {
-        JobRegistry.getInstance().setJobRunning(jobName, false);
+        // The running state is reset by the executor which ends the execution, as it may belong to another execution of the job in this JVM.
         removeRunningNodes(shardingContexts);
     }
     

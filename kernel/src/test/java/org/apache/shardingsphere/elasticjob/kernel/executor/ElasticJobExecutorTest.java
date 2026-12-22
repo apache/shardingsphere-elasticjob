@@ -160,6 +160,7 @@ class ElasticJobExecutorTest {
         } catch (final ConditionTimeoutException ignored) {
             // Some sharding item is still executing, which the test has left stuck on purpose.
         }
+        clearExecutionsInProgress();
     }
     
     private JobConfiguration createJobConfiguration() {
@@ -999,7 +1000,7 @@ class ElasticJobExecutorTest {
         doAnswer(invocation -> {
             if (firstItem.compareAndSet(true, false)) {
                 entered.countDown();
-                released.await();
+                released.await(5L, TimeUnit.SECONDS);
             }
             return null;
         }).when(jobItemExecutor).process(any(), any(), any(), any());
@@ -1018,6 +1019,16 @@ class ElasticJobExecutorTest {
         }
         firstExecution.get(5L, TimeUnit.SECONDS);
         assertFalse(JobRegistry.getInstance().isJobRunning("test_job"));
+    }
+    
+    private void clearExecutionsInProgress() throws ReflectiveOperationException {
+        Field lockField = ElasticJobExecutor.class.getDeclaredField("RUNNING_LOCK");
+        lockField.setAccessible(true);
+        Field field = ElasticJobExecutor.class.getDeclaredField("EXECUTIONS_IN_PROGRESS");
+        field.setAccessible(true);
+        synchronized (lockField.get(null)) {
+            ((Map<?, ?>) field.get(null)).clear();
+        }
     }
     
     private void clearKeptExecutions() throws ReflectiveOperationException {

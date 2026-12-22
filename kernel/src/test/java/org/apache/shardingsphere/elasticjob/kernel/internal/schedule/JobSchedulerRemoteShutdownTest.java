@@ -29,8 +29,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.lenient;
 
 @ExtendWith(MockitoExtension.class)
@@ -43,14 +43,16 @@ class JobSchedulerRemoteShutdownTest {
     private FooJob fooJob;
     
     @Test
-    void assertJobIsNotRunningAfterSchedulerIsShutDownByOthers() {
+    void assertJobRunningIsLeftToExecutionAfterSchedulerIsShutDownByOthers() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("remote_job", 1).build();
         lenient().when(regCenter.get("/remote_job/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
         JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, jobConfig);
         JobRegistry.getInstance().setJobRunning("remote_job", true);
         // The scheduler is shut down without JobScheduler#shutdown(), as the JVM shutdown hook does.
         jobScheduler.getJobScheduleController().shutdown();
-        assertFalse(JobRegistry.getInstance().isJobRunning("remote_job"));
+        // The running state is reset by the execution in progress when it ends, so the shutdown of the scheduler leaves it as it is.
+        assertTrue(JobRegistry.getInstance().isJobRunning("remote_job"));
+        JobRegistry.getInstance().setJobRunning("remote_job", false);
         JobRegistry.getInstance().shutdown("remote_job");
     }
     

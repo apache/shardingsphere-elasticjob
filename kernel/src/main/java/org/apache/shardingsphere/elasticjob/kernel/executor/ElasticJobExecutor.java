@@ -307,7 +307,6 @@ public final class ElasticJobExecutor {
         }
         Map<Integer, String> finishedItemParameters = new LinkedHashMap<>(executions.size(), 1);
         Map<Integer, String> notStartedItemParameters = new LinkedHashMap<>(executions.size(), 1);
-        boolean hasKeptItem = false;
         for (ShardingItemExecution each : executions) {
             ShardingItemExecution.Outcome outcome = each.decideOutcomeAtCompletion();
             if (ShardingItemExecution.Outcome.FINISHED == outcome) {
@@ -316,7 +315,6 @@ public final class ElasticJobExecutor {
                 if (ShardingItemExecution.Outcome.KEPT == outcome) {
                     // The thread of the sharding item still runs it, so the sharding item is kept as one which timed out, see findKeptItems().
                     getKeptExecutions().add(each);
-                    hasKeptItem = true;
                 }
                 if (each.isFenced()) {
                     // A fenced sharding item may have been taken over by another instance, so its running node is released only if this instance still owns it.
@@ -348,15 +346,14 @@ public final class ElasticJobExecutor {
                 runCompleted.set(true);
             }
         } finally {
-            // A job which is not shut down is not running any more, even if no sharding item has finished, e.g. as the thread executing it was interrupted.
-            // The job keeps running while a kept sharding item is still executing, as the running node of the item is kept for it.
-            // The flag is reset even if the registry center fails the calls above, as a job which is left running can neither fail over nor be triggered manually.
-            if (finishedItemParameters.size() != executions.size() && !hasKeptItem && !isShuttingDown()) {
-                synchronized (RUNNING_LOCK) {
-                    // This execution is still counted, so the job is reset only if no other execution of it is in progress in this JVM.
-                    if (EXECUTIONS_IN_PROGRESS.getOrDefault(shardingContexts.getJobName(), 0) <= 1 && !hasKeptExecution(shardingContexts.getJobName())) {
-                        JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), false);
-                    }
+            // The job is reset to not running once this execution is the only one of the job in progress in this JVM, and no sharding item kept by an execution of
+            // the job is still executing, as the running node of the item is kept for it. The completion of the job does not reset it while another execution of the
+            // job runs. The flag is reset even if the registry center fails the calls above, as a job which is left running can neither fail over nor be triggered
+            // manually.
+            synchronized (RUNNING_LOCK) {
+                // This execution is still counted, so the job is reset only if no other execution of it is in progress in this JVM.
+                if (EXECUTIONS_IN_PROGRESS.getOrDefault(shardingContexts.getJobName(), 0) <= 1 && !hasKeptExecution(shardingContexts.getJobName())) {
+                    JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), false);
                 }
             }
         }
