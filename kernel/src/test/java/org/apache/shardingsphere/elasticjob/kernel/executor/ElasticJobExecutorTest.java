@@ -236,6 +236,25 @@ class ElasticJobExecutorTest {
     }
     
     @Test
+    void assertFailoverCheckSeesJobNotRunningOnceItsRunHasCompleted() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        AtomicBoolean runningWhenFailoverChecked = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            runningWhenFailoverChecked.set(JobRegistry.getInstance().isJobRunning(shardingContexts.getJobName()));
+            return null;
+        }).when(jobFacade).failoverIfNecessary();
+        JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), true);
+        try {
+            elasticJobExecutor.execute();
+            // The failover of the sharding items which the run has not run is checked only while the job is not running, so it must not see the job as running.
+            assertFalse(runningWhenFailoverChecked.get());
+        } finally {
+            JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), false);
+        }
+    }
+    
+    @Test
     void assertExecuteDoesNotRegisterJobBeginWhenConnectionChangedBeforeBegin() {
         ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
         prepareForIsNotMisfire(jobFacade, shardingContexts);

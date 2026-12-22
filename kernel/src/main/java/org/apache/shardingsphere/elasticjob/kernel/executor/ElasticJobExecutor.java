@@ -206,6 +206,8 @@ public final class ElasticJobExecutor {
                 registerRunCompleted(localServerIp, runFailure);
             }
         }
+        // The failover check does not run while the job is marked as running, so the running state is reset before it, as it is once the run has completed.
+        resetJobRunningIfLastExecution(jobConfig.getJobName());
         jobFacade.failoverIfNecessary();
         jobFacade.postJobStateEvent();
         try {
@@ -238,6 +240,16 @@ public final class ElasticJobExecutor {
     private void resetJobRunningIfIdle(final String jobName) {
         if (!EXECUTIONS_IN_PROGRESS.containsKey(jobName) && !isProcessingItems(Collections.emptySet()) && !hasKeptExecution(jobName)) {
             JobRegistry.getInstance().setJobRunning(jobName, false);
+        }
+    }
+    
+    // Called by the execution which has completed its run, while it is still counted as in progress, so the job is reset only if no other execution of it runs.
+    // The check of the failover runs after this, and it must not see the job as running once the run has completed, as on master.
+    private void resetJobRunningIfLastExecution(final String jobName) {
+        synchronized (RUNNING_LOCK) {
+            if (EXECUTIONS_IN_PROGRESS.getOrDefault(jobName, 0) <= 1 && !isProcessingItems(Collections.emptySet()) && !hasKeptExecution(jobName)) {
+                JobRegistry.getInstance().setJobRunning(jobName, false);
+            }
         }
     }
     
