@@ -82,6 +82,17 @@ public interface JobFacade {
     void registerShardingItemsCompleted(ShardingContexts shardingContexts);
     
     /**
+     * Register the run completed, once the misfired executions of the run have completed too.
+     *
+     * <p>
+     * Nothing is registered by default. A single sharding job moves on to the next job instance here, so the misfired executions of the run still run on the
+     * instance which the run was started on.
+     * </p>
+     */
+    default void registerRunCompleted() {
+    }
+    
+    /**
      * Release the running node of a sharding item, if it still belongs to the job instance.
      *
      * @param item sharding item

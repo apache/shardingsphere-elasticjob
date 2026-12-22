@@ -48,6 +48,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.invocation.InvocationOnMock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -95,6 +96,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -562,6 +564,37 @@ class ElasticJobExecutorTest {
         when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true, false);
         elasticJobExecutor.execute();
         assertThat(getPostedExecutionSources(4), is(Arrays.asList(ExecutionSource.NORMAL_TRIGGER, ExecutionSource.NORMAL_TRIGGER, ExecutionSource.MISFIRE, ExecutionSource.MISFIRE)));
+    }
+    
+    @Test
+    void assertRegisterRunCompletedAfterMisfiredExecutions() {
+        final ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        when(jobFacade.getShardingContexts()).thenReturn(shardingContexts);
+        when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true, false);
+        elasticJobExecutor.execute();
+        InOrder inOrder = inOrder(jobFacade);
+        inOrder.verify(jobFacade).registerJobCompleted(shardingContexts);
+        inOrder.verify(jobFacade).clearMisfire(shardingContexts.getShardingItemParameters().keySet());
+        inOrder.verify(jobFacade).registerJobCompleted(shardingContexts);
+        inOrder.verify(jobFacade).registerRunCompleted();
+        verify(jobFacade).registerRunCompleted();
+    }
+    
+    @Test
+    void assertRegisterRunCompletedOnceWhenNoMisfire() {
+        prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
+        elasticJobExecutor.execute();
+        verify(jobFacade).registerJobCompleted(any(ShardingContexts.class));
+        verify(jobFacade).registerRunCompleted();
+    }
+    
+    @Test
+    void assertDoesNotRegisterRunCompletedWhenMisfiredAtStart() {
+        final ShardingContexts shardingContexts = createMultipleShardingContexts();
+        when(jobFacade.getShardingContexts()).thenReturn(shardingContexts);
+        when(jobFacade.misfireIfRunning(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true);
+        elasticJobExecutor.execute();
+        verify(jobFacade, never()).registerRunCompleted();
     }
     
     private List<ExecutionSource> getPostedExecutionSources(final int expectedEventCount) {

@@ -99,19 +99,17 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
         return new SingleShardingJobFacade(regCenter, jobName, elasticJobListeners, tracingConfigs, true);
     }
     
+    /**
+     * Move on to the next job instance, once the run and its misfired executions have completed.
+     *
+     * <p>
+     * The next job instance is not moved on at each completion, as a misfired execution of the run would then run on an instance which the rotation has
+     * already left. The rotation of the job keeps selecting the instance of the run until the run has completed.
+     * </p>
+     */
     @Override
-    public void registerJobCompleted(final ShardingContexts shardingContexts) {
-        super.registerJobCompleted(shardingContexts);
+    public void registerRunCompleted() {
         rotateNextJobInstanceIp();
-    }
-    
-    @Override
-    public void registerShardingItemsCompleted(final ShardingContexts shardingContexts) {
-        super.registerShardingItemsCompleted(shardingContexts);
-        // The interrupted thread removes the running nodes of items which have not started. The registry center calls of the rotation may fail for it.
-        if (!Thread.currentThread().isInterrupted()) {
-            rotateNextJobInstanceIp();
-        }
     }
     
     /**

@@ -157,11 +157,15 @@ public final class ElasticJobExecutor {
             // CHECKSTYLE:ON
             jobErrorHandler.handleException(jobConfig.getJobName(), cause);
         }
-        executeItems(jobConfig, shardingContexts, getExecutionSource(shardingContexts.getTaskId()), connectionVersion);
+        boolean completed = executeItems(jobConfig, shardingContexts, getExecutionSource(shardingContexts.getTaskId()), connectionVersion);
         // Misfired executions are not started once the job is shut down, they are left to the next run of the job.
         while (!isShuttingDown() && jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())) {
             jobFacade.clearMisfire(shardingContexts.getShardingItemParameters().keySet());
-            executeItems(jobConfig, shardingContexts, ExecutionSource.MISFIRE, connectionVersion);
+            completed |= executeItems(jobConfig, shardingContexts, ExecutionSource.MISFIRE, connectionVersion);
+        }
+        // The run is registered as completed only after its misfired executions, so that they run on the instance which the run was started on.
+        if (completed) {
+            registerRunCompleted();
         }
         jobFacade.failoverIfNecessary();
         jobFacade.postJobStateEvent();
@@ -198,11 +202,12 @@ public final class ElasticJobExecutor {
         }
     }
     
-    private void executeItems(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource,
-                              final long connectionVersion) {
+    // Returns whether the completion of sharding items has been registered.
+    private boolean executeItems(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource,
+                                 final long connectionVersion) {
         if (shardingContexts.getShardingItemParameters().isEmpty()) {
             jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, String.format("Sharding item for job '%s' is empty.", jobConfig.getJobName()));
-            return;
+            return false;
         }
         rejectedTaskCount.set(0);
         // The running nodes are written only while the connection is the one the execution began with. Once it has changed, the sharding items are fenced, and
@@ -216,6 +221,7 @@ public final class ElasticJobExecutor {
         // Sharding items are created in the try block, so that the completion is still reported if creating them fails.
         List<ShardingItemExecution> executions = new ArrayList<>(shardingContexts.getShardingItemParameters().size());
         boolean itemsAwaited = true;
+        boolean completed = false;
         try {
             for (int each : shardingContexts.getShardingItemParameters().keySet()) {
                 executions.add(createExecution(jobConfig, shardingContexts, executionSource, each, connectionVersion));
@@ -227,7 +233,7 @@ public final class ElasticJobExecutor {
             // The flag is restored afterwards, as it is for the job.
             boolean interrupted = Thread.interrupted();
             try {
-                reportCompletion(jobConfig, shardingContexts, executions, itemsAwaited, interrupted, itemErrorMessages);
+                completed = reportCompletion(jobConfig, shardingContexts, executions, itemsAwaited, interrupted, itemErrorMessages);
                 if (itemErrorMessages.isEmpty()) {
                     jobFacade.postJobStatusTraceEvent(taskId, State.TASK_FINISHED, "");
                 } else {
@@ -244,18 +250,20 @@ public final class ElasticJobExecutor {
                 }
             }
         }
+        return completed;
     }
     
     // The sharding items which have returned report their completion. The ones still executing keep their running nodes, which are released when they
     // return. The ones which have not started are abandoned, so they never run on this job instance, and their running nodes are removed as described in
     // removeRunningNodesOfNotStartedItems.
-    private void reportCompletion(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,
-                                  final boolean itemsAwaited, final boolean interrupted, final Map<Integer, String> itemErrorMessages) {
+    // Returns whether the completion of sharding items has been registered.
+    private boolean reportCompletion(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,
+                                     final boolean itemsAwaited, final boolean interrupted, final Map<Integer, String> itemErrorMessages) {
         // A fenced sharding item is not completed as the job is, as the job would then complete the failover of an item which has not run. A sharding item which
         // timed out is awaited too, so it is reported as completed even if its thread keeps running after the cancellation, as it is on master.
         if (itemsAwaited && executions.stream().noneMatch(ShardingItemExecution::isFenced)) {
             jobFacade.registerJobCompleted(shardingContexts);
-            return;
+            return true;
         }
         Map<Integer, String> finishedItemParameters = new LinkedHashMap<>(executions.size(), 1);
         Map<Integer, String> notStartedItemParameters = new LinkedHashMap<>(executions.size(), 1);
@@ -303,6 +311,20 @@ public final class ElasticJobExecutor {
         }
         if (!notStartedItemParameters.isEmpty()) {
             removeRunningNodesOfNotStartedItems(shardingContexts, notStartedItemParameters, interrupted);
+        }
+        return !finishedItemParameters.isEmpty();
+    }
+    
+    // The run is registered as completed with the registry center called without the interrupted flag, as the completion of the sharding items is.
+    // The flag is restored afterwards, and a failure of the registry center reaches the caller, as it does for the completion of the sharding items.
+    private void registerRunCompleted() {
+        boolean interrupted = Thread.interrupted();
+        try {
+            jobFacade.registerRunCompleted();
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
     
