@@ -49,7 +49,7 @@ class ShutdownAfterLastFireE2ETest extends BaseE2ETest {
     
     @Override
     protected JobConfiguration getJobConfiguration(final String jobName) {
-        return JobConfiguration.newBuilder(jobName, 1).cron(OneShotCron.createFiringAfterSeconds(5)).shutdownAfterLastFire(true).overwrite(true).build();
+        return JobConfiguration.newBuilder(jobName, 1).cron(OneShotCron.createFiringAfterSeconds(15)).shutdownAfterLastFire(true).overwrite(true).build();
     }
     
     @Test
@@ -67,8 +67,9 @@ class ShutdownAfterLastFireE2ETest extends BaseE2ETest {
     @Test
     void assertJobIsShutdownWhenLastFireIsMissed() {
         ((ScheduleJobBootstrap) getJobBootstrap()).pause();
-        long lastFireTimePassed = System.currentTimeMillis() + 7000L;
-        Awaitility.await().atMost(15L, TimeUnit.SECONDS).until(() -> System.currentTimeMillis() > lastFireTimePassed);
+        // The pause must cover the fire time of the one-shot cron, which is not a fixed delay from now.
+        long lastFireTimePassed = OneShotCron.getFireTimeMillis(getJobConfiguration().getCron()) + 2000L;
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> System.currentTimeMillis() > lastFireTimePassed);
         assertFalse(JobRegistry.getInstance().isShutdown(getJobName()));
         assertFalse(((E2EFixtureJobImpl) getElasticJob()).isCompleted(), "A paused job should not fire");
         ((ScheduleJobBootstrap) getJobBootstrap()).resume();
