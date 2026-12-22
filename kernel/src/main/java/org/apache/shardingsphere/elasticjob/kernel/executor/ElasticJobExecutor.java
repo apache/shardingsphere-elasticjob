@@ -338,7 +338,7 @@ public final class ElasticJobExecutor {
         try {
             jobFacade.registerRunCompleted(localServerIp);
             // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
+        } catch (final RuntimeException | Error ex) {
             // CHECKSTYLE:ON
             if (null == runFailure) {
                 throw ex;
