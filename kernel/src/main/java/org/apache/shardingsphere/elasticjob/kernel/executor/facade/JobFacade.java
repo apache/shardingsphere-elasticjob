@@ -88,8 +88,10 @@ public interface JobFacade {
      * Nothing is registered by default. A single sharding job moves on to the next job instance here, so the misfired executions of the run still run on the
      * instance which the run was started on.
      * </p>
+     *
+     * @param localServerIp server IP of the local job instance, read when the run started, or null if it was not registered then
      */
-    default void registerRunCompleted() {
+    default void registerRunCompleted(final String localServerIp) {
     }
     
     /**

@@ -95,6 +95,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
@@ -188,7 +189,7 @@ class ElasticJobExecutorTest {
         elasticJobExecutor.execute();
         // The running node of a fenced sharding item may belong to another instance by now, so the job must not remove the nodes of all its items.
         verify(jobFacade, never()).registerJobCompleted(shardingContexts);
-        verify(jobFacade, never()).registerRunCompleted();
+        verify(jobFacade, never()).registerRunCompleted(any());
     }
     
     @Test
@@ -198,7 +199,7 @@ class ElasticJobExecutorTest {
         doAnswer(invocation -> {
             interruptedWhenRegistered.set(Thread.currentThread().isInterrupted());
             return null;
-        }).when(jobFacade).registerRunCompleted();
+        }).when(jobFacade).registerRunCompleted(any());
         Thread.currentThread().interrupt();
         try {
             elasticJobExecutor.execute();
@@ -220,6 +221,8 @@ class ElasticJobExecutorTest {
             assertThrows(IllegalStateException.class, () -> elasticJobExecutor.execute());
             // The job is not left running though the registry center has failed to record the completion, as it would misfire from then on.
             assertFalse(JobRegistry.getInstance().isJobRunning(shardingContexts.getJobName()));
+            // The run is not registered as completed either, as none of its sharding items has been recorded as completed.
+            verify(jobFacade, never()).registerRunCompleted(any());
         } finally {
             JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), false);
         }
@@ -595,8 +598,8 @@ class ElasticJobExecutorTest {
         inOrder.verify(jobFacade).registerJobCompleted(shardingContexts);
         inOrder.verify(jobFacade).clearMisfire(shardingContexts.getShardingItemParameters().keySet());
         inOrder.verify(jobFacade).registerJobCompleted(shardingContexts);
-        inOrder.verify(jobFacade).registerRunCompleted();
-        verify(jobFacade).registerRunCompleted();
+        inOrder.verify(jobFacade).registerRunCompleted(any());
+        verify(jobFacade).registerRunCompleted(any());
     }
     
     @Test
@@ -604,7 +607,7 @@ class ElasticJobExecutorTest {
         prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
         elasticJobExecutor.execute();
         verify(jobFacade).registerJobCompleted(any(ShardingContexts.class));
-        verify(jobFacade).registerRunCompleted();
+        verify(jobFacade).registerRunCompleted(any());
     }
     
     @Test
@@ -613,7 +616,74 @@ class ElasticJobExecutorTest {
         when(jobFacade.getShardingContexts()).thenReturn(shardingContexts);
         when(jobFacade.misfireIfRunning(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true);
         elasticJobExecutor.execute();
-        verify(jobFacade, never()).registerRunCompleted();
+        verify(jobFacade, never()).registerRunCompleted(any());
+    }
+    
+    @Test
+    void assertRegisterRunCompletedWithLocalServerIp() {
+        prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
+        JobInstance jobInstance = new JobInstance();
+        jobInstance.setServerIp("192.168.1.2");
+        JobRegistry.getInstance().addJobInstance("test_job", jobInstance);
+        try {
+            elasticJobExecutor.execute();
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+        // The local instance is read when the run begins, so that the rotation can skip it even after it has left the registry.
+        verify(jobFacade).registerRunCompleted("192.168.1.2");
+    }
+    
+    @Test
+    void assertRegisterRunCompletedWithoutLocalServerIpWhenInstanceIsNotRegistered() {
+        prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
+        JobRegistry.getInstance().shutdown("test_job");
+        elasticJobExecutor.execute();
+        verify(jobFacade).registerRunCompleted(null);
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertRegisterRunCompletedWhenSingleShardingItemThrowsWithoutTimeout() {
+        ShardingContexts shardingContexts = createSingleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        doThrow(new IllegalStateException("job failure")).when(jobItemExecutor).process(any(), any(), any(), any());
+        doThrow(new JobSystemException("error handler failure")).when(jobErrorHandler).handleException(any(), any());
+        ElasticJobExecutor executor = createExecutorWithTimeout(0L, null);
+        assertThrows(JobSystemException.class, executor::execute);
+        verify(jobFacade).registerJobCompleted(shardingContexts);
+        // The run is registered even though the execution has thrown, so that the rotation of a single sharding job moves on.
+        verify(jobFacade).registerRunCompleted(any());
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertRegisterRunCompletedFailureIsSuppressedWhenExecutionThrows() {
+        ShardingContexts shardingContexts = createSingleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        doThrow(new IllegalStateException("job failure")).when(jobItemExecutor).process(any(), any(), any(), any());
+        doThrow(new JobSystemException("error handler failure")).when(jobErrorHandler).handleException(any(), any());
+        doThrow(new IllegalStateException("registry center failure")).when(jobFacade).registerRunCompleted(any());
+        ElasticJobExecutor executor = createExecutorWithTimeout(0L, null);
+        JobSystemException actual = assertThrows(JobSystemException.class, executor::execute);
+        // The failure of the registry center does not replace the failure of the job, which keeps it as a suppressed exception.
+        assertThat(actual.getMessage(), is("error handler failure"));
+        assertThat(actual.getSuppressed().length, is(1));
+        assertThat(actual.getSuppressed()[0].getMessage(), is("registry center failure"));
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertRegisterRunCompletedOnceWhenMisfiredExecutionThrows() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        when(jobFacade.getShardingContexts()).thenReturn(shardingContexts);
+        when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true, false);
+        doNothing().doThrow(new IllegalStateException("misfired job failure")).when(jobItemExecutor).process(any(), any(), any(), any());
+        doThrow(new JobSystemException("error handler failure")).when(jobErrorHandler).handleException(any(), any());
+        ElasticJobExecutor executor = createExecutorWithTimeout(0L, null);
+        assertThrows(JobSystemException.class, executor::execute);
+        // The first execution has completed the run, so the run is registered once, though its misfired execution has thrown.
+        verify(jobFacade).registerRunCompleted(any());
     }
     
     private List<ExecutionSource> getPostedExecutionSources(final int expectedEventCount) {
@@ -723,7 +793,7 @@ class ElasticJobExecutorTest {
         verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), anyString());
         verify(jobFacade).registerJobCompleted(shardingContexts);
         // The run is still registered, so that the rotation of a single sharding job moves on even though the execution has thrown.
-        verify(jobFacade).registerRunCompleted();
+        verify(jobFacade).registerRunCompleted(any());
         verify(jobFacade, never()).afterJobExecuted(shardingContexts);
     }
     
@@ -1480,7 +1550,7 @@ class ElasticJobExecutorTest {
         // The misfired items are left to the next run of the job, instead of being started again while the job is shut down.
         verify(jobItemExecutor, times(2)).process(any(), any(), any(), any());
         verify(jobFacade, never()).clearMisfire(shardingContexts.getShardingItemParameters().keySet());
-        verify(jobFacade).registerRunCompleted();
+        verify(jobFacade).registerRunCompleted(any());
     }
     
     private ExecutorService createRejectingExecutorService() {

@@ -138,6 +138,9 @@ public final class ElasticJobExecutor {
         }
         // The version is taken before the sharding contexts are read, so that a change of the connection in between fences the executions.
         final long connectionVersion = jobFacade.getRegistryCenterConnectionVersion();
+        // The local job instance is read when the run begins, as it may have left the registry by the time the run is registered as completed.
+        JobInstance localJobInstance = JobRegistry.getInstance().getJobInstance(jobConfig.getJobName());
+        String localServerIp = null == localJobInstance ? null : localJobInstance.getServerIp();
         ShardingContexts shardingContexts = jobFacade.getShardingContexts();
         jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_STAGING, String.format("Job '%s' execute begin.", jobConfig.getJobName()));
         if (jobFacade.misfireIfRunning(shardingContexts.getShardingItemParameters().keySet())) {
@@ -160,6 +163,7 @@ public final class ElasticJobExecutor {
         }
         // Whether a sharding item has completed is recorded as the run goes, so that the run is registered even if one of its executions throws.
         AtomicBoolean runCompleted = new AtomicBoolean();
+        Throwable runFailure = null;
         try {
             executeItems(jobConfig, shardingContexts, getExecutionSource(shardingContexts.getTaskId()), connectionVersion, runCompleted);
             // Misfired executions are not started once the job is shut down, they are left to the next run of the job.
@@ -167,10 +171,15 @@ public final class ElasticJobExecutor {
                 jobFacade.clearMisfire(shardingContexts.getShardingItemParameters().keySet());
                 executeItems(jobConfig, shardingContexts, ExecutionSource.MISFIRE, connectionVersion, runCompleted);
             }
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException | Error cause) {
+            // CHECKSTYLE:ON
+            runFailure = cause;
+            throw cause;
         } finally {
             // The run is registered only after its misfired executions, so that they run on the instance which the run was started on.
             if (runCompleted.get()) {
-                registerRunCompleted();
+                registerRunCompleted(localServerIp, runFailure);
             }
         }
         jobFacade.failoverIfNecessary();
@@ -321,12 +330,20 @@ public final class ElasticJobExecutor {
         }
     }
     
-    // The run is registered as completed with the registry center called without the interrupted flag, as the completion of the sharding items is.
-    // The flag is restored afterwards, and a failure of the registry center reaches the caller, as it does for the completion of the sharding items.
-    private void registerRunCompleted() {
+    // The run is registered as completed with the registry center called without the interrupted flag, as the completion of the sharding items is, and the flag
+    // is restored afterwards. A failure of the registry center reaches the caller, unless the run has failed already: the failure of the run is then kept, and
+    // the failure of the registry center is added to it as a suppressed exception.
+    private void registerRunCompleted(final String localServerIp, final Throwable runFailure) {
         boolean interrupted = Thread.interrupted();
         try {
-            jobFacade.registerRunCompleted();
+            jobFacade.registerRunCompleted(localServerIp);
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            if (null == runFailure) {
+                throw ex;
+            }
+            runFailure.addSuppressed(ex);
         } finally {
             if (interrupted) {
                 Thread.currentThread().interrupt();

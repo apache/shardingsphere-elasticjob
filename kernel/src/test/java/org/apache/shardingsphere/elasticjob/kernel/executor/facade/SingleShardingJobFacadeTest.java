@@ -197,7 +197,7 @@ class SingleShardingJobFacadeTest {
         verify(executionService).registerJobCompleted(shardingContexts);
         verify(failoverService).updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
         verify(jobNodeStorage, times(0)).fillEphemeralJobNode("next-job-instance-ip", availJobInst.get(1).getServerIp());
-        singleShardingJobFacade.registerRunCompleted();
+        singleShardingJobFacade.registerRunCompleted("192.168.1.2");
         verify(jobNodeStorage).fillEphemeralJobNode("next-job-instance-ip", availJobInst.get(1).getServerIp());
     }
     
@@ -222,7 +222,7 @@ class SingleShardingJobFacadeTest {
         jobInstance2.setServerIp("192.168.1.3");
         availJobInst.add(jobInstance2);
         when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
-        singleShardingJobFacade.registerRunCompleted();
+        singleShardingJobFacade.registerRunCompleted("192.168.1.2");
         verify(jobNodeStorage).fillEphemeralJobNode("next-job-instance-ip", availJobInst.get(1).getServerIp());
     }
     
@@ -268,24 +268,68 @@ class SingleShardingJobFacadeTest {
         verify(executionService).registerJobCompleted(shardingContexts);
         verify(failoverService).updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
         verify(jobNodeStorage, never()).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.3");
-        singleShardingJobFacade.registerRunCompleted();
+        singleShardingJobFacade.registerRunCompleted("192.168.1.2");
         verify(jobNodeStorage).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.3");
     }
     
     @Test
-    void assertRegisterRunCompletedHandsOverWhenLocalInstanceIsNotRegistered() {
+    void assertRegisterRunCompletedSkipsLocalInstanceStillListed() {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
         JobRegistry.getInstance().shutdown("test_job");
         List<JobInstance> availJobInst = new ArrayList<>();
-        JobInstance jobInstance = new JobInstance();
-        jobInstance.setServerIp("192.168.1.3");
-        availJobInst.add(jobInstance);
-        JobInstance jobInstance2 = new JobInstance();
-        jobInstance2.setServerIp("192.168.1.4");
-        availJobInst.add(jobInstance2);
+        availJobInst.add(createJobInstance("192.168.1.3"));
+        availJobInst.add(createJobInstance("192.168.1.4"));
         when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
-        singleShardingJobFacade.registerRunCompleted();
+        // The local instance has left the registry but is still listed as available, so the rotation must not return to it.
+        singleShardingJobFacade.registerRunCompleted("192.168.1.3");
+        verify(jobNodeStorage).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.4");
+        verify(jobNodeStorage, never()).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.3");
+    }
+    
+    @Test
+    void assertRegisterRunCompletedWrapsAroundToFirstInstance() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
+        List<JobInstance> availJobInst = new ArrayList<>();
+        availJobInst.add(createJobInstance("192.168.1.3"));
+        availJobInst.add(createJobInstance("192.168.1.4"));
+        when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
+        singleShardingJobFacade.registerRunCompleted("192.168.1.4");
         verify(jobNodeStorage).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.3");
+    }
+    
+    @Test
+    void assertRegisterRunCompletedStartsFromFirstInstanceWithoutLocalServerIp() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
+        List<JobInstance> availJobInst = new ArrayList<>();
+        availJobInst.add(createJobInstance("192.168.1.3"));
+        availJobInst.add(createJobInstance("192.168.1.4"));
+        when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
+        singleShardingJobFacade.registerRunCompleted(null);
+        verify(jobNodeStorage).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.3");
+    }
+    
+    @Test
+    void assertRegisterRunCompletedLeavesRotationWhenOnlyLocalInstanceIsAvailable() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
+        List<JobInstance> availJobInst = new ArrayList<>();
+        availJobInst.add(createJobInstance("192.168.1.3"));
+        when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
+        singleShardingJobFacade.registerRunCompleted("192.168.1.3");
+        verify(jobNodeStorage, never()).fillEphemeralJobNode(anyString(), anyString());
+    }
+    
+    @Test
+    void assertRegisterRunCompletedLeavesRotationWhenNoInstanceIsAvailable() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
+        when(instanceService.getAvailableJobInstances()).thenReturn(new ArrayList<>());
+        singleShardingJobFacade.registerRunCompleted("192.168.1.3");
+        verify(jobNodeStorage, never()).fillEphemeralJobNode(anyString(), anyString());
+    }
+    
+    private JobInstance createJobInstance(final String serverIp) {
+        JobInstance result = new JobInstance();
+        result.setServerIp(serverIp);
+        return result;
     }
     
     @Test

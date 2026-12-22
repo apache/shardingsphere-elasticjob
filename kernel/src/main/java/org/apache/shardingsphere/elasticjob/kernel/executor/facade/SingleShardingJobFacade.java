@@ -107,10 +107,12 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
      * The next job instance is not moved on at each completion, as a misfired execution of the run would then run on an instance which the rotation has
      * already left. The rotation of the job keeps selecting the instance of the run until the run has completed.
      * </p>
+     *
+     * @param localServerIp server IP of the local job instance, read when the run started, or null if it was not registered then
      */
     @Override
-    public void registerRunCompleted() {
-        rotateNextJobInstanceIp();
+    public void registerRunCompleted(final String localServerIp) {
+        rotateNextJobInstanceIp(localServerIp);
     }
     
     /**
@@ -135,29 +137,30 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
         return null != jobInst && nextJobInstIP.equals(jobInst.getServerIp());
     }
     
-    // The rotation moves on from the local instance. An instance which has left, for example one which is being shut down, is not among the available instances,
-    // so the first available instance takes the rotation over, as the rotation would otherwise stay on an instance which no longer runs the item.
-    private void rotateNextJobInstanceIp() {
+    // The rotation moves on from the local instance, which is the one the run was started on. The local instance is skipped even if it is still listed as
+    // available, as it may be shutting down and no longer in the registry. When it is not listed, the rotation starts from the first available instance.
+    // The rotation is left as it is when no other instance is available.
+    private void rotateNextJobInstanceIp(final String localServerIp) {
         JobConfiguration jobConfig = configService.load(true);
-        JobInstance jobInst = JobRegistry.getInstance().getJobInstance(jobConfig.getJobName());
-        if (null == jobInst) {
-            log.warn("Error! Can't find the job instance with name:{}, the rotation is handed over to the first available instance.", jobConfig.getJobName());
-        }
         List<JobInstance> availJobInst = instanceService.getAvailableJobInstances();
-        int nextIndex = 0;
-        for (int i = 0; null != jobInst && i < availJobInst.size(); i++) {
-            if (availJobInst.get(i).getServerIp().equals(jobInst.getServerIp())) {
-                nextIndex = i + 1 >= availJobInst.size() ? 0 : i + 1;
+        int size = availJobInst.size();
+        int start = 0;
+        for (int i = 0; null != localServerIp && i < size; i++) {
+            if (localServerIp.equals(availJobInst.get(i).getServerIp())) {
+                start = i + 1;
                 break;
             }
         }
-        if (!availJobInst.isEmpty()) {
-            jobNodeStorage.fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, availJobInst.get(nextIndex).getServerIp());
-        }
-        
-        if (log.isDebugEnabled()) {
-            log.debug("job name: {}, next index: {}, sharding total count: {}",
-                    jobConfig.getJobName(), nextIndex, jobConfig.getShardingTotalCount());
+        for (int i = 0; i < size; i++) {
+            String nextServerIp = availJobInst.get((start + i) % size).getServerIp();
+            if (!nextServerIp.equals(localServerIp)) {
+                jobNodeStorage.fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, nextServerIp);
+                if (log.isDebugEnabled()) {
+                    log.debug("job name: {}, next server IP: {}, sharding total count: {}",
+                            jobConfig.getJobName(), nextServerIp, jobConfig.getShardingTotalCount());
+                }
+                return;
+            }
         }
     }
     
