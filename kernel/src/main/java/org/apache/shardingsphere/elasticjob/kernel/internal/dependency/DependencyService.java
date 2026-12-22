@@ -384,7 +384,8 @@ public final class DependencyService {
     }
     
     private void notifyDownstreamJob(final String downstreamJobName, final long completedRound) {
-        Optional<JobConfiguration> downstream = readRegistryCenter(() -> findJobConfiguration(regCenter, downstreamJobName));
+        // The configuration is read without ignoring a failure. A failed read does not show that the downstream job no longer depends on the job, so its marker is kept.
+        Optional<JobConfiguration> downstream = readRegistryCenter(() -> new ConfigurationService(regCenter, downstreamJobName).findDirectly());
         if (!downstream.isPresent() || !downstream.get().getDependsOn().contains(jobName)) {
             // Only the marker is removed, so that the root node of a removed job is not created again by writing its trigger node.
             String marker = DependencyNode.getDownstreamNode(downstreamJobName);

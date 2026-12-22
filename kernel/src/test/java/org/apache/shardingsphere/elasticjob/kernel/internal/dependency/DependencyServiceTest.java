@@ -135,7 +135,17 @@ class DependencyServiceTest {
             return isExisted(configPath);
         }).when(regCenter).isExisted(configPath);
     }
-
+    
+    // The next reads of the path fail, as a registry center which fails to read a node does.
+    private void failNextReads(final String path, final int count) {
+        AtomicInteger reads = new AtomicInteger(count);
+        doAnswer(invocation -> {
+            if (reads.getAndDecrement() > 0) {
+                throw new JobSystemException("Cannot read '%s'.", path);
+            }
+            return registry.get(path);
+        }).when(regCenter).getDirectly(path);
+    }
     
     @Test
     void assertJobModeIsReadyOnlyWhenEveryShardingItemOfUpstreamCompletesRound() {
@@ -333,6 +343,20 @@ class DependencyServiceTest {
         new DependencyService(regCenter, "upstream_job").registerItemSucceeded(0);
         assertThat(registry.get(UPSTREAM_COMPLETED), is("1"));
         assertTrue(registry.containsKey(new JobNodePath("upstream_job").getConfigNodePath()));
+    }
+    
+    @Test
+    void assertDownstreamMarkerIsKeptWhenItsConfigurationCannotBeRead() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        addDownstream(new DependencyService(regCenter, "downstream_job"), "upstream_job");
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        failNextReads(new JobNodePath("downstream_job").getConfigNodePath(), 1);
+        assertThrows(JobSystemException.class, () -> upstream.registerItemSucceeded(0));
+        // The failed read does not unregister the downstream job, so the next completion still notifies it.
+        assertTrue(registry.containsKey(new JobNodePath("upstream_job").getFullPath(DependencyNode.getDownstreamNode("downstream_job"))));
+        upstream.registerItemSucceeded(0);
+        assertThat(registry.get(DOWNSTREAM_TRIGGER), is("2"));
     }
     
     @Test
