@@ -117,6 +117,19 @@ public interface CoordinatorRegistryCenter extends RegistryCenter {
     void addConnectionStateChangedEventListener(String key, ConnectionStateChangedEventListener listener);
     
     /**
+     * Remove data only if its value equals the expected value.
+     *
+     * <p>
+     * The value is checked and the data is removed in one operation, so data which another client has written after it was read is not removed.
+     * </p>
+     *
+     * @param key key
+     * @param expectedValue value the data must have to be removed
+     * @return whether the data has been removed
+     */
+    boolean removeIfEquals(String key, String expectedValue);
+    
+    /**
      * Execute operations in transaction.
      *
      * @param transactionOperations operations

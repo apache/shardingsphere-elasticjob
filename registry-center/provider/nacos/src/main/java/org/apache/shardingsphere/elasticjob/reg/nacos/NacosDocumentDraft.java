@@ -53,6 +53,11 @@ final class NacosDocumentDraft {
         return nodes.containsKey(key);
     }
     
+    String getValue(final String key) {
+        NacosNode node = nodes.get(key);
+        return null == node ? null : node.getValue();
+    }
+    
     // A node keeps its owner when it is written again, as a ZooKeeper node stays ephemeral.
     void put(final String key, final String value) {
         NacosNode previous = nodes.get(key);

@@ -37,6 +37,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -71,6 +72,26 @@ class MemoryRegistryCenterTest {
         registryCenter.persist("/job/config", "value-0");
         registryCenter.update("/job/config", "value-1");
         assertThat(registryCenter.get("/job/config"), is("value-1"));
+    }
+    
+    @Test
+    void assertRemoveIfEqualsRemovesOnlyDataWithExpectedValue() {
+        registryCenter.persist("/job/sharding/0/running", "instance-a");
+        assertFalse(registryCenter.removeIfEquals("/job/sharding/0/running", "instance-b"));
+        assertThat(registryCenter.getDirectly("/job/sharding/0/running"), is("instance-a"));
+        assertTrue(registryCenter.removeIfEquals("/job/sharding/0/running", "instance-a"));
+        assertFalse(registryCenter.isExisted("/job/sharding/0/running"));
+        assertFalse(registryCenter.removeIfEquals("/job/sharding/0/running", "instance-a"));
+    }
+    
+    @Test
+    void assertRemoveIfEqualsPublishesDeletedEvent() {
+        List<DataChangedEvent> events = new CopyOnWriteArrayList<>();
+        registryCenter.watch("/job/sharding", events::add, Runnable::run);
+        registryCenter.persist("/job/sharding/0/running", "instance-a");
+        assertTrue(registryCenter.removeIfEquals("/job/sharding/0/running", "instance-a"));
+        assertThat(events.get(events.size() - 1).getType(), is(DataChangedEvent.Type.DELETED));
+        assertThat(events.get(events.size() - 1).getKey(), is("/job/sharding/0/running"));
     }
     
     @Test

@@ -30,6 +30,9 @@ import io.etcd.jetcd.Watch;
 import io.etcd.jetcd.Watch.Watcher;
 import io.etcd.jetcd.kv.GetResponse;
 import io.etcd.jetcd.lock.LockResponse;
+import io.etcd.jetcd.op.Cmp;
+import io.etcd.jetcd.op.CmpTarget;
+import io.etcd.jetcd.op.Op;
 import io.etcd.jetcd.options.DeleteOption;
 import io.etcd.jetcd.options.GetOption;
 import io.etcd.jetcd.options.PutOption;
@@ -375,6 +378,23 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
             RegExceptionHandler.handleException(ex);
+        }
+    }
+    
+    @Override
+    public boolean removeIfEquals(final String key, final String expectedValue) {
+        try {
+            ByteSequence keyBytes = toByteSequence(key);
+            // The comparison and the deletion are one transaction, which fails if the value has been changed since it was read.
+            return kvClient.txn()
+                    .If(new Cmp(keyBytes, Cmp.Op.EQUAL, CmpTarget.value(toByteSequence(expectedValue))))
+                    .Then(Op.delete(keyBytes, DeleteOption.DEFAULT))
+                    .commit().get().isSucceeded();
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            RegExceptionHandler.handleException(ex);
+            return false;
         }
     }
     

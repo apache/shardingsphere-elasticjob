@@ -72,6 +72,24 @@ class ZookeeperRegistryCenterModifyTest {
     }
     
     @Test
+    void assertRemoveIfEqualsRemovesOnlyNodeWithExpectedValue() {
+        zkRegCenter.persist("/remove-if-equals/running", "instance-a");
+        assertFalse(zkRegCenter.removeIfEquals("/remove-if-equals/running", "instance-b"));
+        assertThat(zkRegCenter.getDirectly("/remove-if-equals/running"), is("instance-a"));
+        assertTrue(zkRegCenter.removeIfEquals("/remove-if-equals/running", "instance-a"));
+        assertFalse(zkRegCenter.isExisted("/remove-if-equals/running"));
+        assertFalse(zkRegCenter.removeIfEquals("/remove-if-equals/running", "instance-a"));
+    }
+    
+    @Test
+    void assertRemoveIfEqualsKeepsNodeWrittenWithAnotherValue() {
+        zkRegCenter.persist("/remove-if-equals/owner", "instance-a");
+        zkRegCenter.update("/remove-if-equals/owner", "instance-b");
+        assertFalse(zkRegCenter.removeIfEquals("/remove-if-equals/owner", "instance-a"));
+        assertThat(zkRegCenter.getDirectly("/remove-if-equals/owner"), is("instance-b"));
+    }
+    
+    @Test
     void assertPersistEphemeral() throws Exception {
         zkRegCenter.persist("/persist", "persist_value");
         zkRegCenter.persistEphemeral("/ephemeral", "ephemeral_value");
