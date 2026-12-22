@@ -99,11 +99,32 @@ public final class ConfigurationService {
             JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());
             // Dependencies are validated where the configuration is stored, so that the configuration which is used is the one validated, even if it is not overwritten.
             DependencyService.validate(regCenter, jobConfig);
+            String previousConfig = jobNodeStorage.getJobNodeDataDirectly(ConfigurationNode.ROOT);
+            boolean rootExisted = jobNodeStorage.isJobRootNodeExisted();
             jobNodeStorage.replaceJobNode(ConfigurationNode.ROOT, YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
+            try {
+                // The configuration is validated again once it is stored, as a job which depends on this one and is set up at the same time may not have been stored
+                // when this one was validated. Both jobs may be refused then, which is preferred to a cycle which is accepted.
+                DependencyService.validate(regCenter, jobConfig);
+            } catch (final JobConfigurationException ex) {
+                restoreJobConfiguration(previousConfig, rootExisted);
+                throw ex;
+            }
             jobNodeStorage.replaceJobRootNode(jobClassName);
             return jobConfig;
         }
         return load(false);
+    }
+    
+    // The configuration which was stored before is restored, or the one which was written is removed with the root node it has created.
+    private void restoreJobConfiguration(final String previousConfig, final boolean rootExisted) {
+        if (null != previousConfig) {
+            jobNodeStorage.replaceJobNode(ConfigurationNode.ROOT, previousConfig);
+        } else if (rootExisted) {
+            jobNodeStorage.removeJobNode(ConfigurationNode.ROOT);
+        } else {
+            jobNodeStorage.removeJobRootNode();
+        }
     }
     
     private void checkConflictJob(final String newJobClassName, final JobConfiguration jobConfig) {

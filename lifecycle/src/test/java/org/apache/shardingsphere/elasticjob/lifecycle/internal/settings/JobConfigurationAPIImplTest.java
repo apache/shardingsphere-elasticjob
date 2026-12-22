@@ -17,7 +17,10 @@
 
 package org.apache.shardingsphere.elasticjob.lifecycle.internal.settings;
 
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.dataflow.props.DataflowJobProperties;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.lifecycle.api.JobConfigurationAPI;
 import org.apache.shardingsphere.elasticjob.lifecycle.fixture.LifecycleYamlConstants;
@@ -29,6 +32,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.Collections;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
@@ -114,6 +120,28 @@ class JobConfigurationAPIImplTest {
         jobConfig.setDescription("");
         jobConfig.getProps().setProperty(DataflowJobProperties.STREAM_PROCESS_KEY, "true");
         jobConfigAPI.updateJobConfiguration(jobConfig);
+        verify(regCenter).update("/test_job/config", LifecycleYamlConstants.getDataflowJobYaml());
+    }
+    
+    @Test
+    void assertUpdateJobConfigIsRestoredWhenItFormsCycleWithJobSetUpAtSameTime() {
+        String upstreamYaml = YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(JobConfiguration.newBuilder("job_b", 1).dependsOn("test_job").build()));
+        AtomicInteger upstreamReads = new AtomicInteger();
+        // job_b is not stored when the update is validated, and is stored when the update is validated again, as if it were set up at the same time.
+        when(regCenter.getDirectly(anyString())).thenAnswer(invocation -> {
+            String path = invocation.getArgument(0);
+            if ("/job_b/config".equals(path)) {
+                return 1 == upstreamReads.incrementAndGet() ? null : upstreamYaml;
+            }
+            return "/test_job/config".equals(path) ? LifecycleYamlConstants.getDataflowJobYaml() : null;
+        });
+        // A dependent job has no schedule of its own, so the update has no cron.
+        JobConfigurationPOJO jobConfig = new JobConfigurationPOJO();
+        jobConfig.setJobName("test_job");
+        jobConfig.setShardingTotalCount(1);
+        jobConfig.setDependsOn(Collections.singletonList("job_b"));
+        assertThrows(JobConfigurationException.class, () -> jobConfigAPI.updateJobConfiguration(jobConfig));
+        // The configuration which was stored before is written back, as the update which formed the cycle is refused.
         verify(regCenter).update("/test_job/config", LifecycleYamlConstants.getDataflowJobYaml());
     }
     

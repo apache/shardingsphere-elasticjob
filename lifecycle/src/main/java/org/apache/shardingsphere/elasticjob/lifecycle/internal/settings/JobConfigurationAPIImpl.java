@@ -22,6 +22,7 @@ import com.google.common.base.Strings;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErrorHandlerFactory;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
@@ -77,8 +78,17 @@ public final class JobConfigurationAPIImpl implements JobConfigurationAPI {
         DependencyService.validate(regCenter, jobConfig.toJobConfiguration());
         JobConfigurationPOJO previous = getReadableJobConfiguration(jobConfig.getJobName());
         JobNodePath jobNodePath = new JobNodePath(jobConfig.getJobName());
+        String previousYamlContent = regCenter.getDirectly(jobNodePath.getConfigNodePath());
+        boolean rootExisted = regCenter.isExisted("/" + jobConfig.getJobName());
         String yamlContent = YamlEngine.marshal(jobConfig);
         regCenter.update(jobNodePath.getConfigNodePath(), yamlContent);
+        try {
+            // The stored configuration is validated again, as a job which depends on this one may have been set up at the same time, and both are refused then.
+            DependencyService.validate(regCenter, jobConfig.toJobConfiguration());
+        } catch (final JobConfigurationException ex) {
+            restoreJobConfiguration(jobConfig.getJobName(), previousYamlContent, rootExisted);
+            throw ex;
+        }
         // The upstream jobs which the job no longer depends on are removed from its marker now, so that adding them back later is a new registration, which renews the
         // consumed rounds. The configuration is updated first, so that the job is not registered with them again. An update which the registry center drops while it
         // is disconnected leaves the stored configuration as it was, so its upstream jobs are kept.
@@ -94,6 +104,18 @@ public final class JobConfigurationAPIImpl implements JobConfigurationAPI {
                 .collect(Collectors.toList());
         if (!removed.isEmpty()) {
             new DependencyService(regCenter, jobConfig.getJobName()).unregisterFromUpstreamJobs(removed);
+        }
+    }
+    
+    // The configuration which was stored before is restored, or the one which was written is removed with the root node it has created.
+    private void restoreJobConfiguration(final String jobName, final String previousYamlContent, final boolean rootExisted) {
+        String configPath = new JobNodePath(jobName).getConfigNodePath();
+        if (null != previousYamlContent) {
+            regCenter.update(configPath, previousYamlContent);
+        } else if (rootExisted) {
+            regCenter.remove(configPath);
+        } else {
+            regCenter.remove("/" + jobName);
         }
     }
     
