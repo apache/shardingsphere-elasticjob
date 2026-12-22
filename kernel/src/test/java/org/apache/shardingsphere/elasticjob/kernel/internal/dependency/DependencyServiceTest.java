@@ -43,7 +43,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -155,6 +157,27 @@ class DependencyServiceTest {
         upstream.registerItemSucceeded(0);
         assertThat(registry.get("/upstream_job/dependency/completed/0"), is("1"));
         assertThat(registry.get("/downstream_job/dependency/trigger"), is("1"));
+    }
+    
+    @Test
+    void assertCompletedRoundWhichCannotBeWrittenIsCountedByNextCompletion() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        addDownstream(new DependencyService(regCenter, "downstream_job"), "upstream_job");
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        String completed = "/upstream_job/dependency/completed/0";
+        IllegalStateException writeFailure = new IllegalStateException("The registry center failed.");
+        // Each write is attempted three times, so the first completion fails as a whole, and the downstream job is not notified of it.
+        doThrow(writeFailure, writeFailure, writeFailure).doAnswer(invocation -> {
+            registry.put(invocation.getArgument(0), invocation.getArgument(1));
+            return null;
+        }).when(regCenter).persist(eq(completed), anyString());
+        assertThrows(IllegalStateException.class, () -> upstream.registerItemSucceeded(0));
+        assertFalse(registry.containsKey(completed));
+        // The second completion counts the round which the first one could not write, so the count is not one round behind.
+        upstream.registerItemSucceeded(0);
+        assertThat(registry.get(completed), is("2"));
+        assertThat(registry.get("/downstream_job/dependency/trigger"), is("2"));
     }
     
     @Test

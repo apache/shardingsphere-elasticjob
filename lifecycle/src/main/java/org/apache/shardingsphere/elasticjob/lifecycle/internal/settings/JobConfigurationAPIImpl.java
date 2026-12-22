@@ -28,6 +28,9 @@ import org.apache.shardingsphere.elasticjob.lifecycle.api.JobConfigurationAPI;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 
+import java.util.List;
+import java.util.stream.Collectors;
+
 /**
  * Job Configuration API implementation class.
  */
@@ -70,8 +73,18 @@ public final class JobConfigurationAPIImpl implements JobConfigurationAPI {
         // Building the job configuration checks cron against fixedRateMillis and the names of upstream jobs, then validation checks the cycles among the jobs
         // and the sharding total counts in item mode against the stored upstream jobs.
         DependencyService.validate(regCenter, jobConfig.toJobConfiguration());
+        JobConfigurationPOJO previous = getJobConfiguration(jobConfig.getJobName());
         JobNodePath jobNodePath = new JobNodePath(jobConfig.getJobName());
         regCenter.update(jobNodePath.getConfigNodePath(), YamlEngine.marshal(jobConfig));
+        // The upstream jobs which the job no longer depends on are removed from its marker now, so that adding them back later is a new registration, which renews the
+        // consumed rounds. The configuration is updated first, so that the job is not registered with them again.
+        if (null != previous && null != previous.getDependsOn()) {
+            List<String> removed = previous.getDependsOn().stream().filter(each -> null == jobConfig.getDependsOn() || !jobConfig.getDependsOn().contains(each))
+                    .collect(Collectors.toList());
+            if (!removed.isEmpty()) {
+                new DependencyService(regCenter, jobConfig.getJobName()).unregisterFromUpstreamJobs(removed);
+            }
+        }
     }
     
     @Override

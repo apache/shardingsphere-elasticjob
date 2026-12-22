@@ -30,6 +30,7 @@ import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListene
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -90,7 +91,13 @@ public final class DependencyListenerManager extends AbstractListenerManager {
     public void start() {
         addDataListener(new JobDataListener());
         dependencyService.refreshHasDownstreamJobs();
-        syncUpstreamJobNames(dependencyService.loadUpstreamJobNames());
+        Optional<Collection<String>> loadedUpstreamJobNames = dependencyService.loadUpstreamJobNames();
+        if (loadedUpstreamJobNames.isPresent()) {
+            syncUpstreamJobNames(loadedUpstreamJobNames.get());
+        } else {
+            // The upstream jobs are not known while the configuration cannot be read, so they are synchronized periodically until they can be read.
+            scheduleUpstreamSynchronization();
+        }
     }
     
     // The caller is either the start of the listeners or the notification of a changed configuration, so the upstream jobs are synchronized one at a time.
@@ -133,9 +140,9 @@ public final class DependencyListenerManager extends AbstractListenerManager {
         }
     }
     
-    // A job which has no upstream jobs has nothing to synchronize, and a job which is shut down is not registered with its upstream jobs again.
+    // A job which is shut down is not registered with its upstream jobs again. The upstream jobs which cannot be read are synchronized at the next interval.
     private void synchronizeUpstreamJobsIfRunning() {
-        if (!upstreamJobNames.isEmpty() && !JobRegistry.getInstance().isShutdown(jobName)) {
+        if (!JobRegistry.getInstance().isShutdown(jobName)) {
             synchronizeUpstreamJobs();
         }
     }
@@ -143,7 +150,7 @@ public final class DependencyListenerManager extends AbstractListenerManager {
     // A failure is logged rather than thrown, as the next synchronization makes the registration again, and a schedule which throws does not run again.
     void synchronizeUpstreamJobs() {
         try {
-            syncUpstreamJobNames(dependencyService.loadUpstreamJobNames());
+            dependencyService.loadUpstreamJobNames().ifPresent(this::syncUpstreamJobNames);
             // CHECKSTYLE:OFF
         } catch (final RuntimeException ex) {
             // CHECKSTYLE:ON
@@ -160,7 +167,7 @@ public final class DependencyListenerManager extends AbstractListenerManager {
                 onTrigger(event);
             } else if (configPath.equals(path)) {
                 if (Type.DELETED != event.getType()) {
-                    syncUpstreamJobNames(dependencyService.loadUpstreamJobNames());
+                    dependencyService.loadUpstreamJobNames().ifPresent(DependencyListenerManager.this::syncUpstreamJobNames);
                 }
             } else if (path.equals(downstreamsPath) || path.startsWith(downstreamsPath + "/")) {
                 dependencyService.refreshHasDownstreamJobs();

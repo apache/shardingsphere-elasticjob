@@ -100,6 +100,24 @@ class DependencyListenerManagerTest {
     }
     
     @Test
+    void assertUpstreamJobsAreKeptWhileConfigurationCannotBeRead() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, "downstream_job");
+        downstream.synchronizeUpstreamJobs();
+        String marker = "/upstream_job/" + DependencyNode.getDownstreamNode("downstream_job");
+        assertThat(registry.get(marker), is("downstream_job"));
+        // A registry center which is disconnected reads the configuration as missing. The upstream jobs are unknown then, so the registration is kept.
+        String configPath = new JobNodePath("downstream_job").getConfigNodePath();
+        String config = registry.remove(configPath);
+        downstream.synchronizeUpstreamJobs();
+        assertThat(registry.get(marker), is("downstream_job"));
+        registry.put(configPath, config);
+        downstream.synchronizeUpstreamJobs();
+        assertThat(registry.get(marker), is("downstream_job"));
+    }
+    
+    @Test
     void assertUpstreamSynchronizationIsCancelledWhenStopped() throws ReflectiveOperationException {
         persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
         persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());

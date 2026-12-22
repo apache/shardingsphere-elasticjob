@@ -47,7 +47,8 @@ import java.util.stream.IntStream;
  * <p>
  * A round of a job is one successful execution of a sharding item. The round of a job for a sharding item is the number of its rounds completed, and it is read as the
  * readiness of its downstream jobs. A sharding item is ready to run for the rounds of its upstream jobs which it has not consumed yet. Each upstream round is consumed
- * once, when the sharding item completes successfully with it, so a failed sharding item is ready again for the next round of its upstream jobs.
+ * once, when the sharding item completes successfully with it, so a failed sharding item is ready again for the next round of its upstream jobs. A run whose consumed round
+ * cannot be recorded, for example as the registry center is disconnected, is ready again as well.
  * </p>
  */
 public final class DependencyService {
@@ -66,6 +67,9 @@ public final class DependencyService {
     // The rounds which the sharding items being executed are ready for, with the generation of the consumed rounds they were ready under. They are consumed once the
     // sharding items complete successfully.
     private final Map<Integer, ReadyRound> readyRounds = new ConcurrentHashMap<>();
+    
+    // The completed rounds of the sharding items which could not be written, so that the next completion of a sharding item counts them too.
+    private final Map<Integer, Long> unwrittenCompletedRounds = new ConcurrentHashMap<>();
     
     public DependencyService(final CoordinatorRegistryCenter regCenter, final String jobName) {
         this.regCenter = regCenter;
@@ -166,10 +170,15 @@ public final class DependencyService {
     /**
      * Load the names of the upstream jobs of the job from the registry center.
      *
-     * @return names of the upstream jobs, empty if the job has not been set up
+     * <p>
+     * The names are unknown while the configuration cannot be read, as a registry center which is disconnected reads a missing node, so they are absent rather than
+     * empty. An empty list means the job has no upstream jobs.
+     * </p>
+     *
+     * @return names of the upstream jobs, absent if the configuration of the job cannot be read
      */
-    public Collection<String> loadUpstreamJobNames() {
-        return isSetUp() ? configService.load(false).getDependsOn() : Collections.emptyList();
+    public Optional<Collection<String>> loadUpstreamJobNames() {
+        return isSetUp() ? Optional.of(configService.load(false).getDependsOn()) : Optional.empty();
     }
     
     /**
@@ -245,12 +254,15 @@ public final class DependencyService {
     public void registerItemSucceeded(final int item) {
         ReadyRound readyRound = readyRounds.remove(item);
         RuntimeException failure = null;
-        // A removed job is not written to again, as writing its consumed round would create its root node again.
-        if (null != readyRound && isSetUp()) {
+        if (null != readyRound) {
             try {
+                // A removed job is not written to again, as writing its consumed round would create its root node again. The check is made within the try, so that
+                // a failure of the registry center does not stop the downstream jobs from being notified.
                 // The round is stored with the generation it was ready under. Once the generation is renewed, readers ignore the round, so a sharding item which
                 // was still running cannot count its round as consumed in the new generation.
-                replaceJobNodeWithRetry(jobNodeStorage, DependencyNode.getConsumedNode(item), readyRound.generation + ":" + readyRound.round);
+                if (isSetUp()) {
+                    replaceJobNodeWithRetry(jobNodeStorage, DependencyNode.getConsumedNode(item), readyRound.generation + ":" + readyRound.round);
+                }
                 // CHECKSTYLE:OFF
             } catch (final RuntimeException ex) {
                 // CHECKSTYLE:ON
@@ -275,8 +287,17 @@ public final class DependencyService {
         if (downstreamJobNames.isEmpty()) {
             return;
         }
-        long completedRound = getCompletedRound(jobName, item) + 1L;
-        replaceJobNodeWithRetry(jobNodeStorage, DependencyNode.getCompletedNode(item), completedRound);
+        // A completed round which could not be written is counted again by the next completion of the sharding item, so the count does not lag behind it.
+        long completedRound = Math.max(getCompletedRound(jobName, item), unwrittenCompletedRounds.getOrDefault(item, 0L)) + 1L;
+        try {
+            replaceJobNodeWithRetry(jobNodeStorage, DependencyNode.getCompletedNode(item), completedRound);
+            unwrittenCompletedRounds.remove(item);
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            unwrittenCompletedRounds.put(item, completedRound);
+            throw ex;
+        }
         // A downstream job which cannot be notified does not stop the others from being notified, and the failure is thrown once all of them are tried.
         RuntimeException failure = null;
         for (String each : downstreamJobNames) {

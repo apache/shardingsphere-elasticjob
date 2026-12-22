@@ -29,6 +29,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -64,6 +65,15 @@ class JobConfigurationAPIImplDependsOnTest {
         jobConfig.setDependencyMode("ITEM");
         jobConfigAPI.updateJobConfiguration(jobConfig);
         verify(regCenter).update(eq("/test_job/config"), argThat(yaml -> !yaml.contains("dependsOn") && !yaml.contains("dependencyMode")));
+    }
+    
+    @Test
+    void assertUpdateJobConfigRemovesUpstreamJobNoLongerDependedOnFromItsDownstreamJobs() {
+        when(regCenter.isExisted(anyString())).thenReturn(false);
+        when(regCenter.isExisted("/upstream_job/dependency/downstreams/test_job")).thenReturn(true);
+        when(regCenter.getDirectly("/test_job/config")).thenReturn("jobName: test_job\nshardingTotalCount: 3\ndependsOn:\n- upstream_job\n");
+        jobConfigAPI.updateJobConfiguration(createJobConfiguration());
+        verify(regCenter).remove("/upstream_job/dependency/downstreams/test_job");
     }
     
     @Test
