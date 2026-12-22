@@ -209,10 +209,12 @@ public final class ElasticJobExecutor {
     // for the failover of another instance on a job with failover.
     private void reportCompletion(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,
                                   final boolean itemsAwaited, final Map<Integer, String> itemErrorMessages) {
+        // The job instance which executed the sharding items, as it was when they were created. The running nodes of the items are removed only if they still belong to it.
+        String jobInstanceId = executions.isEmpty() ? null : executions.get(0).getJobInstanceId();
         // A sharding item which has not started is refused, and it is not reported as completed with the others, as that would remove the running nodes of all
         // the sharding items, including the ones which another instance has taken over meanwhile. It is handled below instead.
         if (itemsAwaited && executions.stream().noneMatch(ShardingItemExecution::isNotStarted)) {
-            jobFacade.registerJobCompleted(shardingContexts);
+            jobFacade.registerJobCompleted(shardingContexts, jobInstanceId);
             return;
         }
         Map<Integer, String> finishedItemParameters = new LinkedHashMap<>(executions.size(), 1);
@@ -233,10 +235,11 @@ public final class ElasticJobExecutor {
             }
         }
         if (finishedItemParameters.size() == executions.size()) {
-            jobFacade.registerJobCompleted(shardingContexts);
+            jobFacade.registerJobCompleted(shardingContexts, jobInstanceId);
         } else if (!finishedItemParameters.isEmpty()) {
             jobFacade.registerShardingItemsCompleted(new ShardingContexts(shardingContexts.getTaskId(), shardingContexts.getJobName(),
-                    shardingContexts.getShardingTotalCount(), shardingContexts.getJobParameter(), finishedItemParameters, shardingContexts.getJobEventSamplingCount()));
+                    shardingContexts.getShardingTotalCount(), shardingContexts.getJobParameter(), finishedItemParameters, shardingContexts.getJobEventSamplingCount()),
+                    jobInstanceId);
         }
         // A job which is not shut down is not running any more, even if no sharding item has finished, e.g. as the thread executing it was interrupted.
         // The job keeps running while a kept sharding item is still executing, as the running node of the item is kept for it.

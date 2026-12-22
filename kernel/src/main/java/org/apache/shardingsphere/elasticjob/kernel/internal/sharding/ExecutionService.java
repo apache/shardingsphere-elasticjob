@@ -80,19 +80,21 @@ public final class ExecutionService {
      * Register job completed.
      * 
      * @param shardingContexts sharding contexts
+     * @param jobInstanceId job instance which executed the sharding items, whose running nodes are removed only if they still belong to it
      */
-    public void registerJobCompleted(final ShardingContexts shardingContexts) {
+    public void registerJobCompleted(final ShardingContexts shardingContexts, final String jobInstanceId) {
         JobRegistry.getInstance().setJobRunning(jobName, false);
-        removeRunningNodes(shardingContexts);
+        removeRunningNodes(shardingContexts, jobInstanceId);
     }
     
     /**
      * Register sharding items completed, while the job is still running on other sharding items, so the job stays running.
      * 
      * @param shardingContexts sharding contexts of the sharding items which have completed
+     * @param jobInstanceId job instance which executed the sharding items, whose running nodes are removed only if they still belong to it
      */
-    public void registerShardingItemsCompleted(final ShardingContexts shardingContexts) {
-        removeRunningNodes(shardingContexts);
+    public void registerShardingItemsCompleted(final ShardingContexts shardingContexts, final String jobInstanceId) {
+        removeRunningNodes(shardingContexts, jobInstanceId);
     }
     
     /**
@@ -102,16 +104,11 @@ public final class ExecutionService {
      * @param jobInstanceId job instance which had the sharding item running
      */
     public void releaseRunningNodeIfOwned(final int item, final String jobInstanceId) {
-        String runningNode = ShardingNode.getRunningNode(item);
-        if (jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(runningNode))) {
-            jobNodeStorage.removeJobNodeIfExisted(runningNode);
-        }
+        jobNodeStorage.removeJobNodeIfEquals(ShardingNode.getRunningNode(item), jobInstanceId);
         // The failover nodes of an item which the instance took over, and which it returns without finishing, are left behind otherwise. The item is no longer
         // executing, so they are cleared too, under the same ownership check as the running node.
         for (String each : Arrays.asList(FailoverNode.getExecutingFailoverNode(item), FailoverNode.getExecutionFailoverNode(item))) {
-            if (jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(each))) {
-                jobNodeStorage.removeJobNodeIfExisted(each);
-            }
+            jobNodeStorage.removeJobNodeIfEquals(each, jobInstanceId);
         }
     }
     
@@ -126,12 +123,21 @@ public final class ExecutionService {
         return jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getRunningNode(item)));
     }
     
-    private void removeRunningNodes(final ShardingContexts shardingContexts) {
-        if (!configService.load(true).isMonitorExecution()) {
-            return;
+    /**
+     * Remove the running nodes of sharding items which still belong to the job instance.
+     * 
+     * @param items sharding items
+     * @param jobInstanceId job instance ID
+     */
+    public void removeRunningNodesOwnedBy(final Collection<Integer> items, final String jobInstanceId) {
+        for (int each : items) {
+            jobNodeStorage.removeJobNodeIfEquals(ShardingNode.getRunningNode(each), jobInstanceId);
         }
-        for (int each : shardingContexts.getShardingItemParameters().keySet()) {
-            jobNodeStorage.removeJobNodeIfExisted(ShardingNode.getRunningNode(each));
+    }
+    
+    private void removeRunningNodes(final ShardingContexts shardingContexts, final String jobInstanceId) {
+        if (configService.load(true).isMonitorExecution()) {
+            removeRunningNodesOwnedBy(shardingContexts.getShardingItemParameters().keySet(), jobInstanceId);
         }
     }
     

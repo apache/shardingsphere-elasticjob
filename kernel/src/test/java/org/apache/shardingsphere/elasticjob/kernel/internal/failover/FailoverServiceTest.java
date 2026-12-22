@@ -192,9 +192,11 @@ class FailoverServiceTest {
     
     @Test
     void assertUpdateFailoverComplete() {
-        failoverService.updateFailoverComplete(Arrays.asList(0, 1));
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failover");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/failover");
+        failoverService.updateFailoverComplete(Arrays.asList(0, 1), "127.0.0.1@-@0");
+        verify(jobNodeStorage).removeJobNodeIfEquals("sharding/0/failover", "127.0.0.1@-@0");
+        verify(jobNodeStorage).removeJobNodeIfEquals("sharding/0/failovering", "127.0.0.1@-@0");
+        verify(jobNodeStorage).removeJobNodeIfEquals("sharding/1/failover", "127.0.0.1@-@0");
+        verify(jobNodeStorage).removeJobNodeIfEquals("sharding/1/failovering", "127.0.0.1@-@0");
     }
     
     @Test

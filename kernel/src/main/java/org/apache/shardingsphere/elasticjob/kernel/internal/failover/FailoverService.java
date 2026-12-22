@@ -99,11 +99,12 @@ public final class FailoverService {
      * Update sharding items status when failover execution complete.
      * 
      * @param items sharding items of failover execution completed
+     * @param jobInstanceId job instance which executed the sharding items, whose failover nodes are removed only if they still belong to it
      */
-    public void updateFailoverComplete(final Collection<Integer> items) {
+    public void updateFailoverComplete(final Collection<Integer> items, final String jobInstanceId) {
         for (int each : items) {
-            jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getExecutionFailoverNode(each));
-            jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getExecutingFailoverNode(each));
+            jobNodeStorage.removeJobNodeIfEquals(FailoverNode.getExecutionFailoverNode(each), jobInstanceId);
+            jobNodeStorage.removeJobNodeIfEquals(FailoverNode.getExecutingFailoverNode(each), jobInstanceId);
         }
     }
     

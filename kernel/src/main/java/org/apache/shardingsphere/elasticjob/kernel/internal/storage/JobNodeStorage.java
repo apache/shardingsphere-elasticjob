@@ -129,6 +129,17 @@ public final class JobNodeStorage {
     }
     
     /**
+     * Remove job node only if its data equals the expected data.
+     *
+     * @param node node
+     * @param expectedData data which the job node must have
+     * @return whether the job node has been removed
+     */
+    public boolean removeJobNodeIfEquals(final String node, final String expectedData) {
+        return null != expectedData && regCenter.removeIfEquals(jobNodePath.getFullPath(node), expectedData);
+    }
+    
+    /**
      * Remove job node and the nodes under it, without judging whether it is existed.
      *
      * <p>
