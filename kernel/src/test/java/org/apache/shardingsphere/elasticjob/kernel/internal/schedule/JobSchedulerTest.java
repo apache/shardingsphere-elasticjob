@@ -49,8 +49,10 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -305,6 +307,41 @@ class JobSchedulerTest {
         verify(regCenter, times(1)).remove(argThat(path -> path.startsWith("/leftover_job/instances/")));
         verify(regCenter, times(1)).remove("/leftover_job/leader/election/instance");
         assertNull(JobRegistry.getInstance().getJobScheduleController("leftover_job"));
+    }
+    
+    @Test
+    void assertKeepServerStatusWrittenByAnotherInstanceWhenNewSchedulerFailsToStart() throws SchedulerException {
+        String jobName = "status_race_job";
+        String serverNode = "/" + jobName + "/servers/" + JobInstance.createLocalInstance().getServerIp();
+        // The stubs are set up before the scheduler is created, as the scheduler calls the registry center from its own threads.
+        Map<String, String> nodes = stubNodesOfJob(jobName, createJobConfiguration(jobName));
+        nodes.put(serverNode, "ENABLED");
+        // The status is written by compare-and-set, which succeeds only while the server node still holds the expected value, as the registry center does.
+        List<Boolean> serverStatusWrites = new ArrayList<>();
+        lenient().when(regCenter.compareAndSet(anyString(), any(), any())).thenAnswer(invocation -> {
+            String key = invocation.getArgument(0);
+            if (!serverNode.equals(key)) {
+                return true;
+            }
+            boolean written = Objects.equals(nodes.get(key), invocation.getArgument(1));
+            if (written) {
+                nodes.put(key, invocation.getArgument(2));
+            }
+            serverStatusWrites.add(written);
+            return written;
+        });
+        // Another instance writes the status of the server after this scheduler has written its own, and before this scheduler restores it. That instance has not
+        // registered its instance node, so the restore is not skipped for it, and the status it wrote is the newer one.
+        lenient().doAnswer(invocation -> {
+            nodes.put(serverNode, "DISABLED");
+            throw new RegException(new IllegalStateException("Registry center is unavailable."));
+        }).when(regCenter).persistEphemeral(startsWith("/" + jobName + "/instances/"), anyString());
+        assertThrows(RegException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration(jobName)));
+        // The restore compares with the status this scheduler wrote, which the node no longer holds, so nothing is written and the status of the other instance is kept.
+        assertThat(serverStatusWrites, is(Arrays.asList(true, false)));
+        assertThat(nodes.get(serverNode), is("DISABLED"));
+        assertFalse(hasRunningQuartzScheduler(jobName));
+        assertNull(JobRegistry.getInstance().getJobScheduleController(jobName));
     }
     
     @Test
@@ -1025,7 +1062,8 @@ class JobSchedulerTest {
     
     // The nodes of a job are kept in the returned map, which the reads of the scheduler see, so a node removed or written in a window is seen by the reads after it.
     private Map<String, String> stubNodesOfJob(final String jobName, final JobConfiguration jobConfiguration) {
-        Map<String, String> result = new HashMap<>();
+        // The reconcile thread of the scheduler reads the nodes while a test writes them, so the map is safe for concurrent use.
+        Map<String, String> result = new ConcurrentHashMap<>();
         result.put("/" + jobName, "");
         result.put("/" + jobName + "/config", YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfiguration)));
         lenient().when(regCenter.isExisted(anyString())).thenAnswer(invocation -> result.containsKey(invocation.getArgument(0)));
