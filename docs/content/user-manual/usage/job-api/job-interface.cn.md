@@ -164,6 +164,8 @@ public class MyElasticJob implements SimpleJob {
 
 ## 作业依赖
 
-配置了 `dependsOn` 的作业不按调度运行，而是为上游作业已完成的轮次运行，参见[配置](/cn/user-manual/configuration)。
-因此 `execute` 可能在上游作业开始运行很久之后才被调用；作业等待期间上游完成的多个轮次，可能由一次运行覆盖。
-分片项执行失败时不消费该轮次，因此 `execute` 应能安全地针对同一批数据再次运行。
+配置了 `dependsOn` 的作业不按调度运行，而是为上游作业的轮次运行。规则详见[配置](/cn/user-manual/configuration)。
+
+因此，`execute` 可能在上游作业开始很久之后才被调用。一次调用也可能覆盖作业等待期间上游完成的多个轮次。
+
+分片项运行失败时，这一轮不算已用过。下一次触发时，同一轮会再次运行。因此 `execute` 必须能针对同一批数据安全地再次运行。

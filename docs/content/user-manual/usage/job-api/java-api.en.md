@@ -64,7 +64,9 @@ The attribute `shutdownAfterLastFire` shuts the job down on the local instance a
 ## Job start
 
 ElasticJob scheduler is divided into two types: timed scheduling and one-time scheduling.
-Each scheduler needs three parameters: registry configuration, job object (or job type), and job configuration when it starts. Removing a job and setting up a job with the same name at the same time is not supported.
+Each scheduler needs three parameters: registry configuration, job object (or job type), and job configuration when it starts.
+
+Do not remove and set up a job with the same name at the same time. ElasticJob does not support this.
 
 ### Timed scheduling
 
@@ -250,7 +252,7 @@ The sharding items of the current process are always waited for.
 A job can call `remove()` itself while it is running, the sharding item which calls it is not waited for.
 The registry center has to be open and available. Otherwise `remove()` throws an exception, data of the job may be left, and the job may stay disabled; call the method again once the registry center is available.
 Calling `remove()` again after the job is removed does nothing.
-Removing a job and setting up a job with the same name at the same time is not supported.
+Do not remove and set up a job with the same name at the same time. ElasticJob does not support this.
 
 An instance which is slow to shut down may still write data of the job after it has been removed. In rare cases a few nodes of the job are left in the registry center.
 Call `removeJobConfiguration` of the [Operation API](/en/user-manual/usage/operation-api/#remove-job-configuration) to clear them.
