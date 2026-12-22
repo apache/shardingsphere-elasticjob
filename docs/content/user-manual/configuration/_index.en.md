@@ -276,8 +276,9 @@ Edge cases:
 - **Registry center failure.** If the registry center cannot record a completed round, ElasticJob logs an error. The dependent jobs are not notified of that round. The next successful run of the same sharding item records it and notifies them.
 - **Registry center connection lost.** While the connection is lost, a round may run again. For example, a round which cannot be recorded as used up runs again at the next trigger. So a dependent job must be idempotent: running it twice for the same data must be safe.
 - **Upstream job set up again.** If you remove the data of an upstream job and set it up again, its round count starts from zero. The dependent job starts tracking it again as soon as it sees the job set up, or within one minute at the latest. It then runs for the new rounds.
-- **Upstream job added.** When you add an upstream job to `dependsOn`, the dependent job runs once for all rounds that upstream job has completed so far.
-- **Upstream job removed and added again.** If you remove an upstream job from `dependsOn` and add it back, the dependent job runs for those rounds again.
+- **First start.** A dependent job which starts for the first time runs once for the rounds its upstream jobs have already completed. So it does not miss a round, whichever job starts first.
+- **Upstream job added.** The rounds that the new upstream job has already completed count too. The dependent job runs once for all of them, as soon as every upstream job has a round it has not used up yet.
+- **Upstream job removed and added again.** If you remove an upstream job from `dependsOn` and add it back, its earlier rounds count again, as for a new upstream job.
 - **Dependent job removed.** Its upstream jobs stop notifying a dependent job that you remove.
 
 ### Common Listener Configuration
