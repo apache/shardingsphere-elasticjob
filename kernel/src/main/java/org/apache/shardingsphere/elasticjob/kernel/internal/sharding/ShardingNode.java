@@ -27,6 +27,8 @@ public final class ShardingNode {
     
     public static final String ROOT = "sharding";
     
+    public static final String NEXT_JOB_INSTANCE_IP = "next-job-instance-ip";
+    
     private static final String INSTANCE_APPENDIX = "instance";
     
     private static final String INSTANCE = ROOT + "/%s/" + INSTANCE_APPENDIX;

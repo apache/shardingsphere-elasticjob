@@ -190,6 +190,19 @@ class ShardingServiceTest {
     }
     
     @Test
+    void assertShardingNecessaryClearsNextJobInstanceIp() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(false).build());
+        when(jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.ROOT)).thenReturn(Arrays.asList("0", "1", "2", "3"));
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/sharding/finished")).thenReturn(Collections.emptyList());
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
+        shardingService.shardingIfNecessary();
+        verify(jobNodeStorage).removeJobNodeIfExisted(ShardingNode.NEXT_JOB_INSTANCE_IP);
+    }
+    
+    @Test
     void assertShardingNecessaryWhenMonitorExecutionDisabledAndDecreaseShardingTotalCount() {
         when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
         when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);

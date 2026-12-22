@@ -177,6 +177,9 @@ public final class ShardingService {
         }
         waitingOtherShardingItemCompleted();
         increaseFencingToken();
+        // The sharding assignment decides the sharding items again, so the instance which the rotation of a single sharding job selected is cleared. It is cleared
+        // before the necessary flag is removed with the sharding result, so that an instance which sees no resharding reads no stale rotation.
+        jobNodeStorage.removeJobNodeIfExisted(ShardingNode.NEXT_JOB_INSTANCE_IP);
         JobConfiguration jobConfig = configService.load(false);
         int shardingTotalCount = jobConfig.getShardingTotalCount();
         log.debug("Job '{}' sharding begin.", jobName);

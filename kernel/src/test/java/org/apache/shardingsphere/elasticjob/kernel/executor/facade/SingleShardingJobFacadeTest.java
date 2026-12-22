@@ -41,6 +41,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionContextService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.ElasticJobListenerCaller;
@@ -112,8 +113,9 @@ class SingleShardingJobFacadeTest {
     }
     
     @Test
-    void assertIsNotExecutionFencedWhenItemIsRunByRotationOfSingleSharding() {
+    void assertIsNotExecutionFencedWhenItemIsAssignedBySingleSharding() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        when(shardingService.getShardingItemInstance(0)).thenReturn("127.0.0.1@-@0");
         long connectionVersion = singleShardingJobFacade.getRegistryCenterConnectionVersion();
         assertFalse(singleShardingJobFacade.isExecutionFenced(connectionVersion, 0));
         JobRegistry.getInstance().shutdown("test_job");
@@ -217,6 +219,26 @@ class SingleShardingJobFacadeTest {
         when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
         singleShardingJobFacade.registerRunCompleted();
         verify(jobNodeStorage).fillEphemeralJobNode("next-job-instance-ip", availJobInst.get(1).getServerIp());
+    }
+    
+    @Test
+    void assertIsAssignedBySharding() {
+        when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.NEXT_JOB_INSTANCE_IP)).thenReturn(null);
+        when(shardingService.getShardingItemInstance(0)).thenReturn("127.0.0.1@-@0");
+        assertThat(singleShardingJobFacade.isAssignedBySharding(0, "127.0.0.1@-@0"), is(true));
+        assertFalse(singleShardingJobFacade.isAssignedBySharding(0, "192.168.1.3@-@0"));
+    }
+    
+    @Test
+    void assertIsAssignedByRotationWhenRotationIsSet() {
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@0");
+        jobInstance.setServerIp("192.168.1.2");
+        JobRegistry.getInstance().addJobInstance("test_job", jobInstance);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
+        when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.NEXT_JOB_INSTANCE_IP)).thenReturn("192.168.1.2");
+        assertThat(singleShardingJobFacade.isAssignedBySharding(0, "127.0.0.1@-@0"), is(true));
+        when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.NEXT_JOB_INSTANCE_IP)).thenReturn("192.168.1.3");
+        assertFalse(singleShardingJobFacade.isAssignedBySharding(0, "127.0.0.1@-@0"));
     }
     
     @Test

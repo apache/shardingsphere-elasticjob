@@ -33,6 +33,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionContextService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
@@ -113,12 +114,25 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
     }
     
     /**
-     * The sharding item of a single sharding job is run by the instance which the rotation of the next job instance selects, and the sharding does not record it.
-     * So the rotation decides whether the local instance runs it, and the sharding does not fence the execution.
+     * Judge whether the sharding item of a single sharding job is assigned to the job instance.
+     *
+     * <p>
+     * The item is run by the instance which the rotation selects, once the rotation has been moved on at the completion of a run. Until then, and after a
+     * resharding has cleared the rotation, the sharding assignment decides.
+     * </p>
+     *
+     * @param shardingItem sharding item
+     * @param jobInstanceId job instance ID
+     * @return whether the sharding item is assigned to the job instance
      */
     @Override
     protected boolean isAssignedBySharding(final int shardingItem, final String jobInstanceId) {
-        return true;
+        String nextJobInstIP = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.NEXT_JOB_INSTANCE_IP);
+        if (StringUtils.isBlank(nextJobInstIP)) {
+            return super.isAssignedBySharding(shardingItem, jobInstanceId);
+        }
+        JobInstance jobInst = JobRegistry.getInstance().getJobInstance(configService.load(true).getJobName());
+        return null != jobInst && nextJobInstIP.equals(jobInst.getServerIp());
     }
     
     private void rotateNextJobInstanceIp() {
@@ -139,7 +153,7 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
         }
         if (nextIndex != null) {
             nextIndex = nextIndex >= availJobInst.size() ? 0 : nextIndex;
-            jobNodeStorage.fillEphemeralJobNode("next-job-instance-ip", availJobInst.get(nextIndex).getServerIp());
+            jobNodeStorage.fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, availJobInst.get(nextIndex).getServerIp());
         }
         
         if (log.isDebugEnabled()) {
@@ -173,7 +187,7 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
             shardingService.shardingIfNecessary();
             shardingItems = shardingService.getLocalShardingItems();
         } else {
-            nextJobInstIP = jobNodeStorage.getJobNodeDataDirectly("next-job-instance-ip");
+            nextJobInstIP = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.NEXT_JOB_INSTANCE_IP);
             if (StringUtils.isBlank(nextJobInstIP)) {
                 shardingService.shardingIfNecessary();
                 shardingItems = shardingService.getLocalShardingItems();
