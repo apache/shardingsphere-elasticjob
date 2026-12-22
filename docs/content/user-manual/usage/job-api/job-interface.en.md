@@ -142,7 +142,7 @@ execute from source : ejob, shardingContext : {"jobName":"scriptElasticDemoJob",
 
 If the property `executionTimeoutMillis` is configured, the thread executing a sharding item is interrupted when the sharding item is still running after the timeout.
 Java cannot stop a thread forcibly, so the job has to respond to the interruption, otherwise it keeps running and occupying its thread.
-Until the thread returns, the triggers of the job on this job instance are missed, so a job which ignores the interruption stops running on this instance until the blocking call returns.
+Until its thread returns, every trigger of the job on this instance is missed. So a job which ignores the interruption does not run again on this instance until then.
 For details, see [Configuration](/en/user-manual/configuration).
 
 Blocking operations such as `Thread.sleep()`, `Object.wait()` and `BlockingQueue.take()` throw `InterruptedException` when the thread is interrupted. Let it propagate out of the job.
@@ -165,8 +165,16 @@ public class MyElasticJob implements SimpleJob {
 
 ## Fencing Token
 
-`ShardingContext#getFencingToken()` returns the fencing token of the sharding item.
-It increases whenever the sharding items of the job are assigned again, by resharding or by failover, so an execution started later carries a larger token than the executions started before it.
+`ShardingContext#getFencingToken()` returns the fencing token of a sharding item. The token is a number which grows each time the sharding items of the job are assigned again, by resharding or by failover. So an execution started later has a larger token than the executions started before it.
 
-ElasticJob checks the token before it starts an execution, but it cannot stop an execution which is already running.
-Such an execution may still write after another instance has taken over its sharding item, so the downstream system must reject a write which carries a smaller token than the largest token it has accepted for the sharding item.
+ElasticJob checks the token before it starts an execution. It cannot stop an execution which is already running. Such an execution can still write after another instance has taken over its sharding item.
+
+So the downstream system must do the check itself. ElasticJob cannot do it for you.
+
+- Keep the largest token the downstream system has accepted for each sharding item.
+- Reject any write whose token is smaller than that.
+
+For example, a table keeps the largest token it has accepted for each sharding item:
+
+1. A write for item 2 carries token 7. The table accepts it and keeps 7.
+2. A slow execution of item 2 started before the item was taken over. It writes with token 6. The table rejects it, because 6 is smaller than 7.

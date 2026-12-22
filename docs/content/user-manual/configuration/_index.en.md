@@ -109,16 +109,23 @@ For example: `Amount of data acquired each time`, `Primary key of the job instan
 
 **failover:**
 
-When an instance goes offline while it holds a failed-over sharding item, another instance takes the item over without waiting for the reconciliation of the job:
+When an instance goes offline while it runs a sharding item, another instance takes that item over.
+Failover runs each sharding item at least once, so an item can run more than once. The job must be idempotent: running an item twice must have the same effect as running it once.
 
-- With `staticSharding` disabled, the instance leaving triggers resharding, which the job runs at its next execution.
-- With `staticSharding` enabled, the failover of the job takes the item over, which requires both `failover` and `monitorExecution`, see `staticSharding`. The reconciliation is not needed for it. It runs every `reconcileIntervalMinutes` minutes (`10` by default) to calibrate the consistency of the registry center.
+- With `staticSharding` disabled, the job reshards when the instance leaves. The new sharding takes effect at the next execution.
+- With `staticSharding` enabled, failover takes the item over. This requires both `failover` and `monitorExecution`, see `staticSharding`. Failover does not wait for reconcile, which is explained below.
 
-When an instance is shut down while some of its sharding items are queued and have not started, the items which are still assigned to it keep their `running` nodes if `failover` and `monitorExecution` are enabled, so the other instances take them over through failover. The items which have not started are not executed on the shut down instance.
+Reconcile is a periodic check. It runs every `reconcileIntervalMinutes` minutes (`10` by default). It reshards the job if some sharding items still belong to offline instances. It does not reshard a job which is already sharded with `staticSharding` enabled.
 
-When the registry center connection of an instance is re-established, the instance node is created again, so the other instances see the instance leave and join. With `staticSharding` disabled, the job is then resharded, and the fencing token of the executions increases.
+If an instance is shut down while some of its sharding items are queued and have not started, those items are handled as follows:
 
-On the Nacos registry center, the latches of leader election, failover and guarantee are local to the JVM, so they do not exclude job instances in other JVMs. The fencing token is not affected, as it is increased by a compare-and-set on the registry center.
+- With `failover` and `monitorExecution` both enabled, the items still assigned to the instance keep their `running` nodes. The other instances take them over by failover.
+- Otherwise, their `running` nodes are removed, so the other instances do not keep skipping these items.
+- In both cases, these items do not run on the instance which is shut down.
+
+When an instance gets its registry center connection back, it creates its instance node again. The instance node is the record which says the instance is online. So the other instances see the instance leave and join again. With `staticSharding` disabled, the job reshards. The fencing token of the executions then increases. The fencing token is a number which grows each time a sharding item is assigned again.
+
+On Nacos, the latches of leader election, failover and guarantee are local to one JVM (one Java process). A latch lets only one job instance run a task at a time. But on Nacos, a latch does not stop instances in other JVMs. The fencing token is not affected. ElasticJob increases it with a compare-and-set. Such an update succeeds only if the registry center still holds the value that ElasticJob read. See the [Nacos](/en/user-manual/configuration/registry-center/nacos) page.
 
 **monitorExecution:**
 
@@ -215,7 +222,13 @@ When a sharding item is still running after the timeout, ElasticJob:
 1. interrupts the thread executing the sharding item;
 2. records the sharding item as failed, with the timeout as the failure cause, in the event tracing, and reports the job execution with the `TASK_ERROR` status;
 3. calls the job error handler with a `JobExecutionTimeoutException` (in package `org.apache.shardingsphere.elasticjob.kernel.infra.exception`), which holds the sharding item and the timeout, and whose stack trace is the one of the thread executing the sharding item when the timeout elapsed, so that it shows where the job was stuck;
-4. stops waiting for the sharding item, so the job execution finishes without waiting for it. The running node of the sharding item and its failover are kept until its thread returns, so no execution on this job instance runs the sharding item again while its thread is still running. Until the thread returns, every trigger of the job on this job instance is missed, whether or not `monitorExecution` is enabled, as the thread may still run the sharding item. When `misfire` is enabled, the first execution after the thread has returned runs the missed execution once more, after its regular run.
+4. stops waiting for the sharding item, so the job execution finishes without waiting for it.
+
+The thread may still be running, so until it returns:
+
+- this instance does not run the sharding item again. The item's `running` node (the record of which instance runs it) and its failover record are kept until the thread returns;
+- every trigger of the job on this instance is missed, whether or not `monitorExecution` is enabled;
+- when `misfire` is enabled, the first execution after the thread returns runs the missed execution once more, after its regular run.
 
 When the timeout is enabled, all sharding items, even if the job has only one sharding item, are executed by the job executor thread pool instead of the scheduling thread. Without a timeout, a job with only one sharding item is still executed by the scheduling thread.
 With the timeout enabled, if the job is shut down with the `shutdown` method while an execution is not finished, its unfinished sharding items are interrupted (the ones still queued are not executed) and recorded as failed, and the job execution is reported with the `TASK_ERROR` status. The job error handler is not called for them. A sharding item which calls `shutdown` itself is only interrupted once the job has been shut down.
@@ -231,12 +244,12 @@ The result of a sharding item returning after its timeout is discarded: no execu
 | Script job | Interrupts the thread running the script, which makes the script executor destroy the script process. Child processes started by the script are not destroyed and may keep running. As long as a child process holds the standard output or standard error of the script, the thread running the script stays occupied until that child process ends, with the consequences described below. Start a long-running last command with `exec`, so that it is the process destroyed. |
 | HTTP job | The blocking read of the HTTP request cannot be interrupted. The sharding item is reported as timed out, but its thread keeps waiting for the response until `http.connect.timeout.milliseconds` or `http.read.timeout.milliseconds` elapses, so set them according to the execution timeout. |
 
-A job that does not respond to the interruption:
+A job which ignores the interruption:
 
-- keeps running in the background, and keeps occupying a thread of the job executor thread pool until it returns;
-- is not run again on this job instance until its thread returns, as described above. Another instance may take over the sharding item by failover in the meantime, so the job should be idempotent;
-- keeps the job marked as running on this job instance until its thread returns, even if the job no longer assigns the sharding item to this instance. Meanwhile a manual trigger or a failover on this instance is not run;
-- delays the following sharding items if it takes all the threads of the pool, such as the single thread of the `SINGLE_THREAD` thread pool. They wait in the queue of the pool, the timeout does not count their waiting time, and the job execution waits for them. If it takes every thread of the pool until it returns, the queued sharding items never start on this job instance. Use a thread pool with more threads, and make the job respond to the interruption.
+- keeps running in the background, and keeps one thread of the job executor thread pool busy until it returns;
+- does not run the sharding item again on this instance until its thread returns. Another instance may take the item over by failover in the meantime. The two runs can then overlap, so the job must be idempotent;
+- keeps the job marked as running on this instance until its thread returns. This holds even if the job no longer assigns the sharding item to this instance. Until then, manual triggers and failover on this instance are missed;
+- delays the following sharding items if it takes all the threads of the pool, such as the single thread of the `SINGLE_THREAD` thread pool. They wait in the queue of the pool. The timeout does not count their waiting time, and the job execution waits for them. If it holds every thread of the pool until it returns, the queued sharding items never start on this instance. Use a thread pool with more threads, and make the job respond to the interruption.
 
 Relationship with other features:
 
