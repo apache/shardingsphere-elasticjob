@@ -112,6 +112,8 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 - 未开启 `staticSharding` 时，实例下线会触发重新分片，作业在下一次执行时重新分片。
 - 开启 `staticSharding` 时，由作业的失效转移接管该分片项，这要求同时开启 `failover` 和 `monitorExecution`，参见 `staticSharding`。接管不依赖 reconcile，reconcile 每 `reconcileIntervalMinutes` 分钟运行一次（默认 `10` 分钟），只用于校准注册中心的一致性。
 
+实例关闭时，如果其中一些分片项已排队但尚未开始执行，且仍分配给该实例，并且 `failover` 与 `monitorExecution` 均已开启，这些分片项会保留 `running` 节点，由其他实例通过失效转移接管。尚未开始的分片项不会在已关闭的实例上执行。
+
 实例的注册中心连接重新建立后，会重新创建其实例节点，因此其他实例会看到该实例下线后又上线。未开启 `staticSharding` 时，作业随之重新分片，执行的 fencing token 增加。
 
 在 Nacos 注册中心上，选主、失效转移和 guarantee 的 latch 只在 JVM 内生效，不会排斥其他 JVM 中的作业实例。fencing token 不受影响，因为它通过注册中心上的 compare-and-set 递增。

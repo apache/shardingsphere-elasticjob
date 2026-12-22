@@ -114,6 +114,8 @@ When an instance goes offline while it holds a failed-over sharding item, anothe
 - With `staticSharding` disabled, the instance leaving triggers resharding, which the job runs at its next execution.
 - With `staticSharding` enabled, the failover of the job takes the item over, which requires both `failover` and `monitorExecution`, see `staticSharding`. The reconciliation is not needed for it. It runs every `reconcileIntervalMinutes` minutes (`10` by default) to calibrate the consistency of the registry center.
 
+When an instance is shut down while some of its sharding items are queued and have not started, the items which are still assigned to it keep their `running` nodes if `failover` and `monitorExecution` are enabled, so the other instances take them over through failover. The items which have not started are not executed on the shut down instance.
+
 When the registry center connection of an instance is re-established, the instance node is created again, so the other instances see the instance leave and join. With `staticSharding` disabled, the job is then resharded, and the fencing token of the executions increases.
 
 On the Nacos registry center, the latches of leader election, failover and guarantee are local to the JVM, so they do not exclude job instances in other JVMs. The fencing token is not affected, as it is increased by a compare-and-set on the registry center.
