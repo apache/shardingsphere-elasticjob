@@ -241,7 +241,7 @@ Relationship with other features:
 
 `dependencyMode` decides how the rounds of the upstream jobs gate the job. `JOB`, the default, waits until every sharding item of every upstream job has completed a round. `ITEM` lets each sharding item run once the sharding item with the same index in every upstream job has completed a round, so the job and its upstream jobs must have the same sharding total count.
 
-Triggering a dependent job manually runs only the sharding items which are ready. A job whose dependencies form a cycle, or which depends on itself, is rejected when it starts.
+Triggering a dependent job manually runs only the sharding items which are ready. A trigger which arrives while the job runs is kept and runs once the running execution completes, even when `misfire` is `false`. A job whose dependencies form a cycle, or which depends on itself, is rejected when it starts.
 
 ### Common Listener Configuration
 
