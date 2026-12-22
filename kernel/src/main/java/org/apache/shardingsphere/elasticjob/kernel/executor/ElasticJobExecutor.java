@@ -68,6 +68,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 /**
  * ElasticJob executor.
@@ -87,6 +88,9 @@ public final class ElasticJobExecutor {
     private final JobErrorHandlerReloader jobErrorHandlerReloader;
     
     private final Set<Thread> itemProcessingThreads = ConcurrentHashMap.newKeySet();
+    
+    // The executions of the sharding items which timed out while their threads were running them. The threads keep running them until they return.
+    private final Set<ShardingItemExecution> keptExecutions = ConcurrentHashMap.newKeySet();
     
     private final AtomicInteger rejectedTaskCount = new AtomicInteger();
     
@@ -144,11 +148,13 @@ public final class ElasticJobExecutor {
         ShardingContexts shardingContexts = jobFacade.getShardingContexts();
         jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_STAGING, String.format("Job '%s' execute begin.", jobConfig.getJobName()));
         Collection<Integer> shardingItems = shardingContexts.getShardingItemParameters().keySet();
-        // A sharding item which an earlier execution kept is still executing on its thread. The running nodes show it only when monitorExecution is enabled,
-        // so the trigger is missed on this job instance whether or not it is, as the thread may still run the sharding item.
-        boolean keptItemExecuting = isProcessingItems(Collections.emptySet());
+        // A sharding item which an earlier execution kept is still executing on its thread, so the trigger is missed on this job instance, and the misfire is set for
+        // the kept sharding items. The sharding context leaves out the sharding items with running nodes when monitorExecution is enabled, so they are not taken
+        // from it.
+        Set<Integer> keptItems = findKeptItems();
+        boolean keptItemExecuting = !keptItems.isEmpty();
         if (keptItemExecuting) {
-            jobFacade.setMisfire(shardingItems);
+            jobFacade.setMisfire(keptItems);
         }
         if (keptItemExecuting || jobFacade.misfireIfRunning(shardingItems)) {
             jobFacade.postJobMisfireEvent(new JobMisfireEvent(jobConfig.getJobName()));
@@ -173,8 +179,9 @@ public final class ElasticJobExecutor {
         Throwable runFailure = null;
         try {
             executeItems(jobConfig, shardingContexts, getExecutionSource(shardingContexts.getTaskId()), connectionVersion, runCompleted);
-            // Misfired executions are not started once the job is shut down, they are left to the next run of the job.
-            while (!isShuttingDown() && jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())) {
+            // Misfired executions are not started once the job is shut down, or while a kept sharding item is still executing on its thread, as they are left to
+            // the next run of the job, which starts them after the thread has returned.
+            while (!isShuttingDown() && findKeptItems().isEmpty() && jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())) {
                 jobFacade.clearMisfire(shardingContexts.getShardingItemParameters().keySet());
                 executeItems(jobConfig, shardingContexts, ExecutionSource.MISFIRE, connectionVersion, runCompleted);
             }
@@ -540,9 +547,18 @@ public final class ElasticJobExecutor {
         cause.setStackTrace(execution.getThread().getStackTrace());
         // A sharding item which has not started yet, for example as its fencing check is still running, is abandoned, so that its thread never runs it.
         // The execution is locked here, so it either starts before this, and is kept as it is executing, or does not start at all.
-        execution.abandonIfNotStarted();
+        // An execution which has started is kept until its thread returns, see findKeptItems().
+        if (!execution.abandonIfNotStarted()) {
+            keptExecutions.add(execution);
+        }
         execution.getFuture().cancel(true);
         reportFailure(execution, cause, itemErrorMessages);
+    }
+    
+    // The sharding items whose threads still run them after their timeouts. An execution is removed once its thread has returned.
+    private Set<Integer> findKeptItems() {
+        keptExecutions.removeIf(ShardingItemExecution::isReturned);
+        return keptExecutions.stream().map(ShardingItemExecution::getItem).collect(Collectors.toSet());
     }
     
     private void cancelUnfinished(final JobConfiguration jobConfig, final List<ShardingItemExecution> executions, final Map<Integer, String> itemErrorMessages) {

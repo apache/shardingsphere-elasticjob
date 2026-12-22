@@ -22,10 +22,8 @@ import org.apache.shardingsphere.elasticjob.test.e2e.raw.BaseE2ETest;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.concurrent.TimeUnit;
-
-import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 
 class ScheduleKeptShardingItemE2ETest extends BaseE2ETest {
     
@@ -45,7 +43,17 @@ class ScheduleKeptShardingItemE2ETest extends BaseE2ETest {
         // The execution times out, but its thread ignores the interruption, so the triggers which fire meanwhile are missed and nothing runs the sharding item again.
         Awaitility.await().during(3L, TimeUnit.SECONDS).atMost(10L, TimeUnit.SECONDS).until(() -> 1 == job.getExecutionCount());
         job.release();
-        // The next execution after the thread has returned runs the regular round and then the missed one, as misfire is enabled. A regular round alone gives 2.
-        Awaitility.await().atMost(15L, TimeUnit.SECONDS).untilAsserted(() -> assertThat(job.getExecutionCount(), greaterThanOrEqualTo(3)));
+        // The next execution after the thread has returned runs the regular round, and then the missed one right after it, as misfire is enabled.
+        Awaitility.await().atMost(15L, TimeUnit.SECONDS).until(() -> hasBackToBackExecutions(job.getStartMillis()));
+    }
+    
+    // Regular rounds are a second apart, so two executions which start less than half a second apart are a regular round and the misfired execution after it.
+    private static boolean hasBackToBackExecutions(final List<Long> startMillis) {
+        for (int i = 1; i < startMillis.size(); i++) {
+            if (500L > startMillis.get(i) - startMillis.get(i - 1)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

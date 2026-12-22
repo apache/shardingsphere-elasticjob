@@ -945,7 +945,31 @@ class ElasticJobExecutorTest {
         } finally {
             fenceCheckReleased.countDown();
         }
-        Awaitility.await().atMost(5L, TimeUnit.SECONDS).untilAsserted(() -> verify(jobItemExecutor, never()).process(any(), any(), any(), any()));
+        // The thread of the sharding item leaves the processing threads once it has returned from the fencing check, so it cannot process the item after that.
+        Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> !executor.isProcessingItems(Collections.emptySet()));
+        verify(jobItemExecutor, never()).process(any(), any(), any(), any());
+        awaitExecutorIdle(executor);
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertMisfireIsNotRunWhileKeptShardingItemIsStillExecuting() throws InterruptedException, ExecutionException, TimeoutException {
+        ShardingContexts shardingContexts = createSingleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        // A misfire is pending from triggers which were missed meanwhile, but the sharding item of this execution times out and its thread keeps running.
+        when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true);
+        StuckJob stuckJob = new StuckJob(false, 0);
+        doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
+        ElasticJobExecutor executor = createExecutorWithTimeout(50L, null);
+        try {
+            executor.execute();
+            assertTrue(stuckJob.awaitInterrupted());
+            // The misfired execution must wait for the thread to return, as it would run the sharding item on a second thread.
+            verify(jobItemExecutor, times(1)).process(any(), any(), any(), any());
+            verify(jobFacade, never()).clearMisfire(shardingContexts.getShardingItemParameters().keySet());
+        } finally {
+            stuckJob.release();
+        }
         awaitExecutorIdle(executor);
     }
     

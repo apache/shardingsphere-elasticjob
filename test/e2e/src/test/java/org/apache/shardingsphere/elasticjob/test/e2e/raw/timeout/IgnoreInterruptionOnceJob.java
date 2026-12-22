@@ -20,6 +20,8 @@ package org.apache.shardingsphere.elasticjob.test.e2e.raw.timeout;
 import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
 
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -27,10 +29,13 @@ public final class IgnoreInterruptionOnceJob implements SimpleJob {
     
     private final AtomicInteger executionCount = new AtomicInteger();
     
+    private final List<Long> startMillis = new CopyOnWriteArrayList<>();
+    
     private final CountDownLatch released = new CountDownLatch(1);
     
     @Override
     public void execute(final ShardingContext shardingContext) {
+        startMillis.add(System.currentTimeMillis());
         if (1 != executionCount.incrementAndGet()) {
             return;
         }
@@ -62,5 +67,14 @@ public final class IgnoreInterruptionOnceJob implements SimpleJob {
      */
     public int getExecutionCount() {
         return executionCount.get();
+    }
+    
+    /**
+     * Get the times at which the executions started.
+     *
+     * @return start times in milliseconds
+     */
+    public List<Long> getStartMillis() {
+        return startMillis;
     }
 }
