@@ -371,6 +371,31 @@ class JobSchedulerTest {
     }
     
     @Test
+    void assertPauseRestoredSchedulerWhenConnectionIsLostWhileNewSchedulerFails() throws SchedulerException {
+        stubJobConfiguration("paused_job");
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                // The connection is lost while the new scheduler starts, and the job node stays unreachable, so the new scheduler fails afterwards.
+                JobRegistry.getInstance().markRegistryCenterUnavailable("paused_job");
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("paused_job"));
+        Scheduler quartzScheduler = quartzSchedulersOf("paused_job").get(0);
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("paused_job")));
+            // The restored scheduler is paused, as the connection it was paused for has not been recovered, and the listener resumes it once it is recovered. The
+            // job has no trigger, so the pause is seen on the paused trigger groups of its Quartz scheduler.
+            assertTrue(quartzScheduler.getPausedTriggerGroups().contains(Scheduler.DEFAULT_GROUP));
+        } finally {
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
     void assertKeepConnectionStateRecordedWhileNewSchedulerFailsToStart() {
         stubJobConfiguration("connection_job");
         AtomicBoolean failNextWatch = new AtomicBoolean();

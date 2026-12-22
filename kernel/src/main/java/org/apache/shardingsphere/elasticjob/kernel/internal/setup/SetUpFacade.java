@@ -140,15 +140,35 @@ public final class SetUpFacade {
     /**
      * Deliver the registry state to the listeners which have been started again, which may have missed the events of the registry center while they were removed.
      *
-     * <p>The connection state is delivered as reconnected only if the job recorded it as unavailable and the job node is reachable now. A connection which was lost in
-     * between is delivered by the registry center once it is reconnected, so nothing is delivered for it. The instance, the server status and the configuration are
-     * delivered as well.</p>
+     * <p>When the job recorded the connection as unavailable, the connection state is delivered as reconnected if the job node is reachable now, and the restored
+     * scheduler is paused if it is not, as the connection was lost and is still lost. The instance, the server status and the configuration are delivered as well.</p>
      */
     public void replayRegistryState() {
-        if (!JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName).isPresent() && regCenter.isExisted("/" + jobName)) {
-            listenerManager.replayRegistryCenterReconnected(regCenter);
+        if (!JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName).isPresent()) {
+            replayUnavailableConnection();
         }
         listenerManager.replayChanges();
+    }
+    
+    // The connection was recorded as unavailable while the listeners were removed, so it is delivered as reconnected if the job node is reachable now, and the
+    // restored scheduler is paused if it is not.
+    private void replayUnavailableConnection() {
+        if (isRegistryCenterReachable()) {
+            listenerManager.replayRegistryCenterReconnected(regCenter);
+            return;
+        }
+        JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
+        if (null != jobScheduleController) {
+            jobScheduleController.pauseJob();
+        }
+    }
+    
+    private boolean isRegistryCenterReachable() {
+        try {
+            return regCenter.isExisted("/" + jobName);
+        } catch (final RegException ex) {
+            return false;
+        }
     }
     
     // The listener which was registered after a newer scheduler took the listeners over is removed. The listeners of the job are removed by the path, so the
