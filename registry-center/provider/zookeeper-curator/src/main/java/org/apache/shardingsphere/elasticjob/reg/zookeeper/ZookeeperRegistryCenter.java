@@ -344,9 +344,9 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     }
     
     /*
-     * ZooKeeper has no compare-and-delete on the data, so the value is read with the version of the node, and the node is deleted only if that version
-     * is still current. Any write to the node changes its version, so a write made after the read is not removed. A node which is deleted and created
-     * again in between may reach the same version, so the caller removes the nodes of another client only under a lock, see FailoverService.
+     * ZooKeeper has no compare-and-delete on the data, so the value is read with the version of the node, and the node is deleted only if that version is still current. Any write to the node changes
+     * its version, so a write made after the read is not removed. A node which is deleted and created again in between may reach the same version, so the caller removes the nodes of another client
+     * only under a lock, see FailoverService.
      */
     @Override
     public boolean removeIfEquals(final String key, final String expectedValue) {
