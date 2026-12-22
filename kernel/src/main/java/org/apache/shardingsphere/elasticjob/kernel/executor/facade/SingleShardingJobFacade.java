@@ -32,6 +32,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceSer
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionContextService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ItemFence;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
@@ -65,6 +66,9 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
     private final JobNodeStorage jobNodeStorage;
     
     private final InstanceService instanceService;
+    
+    // The fence of the sharding item when the run began, from which the rotation moves on at the completion of the run.
+    private volatile String fenceAtRunStart;
     
     public SingleShardingJobFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
                                    final TracingConfiguration<?> tracingConfig) {
@@ -115,31 +119,11 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
         rotateNextJobInstanceIp(localServerIp);
     }
     
-    /**
-     * Judge whether the sharding item of a single sharding job is assigned to the job instance.
-     *
-     * <p>
-     * The item is run by the instance which the rotation selects, once the rotation has been moved on at the completion of a run. Until then, and after a
-     * resharding has cleared the rotation, the sharding assignment decides.
-     * </p>
-     *
-     * @param shardingItem sharding item
-     * @param jobInstanceId job instance ID
-     * @return whether the sharding item is assigned to the job instance
-     */
-    @Override
-    protected boolean isAssignedBySharding(final int shardingItem, final String jobInstanceId) {
-        String nextJobInstIP = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.NEXT_JOB_INSTANCE_IP);
-        if (StringUtils.isBlank(nextJobInstIP)) {
-            return super.isAssignedBySharding(shardingItem, jobInstanceId);
-        }
-        JobInstance jobInst = JobRegistry.getInstance().getJobInstance(configService.load(true).getJobName());
-        return null != jobInst && nextJobInstIP.equals(jobInst.getServerIp());
-    }
-    
     // The rotation moves on from the local instance, which is the one the run was started on. The local instance is skipped even if it is still listed as
     // available, as it may be shutting down and no longer in the registry. When it is not listed, the rotation starts from the first available instance.
     // The rotation is left as it is when no other instance is available.
+    // The fence of the sharding item is moved from the value the run started with, by a compare-and-set. A resharding in between has changed the fence, so the
+    // rotation does not overwrite the assignment which the resharding has made.
     private void rotateNextJobInstanceIp(final String localServerIp) {
         JobConfiguration jobConfig = configService.load(true);
         if (null == localServerIp) {
@@ -156,8 +140,14 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
             }
         }
         for (int i = 0; i < size; i++) {
-            String nextServerIp = availJobInst.get((start + i) % size).getServerIp();
+            JobInstance next = availJobInst.get((start + i) % size);
+            String nextServerIp = next.getServerIp();
             if (!nextServerIp.equals(localServerIp)) {
+                long fencingToken = shardingService.increaseFencingToken();
+                if (!jobNodeStorage.compareAndSetJobNode(ShardingNode.getFenceNode(0), fenceAtRunStart, ItemFence.format(fencingToken, next.getJobInstanceId()), false)) {
+                    log.warn("Job '{}' is not rotated, as its sharding item has been assigned again since the run began.", jobConfig.getJobName());
+                    return;
+                }
                 jobNodeStorage.fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, nextServerIp);
                 if (log.isDebugEnabled()) {
                     log.debug("job name: {}, next server IP: {}, sharding total count: {}",
@@ -176,6 +166,8 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
     @Override
     public ShardingContexts getShardingContexts() {
         JobConfiguration jobConfig = configService.load(true);
+        // Read before the sharding of the run, so that a resharding of the run also keeps the rotation from overwriting its assignment.
+        fenceAtRunStart = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getFenceNode(0));
         boolean isFailover = jobConfig.isFailover();
         if (isFailover) {
             List<Integer> failoverShardingItems = failoverService.getLocalFailoverItems();

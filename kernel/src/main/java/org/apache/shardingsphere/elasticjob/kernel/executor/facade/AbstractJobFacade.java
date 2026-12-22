@@ -35,6 +35,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceNod
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerStatus;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ItemFence;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionContextService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
@@ -145,39 +146,63 @@ abstract class AbstractJobFacade implements JobFacade {
      * Register job completed.
      *
      * @param shardingContexts sharding contexts
+     * @param jobInstanceId job instance which ran the sharding items, or null if it was not registered when they began
      */
     @Override
-    public void registerJobCompleted(final ShardingContexts shardingContexts) {
-        runThenCompleteFailover(shardingContexts, () -> executionService.registerJobCompleted(shardingContexts));
+    public void registerJobCompleted(final ShardingContexts shardingContexts, final String jobInstanceId) {
+        runThenCompleteFailover(shardingContexts, jobInstanceId, () -> executionService.registerJobCompleted(shardingContexts, jobInstanceId));
     }
     
     /**
      * Register sharding items completed, while the job is still running on other sharding items.
      *
      * @param shardingContexts sharding contexts of the sharding items which have completed
+     * @param jobInstanceId job instance which ran the sharding items, or null if it was not registered when they began
      */
     @Override
-    public void registerShardingItemsCompleted(final ShardingContexts shardingContexts) {
-        runThenCompleteFailover(shardingContexts, () -> executionService.registerShardingItemsCompleted(shardingContexts));
+    public void registerShardingItemsCompleted(final ShardingContexts shardingContexts, final String jobInstanceId) {
+        runThenCompleteFailover(shardingContexts, jobInstanceId, () -> executionService.registerShardingItemsCompleted(shardingContexts, jobInstanceId));
+    }
+    
+    /**
+     * Register the running node of a sharding item, as the sharding item starts.
+     *
+     * @param item sharding item
+     * @param jobInstanceId job instance which starts the sharding item
+     * @return whether the running node is registered
+     */
+    @Override
+    public boolean registerRunningNode(final int item, final String jobInstanceId) {
+        return executionService.registerRunningNode(item, jobInstanceId);
+    }
+    
+    /**
+     * Get the fencing token of the job, which the sharding items carry from now on.
+     *
+     * @return fencing token
+     */
+    @Override
+    public long getFencingToken() {
+        return shardingService.getFencingToken();
     }
     
     // The items have run, so their failover is completed even if the registry center fails the removal of their running nodes. A failure of the completion
     // does not hide the failure of the removal, which is the one reported.
-    private void runThenCompleteFailover(final ShardingContexts shardingContexts, final Runnable runningNodesRemoval) {
+    private void runThenCompleteFailover(final ShardingContexts shardingContexts, final String jobInstanceId, final Runnable runningNodesRemoval) {
         try {
             runningNodesRemoval.run();
             // CHECKSTYLE:OFF
         } catch (final RuntimeException | Error ex) {
             // CHECKSTYLE:ON
-            completeFailoverAfterFailure(shardingContexts, ex);
+            completeFailoverAfterFailure(shardingContexts, jobInstanceId, ex);
             throw ex;
         }
-        completeFailover(shardingContexts);
+        completeFailover(shardingContexts, jobInstanceId);
     }
     
-    private void completeFailoverAfterFailure(final ShardingContexts shardingContexts, final Throwable failure) {
+    private void completeFailoverAfterFailure(final ShardingContexts shardingContexts, final String jobInstanceId, final Throwable failure) {
         try {
-            completeFailover(shardingContexts);
+            completeFailover(shardingContexts, jobInstanceId);
             // CHECKSTYLE:OFF
         } catch (final RuntimeException | Error ex) {
             // CHECKSTYLE:ON
@@ -185,9 +210,9 @@ abstract class AbstractJobFacade implements JobFacade {
         }
     }
     
-    private void completeFailover(final ShardingContexts shardingContexts) {
+    private void completeFailover(final ShardingContexts shardingContexts, final String jobInstanceId) {
         if (configService.load(true).isFailover()) {
-            failoverService.updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
+            failoverService.updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet(), jobInstanceId);
         }
     }
     
@@ -306,16 +331,17 @@ abstract class AbstractJobFacade implements JobFacade {
      * Judge whether an execution of a sharding item is fenced, so that the sharding item must not run.
      *
      * <p>
-     * The sharding item is fenced if the registry center connection has changed since the execution began, or if it is assigned to neither the local job
-     * instance by sharding nor by failover.
+     * The sharding item is fenced if the registry center connection has changed since the execution began, if its latest assignment, by sharding or by failover,
+     * is not to the local job instance, or if it has been assigned again since the execution's fencing token was read.
      * </p>
      *
      * @param connectionVersion version of the registry center connection when the execution began
      * @param shardingItem sharding item
+     * @param fencingToken fencing token which the execution carries
      * @return whether the execution of the sharding item is fenced
      */
     @Override
-    public boolean isExecutionFenced(final long connectionVersion, final int shardingItem) {
+    public boolean isExecutionFenced(final long connectionVersion, final int shardingItem, final long fencingToken) {
         if (UNAVAILABLE_CONNECTION_VERSION == connectionVersion || connectionVersion != getRegistryCenterConnectionVersion()) {
             return true;
         }
@@ -323,23 +349,11 @@ abstract class AbstractJobFacade implements JobFacade {
         if (null == jobInstance) {
             return true;
         }
-        String jobInstanceId = jobInstance.getJobInstanceId();
-        String failoverInstance = failoverService.getFailoverInstance(shardingItem);
-        // A sharding item which is failing over belongs to the instance which takes it over, whatever the sharding has assigned it to.
-        boolean fenced = null == failoverInstance ? !isAssignedBySharding(shardingItem, jobInstanceId) : !jobInstanceId.equals(failoverInstance);
-        // The connection may change while the owner is read, so the version is checked again after it, and a change in between fences the execution as well.
+        // The owner and the token are read in one step, so they belong to the same assignment.
+        ItemFence fence = shardingService.getItemFence(shardingItem);
+        boolean fenced = !jobInstance.getJobInstanceId().equals(fence.getJobInstanceId()) || fence.getFencingToken() > fencingToken;
+        // The connection may change while the fence is read, so the version is checked again after it, and a change in between fences the execution as well.
         return fenced || connectionVersion != getRegistryCenterConnectionVersion();
-    }
-    
-    /**
-     * Judge whether the sharding item is assigned to the job instance by sharding.
-     *
-     * @param shardingItem sharding item
-     * @param jobInstanceId job instance ID
-     * @return whether the sharding item is assigned to the job instance by sharding
-     */
-    protected boolean isAssignedBySharding(final int shardingItem, final String jobInstanceId) {
-        return jobInstanceId.equals(shardingService.getShardingItemInstance(shardingItem));
     }
     
     /**

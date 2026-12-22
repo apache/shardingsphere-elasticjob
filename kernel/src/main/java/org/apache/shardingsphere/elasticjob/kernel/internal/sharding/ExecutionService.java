@@ -52,124 +52,79 @@ public final class ExecutionService {
     /**
      * Register job begin.
      * 
+     * <p>
+     * The running nodes are not written here. Each sharding item writes its own running node as it starts, see {@link #registerRunningNode(int, String)}.
+     * </p>
+     * 
      * @param shardingContexts sharding contexts
      */
     public void registerJobBegin(final ShardingContexts shardingContexts) {
         JobRegistry.getInstance().setJobRunning(jobName, true);
-        try {
-            writeRunningNodes(shardingContexts);
-            // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
-            // CHECKSTYLE:ON
-            // The execution does not begin when the registry center fails the writes. The running state is reset by the executor which ends the execution, so the job is
-            // not left running, as a running job can neither fail over nor be triggered manually, and its running nodes are not cleared on reconnection.
-            throw ex;
-        }
-    }
-    
-    private void writeRunningNodes(final ShardingContexts shardingContexts) {
-        JobConfiguration jobConfig = configService.load(true);
-        if (!jobConfig.isMonitorExecution()) {
-            return;
-        }
-        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
-        if (null == jobInstance) {
-            return;
-        }
-        String jobInstanceId = jobInstance.getJobInstanceId();
-        List<Integer> candidateItems = new ArrayList<>(shardingContexts.getShardingItemParameters().size());
-        try {
-            for (int each : shardingContexts.getShardingItemParameters().keySet()) {
-                // A write which fails may have taken effect, so the item is a candidate for the release before it is written.
-                candidateItems.add(each);
-                if (jobConfig.isFailover()) {
-                    jobNodeStorage.fillJobNode(ShardingNode.getRunningNode(each), jobInstanceId);
-                } else {
-                    jobNodeStorage.fillEphemeralJobNode(ShardingNode.getRunningNode(each), jobInstanceId);
-                }
-            }
-            // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
-            // CHECKSTYLE:ON
-            // The execution does not begin, so the running nodes which may have been written are released, as far as they still belong to this job instance.
-            releaseCandidateRunningNodes(candidateItems, jobInstanceId, ex);
-            throw ex;
-        }
-    }
-    
-    // The interruption is cleared for the registry center calls, as in the release of a running node, and restored afterwards.
-    private void releaseCandidateRunningNodes(final List<Integer> items, final String jobInstanceId, final RuntimeException failure) {
-        boolean interrupted = Thread.interrupted();
-        try {
-            for (int each : items) {
-                try {
-                    releaseRunningNodeIfOwned(each, jobInstanceId);
-                    // CHECKSTYLE:OFF
-                } catch (final RuntimeException suppressed) {
-                    // CHECKSTYLE:ON
-                    failure.addSuppressed(suppressed);
-                }
-            }
-        } finally {
-            if (interrupted) {
-                Thread.currentThread().interrupt();
-            }
-        }
     }
     
     /**
      * Register job completed.
      * 
      * @param shardingContexts sharding contexts
+     * @param jobInstanceId job instance which ran the sharding items, or null if it was not registered when they began
      */
-    public void registerJobCompleted(final ShardingContexts shardingContexts) {
+    public void registerJobCompleted(final ShardingContexts shardingContexts, final String jobInstanceId) {
         // The running state is reset by the executor which ends the execution, as it may belong to another execution of the job in this JVM.
-        removeRunningNodes(shardingContexts);
+        removeRunningNodes(shardingContexts, jobInstanceId);
     }
     
     /**
      * Register sharding items completed, while the job is still running on other sharding items, so the job stays running.
      * 
      * @param shardingContexts sharding contexts of the sharding items which have completed
+     * @param jobInstanceId job instance which ran the sharding items, or null if it was not registered when they began
      */
-    public void registerShardingItemsCompleted(final ShardingContexts shardingContexts) {
-        removeRunningNodes(shardingContexts);
+    public void registerShardingItemsCompleted(final ShardingContexts shardingContexts, final String jobInstanceId) {
+        removeRunningNodes(shardingContexts, jobInstanceId);
+    }
+    
+    /**
+     * Register the running node of a sharding item, as the sharding item starts.
+     *
+     * <p>
+     * The node is set only over the value which the registry center holds when it is written, so a node which another job instance has written since it was
+     * read is not overwritten. A node which has been left behind by an earlier execution is overwritten, as it is read before.
+     * </p>
+     *
+     * @param item sharding item
+     * @param jobInstanceId job instance which starts the sharding item
+     * @return whether the running node is registered
+     */
+    public boolean registerRunningNode(final int item, final String jobInstanceId) {
+        String runningNode = ShardingNode.getRunningNode(item);
+        String current = jobNodeStorage.getJobNodeDataDirectly(runningNode);
+        // A running node is persistent when failover is enabled, so that it survives the session of the job instance, and ephemeral otherwise.
+        return jobNodeStorage.compareAndSetJobNode(runningNode, current, jobInstanceId, !configService.load(true).isFailover());
     }
     
     /**
      * Release the running node of a sharding item, if it still belongs to the job instance.
      * 
      * <p>
-     * The check and the removal are not atomic, as the {@code RegistryCenter} API has no conditional removal. If another instance takes the item over between
-     * them, its running node may be removed by this call. The window is small, but it is real. A job which is created again in the same JVM has the same job
-     * instance ID, so a running node of an execution of the old job is owned by the new one as well.
+     * The check and the removal are one step of the registry center, so a running node which another instance has written in the meantime is not removed.
      * </p>
      * 
      * @param item sharding item
      * @param jobInstanceId job instance which had the sharding item running
      */
     public void releaseRunningNodeIfOwned(final int item, final String jobInstanceId) {
-        String runningNode = ShardingNode.getRunningNode(item);
-        if (jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(runningNode))) {
-            jobNodeStorage.removeJobNodeIfExisted(runningNode);
-        }
+        jobNodeStorage.compareAndRemoveJobNode(ShardingNode.getRunningNode(item), jobInstanceId);
     }
     
-    private void removeRunningNodes(final ShardingContexts shardingContexts) {
-        if (!configService.load(true).isMonitorExecution()) {
+    // Without a job instance, the job was not registered when its sharding items began, so no running node of them was written by it.
+    private void removeRunningNodes(final ShardingContexts shardingContexts, final String jobInstanceId) {
+        if (!configService.load(true).isMonitorExecution() || null == jobInstanceId) {
             return;
         }
-        // The running node of a sharding item may belong to another instance by now, if the item has been taken over, so it is removed only if it belongs to
-        // this job instance. Without a job instance the job is shut down, and its running nodes are removed as they are.
-        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
         RuntimeException failure = null;
         for (int each : shardingContexts.getShardingItemParameters().keySet()) {
             try {
-                if (null == jobInstance) {
-                    jobNodeStorage.removeJobNodeIfExisted(ShardingNode.getRunningNode(each));
-                } else {
-                    releaseRunningNodeIfOwned(each, jobInstance.getJobInstanceId());
-                }
+                releaseRunningNodeIfOwned(each, jobInstanceId);
                 // CHECKSTYLE:OFF
             } catch (final RuntimeException ex) {
                 // CHECKSTYLE:ON

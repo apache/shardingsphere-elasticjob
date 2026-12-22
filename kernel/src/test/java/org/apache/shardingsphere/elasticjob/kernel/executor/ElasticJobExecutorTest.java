@@ -143,6 +143,8 @@ class ElasticJobExecutorTest {
         jobConfig = createJobConfiguration();
         when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(jobConfig);
         when(jobFacade.getJobRuntimeService()).thenReturn(jobRuntimeService);
+        // The running node of a sharding item is registered as it starts, which the tests which do not check it leave to succeed.
+        lenient().when(jobFacade.registerRunningNode(anyInt(), any())).thenReturn(true);
         elasticJobExecutor = new ElasticJobExecutor(fooJob, jobConfig, jobFacade);
         ReflectionUtils.setFieldValue(elasticJobExecutor, "jobItemExecutor", jobItemExecutor);
     }
@@ -174,7 +176,7 @@ class ElasticJobExecutorTest {
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         when(jobFacade.getRegistryCenterConnectionVersion()).thenReturn(7L);
         elasticJobExecutor.execute();
-        verify(jobFacade).isExecutionFenced(7L, shardingContexts.getShardingItemParameters().keySet().iterator().next());
+        verify(jobFacade).isExecutionFenced(eq(7L), eq(shardingContexts.getShardingItemParameters().keySet().iterator().next()), anyLong());
         verify(jobItemExecutor).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
     }
     
@@ -182,7 +184,7 @@ class ElasticJobExecutorTest {
     void assertExecuteDoesNotRunFencedShardingItem() {
         ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
         prepareForIsNotMisfire(jobFacade, shardingContexts);
-        when(jobFacade.isExecutionFenced(anyLong(), anyInt())).thenReturn(true);
+        when(jobFacade.isExecutionFenced(anyLong(), anyInt(), anyLong())).thenReturn(true);
         elasticJobExecutor.execute();
         verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
         verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), anyString());
@@ -192,10 +194,10 @@ class ElasticJobExecutorTest {
     void assertExecuteDoesNotRegisterJobCompletedForFencedShardingItem() {
         ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
         prepareForIsNotMisfire(jobFacade, shardingContexts);
-        when(jobFacade.isExecutionFenced(anyLong(), anyInt())).thenReturn(true);
+        when(jobFacade.isExecutionFenced(anyLong(), anyInt(), anyLong())).thenReturn(true);
         elasticJobExecutor.execute();
         // The running node of a fenced sharding item may belong to another instance by now, so the job must not remove the nodes of all its items.
-        verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+        verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
         verify(jobFacade, never()).registerRunCompleted(any());
     }
     
@@ -221,8 +223,8 @@ class ElasticJobExecutorTest {
     void assertExecuteResetsJobRunningWhenRegisteringCompletedItemsFails() {
         ShardingContexts shardingContexts = createMultipleShardingContexts();
         prepareForIsNotMisfire(jobFacade, shardingContexts);
-        when(jobFacade.isExecutionFenced(anyLong(), eq(1))).thenReturn(true);
-        doThrow(new IllegalStateException("The registry center is unavailable.")).when(jobFacade).registerShardingItemsCompleted(any());
+        when(jobFacade.isExecutionFenced(anyLong(), eq(1), anyLong())).thenReturn(true);
+        doThrow(new IllegalStateException("The registry center is unavailable.")).when(jobFacade).registerShardingItemsCompleted(any(), any());
         JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), true);
         try {
             assertThrows(IllegalStateException.class, () -> elasticJobExecutor.execute());
@@ -259,7 +261,7 @@ class ElasticJobExecutorTest {
         ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         when(jobFacade.getRegistryCenterConnectionVersion()).thenReturn(0L, 1L);
-        when(jobFacade.isExecutionFenced(anyLong(), anyInt())).thenReturn(true);
+        when(jobFacade.isExecutionFenced(anyLong(), anyInt(), anyLong())).thenReturn(true);
         elasticJobExecutor.execute();
         // Another instance may have written the running nodes of the sharding items since the execution began, so they are not overwritten, and the items do not run.
         verify(jobFacade, never()).registerJobBegin(shardingContexts);
@@ -318,7 +320,7 @@ class ElasticJobExecutorTest {
         ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         when(jobFacade.getRegistryCenterConnectionVersion()).thenReturn(JobFacade.UNAVAILABLE_CONNECTION_VERSION);
-        when(jobFacade.isExecutionFenced(anyLong(), anyInt())).thenReturn(true);
+        when(jobFacade.isExecutionFenced(anyLong(), anyInt(), anyLong())).thenReturn(true);
         elasticJobExecutor.execute();
         // The running nodes cannot be written while the registry center is unavailable, and the sharding items of the execution are fenced.
         verify(jobFacade, never()).registerJobBegin(shardingContexts);
@@ -487,7 +489,7 @@ class ElasticJobExecutorTest {
             verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), argThat(msg -> isValidErrorMessage(msg, shardingContexts)));
             verify(jobFacade).registerJobBegin(shardingContexts);
             verify(jobItemExecutor, times(shardingContexts.getShardingTotalCount())).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
-            verify(jobFacade).registerJobCompleted(shardingContexts);
+            verify(jobFacade).registerJobCompleted(eq(shardingContexts), any());
         }
     }
     
@@ -588,7 +590,7 @@ class ElasticJobExecutorTest {
         verify(jobFacade).misfireIfRunning(shardingContexts.getShardingItemParameters().keySet());
         verify(jobFacade, times(2)).registerJobBegin(shardingContexts);
         verify(jobItemExecutor, times(4)).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
-        verify(jobFacade, times(2)).registerJobCompleted(shardingContexts);
+        verify(jobFacade, times(2)).registerJobCompleted(eq(shardingContexts), any());
     }
     
     @Test
@@ -621,9 +623,9 @@ class ElasticJobExecutorTest {
         when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true, false);
         elasticJobExecutor.execute();
         InOrder inOrder = inOrder(jobFacade);
-        inOrder.verify(jobFacade).registerJobCompleted(shardingContexts);
+        inOrder.verify(jobFacade).registerJobCompleted(eq(shardingContexts), any());
         inOrder.verify(jobFacade).clearMisfire(shardingContexts.getShardingItemParameters().keySet());
-        inOrder.verify(jobFacade).registerJobCompleted(shardingContexts);
+        inOrder.verify(jobFacade).registerJobCompleted(eq(shardingContexts), any());
         inOrder.verify(jobFacade).registerRunCompleted(any());
         verify(jobFacade).registerRunCompleted(any());
     }
@@ -632,7 +634,7 @@ class ElasticJobExecutorTest {
     void assertRegisterRunCompletedOnceWhenNoMisfire() {
         prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
         elasticJobExecutor.execute();
-        verify(jobFacade).registerJobCompleted(any(ShardingContexts.class));
+        verify(jobFacade).registerJobCompleted(any(ShardingContexts.class), any());
         verify(jobFacade).registerRunCompleted(any());
     }
     
@@ -655,7 +657,7 @@ class ElasticJobExecutorTest {
         doAnswer(invocation -> {
             JobRegistry.getInstance().shutdown("test_job");
             return null;
-        }).when(jobFacade).registerJobCompleted(any());
+        }).when(jobFacade).registerJobCompleted(any(), any());
         try {
             elasticJobExecutor.execute();
         } finally {
@@ -682,7 +684,7 @@ class ElasticJobExecutorTest {
         doThrow(new JobSystemException("error handler failure")).when(jobErrorHandler).handleException(any(), any());
         ElasticJobExecutor executor = createExecutorWithTimeout(0L, null);
         assertThrows(JobSystemException.class, executor::execute);
-        verify(jobFacade).registerJobCompleted(shardingContexts);
+        verify(jobFacade).registerJobCompleted(eq(shardingContexts), any());
         // The run is registered even though the execution has thrown, so that the rotation of a single sharding job moves on.
         verify(jobFacade).registerRunCompleted(any());
     }
@@ -794,7 +796,7 @@ class ElasticJobExecutorTest {
         assertThat(actualThread.get(), not(Thread.currentThread()));
         assertThat(actualThread.get().getName(), startsWith("elasticjob-test_job"));
         verify(jobFacade).postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, "");
-        verify(jobFacade).registerJobCompleted(shardingContexts);
+        verify(jobFacade).registerJobCompleted(eq(shardingContexts), any());
         verify(jobErrorHandler, never()).handleException(any(), any());
         List<JobExecutionEvent> completeEvents = getPostedCompleteEvents();
         assertThat(completeEvents.size(), is(1));
@@ -822,7 +824,7 @@ class ElasticJobExecutorTest {
         createExecutorWithTimeout(60_000L, null).execute();
         verify(jobErrorHandler).handleException("test_job", expectedCause);
         verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), argThat(message -> message.startsWith("{0=java.lang.IllegalStateException: job failure")));
-        verify(jobFacade).registerJobCompleted(shardingContexts);
+        verify(jobFacade).registerJobCompleted(eq(shardingContexts), any());
         List<JobExecutionEvent> completeEvents = getPostedCompleteEvents();
         assertThat(completeEvents.size(), is(1));
         assertFalse(completeEvents.get(0).isSuccess());
@@ -838,7 +840,7 @@ class ElasticJobExecutorTest {
         ElasticJobExecutor executor = createExecutorWithTimeout(60_000L, null);
         assertThrows(JobSystemException.class, executor::execute);
         verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), anyString());
-        verify(jobFacade).registerJobCompleted(shardingContexts);
+        verify(jobFacade).registerJobCompleted(eq(shardingContexts), any());
         // The run is still registered, so that the rotation of a single sharding job moves on even though the execution has thrown.
         verify(jobFacade).registerRunCompleted(any());
         verify(jobFacade, never()).afterJobExecuted(shardingContexts);
@@ -855,7 +857,7 @@ class ElasticJobExecutorTest {
         assertDoesNotThrow(executor::execute);
         verify(jobErrorHandler, times(2)).handleException(any(), any());
         verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), anyString());
-        verify(jobFacade).registerJobCompleted(shardingContexts);
+        verify(jobFacade).registerJobCompleted(eq(shardingContexts), any());
         verify(jobFacade).failoverIfNecessary();
         verify(jobFacade).afterJobExecuted(shardingContexts);
     }
@@ -873,7 +875,7 @@ class ElasticJobExecutorTest {
             assertDoesNotThrow(executor::execute);
             assertTrue(stuckJob.awaitInterrupted());
             assertThat(getHandledTimeoutExceptions().stream().map(JobExecutionTimeoutException::getShardingItem).collect(Collectors.toList()), containsInAnyOrder(0, 1));
-            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+            verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
             verify(jobFacade).failoverIfNecessary();
             verify(jobFacade).afterJobExecuted(shardingContexts);
         } finally {
@@ -893,8 +895,8 @@ class ElasticJobExecutorTest {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
             // The thread of the sharding item keeps running, so the sharding item is kept, and neither the job nor the sharding item is completed yet.
-            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
-            verify(jobFacade, never()).registerShardingItemsCompleted(any());
+            verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
+            verify(jobFacade, never()).registerShardingItemsCompleted(any(), any());
             verify(jobFacade).afterJobExecuted(shardingContexts);
             verify(jobFacade, never()).postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, "");
             verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR),
@@ -928,8 +930,8 @@ class ElasticJobExecutorTest {
             try {
                 executor.execute();
                 assertTrue(stuckJob.awaitInterrupted());
-                verify(jobFacade, never()).registerJobCompleted(shardingContexts);
-                verify(jobFacade, never()).registerShardingItemsCompleted(any());
+                verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
+                verify(jobFacade, never()).registerShardingItemsCompleted(any(), any());
                 verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
                 verify(jobFacade, never()).updateFailoverCompleteIfOwned(anyInt(), anyString());
                 // The thread still runs the sharding item, so the job is still running, and nobody runs the sharding item while its running node exists.
@@ -1071,7 +1073,7 @@ class ElasticJobExecutorTest {
         CountDownLatch fenceCheckStarted = new CountDownLatch(1);
         CountDownLatch fenceCheckReleased = new CountDownLatch(1);
         // The fencing check, which is made before the sharding item starts, outlasts the timeout, and its thread does not stop for the interruption.
-        when(jobFacade.isExecutionFenced(anyLong(), anyInt())).thenAnswer(invocation -> {
+        when(jobFacade.isExecutionFenced(anyLong(), anyInt(), anyLong())).thenAnswer(invocation -> {
             fenceCheckStarted.countDown();
             Uninterruptibles.awaitUninterruptibly(fenceCheckReleased);
             return false;
@@ -1082,7 +1084,7 @@ class ElasticJobExecutorTest {
             assertTrue(fenceCheckStarted.await(5L, TimeUnit.SECONDS));
             assertThat(getHandledTimeoutExceptions().get(0).getShardingItem(), is(0));
             // The sharding item was abandoned by its timeout, so it is never run, and the job is not completed as if it had run.
-            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+            verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
         } finally {
             fenceCheckReleased.countDown();
         }
@@ -1167,8 +1169,8 @@ class ElasticJobExecutorTest {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
             // Sharding item 1 has returned, so it is completed, while sharding item 0 keeps running, so the job is not completed.
-            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
-            verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(1))));
+            verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
+            verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(1))), any());
             verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR),
                     argThat(message -> message.startsWith("{0=") && message.contains("timed out after 300 milliseconds") && !message.contains(", 1=")));
             Map<Integer, JobExecutionEvent> completeEvents = getPostedCompleteEvents().stream().collect(Collectors.toMap(JobExecutionEvent::getShardingItem, each -> each));
@@ -1196,8 +1198,8 @@ class ElasticJobExecutorTest {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
             // Both sharding items keep running, so neither is completed yet.
-            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
-            verify(jobFacade, never()).registerShardingItemsCompleted(any());
+            verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
+            verify(jobFacade, never()).registerShardingItemsCompleted(any(), any());
             verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), argThat(message -> message.contains("0=") && message.contains(", 1=")));
             assertThat(getPostedCompleteEvents().stream().filter(each -> !each.isSuccess()).count(), is(2L));
             assertThat(getHandledTimeoutExceptions().stream().map(JobExecutionTimeoutException::getShardingItem).collect(Collectors.toList()), containsInAnyOrder(0, 1));
@@ -1411,12 +1413,12 @@ class ElasticJobExecutorTest {
         executeThread.start();
         try {
             assertTrue(timeoutHandled.await(5L, TimeUnit.SECONDS));
-            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+            verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
             slowErrorHandlerReleased.countDown();
             executeThread.join(TimeUnit.SECONDS.toMillis(5L));
             assertFalse(executeThread.isAlive());
             // The timed out sharding item is still running, so the job is not completed while it runs, whether the failed one has returned yet or not.
-            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+            verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
             verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), argThat(message -> message.contains("0=") && message.contains("1=")));
         } finally {
             slowErrorHandlerReleased.countDown();
@@ -1448,8 +1450,8 @@ class ElasticJobExecutorTest {
             assertTrue(stuckJob.awaitInterrupted());
             assertTrue(JobRegistry.getInstance().isJobRunning(shardingContexts.getJobName()), "the sharding item is still executing, so the job is still running");
             // The sharding item has not returned, so it keeps its running node and nothing is reported as completed.
-            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
-            verify(jobFacade, never()).registerShardingItemsCompleted(any());
+            verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
+            verify(jobFacade, never()).registerShardingItemsCompleted(any(), any());
             verify(jobFacade, never()).postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, "");
             verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), argThat(message -> message.startsWith("{0=java.lang.InterruptedException")));
             List<JobExecutionEvent> completeEvents = getPostedCompleteEvents();
@@ -1497,7 +1499,7 @@ class ElasticJobExecutorTest {
         try {
             assertThrows(JobSystemException.class, executor::execute);
             assertTrue(stuckJob.awaitInterrupted());
-            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+            verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
             verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), anyString());
         } finally {
             stuckJob.release();
@@ -1521,7 +1523,7 @@ class ElasticJobExecutorTest {
         doAnswer(invocation -> {
             registrationInterrupted.set(Thread.currentThread().isInterrupted());
             return null;
-        }).when(jobFacade).registerShardingItemsCompleted(any());
+        }).when(jobFacade).registerShardingItemsCompleted(any(), any());
         AtomicBoolean interruptedStatusRestored = new AtomicBoolean();
         Thread executeThread = new Thread(() -> {
             elasticJobExecutor.execute();
@@ -1538,8 +1540,8 @@ class ElasticJobExecutorTest {
             assertFalse(executeThread.isAlive());
             assertTrue(interruptedStatusRestored.get());
             assertFalse(registrationInterrupted.get());
-            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
-            verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(0))));
+            verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
+            verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(0))), any());
             verify(jobFacade, never()).postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, "");
             verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), argThat(message -> message.startsWith("{1=java.lang.InterruptedException")));
         } finally {
@@ -1571,8 +1573,8 @@ class ElasticJobExecutorTest {
             executeThread.interrupt();
             executeThread.join(TimeUnit.SECONDS.toMillis(5L));
             assertFalse(executeThread.isAlive());
-            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
-            verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(0))));
+            verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
+            verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(0))), any());
         } finally {
             stuckJob.release();
         }
@@ -1604,7 +1606,7 @@ class ElasticJobExecutorTest {
                 executeThread.interrupt();
                 executeThread.join(TimeUnit.SECONDS.toMillis(5L));
                 assertFalse(executeThread.isAlive());
-                verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(0))));
+                verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(0))), any());
                 verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
                 // The job is still running, as the sharding item it kept is executing.
                 assertTrue(JobRegistry.getInstance().isJobRunning("test_job"));
@@ -1701,7 +1703,7 @@ class ElasticJobExecutorTest {
             // Neither sharding item is submitted to the shut down pool, so nobody runs them on this job instance, and their running nodes are released.
             verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId);
             verify(jobFacade).releaseRunningNodeIfOwned(1, jobInstanceId);
-            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+            verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
         } finally {
             JobRegistry.getInstance().shutdown("test_job");
         }
@@ -1720,7 +1722,7 @@ class ElasticJobExecutorTest {
             verify(jobItemExecutor, never()).process(any(), any(), any(), any());
             verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId);
             verify(jobFacade).releaseRunningNodeIfOwned(1, jobInstanceId);
-            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+            verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
         } finally {
             JobRegistry.getInstance().shutdown("test_job");
         }
@@ -1739,7 +1741,7 @@ class ElasticJobExecutorTest {
         doAnswer(invocation -> {
             removalInterruptedFlags.add(Thread.currentThread().isInterrupted());
             return null;
-        }).when(jobFacade).registerShardingItemsCompleted(any());
+        }).when(jobFacade).registerShardingItemsCompleted(any(), any());
         try {
             Thread executeThread = new Thread(executor::execute);
             executeThread.start();
@@ -1751,7 +1753,7 @@ class ElasticJobExecutorTest {
                 // Sharding item 1 is queued behind the stuck sharding item 0. It is never run by this job instance. Its running node is removed the way master
                 // removes it on an interrupted job, with the interrupted flag set, so the registry center decides: ZooKeeper keeps it for the failover of another
                 // instance to take over, and the registry centers which do not ignore the removal remove it.
-                verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(1))));
+                verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(1))), any());
                 assertThat(removalInterruptedFlags, is(Collections.singletonList(true)));
                 verify(jobFacade, never()).releaseRunningNodeIfOwned(eq(1), anyString());
             } finally {
@@ -1779,9 +1781,9 @@ class ElasticJobExecutorTest {
             verify(jobItemExecutor, never()).process(any(), any(), any(), any());
             // Neither sharding item runs on this job instance. Their running nodes are removed the way master removes them on a job which is not interrupted.
             verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().size() == 2
-                    && each.getShardingItemParameters().containsKey(0) && each.getShardingItemParameters().containsKey(1)));
+                    && each.getShardingItemParameters().containsKey(0) && each.getShardingItemParameters().containsKey(1)), any());
             verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
-            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+            verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
         } finally {
             JobRegistry.getInstance().shutdown("test_job");
         }
@@ -1801,7 +1803,7 @@ class ElasticJobExecutorTest {
             // The pool was shut down after it was checked, so no sharding item is submitted, and nobody runs them on this job instance.
             verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId);
             verify(jobFacade).releaseRunningNodeIfOwned(1, jobInstanceId);
-            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+            verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
         } finally {
             JobRegistry.getInstance().shutdown("test_job");
         }
@@ -1816,7 +1818,7 @@ class ElasticJobExecutorTest {
         replaceExecutorService(executor, createRejectingExecutorService());
         executor.execute();
         verify(jobItemExecutor).process(any(), any(), any(), any());
-        verify(jobFacade).registerJobCompleted(shardingContexts);
+        verify(jobFacade).registerJobCompleted(eq(shardingContexts), any());
     }
     
     @Test
@@ -1920,7 +1922,7 @@ class ElasticJobExecutorTest {
         verify(jobFacade).postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_STAGING, "Job 'test_job' execute begin.");
         verify(jobFacade).beforeJobExecuted(shardingContexts);
         verify(jobFacade).registerJobBegin(shardingContexts);
-        verify(jobFacade).registerJobCompleted(shardingContexts);
+        verify(jobFacade).registerJobCompleted(eq(shardingContexts), any());
         verify(jobFacade).afterJobExecuted(shardingContexts);
     }
     

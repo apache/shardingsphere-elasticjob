@@ -70,6 +70,10 @@ final class ShardingItemExecution {
     @Setter
     private long connectionVersion;
     
+    @Getter
+    @Setter
+    private long fencingToken;
+    
     private State state = State.NEW;
     
     private boolean completed;
@@ -189,6 +193,15 @@ final class ShardingItemExecution {
      */
     synchronized boolean isExecuting() {
         return State.STARTED == state;
+    }
+    
+    /**
+     * Judge whether the sharding item has been abandoned, so that it never runs.
+     *
+     * @return whether the sharding item is abandoned
+     */
+    synchronized boolean isAbandoned() {
+        return State.ABANDONED == state;
     }
     
     /**

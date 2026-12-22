@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.failover;
 
 import com.google.common.base.Strings;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ItemFence;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
@@ -100,14 +101,16 @@ public final class FailoverService {
      * Update sharding items status when failover execution complete.
      * 
      * @param items sharding items of failover execution completed
+     * @param jobInstanceId job instance which ran the sharding items, or null if it was not registered when they began
      */
-    public void updateFailoverComplete(final Collection<Integer> items) {
-        // The failover nodes of an item which another instance has taken over belong to that instance, so they are removed only if they belong to this job
-        // instance. Without a job instance the job is shut down, and its failover nodes are removed as they are.
-        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+    public void updateFailoverComplete(final Collection<Integer> items, final String jobInstanceId) {
+        // The failover nodes of an item which another instance has taken over belong to that instance, so they are removed only if they belong to the job
+        // instance which ran the item. Without such a job instance, the job was not registered when the items began, so there is nothing to complete.
+        if (null == jobInstanceId) {
+            return;
+        }
         for (int each : items) {
-            removeFailoverNodeIfOwned(FailoverNode.getExecutionFailoverNode(each), jobInstance);
-            removeFailoverNodeIfOwned(FailoverNode.getExecutingFailoverNode(each), jobInstance);
+            updateFailoverCompleteIfOwned(each, jobInstanceId);
         }
     }
     
@@ -122,12 +125,6 @@ public final class FailoverService {
             if (jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(each))) {
                 jobNodeStorage.removeJobNodeIfExisted(each);
             }
-        }
-    }
-    
-    private void removeFailoverNodeIfOwned(final String node, final JobInstance jobInstance) {
-        if (null == jobInstance || jobInstance.getJobInstanceId().equals(jobNodeStorage.getJobNodeDataDirectly(node))) {
-            jobNodeStorage.removeJobNodeIfExisted(node);
         }
     }
     
@@ -261,13 +258,29 @@ public final class FailoverService {
         private void failover(final JobScheduleController jobScheduleController) {
             int crashedItem = Integer.parseInt(jobNodeStorage.getJobNodeChildrenKeys(FailoverNode.ITEMS_ROOT).get(0));
             log.debug("Failover job '{}' begin, crashed item '{}'", jobName, crashedItem);
+            String jobInstanceId = JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId();
             // The crashed item is assigned to another instance, so the executions started from now on carry a larger fencing token.
-            shardingService.increaseFencingToken();
-            jobNodeStorage.fillEphemeralJobNode(FailoverNode.getExecutionFailoverNode(crashedItem), JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId());
-            jobNodeStorage.fillJobNode(FailoverNode.getExecutingFailoverNode(crashedItem), JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId());
+            long fencingToken = shardingService.increaseFencingToken();
+            // The item stays in the failover items if its fence has been changed by a sharding which is newer, as that sharding has assigned the item already.
+            if (!claimFence(crashedItem, fencingToken, jobInstanceId)) {
+                log.warn("Failover job '{}' of crashed item '{}' is left to the next run, as the item has been assigned again by sharding.", jobName, crashedItem);
+                return;
+            }
+            jobNodeStorage.fillEphemeralJobNode(FailoverNode.getExecutionFailoverNode(crashedItem), jobInstanceId);
+            jobNodeStorage.fillJobNode(FailoverNode.getExecutingFailoverNode(crashedItem), jobInstanceId);
             jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getItemsNode(crashedItem));
             // TODO Instead of using triggerJob, use executor for unified scheduling
             jobScheduleController.triggerJob();
+        }
+        
+        // The fence of the item is set to the failover only if no newer fence is there, as a sharding which has run since would otherwise be overwritten.
+        private boolean claimFence(final int item, final long fencingToken, final String jobInstanceId) {
+            String fenceNode = ShardingNode.getFenceNode(item);
+            String current = jobNodeStorage.getJobNodeDataDirectly(fenceNode);
+            if (Strings.isNullOrEmpty(current)) {
+                return jobNodeStorage.compareAndSetJobNode(fenceNode, null, ItemFence.format(fencingToken, jobInstanceId), false);
+            }
+            return ItemFence.parse(current).getFencingToken() < fencingToken && jobNodeStorage.compareAndSetJobNode(fenceNode, current, ItemFence.format(fencingToken, jobInstanceId), false);
         }
     }
 }

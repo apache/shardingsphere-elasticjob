@@ -41,13 +41,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -73,58 +72,44 @@ class ExecutionServiceTest {
     }
     
     @Test
-    void assertRegisterJobBeginWithoutMonitorExecution() {
-        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(false).build());
-        executionService.registerJobBegin(getShardingContext());
-        verify(jobNodeStorage, times(0)).fillEphemeralJobNode(any(), any());
-        assertTrue(JobRegistry.getInstance().isJobRunning("test_job"));
-    }
-    
-    @Test
-    void assertRegisterJobBeginWithMonitorExecution() {
-        String jobInstanceId = "127.0.0.1@-@1";
-        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance(jobInstanceId));
-        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
-        executionService.registerJobBegin(getShardingContext());
-        verify(jobNodeStorage).fillEphemeralJobNode("sharding/0/running", jobInstanceId);
-        verify(jobNodeStorage).fillEphemeralJobNode("sharding/1/running", jobInstanceId);
-        verify(jobNodeStorage).fillEphemeralJobNode("sharding/2/running", jobInstanceId);
-        assertTrue(JobRegistry.getInstance().isJobRunning("test_job"));
-    }
-    
-    @Test
-    void assertRegisterJobBeginThrowsWhenRunningNodesCannotBeWritten() {
+    void assertRegisterJobBeginOnlySetsJobRunning() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@1"));
-        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
-        doThrow(new IllegalStateException("The registry center is unavailable.")).when(jobNodeStorage).fillEphemeralJobNode(any(), any());
-        assertThrows(IllegalStateException.class, () -> executionService.registerJobBegin(getShardingContext()));
-    }
-    
-    @Test
-    void assertRegisterJobBeginWithFailoverEnabled() {
-        String jobInstanceId = "127.0.0.1@-@1";
-        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance(jobInstanceId));
-        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
         executionService.registerJobBegin(getShardingContext());
-        verify(jobNodeStorage).fillJobNode("sharding/0/running", jobInstanceId);
-        verify(jobNodeStorage).fillJobNode("sharding/1/running", jobInstanceId);
-        verify(jobNodeStorage).fillJobNode("sharding/2/running", jobInstanceId);
+        // The running nodes are written as each sharding item starts, so the registry center is not touched when the job begins.
+        verifyNoInteractions(jobNodeStorage);
         assertTrue(JobRegistry.getInstance().isJobRunning("test_job"));
     }
     
     @Test
-    void assertRegisterJobBeginWithoutJobInstance() {
+    void assertRegisterRunningNodeWithoutFailoverIsEphemeral() {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
-        executionService.registerJobBegin(getShardingContext());
-        verify(jobNodeStorage, times(0)).fillEphemeralJobNode(any(), any());
+        when(jobNodeStorage.compareAndSetJobNode("sharding/0/running", null, "127.0.0.1@-@1", true)).thenReturn(true);
+        assertTrue(executionService.registerRunningNode(0, "127.0.0.1@-@1"));
+    }
+    
+    @Test
+    void assertRegisterRunningNodeWithFailoverIsPersistent() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        // The running node which an earlier execution left behind is overwritten, as it is read before the write.
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@0");
+        when(jobNodeStorage.compareAndSetJobNode("sharding/0/running", "127.0.0.1@-@0", "127.0.0.1@-@1", false)).thenReturn(true);
+        assertTrue(executionService.registerRunningNode(0, "127.0.0.1@-@1"));
+    }
+    
+    @Test
+    void assertRegisterRunningNodeFailsWhenNodeChanged() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
+        // Another instance has written the running node since it was read, so the node is not overwritten.
+        when(jobNodeStorage.compareAndSetJobNode("sharding/0/running", null, "127.0.0.1@-@1", true)).thenReturn(false);
+        assertFalse(executionService.registerRunningNode(0, "127.0.0.1@-@1"));
     }
     
     @Test
     void assertRegisterJobCompletedWithoutMonitorExecution() {
         JobRegistry.getInstance().setJobRunning("test_job", true);
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(false).build());
-        executionService.registerJobCompleted(new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap()));
-        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted(any());
+        executionService.registerJobCompleted(new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap()), "127.0.0.1@-@0");
+        verify(jobNodeStorage, never()).compareAndRemoveJobNode(any(), any());
         verify(jobNodeStorage, times(0)).createJobNodeIfNeeded(any());
     }
     
@@ -132,61 +117,45 @@ class ExecutionServiceTest {
     void assertRegisterJobCompletedWithMonitorExecution() {
         JobRegistry.getInstance().setJobRunning("test_job", true);
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
-        executionService.registerJobCompleted(getShardingContext());
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/running");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/running");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/2/running");
+        executionService.registerJobCompleted(getShardingContext(), "127.0.0.1@-@0");
+        verify(jobNodeStorage).compareAndRemoveJobNode("sharding/0/running", "127.0.0.1@-@0");
+        verify(jobNodeStorage).compareAndRemoveJobNode("sharding/1/running", "127.0.0.1@-@0");
+        verify(jobNodeStorage).compareAndRemoveJobNode("sharding/2/running", "127.0.0.1@-@0");
     }
     
     @Test
-    void assertRegisterJobCompletedKeepsRunningNodesOfOtherInstances() {
+    void assertRegisterJobCompletedRemovesRunningNodesOwnedByJobInstance() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@1"));
         JobRegistry.getInstance().setJobRunning("test_job", true);
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
-        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@1");
-        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/running")).thenReturn("127.0.0.1@-@2");
-        when(jobNodeStorage.getJobNodeDataDirectly("sharding/2/running")).thenReturn("127.0.0.1@-@1");
-        executionService.registerJobCompleted(getShardingContext());
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/running");
-        // Item 1 has been taken over by another instance, which owns its running node, so the node is left as it is.
-        verify(jobNodeStorage, never()).removeJobNodeIfExisted("sharding/1/running");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/2/running");
+        // Item 1 has been taken over by another instance, so the registry center keeps its running node, which is removed only over the job instance.
+        when(jobNodeStorage.compareAndRemoveJobNode("sharding/0/running", "127.0.0.1@-@1")).thenReturn(true);
+        when(jobNodeStorage.compareAndRemoveJobNode("sharding/1/running", "127.0.0.1@-@1")).thenReturn(false);
+        when(jobNodeStorage.compareAndRemoveJobNode("sharding/2/running", "127.0.0.1@-@1")).thenReturn(true);
+        executionService.registerJobCompleted(getShardingContext(), "127.0.0.1@-@1");
+        verify(jobNodeStorage).compareAndRemoveJobNode("sharding/0/running", "127.0.0.1@-@1");
+        verify(jobNodeStorage).compareAndRemoveJobNode("sharding/1/running", "127.0.0.1@-@1");
+        verify(jobNodeStorage).compareAndRemoveJobNode("sharding/2/running", "127.0.0.1@-@1");
     }
     
     @Test
     void assertRegisterJobCompletedRemovesOtherRunningNodesWhenOneRemovalFails() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@1"));
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
-        when(jobNodeStorage.getJobNodeDataDirectly(anyString())).thenReturn("127.0.0.1@-@1");
-        doThrow(new IllegalStateException("The registry center is unavailable.")).when(jobNodeStorage).removeJobNodeIfExisted("sharding/0/running");
-        assertThrows(IllegalStateException.class, () -> executionService.registerJobCompleted(getShardingContext()));
+        doThrow(new IllegalStateException("The registry center is unavailable.")).when(jobNodeStorage).compareAndRemoveJobNode("sharding/0/running", "127.0.0.1@-@1");
+        assertThrows(IllegalStateException.class, () -> executionService.registerJobCompleted(getShardingContext(), "127.0.0.1@-@1"));
         // The failure of one node does not leave the other running nodes of the execution behind.
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/running");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/2/running");
-    }
-    
-    @Test
-    void assertRegisterJobBeginReleasesRunningNodesWrittenBeforeFailure() {
-        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@1"));
-        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
-        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@1");
-        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/running")).thenReturn("127.0.0.1@-@1");
-        // The first running node is written, and the second one fails, though the failed write may have taken effect.
-        doNothing().doThrow(new IllegalStateException("The registry center is unavailable.")).when(jobNodeStorage).fillEphemeralJobNode(anyString(), anyString());
-        assertThrows(IllegalStateException.class, () -> executionService.registerJobBegin(getShardingContext()));
-        // The running nodes which may have been written belong to this job instance, so they are released, and the execution does not begin.
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/running");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/running");
-        verify(jobNodeStorage, never()).fillEphemeralJobNode("sharding/2/running", "127.0.0.1@-@1");
+        verify(jobNodeStorage).compareAndRemoveJobNode("sharding/1/running", "127.0.0.1@-@1");
+        verify(jobNodeStorage).compareAndRemoveJobNode("sharding/2/running", "127.0.0.1@-@1");
     }
     
     @Test
     void assertRegisterShardingItemsCompletedKeepsJobRunning() {
         JobRegistry.getInstance().setJobRunning("test_job", true);
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
-        executionService.registerShardingItemsCompleted(new ShardingContexts("fake_task_id", "test_job", 3, "", Collections.singletonMap(1, "")));
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/running");
-        verify(jobNodeStorage, times(1)).removeJobNodeIfExisted(any());
+        executionService.registerShardingItemsCompleted(new ShardingContexts("fake_task_id", "test_job", 3, "", Collections.singletonMap(1, "")), "127.0.0.1@-@0");
+        verify(jobNodeStorage).compareAndRemoveJobNode("sharding/1/running", "127.0.0.1@-@0");
+        verify(jobNodeStorage, times(1)).compareAndRemoveJobNode(any(), any());
         assertTrue(JobRegistry.getInstance().isJobRunning("test_job"));
     }
     
@@ -309,34 +278,39 @@ class ExecutionServiceTest {
     
     @Test
     void assertReleaseRunningNodeIfOwnedByJobInstance() {
-        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@1");
         executionService.releaseRunningNodeIfOwned(0, "127.0.0.1@-@1");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/running");
+        verify(jobNodeStorage).compareAndRemoveJobNode("sharding/0/running", "127.0.0.1@-@1");
     }
     
     @Test
     void assertKeepRunningNodeOwnedByOtherJobInstance() {
-        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.2@-@1");
+        // The registry center removes the running node only while it still holds the job instance, so a node of another instance is kept.
+        when(jobNodeStorage.compareAndRemoveJobNode("sharding/0/running", "127.0.0.1@-@1")).thenReturn(false);
         executionService.releaseRunningNodeIfOwned(0, "127.0.0.1@-@1");
-        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted(any());
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted(any());
     }
     
     @Test
     void assertKeepMissingRunningNode() {
-        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn(null);
+        when(jobNodeStorage.compareAndRemoveJobNode("sharding/0/running", "127.0.0.1@-@1")).thenReturn(false);
         executionService.releaseRunningNodeIfOwned(0, "127.0.0.1@-@1");
-        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted(any());
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted(any());
     }
     
     @Test
     void assertClearRunningInfoIfOwnedOnlyClearsOwnedItemsInMixedList() {
-        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@1");
-        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/running")).thenReturn("127.0.0.2@-@1");
-        when(jobNodeStorage.getJobNodeDataDirectly("sharding/2/running")).thenReturn(null);
+        // The owner check is made by the registry center, which removes a running node only while it still holds the job instance, so item 1 owned by another
+        // instance is rejected by the compare-and-remove, and no running node is removed without it.
+        when(jobNodeStorage.compareAndRemoveJobNode("sharding/0/running", "127.0.0.1@-@1")).thenReturn(true);
+        when(jobNodeStorage.compareAndRemoveJobNode("sharding/1/running", "127.0.0.1@-@1")).thenReturn(false);
+        when(jobNodeStorage.compareAndRemoveJobNode("sharding/2/running", "127.0.0.1@-@1")).thenReturn(false);
         executionService.clearRunningInfoIfOwned(Arrays.asList(0, 1, 2), "127.0.0.1@-@1");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/running");
-        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted("sharding/1/running");
-        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted("sharding/2/running");
+        verify(jobNodeStorage).compareAndRemoveJobNode("sharding/0/running", "127.0.0.1@-@1");
+        verify(jobNodeStorage).compareAndRemoveJobNode("sharding/1/running", "127.0.0.1@-@1");
+        verify(jobNodeStorage).compareAndRemoveJobNode("sharding/2/running", "127.0.0.1@-@1");
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted("sharding/0/running");
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted("sharding/1/running");
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted("sharding/2/running");
     }
     
     private ShardingContexts getShardingContext() {

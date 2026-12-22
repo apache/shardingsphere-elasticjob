@@ -150,8 +150,12 @@ class FailoverServiceTest {
             invocation.<Runnable>getArgument(0).run();
             return null;
         }).when(jobScheduleController).assignExecution(any(Runnable.class));
+        // The failover claims the fence of the item with the fencing token it increases to, which the sharding has not assigned yet.
+        when(shardingService.increaseFencingToken()).thenReturn(1L);
+        when(jobNodeStorage.compareAndSetJobNode("sharding/0/fence", null, "1:127.0.0.1@-@0", false)).thenReturn(true);
         failoverService.new FailoverLeaderExecutionCallback().execute();
         verify(jobNodeStorage, times(2)).getJobNodeChildrenKeys("leader/failover/items");
+        verify(jobNodeStorage).compareAndSetJobNode("sharding/0/fence", null, "1:127.0.0.1@-@0", false);
         verify(jobNodeStorage).fillEphemeralJobNode("sharding/0/failover", "127.0.0.1@-@0");
         verify(jobNodeStorage).fillJobNode("sharding/0/failovering", "127.0.0.1@-@0");
         verify(jobNodeStorage).removeJobNodeIfExisted("leader/failover/items/0");
@@ -220,7 +224,7 @@ class FailoverServiceTest {
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failovering")).thenReturn("127.0.0.1@-@0");
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/failover")).thenReturn("127.0.0.1@-@0");
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/failovering")).thenReturn("127.0.0.1@-@0");
-        failoverService.updateFailoverComplete(Arrays.asList(0, 1));
+        failoverService.updateFailoverComplete(Arrays.asList(0, 1), "127.0.0.1@-@0");
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failover");
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failovering");
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/failover");
@@ -231,7 +235,7 @@ class FailoverServiceTest {
     void assertUpdateFailoverCompleteKeepsFailoverOfAnotherInstance() {
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failover")).thenReturn("127.0.0.1@-@1");
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failovering")).thenReturn("127.0.0.1@-@1");
-        failoverService.updateFailoverComplete(Arrays.asList(0));
+        failoverService.updateFailoverComplete(Arrays.asList(0), "127.0.0.1@-@0");
         // The item has been taken over by another instance, so its failover nodes are not removed, as they belong to that instance.
         verify(jobNodeStorage, never()).removeJobNodeIfExisted("sharding/0/failover");
         verify(jobNodeStorage, never()).removeJobNodeIfExisted("sharding/0/failovering");

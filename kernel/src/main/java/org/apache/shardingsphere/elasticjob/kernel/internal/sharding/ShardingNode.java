@@ -33,6 +33,8 @@ public final class ShardingNode {
     
     private static final String INSTANCE = ROOT + "/%s/" + INSTANCE_APPENDIX;
     
+    private static final String FENCE = ROOT + "/%s/fence";
+    
     private static final String RUNNING_APPENDIX = "running";
     
     private static final String RUNNING = ROOT + "/%s/" + RUNNING_APPENDIX;
@@ -51,8 +53,6 @@ public final class ShardingNode {
     
     static final String FENCING_TOKEN = LEADER_ROOT + "/fencing-token";
     
-    static final String FENCING_LATCH = LEADER_ROOT + "/fencing-latch";
-    
     private static final String FINISHED = FINISHED_ROOT + "/%s";
     
     private final JobNodePath jobNodePath;
@@ -69,6 +69,16 @@ public final class ShardingNode {
      */
     public static String getInstanceNode(final int item) {
         return String.format(INSTANCE, item);
+    }
+    
+    /**
+     * Get the path of fence node, which holds the fencing token and the job instance of the latest assignment of the sharding item.
+     *
+     * @param item sharding item
+     * @return the path of fence node
+     */
+    public static String getFenceNode(final int item) {
+        return String.format(FENCE, item);
     }
     
     /**

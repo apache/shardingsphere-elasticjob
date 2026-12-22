@@ -71,15 +71,33 @@ public interface JobFacade {
      * Register job completed.
      *
      * @param shardingContexts sharding contexts
+     * @param jobInstanceId job instance which ran the sharding items, or null if it was not registered when they began
      */
-    void registerJobCompleted(ShardingContexts shardingContexts);
+    void registerJobCompleted(ShardingContexts shardingContexts, String jobInstanceId);
     
     /**
      * Register sharding items completed, while the job is still running on other sharding items, so the job stays running.
      *
      * @param shardingContexts sharding contexts of the sharding items which have completed
+     * @param jobInstanceId job instance which ran the sharding items, or null if it was not registered when they began
      */
-    void registerShardingItemsCompleted(ShardingContexts shardingContexts);
+    void registerShardingItemsCompleted(ShardingContexts shardingContexts, String jobInstanceId);
+    
+    /**
+     * Register the running node of a sharding item, as the sharding item starts.
+     *
+     * @param item sharding item
+     * @param jobInstanceId job instance which starts the sharding item
+     * @return whether the running node is registered
+     */
+    boolean registerRunningNode(int item, String jobInstanceId);
+    
+    /**
+     * Get the fencing token of the job, which the sharding items carry from now on.
+     *
+     * @return fencing token
+     */
+    long getFencingToken();
     
     /**
      * Register the run completed, once the misfired executions of the run have completed too.
@@ -128,15 +146,16 @@ public interface JobFacade {
      * Judge whether an execution of a sharding item is fenced, so that the sharding item must not run.
      *
      * <p>
-     * The execution is fenced if the registry center connection has changed since the execution began, or if the sharding item is no longer assigned to the
-     * local job instance.
+     * The execution is fenced if the registry center connection has changed since the execution began, if the sharding item is no longer assigned to the
+     * local job instance, or if it has been assigned again since the fencing token of the execution was read.
      * </p>
      *
      * @param connectionVersion version of the registry center connection when the execution began
      * @param shardingItem sharding item
+     * @param fencingToken fencing token which the execution carries
      * @return whether the execution of the sharding item is fenced
      */
-    boolean isExecutionFenced(long connectionVersion, int shardingItem);
+    boolean isExecutionFenced(long connectionVersion, int shardingItem, long fencingToken);
     
     /**
      * Set task misfire flag.

@@ -28,7 +28,6 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
-import org.apache.shardingsphere.elasticjob.reg.base.LeaderExecutionCallback;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,7 +48,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.any;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.times;
@@ -94,27 +92,38 @@ class ShardingServiceTest {
         ReflectionUtils.setFieldValue(shardingService, "instanceService", instanceService);
         ReflectionUtils.setFieldValue(shardingService, "serverService", serverService);
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", null, "127.0.0.1"));
-        lenient().doAnswer(invocation -> {
-            ((LeaderExecutionCallback) invocation.getArgument(1)).execute();
-            return null;
-        }).when(jobNodeStorage).executeInLeader(eq("leader/sharding/fencing-latch"), any(LeaderExecutionCallback.class));
+        lenient().when(jobNodeStorage.compareAndSetJobNode(eq(ShardingNode.FENCING_TOKEN), any(), any(), eq(false))).thenReturn(true);
     }
     
     @Test
     void assertIncreaseFencingTokenFromPersistedToken() {
-        when(jobNodeStorage.getJobNodeDataDirectly("leader/sharding/fencing-token")).thenReturn("4");
-        doAnswer(invocation -> {
-            ((LeaderExecutionCallback) invocation.getArgument(1)).execute();
-            return null;
-        }).when(jobNodeStorage).executeInLeader(eq("leader/sharding/fencing-latch"), any(LeaderExecutionCallback.class));
-        shardingService.increaseFencingToken();
-        verify(jobNodeStorage).fillJobNode("leader/sharding/fencing-token", 5L);
+        when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN)).thenReturn("4");
+        when(jobNodeStorage.compareAndSetJobNode(ShardingNode.FENCING_TOKEN, "4", 5L, false)).thenReturn(true);
+        assertThat(shardingService.increaseFencingToken(), is(5L));
     }
     
     @Test
-    void assertIncreaseFencingTokenFailsWhenLatchSkipsCallback() {
-        doAnswer(invocation -> null).when(jobNodeStorage).executeInLeader(eq("leader/sharding/fencing-latch"), any(LeaderExecutionCallback.class));
+    void assertIncreaseFencingTokenFromFirstValueWhenNeverIncreased() {
+        when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN)).thenReturn(null);
+        when(jobNodeStorage.compareAndSetJobNode(ShardingNode.FENCING_TOKEN, null, 1L, false)).thenReturn(true);
+        assertThat(shardingService.increaseFencingToken(), is(1L));
+    }
+    
+    @Test
+    void assertIncreaseFencingTokenRetriesFromValueStoredByOtherInstance() {
+        when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN)).thenReturn("4", "5");
+        when(jobNodeStorage.compareAndSetJobNode(ShardingNode.FENCING_TOKEN, "4", 5L, false)).thenReturn(false);
+        when(jobNodeStorage.compareAndSetJobNode(ShardingNode.FENCING_TOKEN, "5", 6L, false)).thenReturn(true);
+        assertThat(shardingService.increaseFencingToken(), is(6L));
+    }
+    
+    @Test
+    void assertIncreaseFencingTokenFailsWhenCompareAndSetNeverSucceeds() {
+        when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN)).thenReturn("4");
+        when(jobNodeStorage.compareAndSetJobNode(ShardingNode.FENCING_TOKEN, "4", 5L, false)).thenReturn(false);
+        // The attempts are bounded, so that a compare-and-set which never succeeds fails the sharding instead of blocking it.
         assertThrows(JobSystemException.class, () -> shardingService.increaseFencingToken());
+        verify(jobNodeStorage, times(100)).compareAndSetJobNode(ShardingNode.FENCING_TOKEN, "4", 5L, false);
     }
     
     @Test
