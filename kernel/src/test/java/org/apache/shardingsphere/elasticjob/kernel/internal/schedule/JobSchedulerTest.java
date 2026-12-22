@@ -345,6 +345,54 @@ class JobSchedulerTest {
     }
     
     @Test
+    void assertRecordShutdownStartAfterRollbackReleasesJobLock() throws SchedulerException, InterruptedException {
+        String jobName = "rollback_lock_job";
+        stubJobConfiguration(jobName);
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        AtomicBoolean probeNextWatch = new AtomicBoolean();
+        AtomicReference<JobScheduler> replacedScheduler = new AtomicReference<>();
+        AtomicReference<Thread> shutdownThread = new AtomicReference<>();
+        AtomicBoolean shutdownWaitingWhileRollbackHoldsLock = new AtomicBoolean();
+        AtomicBoolean startRecordedWhileRollbackHoldsLock = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                // The new scheduler fails at the first listener it starts, so the rollback restores the replaced scheduler and starts its listeners again.
+                probeNextWatch.set(true);
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            if (probeNextWatch.getAndSet(false)) {
+                // This runs while the rollback holds the job lock, after the replaced scheduler is restored. The shutdown of the replaced scheduler starts on another
+                // thread, which has to wait for the lock. Its start must not be recorded before the rollback has released the lock, so the probe is bounded by a join.
+                Thread shutdown = new Thread(() -> replacedScheduler.get().shutdown(), "replaced-scheduler-shutdown");
+                shutdown.start();
+                shutdown.join(5000L);
+                shutdownWaitingWhileRollbackHoldsLock.set(shutdown.isAlive());
+                startRecordedWhileRollbackHoldsLock.set(replacedScheduler.get().getJobScheduleController().isShutdownStarted());
+                shutdownThread.set(shutdown);
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration(jobName));
+        replacedScheduler.set(oldScheduler);
+        Scheduler oldQuartzScheduler = quartzSchedulersOf(jobName).get(0);
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration(jobName)));
+            assertNotNull(shutdownThread.get());
+            // While the rollback holds the job lock, the shutdown of the replaced scheduler waits for the lock, and its start is not recorded yet.
+            assertTrue(shutdownWaitingWhileRollbackHoldsLock.get());
+            assertFalse(startRecordedWhileRollbackHoldsLock.get());
+            // Once the rollback has released the lock, the shutdown completes, and the restored scheduler is torn down.
+            shutdownThread.get().join(5000L);
+            assertFalse(shutdownThread.get().isAlive());
+            assertTrue(oldQuartzScheduler.isShutdown());
+            assertNull(JobRegistry.getInstance().getJobScheduleController(jobName));
+        } finally {
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
     void assertNotStartListenersOfShutDownOldSchedulerWhenNewSchedulerFailsAfterTakingThemOver() {
         stubJobConfiguration("shut_takeover_job");
         AtomicBoolean failNextWatch = new AtomicBoolean();
