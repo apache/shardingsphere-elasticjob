@@ -179,6 +179,31 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     }
     
     @Override
+    public boolean compareAndSet(final String key, final String expectedValue, final String value, final boolean ephemeral) {
+        boolean result = null == expectedValue ? null == getDataMap().putIfAbsent(key, value) : getDataMap().replace(key, expectedValue, value);
+        if (!result) {
+            return false;
+        }
+        refreshCacheIfWatched(key, value);
+        fireEvent(key, null == expectedValue ? Type.ADDED : Type.UPDATED, value);
+        if (ephemeral) {
+            ephemeralKeys.add(key);
+        }
+        return true;
+    }
+    
+    @Override
+    public boolean compareAndRemove(final String key, final String expectedValue) {
+        if (!getDataMap().remove(key, expectedValue)) {
+            return false;
+        }
+        cache.remove(key);
+        ephemeralKeys.remove(key);
+        fireEvent(key, Type.DELETED, expectedValue);
+        return true;
+    }
+    
+    @Override
     public void remove(final String key) {
         if ("/".equals(key) || "".equals(key)) {
             for (String each : new ArrayList<>(getDataMap().keySet())) {

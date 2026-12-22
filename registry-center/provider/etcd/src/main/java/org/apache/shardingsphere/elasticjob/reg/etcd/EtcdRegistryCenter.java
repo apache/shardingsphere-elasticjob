@@ -26,6 +26,9 @@ import io.etcd.jetcd.KV;
 import io.etcd.jetcd.KeyValue;
 import io.etcd.jetcd.Lease;
 import io.etcd.jetcd.Lock;
+import io.etcd.jetcd.op.Cmp;
+import io.etcd.jetcd.op.CmpTarget;
+import io.etcd.jetcd.op.Op;
 import io.etcd.jetcd.Watch;
 import io.etcd.jetcd.Watch.Watcher;
 import io.etcd.jetcd.kv.GetResponse;
@@ -363,6 +366,38 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             // CHECKSTYLE:ON
             RegExceptionHandler.handleException(ex);
         }
+    }
+    
+    @Override
+    public boolean compareAndSet(final String key, final String expectedValue, final String value, final boolean ephemeral) {
+        try {
+            ByteSequence byteKey = toByteSequence(key);
+            PutOption putOption = ephemeral ? PutOption.newBuilder().withLeaseId(session.getLeaseId()).build() : PutOption.DEFAULT;
+            return kvClient.txn().If(toComparison(byteKey, expectedValue)).Then(Op.put(byteKey, toByteSequence(value), putOption)).commit().get().isSucceeded();
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            RegExceptionHandler.handleException(ex);
+            return false;
+        }
+    }
+    
+    @Override
+    public boolean compareAndRemove(final String key, final String expectedValue) {
+        try {
+            ByteSequence byteKey = toByteSequence(key);
+            return kvClient.txn().If(toComparison(byteKey, expectedValue)).Then(Op.delete(byteKey, DeleteOption.DEFAULT)).commit().get().isSucceeded();
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            RegExceptionHandler.handleException(ex);
+            return false;
+        }
+    }
+    
+    // The key is compared with the expected value, or with version zero, which means the key does not exist, if no value is expected.
+    private Cmp toComparison(final ByteSequence byteKey, final String expectedValue) {
+        return null == expectedValue ? new Cmp(byteKey, Cmp.Op.EQUAL, CmpTarget.version(0L)) : new Cmp(byteKey, Cmp.Op.EQUAL, CmpTarget.value(toByteSequence(expectedValue)));
     }
     
     @Override

@@ -51,6 +51,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
@@ -360,6 +361,49 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         }
         ephemeralKeys.add(result.get());
         addJob(jobPath, true);
+    }
+    
+    @Override
+    public boolean compareAndSet(final String key, final String expectedValue, final String value, final boolean ephemeral) {
+        String normalized = normalizeKey(key);
+        if (closed || "/".equals(normalized)) {
+            return false;
+        }
+        if (ephemeral) {
+            sessions.register();
+        }
+        String jobPath = getJobPath(normalized);
+        addJob(jobPath, false);
+        AtomicBoolean matched = new AtomicBoolean();
+        // The check runs again on newer content if the change is retried, so the result is that of the content which is published.
+        if (!findDocument(normalized).change(draft -> matched.set(draft.compareAndSet(normalized, expectedValue, value, ephemeral ? sessions.getId() : null)))) {
+            throw cannotReach(normalized);
+        }
+        if (!matched.get()) {
+            return false;
+        }
+        if (ephemeral) {
+            ephemeralKeys.add(normalized);
+        }
+        addJob(jobPath, true);
+        return true;
+    }
+    
+    @Override
+    public boolean compareAndRemove(final String key, final String expectedValue) {
+        if (closed) {
+            return false;
+        }
+        String normalized = normalizeKey(key);
+        if ("/".equals(normalized)) {
+            return false;
+        }
+        AtomicBoolean removed = new AtomicBoolean();
+        if (!findDocument(normalized).change(draft -> removed.set(draft.compareAndRemove(normalized, expectedValue)))) {
+            throw cannotReach(normalized);
+        }
+        ephemeralKeys.remove(normalized);
+        return removed.get();
     }
     
     @Override

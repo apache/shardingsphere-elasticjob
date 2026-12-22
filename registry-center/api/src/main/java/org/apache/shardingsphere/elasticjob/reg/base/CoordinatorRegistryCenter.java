@@ -135,4 +135,24 @@ public interface CoordinatorRegistryCenter extends RegistryCenter {
      * @param key key to be watched
      */
     void removeConnStateListener(String key);
+    
+    /**
+     * Set the value of a key only if its current value is the expected one, as one atomic step of the registry center.
+     *
+     * @param key key
+     * @param expectedValue expected current value, {@code null} if the key is expected to be absent
+     * @param value value to set
+     * @param ephemeral whether a key created by this call is removed when the session of the registry center client ends
+     * @return whether the value is set, {@code false} if the current value is not the expected one
+     */
+    boolean compareAndSet(String key, String expectedValue, String value, boolean ephemeral);
+    
+    /**
+     * Remove a key only if its current value is the expected one, as one atomic step of the registry center.
+     *
+     * @param key key
+     * @param expectedValue expected current value
+     * @return whether the key is removed, {@code false} if the current value is not the expected one or the key does not exist
+     */
+    boolean compareAndRemove(String key, String expectedValue);
 }

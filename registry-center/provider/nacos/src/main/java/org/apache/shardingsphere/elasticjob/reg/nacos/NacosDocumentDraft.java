@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.reg.nacos;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.NavigableMap;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -62,6 +63,31 @@ final class NacosDocumentDraft {
     void put(final String key, final String value, final String owner) {
         NacosNode previous = nodes.get(key);
         nodes.put(key, new NacosNode(value, null == previous ? revision : previous.getCreated(), revision, owner));
+    }
+    
+    // The value of the node, or null if the node does not exist.
+    String getValue(final String key) {
+        NacosNode node = nodes.get(key);
+        return null == node ? null : node.getValue();
+    }
+    
+    // Sets the value only if the current value is the expected one, which is checked against the base content of this draft.
+    boolean compareAndSet(final String key, final String expectedValue, final String value, final String owner) {
+        if (!Objects.equals(expectedValue, getValue(key))) {
+            return false;
+        }
+        NacosNode previous = nodes.get(key);
+        put(key, value, null == previous ? owner : previous.getOwner());
+        return true;
+    }
+    
+    // Removes the node only if its current value is the expected one.
+    boolean compareAndRemove(final String key, final String expectedValue) {
+        if (null == expectedValue || !expectedValue.equals(getValue(key))) {
+            return false;
+        }
+        remove(key);
+        return true;
     }
     
     String putSequential(final String keyPrefix, final String value, final String owner) {
