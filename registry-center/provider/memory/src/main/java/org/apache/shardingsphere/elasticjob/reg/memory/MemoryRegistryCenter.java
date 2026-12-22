@@ -226,6 +226,17 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     }
     
     @Override
+    public boolean compareAndSet(final String key, final String expectedValue, final String value) {
+        ConcurrentHashMap<String, String> dataMap = getDataMap();
+        boolean result = null == expectedValue ? null == dataMap.putIfAbsent(key, value) : dataMap.replace(key, expectedValue, value);
+        if (result) {
+            refreshCacheIfWatched(key, value);
+            fireEvent(key, null == expectedValue ? Type.ADDED : Type.UPDATED, value);
+        }
+        return result;
+    }
+    
+    @Override
     public void executeInTransaction(final List<TransactionOperation> transactionOperations) throws Exception {
         for (TransactionOperation operation : transactionOperations) {
             switch (operation.getType()) {
