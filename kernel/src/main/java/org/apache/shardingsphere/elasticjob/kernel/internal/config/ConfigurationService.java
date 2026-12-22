@@ -28,6 +28,8 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.time.TimeService;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
 
+import java.util.Optional;
+
 /**
  * Configuration service.
  */
@@ -66,6 +68,21 @@ public final class ConfigurationService {
         } else {
             throw new JobConfigurationException("JobConfiguration was not found. It maybe has been removed or has not been configured correctly.");
         }
+    }
+    
+    /**
+     * Find job configuration from registry center directly, without throwing when there is none.
+     *
+     * <p>
+     * Unlike {@link #load(boolean)}, the configuration is absent rather than thrown when the registry center has no data for the job, which a disconnected
+     * registry center reports too.
+     * </p>
+     *
+     * @return job configuration, absent if the registry center has no data for it
+     */
+    public Optional<JobConfiguration> findDirectly() {
+        String result = jobNodeStorage.getJobNodeDataDirectly(ConfigurationNode.ROOT);
+        return null == result ? Optional.empty() : Optional.of(YamlEngine.unmarshal(result, JobConfigurationPOJO.class).toJobConfiguration());
     }
     
     /**

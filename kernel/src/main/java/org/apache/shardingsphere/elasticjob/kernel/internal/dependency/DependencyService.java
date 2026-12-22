@@ -28,7 +28,6 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 
 import java.util.ArrayDeque;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -175,10 +174,10 @@ public final class DependencyService {
      * empty. An empty list means the job has no upstream jobs.
      * </p>
      *
-     * @return names of the upstream jobs, absent if the configuration of the job cannot be read
+     * @return names of the upstream jobs, absent if the registry center has no configuration for the job, which a disconnected one reports too
      */
     public Optional<Collection<String>> loadUpstreamJobNames() {
-        return isSetUp() ? Optional.of(configService.load(false).getDependsOn()) : Optional.empty();
+        return configService.findDirectly().map(JobConfiguration::getDependsOn);
     }
     
     /**
@@ -269,9 +268,20 @@ public final class DependencyService {
                 failure = ex;
             }
         }
-        // The downstream jobs are notified even if the consumed round is not written, so that the completed round is not lost.
+        // The downstream jobs are notified even if the consumed round is not written, so that the completed round is not lost. A failure to notify them is thrown
+        // with the one of the consumed round, rather than hiding it.
         if (JobRegistry.getInstance().hasDownstreamJobs(jobName)) {
-            notifyDownstreamJobs(item);
+            try {
+                notifyDownstreamJobs(item);
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                if (null == failure) {
+                    failure = ex;
+                } else {
+                    failure.addSuppressed(ex);
+                }
+            }
         }
         if (null != failure) {
             throw failure;

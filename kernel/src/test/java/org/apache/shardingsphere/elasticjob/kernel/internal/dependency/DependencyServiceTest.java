@@ -181,6 +181,20 @@ class DependencyServiceTest {
     }
     
     @Test
+    void assertUpstreamJobNamesAreAbsentWhileConfigurationCannotBeRead() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        assertThat(new ArrayList<>(downstream.loadUpstreamJobNames().get()), is(Collections.singletonList("upstream_job")));
+        String configPath = new JobNodePath("downstream_job").getConfigNodePath();
+        String config = registry.remove(configPath);
+        // A registry center which is disconnected reads the configuration as missing, so the upstream jobs are absent rather than empty.
+        assertFalse(downstream.loadUpstreamJobNames().isPresent());
+        registry.put(configPath, config);
+        assertThat(new ArrayList<>(downstream.loadUpstreamJobNames().get()), is(Collections.singletonList("upstream_job")));
+    }
+    
+    @Test
     void assertNoRoundIsReadyWhileUpstreamHasNeverCompleted() {
         persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
         persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());

@@ -81,6 +81,13 @@ public final class SetUpFacade {
     }
     
     /**
+     * Stop the periodic synchronization of the upstream jobs.
+     */
+    public void stopDependencyListeners() {
+        listenerManager.stopDependencyListeners();
+    }
+    
+    /**
      * Tear down.
      */
     public void tearDown() {

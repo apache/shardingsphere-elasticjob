@@ -27,11 +27,15 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -71,9 +75,32 @@ class JobConfigurationAPIImplDependsOnTest {
     void assertUpdateJobConfigRemovesUpstreamJobNoLongerDependedOnFromItsDownstreamJobs() {
         when(regCenter.isExisted(anyString())).thenReturn(false);
         when(regCenter.isExisted("/upstream_job/dependency/downstreams/test_job")).thenReturn(true);
-        when(regCenter.getDirectly("/test_job/config")).thenReturn("jobName: test_job\nshardingTotalCount: 3\ndependsOn:\n- upstream_job\n");
+        // The stored configuration is kept by the mock, so that the update is read back as the registry center does.
+        AtomicReference<String> stored = new AtomicReference<>("jobName: test_job\nshardingTotalCount: 3\ndependsOn:\n- upstream_job\n");
+        when(regCenter.getDirectly("/test_job/config")).thenAnswer(invocation -> stored.get());
+        doAnswer(invocation -> {
+            stored.set(invocation.getArgument(1));
+            return null;
+        }).when(regCenter).update(eq("/test_job/config"), anyString());
         jobConfigAPI.updateJobConfiguration(createJobConfiguration());
         verify(regCenter).remove("/upstream_job/dependency/downstreams/test_job");
+    }
+    
+    @Test
+    void assertUpdateJobConfigKeepsUpstreamJobsWhenUpdateIsDropped() {
+        // The registry center drops an update made while it is disconnected, so the stored configuration still depends on the upstream job.
+        lenient().when(regCenter.isExisted("/upstream_job/dependency/downstreams/test_job")).thenReturn(true);
+        when(regCenter.getDirectly("/test_job/config")).thenReturn("jobName: test_job\nshardingTotalCount: 3\ndependsOn:\n- upstream_job\n");
+        jobConfigAPI.updateJobConfiguration(createJobConfiguration());
+        verify(regCenter).update(eq("/test_job/config"), anyString());
+        verify(regCenter, never()).remove("/upstream_job/dependency/downstreams/test_job");
+    }
+    
+    @Test
+    void assertUpdateJobConfigReplacesStoredConfigurationWhichCannotBeParsed() {
+        when(regCenter.getDirectly("/test_job/config")).thenReturn("[unclosed");
+        jobConfigAPI.updateJobConfiguration(createJobConfiguration());
+        verify(regCenter).update(eq("/test_job/config"), anyString());
     }
     
     @Test

@@ -400,14 +400,17 @@ public final class JobScheduler {
             return;
         }
         shutdownStarted = true;
-        jobExecutor.prepareShutdown();
         try {
+            jobExecutor.prepareShutdown();
             // Stop the schedule controller before tearing down the registry center.
             jobScheduleController.shutdown(false);
             setUpFacade.tearDown();
             schedulerFacade.shutdownInstance();
             jobExecutor.shutdown();
         } finally {
+            // The periodic synchronization of the upstream jobs is stopped even if the schedule controller fails to shut down, so that the job is not registered with
+            // them again.
+            setUpFacade.stopDependencyListeners();
             releaseDistributeOnceListeners();
         }
     }

@@ -91,13 +91,7 @@ public final class DependencyListenerManager extends AbstractListenerManager {
     public void start() {
         addDataListener(new JobDataListener());
         dependencyService.refreshHasDownstreamJobs();
-        Optional<Collection<String>> loadedUpstreamJobNames = dependencyService.loadUpstreamJobNames();
-        if (loadedUpstreamJobNames.isPresent()) {
-            syncUpstreamJobNames(loadedUpstreamJobNames.get());
-        } else {
-            // The upstream jobs are not known while the configuration cannot be read, so they are synchronized periodically until they can be read.
-            scheduleUpstreamSynchronization();
-        }
+        synchronizeUpstreamJobs();
     }
     
     // The caller is either the start of the listeners or the notification of a changed configuration, so the upstream jobs are synchronized one at a time.
@@ -111,18 +105,22 @@ public final class DependencyListenerManager extends AbstractListenerManager {
         upstreamJobNames = latest;
         Executor executor = ListenerNotifierManager.getInstance().getJobNotifyExecutor(jobName);
         for (String each : latest) {
-            if (watchedUpstreamJobNames.add(each)) {
+            // An upstream job is recorded as watched only once it is watched, so that a failure to watch it is made again by the next synchronization.
+            if (!watchedUpstreamJobNames.contains(each)) {
                 regCenter.watch("/" + each, new UpstreamDataListener(each), executor);
+                watchedUpstreamJobNames.add(each);
             }
         }
         dependencyService.registerAsDownstream(latest);
-        if (!latest.isEmpty()) {
+        if (latest.isEmpty()) {
+            cancelUpstreamSynchronization();
+        } else {
             scheduleUpstreamSynchronization();
         }
     }
     
     // The schedule of the job keeps a thread while it has tasks, so only a job with upstream jobs schedules the synchronization, and it is scheduled once.
-    private void scheduleUpstreamSynchronization() {
+    private synchronized void scheduleUpstreamSynchronization() {
         ScheduledExecutorService scheduler = ListenerNotifierManager.getInstance().getJobNotifyScheduler(jobName);
         if (!stopped && null == upstreamSynchronization && null != scheduler) {
             upstreamSynchronization = scheduler.scheduleWithFixedDelay(this::synchronizeUpstreamJobsIfRunning, UPSTREAM_SYNCHRONIZATION_MINUTES, UPSTREAM_SYNCHRONIZATION_MINUTES, TimeUnit.MINUTES);
@@ -134,6 +132,11 @@ public final class DependencyListenerManager extends AbstractListenerManager {
      */
     public synchronized void stop() {
         stopped = true;
+        cancelUpstreamSynchronization();
+    }
+    
+    // The periodic synchronization is cancelled once the job has no upstream jobs, so that a job which depends on none keeps no thread.
+    private synchronized void cancelUpstreamSynchronization() {
         if (null != upstreamSynchronization) {
             upstreamSynchronization.cancel(false);
             upstreamSynchronization = null;
@@ -147,14 +150,21 @@ public final class DependencyListenerManager extends AbstractListenerManager {
         }
     }
     
-    // A failure is logged rather than thrown, as the next synchronization makes the registration again, and a schedule which throws does not run again.
+    // The upstream jobs are synchronized periodically while they cannot be read, and after a failure, so that the registration is made again. A failure is logged
+    // rather than thrown, as a schedule which throws does not run again, and the start of the listeners must not be stopped by it.
     void synchronizeUpstreamJobs() {
         try {
-            dependencyService.loadUpstreamJobNames().ifPresent(this::syncUpstreamJobNames);
+            Optional<Collection<String>> loadedUpstreamJobNames = dependencyService.loadUpstreamJobNames();
+            if (loadedUpstreamJobNames.isPresent()) {
+                syncUpstreamJobNames(loadedUpstreamJobNames.get());
+            } else {
+                scheduleUpstreamSynchronization();
+            }
             // CHECKSTYLE:OFF
         } catch (final RuntimeException ex) {
             // CHECKSTYLE:ON
             log.error("Elastic job: failed to synchronize the upstream jobs of job {}, it is tried again within {} minute(s).", jobName, UPSTREAM_SYNCHRONIZATION_MINUTES, ex);
+            scheduleUpstreamSynchronization();
         }
     }
     
@@ -167,7 +177,7 @@ public final class DependencyListenerManager extends AbstractListenerManager {
                 onTrigger(event);
             } else if (configPath.equals(path)) {
                 if (Type.DELETED != event.getType()) {
-                    dependencyService.loadUpstreamJobNames().ifPresent(DependencyListenerManager.this::syncUpstreamJobNames);
+                    synchronizeUpstreamJobs();
                 }
             } else if (path.equals(downstreamsPath) || path.startsWith(downstreamsPath + "/")) {
                 dependencyService.refreshHasDownstreamJobs();

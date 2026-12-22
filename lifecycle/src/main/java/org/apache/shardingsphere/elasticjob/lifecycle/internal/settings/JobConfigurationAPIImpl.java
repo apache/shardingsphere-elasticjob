@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.lifecycle.internal.settings;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErrorHandlerFactory;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
@@ -34,6 +35,7 @@ import java.util.stream.Collectors;
 /**
  * Job Configuration API implementation class.
  */
+@Slf4j
 @RequiredArgsConstructor
 public final class JobConfigurationAPIImpl implements JobConfigurationAPI {
     
@@ -73,17 +75,42 @@ public final class JobConfigurationAPIImpl implements JobConfigurationAPI {
         // Building the job configuration checks cron against fixedRateMillis and the names of upstream jobs, then validation checks the cycles among the jobs
         // and the sharding total counts in item mode against the stored upstream jobs.
         DependencyService.validate(regCenter, jobConfig.toJobConfiguration());
-        JobConfigurationPOJO previous = getJobConfiguration(jobConfig.getJobName());
+        JobConfigurationPOJO previous = getReadableJobConfiguration(jobConfig.getJobName());
         JobNodePath jobNodePath = new JobNodePath(jobConfig.getJobName());
-        regCenter.update(jobNodePath.getConfigNodePath(), YamlEngine.marshal(jobConfig));
+        String yamlContent = YamlEngine.marshal(jobConfig);
+        regCenter.update(jobNodePath.getConfigNodePath(), yamlContent);
         // The upstream jobs which the job no longer depends on are removed from its marker now, so that adding them back later is a new registration, which renews the
-        // consumed rounds. The configuration is updated first, so that the job is not registered with them again.
-        if (null != previous && null != previous.getDependsOn()) {
-            List<String> removed = previous.getDependsOn().stream().filter(each -> null == jobConfig.getDependsOn() || !jobConfig.getDependsOn().contains(each))
-                    .collect(Collectors.toList());
-            if (!removed.isEmpty()) {
-                new DependencyService(regCenter, jobConfig.getJobName()).unregisterFromUpstreamJobs(removed);
-            }
+        // consumed rounds. The configuration is updated first, so that the job is not registered with them again. An update which the registry center drops while it
+        // is disconnected leaves the stored configuration as it was, so its upstream jobs are kept.
+        if (null == previous || null == previous.getDependsOn()) {
+            return;
+        }
+        if (!yamlContent.equals(regCenter.getDirectly(jobNodePath.getConfigNodePath()))) {
+            // The registry center drops an update made while it is disconnected, so the stored configuration still depends on the upstream jobs.
+            log.warn("Elastic job: the update of job {} is not stored, so it is still registered with its upstream jobs.", jobConfig.getJobName());
+            return;
+        }
+        List<String> removed = previous.getDependsOn().stream().filter(each -> null == jobConfig.getDependsOn() || !jobConfig.getDependsOn().contains(each))
+                .collect(Collectors.toList());
+        if (!removed.isEmpty()) {
+            new DependencyService(regCenter, jobConfig.getJobName()).unregisterFromUpstreamJobs(removed);
+        }
+    }
+    
+    // A stored configuration which cannot be parsed is taken as none, so that it can be replaced, as it could be before the upstream jobs were added to it. A failure
+    // of the registry center is thrown, so that the update is not made at all.
+    private JobConfigurationPOJO getReadableJobConfiguration(final String jobName) {
+        String yamlContent = regCenter.getDirectly(new JobNodePath(jobName).getConfigNodePath());
+        if (null == yamlContent) {
+            return null;
+        }
+        try {
+            return YamlEngine.unmarshal(yamlContent, JobConfigurationPOJO.class);
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Elastic job: the stored configuration of job {} cannot be parsed, so it is replaced without removing the job from its upstream jobs.", jobName, ex);
+            return null;
         }
     }
     
