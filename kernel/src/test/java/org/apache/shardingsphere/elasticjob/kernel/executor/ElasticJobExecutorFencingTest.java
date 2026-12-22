@@ -1,0 +1,185 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.shardingsphere.elasticjob.kernel.executor;
+
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.executor.facade.JobFacade;
+import org.apache.shardingsphere.elasticjob.kernel.fixture.executor.ClassedFooJobExecutor;
+import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
+import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
+import org.apache.shardingsphere.elasticjob.spi.executor.item.param.JobRuntimeService;
+import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
+import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class ElasticJobExecutorFencingTest {
+    
+    @Mock
+    private FooJob fooJob;
+    
+    private JobConfiguration jobConfig;
+    
+    @Mock
+    private JobFacade jobFacade;
+    
+    @Mock
+    private JobRuntimeService jobRuntimeService;
+    
+    @Mock
+    private ClassedFooJobExecutor jobItemExecutor;
+    
+    private ElasticJobExecutor elasticJobExecutor;
+    
+    @BeforeEach
+    void setUp() {
+        jobConfig = createJobConfiguration();
+        when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(jobConfig);
+        when(jobFacade.getJobRuntimeService()).thenReturn(jobRuntimeService);
+        // The running node of a sharding item is registered as it starts, which the tests which do not check it leave to succeed.
+        lenient().when(jobFacade.registerRunningNode(anyInt(), any())).thenReturn(true);
+        elasticJobExecutor = new ElasticJobExecutor(fooJob, jobConfig, jobFacade);
+        ReflectionUtils.setFieldValue(elasticJobExecutor, "jobItemExecutor", jobItemExecutor);
+    }
+    
+    private JobConfiguration createJobConfiguration() {
+        return JobConfiguration.newBuilder("test_job", 3)
+                .cron("0/1 * * * * ?").shardingItemParameters("0=A,1=B,2=C").jobParameter("param").failover(true).misfire(false).jobErrorHandlerType("FOO").description("desc").build();
+    }
+    
+    @Test
+    void assertExecuteChecksFencingWithConnectionVersionOfExecution() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.getRegistryCenterConnectionVersion()).thenReturn(7L);
+        // The job instance is registered, so the execution is monitored, and the fence is checked before the running node is written and again after it.
+        addJobInstanceToRegistry();
+        elasticJobExecutor.execute();
+        verify(jobFacade, times(2)).isExecutionFenced(eq(7L), eq(shardingContexts.getShardingItemParameters().keySet().iterator().next()), anyLong());
+        verify(jobItemExecutor).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+    }
+    
+    @Test
+    void assertExecuteDoesNotRunFencedShardingItem() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.isExecutionFenced(anyLong(), anyInt(), anyLong())).thenReturn(true);
+        elasticJobExecutor.execute();
+        verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+        verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), anyString());
+    }
+    
+    @Test
+    void assertExecuteHandsFencedFailoverItemBackToFailoverItems() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.FAILOVER);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.isExecutionFenced(anyLong(), anyInt(), anyLong())).thenReturn(true);
+        String jobInstanceId = addJobInstanceToRegistry();
+        elasticJobExecutor.execute();
+        verify(jobFacade).rearmFailoverItemIfOwned(0, jobInstanceId);
+    }
+    
+    @Test
+    void assertExecuteDoesNotHandBackFencedReadyItem() {
+        prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
+        when(jobFacade.isExecutionFenced(anyLong(), anyInt(), anyLong())).thenReturn(true);
+        elasticJobExecutor.execute();
+        verify(jobFacade, never()).rearmFailoverItemIfOwned(anyInt(), any());
+    }
+    
+    @Test
+    void assertExecuteDoesNotRegisterJobCompletedForFencedShardingItem() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.isExecutionFenced(anyLong(), anyInt(), anyLong())).thenReturn(true);
+        elasticJobExecutor.execute();
+        // The running node of a fenced sharding item may belong to another instance by now, so the job must not remove the nodes of all its items.
+        verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
+        verify(jobFacade, never()).registerRunCompleted(any());
+    }
+    
+    @Test
+    void assertExecuteDoesNotRegisterJobBeginWhenConnectionChangedBeforeBegin() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.getRegistryCenterConnectionVersion()).thenReturn(0L, 1L);
+        when(jobFacade.isExecutionFenced(anyLong(), anyInt(), anyLong())).thenReturn(true);
+        elasticJobExecutor.execute();
+        // Another instance may have written the running nodes of the sharding items since the execution began, so they are not overwritten, and the items do not run.
+        verify(jobFacade, never()).registerJobBegin(shardingContexts);
+        verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+    }
+    
+    @Test
+    void assertExecuteDoesNotRegisterJobBeginWhenConnectionIsUnavailable() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.getRegistryCenterConnectionVersion()).thenReturn(JobFacade.UNAVAILABLE_CONNECTION_VERSION);
+        when(jobFacade.isExecutionFenced(anyLong(), anyInt(), anyLong())).thenReturn(true);
+        elasticJobExecutor.execute();
+        // The running nodes cannot be written while the registry center is unavailable, and the sharding items of the execution are fenced.
+        verify(jobFacade, never()).registerJobBegin(shardingContexts);
+        verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+    }
+    
+    private String addJobInstanceToRegistry() {
+        JobRegistry.getInstance().addJobInstance("test_job", JobInstance.createLocalInstance());
+        return JobRegistry.getInstance().getJobInstance("test_job").getJobInstanceId();
+    }
+    
+    private ShardingContexts createSingleShardingContexts() {
+        return createSingleShardingContexts(ExecutionType.READY);
+    }
+    
+    private ShardingContexts createSingleShardingContexts(final ExecutionType executionType) {
+        Map<Integer, String> map = new HashMap<>(1, 1);
+        map.put(0, "A");
+        return new ShardingContexts("test_job@-@0@-@" + executionType.name() + "@-@127.0.0.1@-@1", "test_job", 1, "", map);
+    }
+    
+    private void prepareForIsNotMisfire(final JobFacade jobFacade, final ShardingContexts shardingContexts) {
+        when(jobFacade.getShardingContexts()).thenReturn(shardingContexts);
+        when(jobFacade.misfireIfRunning(shardingContexts.getShardingItemParameters().keySet())).thenReturn(false);
+        lenient().when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(false);
+    }
+}

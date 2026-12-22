@@ -25,6 +25,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobSchedule
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ItemFence;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.junit.jupiter.api.BeforeEach;
@@ -138,6 +139,39 @@ class FailoverServiceTest {
         failoverService.new FailoverLeaderExecutionCallback().execute();
         verify(jobScheduleController, times(0)).triggerJob();
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertRearmFailoverItemIfOwnedHandsFailoverBackToItems() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failover")).thenReturn("127.0.0.1@-@0");
+        when(shardingService.getItemFence(0)).thenReturn(new ItemFence(3L, "127.0.0.1@-@0"));
+        failoverService.rearmFailoverItemIfOwned(0, "127.0.0.1@-@0");
+        verify(jobNodeStorage).createJobNodeIfNeeded("leader/failover/items/0");
+        verify(jobNodeStorage).compareAndRemoveJobNode("sharding/0/failover", "127.0.0.1@-@0");
+        verify(jobNodeStorage).compareAndRemoveJobNode("sharding/0/failovering", "127.0.0.1@-@0");
+    }
+    
+    @Test
+    void assertRearmFailoverItemIfOwnedSkipsItemTakenOverByOtherInstance() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failover")).thenReturn("127.0.0.2@-@0");
+        failoverService.rearmFailoverItemIfOwned(0, "127.0.0.1@-@0");
+        verify(jobNodeStorage, never()).createJobNodeIfNeeded("leader/failover/items/0");
+    }
+    
+    @Test
+    void assertRearmFailoverItemIfOwnedSkipsItemAssignedAgainBySharding() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failover")).thenReturn("127.0.0.1@-@0");
+        when(shardingService.getItemFence(0)).thenReturn(new ItemFence(4L, "127.0.0.2@-@0"));
+        failoverService.rearmFailoverItemIfOwned(0, "127.0.0.1@-@0");
+        verify(jobNodeStorage, never()).createJobNodeIfNeeded("leader/failover/items/0");
+    }
+    
+    @Test
+    void assertRearmFailoverItemIfOwnedSkipsFailoverNodeExpiredWithSession() {
+        // The failover node is ephemeral to the session of the job instance, so once the session has expired the item is left to the reconcile of the job.
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failover")).thenReturn(null);
+        failoverService.rearmFailoverItemIfOwned(0, "127.0.0.1@-@0");
+        verify(jobNodeStorage, never()).createJobNodeIfNeeded("leader/failover/items/0");
     }
     
     @Test

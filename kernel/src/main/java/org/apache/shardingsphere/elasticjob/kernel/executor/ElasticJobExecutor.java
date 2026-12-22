@@ -339,8 +339,8 @@ public final class ElasticJobExecutor {
                 }
                 if (each.isFenced()) {
                     // A fenced sharding item may have been taken over by another instance, so its running node is released only if this instance still owns it.
-                    // Its failover is left as it is, so that the next run of the job takes it over again.
                     releaseRunningNode(each);
+                    handBackFencedFailover(each, shardingContexts, jobInstanceId);
                 } else if (ShardingItemExecution.Outcome.NOT_RUN == outcome && jobConfig.isFailover()) {
                     notStartedItemParameters.put(each.getItem(), shardingContexts.getShardingItemParameters().get(each.getItem()));
                 } else if (ShardingItemExecution.Outcome.NOT_RUN == outcome) {
@@ -768,6 +768,14 @@ public final class ElasticJobExecutor {
             // CHECKSTYLE:ON
             log.warn("Failed to check the fencing of sharding item {}, which is not run.", execution.getItem(), ex);
             return true;
+        }
+    }
+    
+    // The failover of a fenced item is handed back to the failover items, so that its next failover takes it over, and does not depend on the failover node of this
+    // instance, which expires with the session of the instance.
+    private void handBackFencedFailover(final ShardingItemExecution execution, final ShardingContexts shardingContexts, final String jobInstanceId) {
+        if (ExecutionType.FAILOVER == TaskContext.from(shardingContexts.getTaskId()).getType()) {
+            jobFacade.rearmFailoverItemIfOwned(execution.getItem(), jobInstanceId);
         }
     }
     

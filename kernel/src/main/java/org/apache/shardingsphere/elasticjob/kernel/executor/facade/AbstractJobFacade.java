@@ -238,6 +238,11 @@ abstract class AbstractJobFacade implements JobFacade {
         failoverService.updateFailoverCompleteIfOwned(item, jobInstanceId);
     }
     
+    @Override
+    public void rearmFailoverItemIfOwned(final int item, final String jobInstanceId) {
+        failoverService.rearmFailoverItemIfOwned(item, jobInstanceId);
+    }
+    
     public abstract ShardingContexts getShardingContexts();
     
     /**

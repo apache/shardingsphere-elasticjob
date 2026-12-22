@@ -129,6 +129,30 @@ public final class FailoverService {
     }
     
     /**
+     * Hand the failover of a fenced sharding item back to the failover items, so that its next failover takes it over on any available instance.
+     *
+     * <p>
+     * The failover is handed back only while its failover nodes and its fence still name the job instance, as otherwise the failover has been taken over by
+     * another instance, or sharding has assigned the item again. The failover nodes of the job instance are then removed, so that the job instance does not
+     * run the item again, and so that the failover no longer depends on the session of the job instance, which the failover node is ephemeral to.
+     * </p>
+     *
+     * @param item fenced sharding item
+     * @param jobInstanceId job instance which ran the fenced execution, or null if it was not registered when the execution began
+     */
+    public void rearmFailoverItemIfOwned(final int item, final String jobInstanceId) {
+        if (null == jobInstanceId) {
+            return;
+        }
+        if (!jobInstanceId.equals(getFailoverInstance(item)) || !jobInstanceId.equals(shardingService.getItemFence(item).getJobInstanceId())) {
+            return;
+        }
+        jobNodeStorage.createJobNodeIfNeeded(FailoverNode.getItemsNode(item));
+        jobNodeStorage.compareAndRemoveJobNode(FailoverNode.getExecutionFailoverNode(item), jobInstanceId);
+        jobNodeStorage.compareAndRemoveJobNode(FailoverNode.getExecutingFailoverNode(item), jobInstanceId);
+    }
+    
+    /**
      * Get failover items.
      *
      * @param jobInstanceId job instance ID
