@@ -29,8 +29,13 @@
     <name>${project.artifactId}</name>
     
     <properties>
-        <springboot.version>2.5.12</springboot.version>
-        <spring.version>5.2.22.RELEASE</spring.version>
+        <springboot.version>2.7.18</springboot.version>
+        <spring.version>5.3.31</spring.version>
+        <!-- Spring Boot 2.7 needs SLF4J 1.7 and Logback 1.2. This build does not import the Spring Boot BOM that sets them, and the parent manages SLF4J 2 and Logback 1.3, so the versions are forced here -->
+        <slf4j.version>1.7.36</slf4j.version>
+        <logback.version>1.2.13</logback.version>
+        <!-- ElasticJob needs SnakeYAML 2.0 or above, while Spring Boot 2.7 brings 1.30. Without the Spring Boot BOM, Maven picks one of them by the depth and the order of the declarations, so the version is managed below -->
+        <snakeyaml.version>2.2</snakeyaml.version>
     </properties>
 
     <dependencyManagement>
@@ -39,6 +44,11 @@
                 <groupId>org.springframework</groupId>
                 <artifactId>spring-context</artifactId>
                 <version>${spring.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.yaml</groupId>
+                <artifactId>snakeyaml</artifactId>
+                <version>${snakeyaml.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
