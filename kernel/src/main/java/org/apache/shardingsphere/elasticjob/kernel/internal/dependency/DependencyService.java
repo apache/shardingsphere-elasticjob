@@ -328,8 +328,7 @@ public final class DependencyService {
             if (null != current && parseConsumedRound(current, round.generation) >= round.round) {
                 return;
             }
-            if (jobNodeStorage.compareAndSetJobNode(node, current, value)) {
-                removeRootIfNotSetUp(jobName);
+            if (writeIntoJob(jobName, () -> jobNodeStorage.compareAndSetJobNode(node, current, value))) {
                 return;
             }
         }
@@ -359,8 +358,7 @@ public final class DependencyService {
         for (int attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
             String current = readRegistryCenter(() -> jobNodeStorage.getJobNodeDataDirectly(node));
             long next = parseRound(current) + increment;
-            if (jobNodeStorage.compareAndSetJobNode(node, current, String.valueOf(next))) {
-                removeRootIfNotSetUp(jobName);
+            if (writeIntoJob(jobName, () -> jobNodeStorage.compareAndSetJobNode(node, current, String.valueOf(next)))) {
                 return next;
             }
         }
@@ -422,10 +420,9 @@ public final class DependencyService {
             }
             // The marker is created only if it is absent. Its data is a new generation, so the rounds consumed under a former marker are not counted for it, which is
             // the case when the upstream job has been set up again, or has been added to the upstream jobs of the job.
-            if (upstreamJobNodeStorage.compareAndSetJobNode(marker, null, UUID.randomUUID().toString())) {
+            if (writeIntoJob(each, () -> upstreamJobNodeStorage.compareAndSetJobNode(marker, null, UUID.randomUUID().toString()))) {
                 result = true;
             }
-            removeRootIfNotSetUp(each);
         }
         return result;
     }
@@ -441,28 +438,50 @@ public final class DependencyService {
         }
     }
     
-    // A node written into a job which is not set up creates the root node of the job again, so the root is removed unless the job is set up, which is checked after
-    // each write. A registry center which is unavailable fails the check, so the root is not removed then.
-    private void removeRootIfNotSetUp(final String targetJobName) {
+    // Writes into the nodes of a job, and then removes the root node which the write has created, which is the case when the job is not set up. The job is checked before
+    // the write too, so that the root node is removed even when the check after the write cannot be made. The cleanup runs whatever the write returns or throws.
+    private <T> T writeIntoJob(final String targetJobName, final Supplier<T> write) {
         JobNodeStorage targetJobNodeStorage = new JobNodeStorage(regCenter, targetJobName);
+        boolean setUpBefore = readRegistryCenter(() -> targetJobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT));
         try {
-            if (!readRegistryCenter(() -> targetJobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT))) {
-                targetJobNodeStorage.removeJobRootNode();
-            }
+            return write.get();
+        } finally {
+            removeRootIfNotSetUp(targetJobName, setUpBefore);
+        }
+    }
+    
+    // The root node is removed unless the job is set up. The check after the write decides it. When that check cannot be made, the state before the write decides it, so a
+    // job which was set up before the write is kept, and the root node which the write created is removed. A failure to remove the root node is logged, not thrown.
+    private void removeRootIfNotSetUp(final String targetJobName, final boolean setUpBefore) {
+        JobNodeStorage targetJobNodeStorage = new JobNodeStorage(regCenter, targetJobName);
+        boolean setUp;
+        try {
+            setUp = readRegistryCenter(() -> targetJobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT));
             // CHECKSTYLE:OFF
         } catch (final RuntimeException ex) {
             // CHECKSTYLE:ON
-            // The write before the check has been made and counted, so a check which cannot be made does not fail it.
-            log.warn("Elastic job: cannot check whether job {} is set up after a write to it.", targetJobName, ex);
+            log.warn("Elastic job: cannot check whether job {} is set up after a write to it, so its state before the write is used.", targetJobName, ex);
+            setUp = setUpBefore;
+        }
+        if (setUp) {
+            return;
+        }
+        try {
+            targetJobNodeStorage.removeJobRootNode();
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Elastic job: cannot remove the root node of job {}, which is not set up.", targetJobName, ex);
         }
     }
     
     private void replaceJobNodeVerified(final String targetJobName, final String node, final String value) {
         JobNodeStorage targetJobNodeStorage = new JobNodeStorage(regCenter, targetJobName);
         for (int attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
-            targetJobNodeStorage.replaceJobNode(node, value);
-            String stored = readRegistryCenter(() -> targetJobNodeStorage.getJobNodeDataDirectly(node));
-            removeRootIfNotSetUp(targetJobName);
+            String stored = writeIntoJob(targetJobName, () -> {
+                targetJobNodeStorage.replaceJobNode(node, value);
+                return readRegistryCenter(() -> targetJobNodeStorage.getJobNodeDataDirectly(node));
+            });
             if (value.equals(stored)) {
                 return;
             }

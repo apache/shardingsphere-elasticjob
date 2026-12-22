@@ -124,6 +124,19 @@ class DependencyServiceTest {
         downstream.registerAsDownstream(Arrays.asList(upstreamJobNames));
     }
     
+    // The checks whether the job is set up succeed for the given number of calls, and fail after them, as a registry center which fails the read after a write does.
+    private void failSetUpCheckAfter(final String jobName, final int successfulChecks) {
+        String configPath = new JobNodePath(jobName).getConfigNodePath();
+        AtomicInteger checks = new AtomicInteger();
+        doAnswer(invocation -> {
+            if (checks.incrementAndGet() > successfulChecks) {
+                throw new JobSystemException("Cannot check whether job '%s' is set up.", jobName);
+            }
+            return isExisted(configPath);
+        }).when(regCenter).isExisted(configPath);
+    }
+
+    
     @Test
     void assertJobModeIsReadyOnlyWhenEveryShardingItemOfUpstreamCompletesRound() {
         persistConfig(JobConfiguration.newBuilder("upstream_job", 2).build());
@@ -302,6 +315,24 @@ class DependencyServiceTest {
         }).when(regCenter).persist(eq(DOWNSTREAM_TRIGGER), anyString());
         new DependencyService(regCenter, "upstream_job").registerItemSucceeded(0);
         assertTrue(registry.keySet().stream().noneMatch(each -> each.startsWith("/downstream_job")));
+    }
+    
+    @Test
+    void assertRootNodeWhichWriteCreatedIsRemovedWhenCheckAfterWriteFails() {
+        // The job is not set up, so the count written to it creates its root node. Only the check before the write succeeds, and the root node is still removed.
+        failSetUpCheckAfter("upstream_job", 1);
+        new DependencyService(regCenter, "upstream_job").registerItemSucceeded(0);
+        assertTrue(registry.keySet().stream().noneMatch(each -> each.startsWith("/upstream_job")));
+    }
+    
+    @Test
+    void assertRootNodeOfJobSetUpIsKeptWhenCheckAfterWriteFails() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        // The job was set up before the write, so a check which cannot be made after the write does not remove its root node.
+        failSetUpCheckAfter("upstream_job", 1);
+        new DependencyService(regCenter, "upstream_job").registerItemSucceeded(0);
+        assertThat(registry.get(UPSTREAM_COMPLETED), is("1"));
+        assertTrue(registry.containsKey(new JobNodePath("upstream_job").getConfigNodePath()));
     }
     
     @Test
