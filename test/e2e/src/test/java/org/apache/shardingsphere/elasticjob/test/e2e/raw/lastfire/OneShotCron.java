@@ -50,15 +50,20 @@ final class OneShotCron {
     }
     
     /**
-     * Get the time at which a cron expression created by {@link #createFiringAfterSeconds(int)} fires.
+     * Get the time at which a cron expression fires.
      *
-     * @param cron cron expression
+     * <p>
+     * The seconds field may list several seconds of the same minute, such as {@code 5,7}. The time of the last of them is returned.
+     * </p>
+     *
+     * @param cron cron expression created by {@link #createFiringAfterSeconds(int)}, or one listing several seconds of the same minute
      * @return fire time in milliseconds since the epoch
      */
     static long getFireTimeMillis(final String cron) {
         String[] fields = cron.split(" ");
+        String[] seconds = fields[0].split(",");
         LocalDateTime fireTime = LocalDateTime.of(Integer.parseInt(fields[6]), Integer.parseInt(fields[4]), Integer.parseInt(fields[3]),
-                Integer.parseInt(fields[2]), Integer.parseInt(fields[1]), Integer.parseInt(fields[0]));
+                Integer.parseInt(fields[2]), Integer.parseInt(fields[1]), Integer.parseInt(seconds[seconds.length - 1]));
         return fireTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
     }
 }
