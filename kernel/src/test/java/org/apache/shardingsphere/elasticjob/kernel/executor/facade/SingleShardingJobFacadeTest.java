@@ -407,6 +407,39 @@ class SingleShardingJobFacadeTest {
     }
     
     @Test
+    void assertGetShardingContextReshardsWhenRotationHolderIsUnavailable() {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap());
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").failover(false).build());
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/fence")).thenReturn("3:192.168.1.2@-@0");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("192.168.1.3@-@0")));
+        // The resharding flag which this instance sets is what makes the sharding necessary here.
+        when(shardingService.isNeedSharding()).thenReturn(true);
+        when(shardingService.getLocalShardingItems()).thenReturn(Collections.singletonList(0));
+        when(executionContextService.getJobShardingContext(Collections.singletonList(0))).thenReturn(shardingContexts);
+        
+        assertThat(singleShardingJobFacade.getShardingContexts(), is(shardingContexts));
+        
+        verify(shardingService).setReshardingFlagDirectly();
+        verify(shardingService).shardingIfNecessary();
+    }
+    
+    @Test
+    void assertGetShardingContextKeepsReshardingFlagWhenRotationHolderIsAvailable() {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap());
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").failover(false).build());
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/fence")).thenReturn("3:192.168.1.3@-@0");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("192.168.1.3@-@0")));
+        when(shardingService.isNeedSharding()).thenReturn(false);
+        when(jobNodeStorage.getJobNodeDataDirectly("next-job-instance-ip")).thenReturn(null);
+        when(shardingService.getLocalShardingItems()).thenReturn(Collections.singletonList(0));
+        when(executionContextService.getJobShardingContext(Collections.singletonList(0))).thenReturn(shardingContexts);
+        
+        assertThat(singleShardingJobFacade.getShardingContexts(), is(shardingContexts));
+        
+        verify(shardingService, never()).setReshardingFlagDirectly();
+    }
+    
+    @Test
     void assertGetShardingContextWhenIsFailoverDisableAndNoNeedShardingWithoutNextIP() {
         ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap());
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").failover(false).build());

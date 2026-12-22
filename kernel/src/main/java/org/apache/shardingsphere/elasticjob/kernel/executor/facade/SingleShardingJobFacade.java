@@ -22,6 +22,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
@@ -158,6 +159,17 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
         }
     }
     
+    // The fence of the item names the instance which holds it. The holder is unavailable once it has left: the rotation is left on the only available instance, so
+    // no other instance reshards the job when that instance leaves.
+    private boolean isRotationHolderUnavailable() {
+        String fence = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getFenceNode(0));
+        if (StringUtils.isBlank(fence)) {
+            return false;
+        }
+        String holder = ItemFence.parse(fence).getJobInstanceId();
+        return instanceService.getAvailableJobInstances().stream().noneMatch(each -> Objects.equals(holder, each.getJobInstanceId()));
+    }
+    
     /**
      * Get sharding contexts.
      *
@@ -180,6 +192,11 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
         
         List<Integer> shardingItems;
         String nextJobInstIP = null;
+        // The item is held by the instance which the rotation or the sharding has assigned it to. When that instance is no longer available, the rotation has been
+        // left on it, and no other instance reshards the job for it, so the job is resharded from here, at this fire, rather than at the next reconcile.
+        if (isRotationHolderUnavailable()) {
+            shardingService.setReshardingFlagDirectly();
+        }
         boolean resharded = isNeedSharding();
         if (resharded) {
             shardingService.shardingIfNecessary();
