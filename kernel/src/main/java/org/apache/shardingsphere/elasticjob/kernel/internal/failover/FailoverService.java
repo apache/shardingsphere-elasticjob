@@ -32,9 +32,11 @@ import org.apache.shardingsphere.elasticjob.reg.base.LeaderExecutionCallback;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Failover service.
@@ -145,6 +147,29 @@ public final class FailoverService {
         }
         Collections.sort(result);
         return result;
+    }
+    
+    /**
+     * Get the IDs of the job instances which own a sharding item, or the failover of one.
+     *
+     * @return IDs of the job instances which own a sharding item or its failover
+     */
+    public Set<String> getOwnerJobInstanceIds() {
+        Set<String> result = new HashSet<>();
+        for (String each : jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.ROOT)) {
+            int item = Integer.parseInt(each);
+            addOwnerJobInstanceId(result, ShardingNode.getInstanceNode(item));
+            addOwnerJobInstanceId(result, FailoverNode.getExecutionFailoverNode(item));
+            addOwnerJobInstanceId(result, FailoverNode.getExecutingFailoverNode(item));
+        }
+        return result;
+    }
+    
+    private void addOwnerJobInstanceId(final Set<String> result, final String node) {
+        String jobInstanceId = jobNodeStorage.getJobNodeDataDirectly(node);
+        if (!Strings.isNullOrEmpty(jobInstanceId)) {
+            result.add(jobInstanceId);
+        }
     }
     
     /**

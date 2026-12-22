@@ -90,6 +90,39 @@ public final class FailoverListenerManager extends AbstractListenerManager {
         }
     }
     
+    /**
+     * Fail over the job instances which crashed while the listener was removed, as the listener is not notified of their removal. A job instance is crashed when
+     * it owns a sharding item, or the failover of one, and its instance node no longer exists.
+     */
+    public void replayChanges() {
+        if (JobRegistry.getInstance().isShutdown(jobName) || !isFailoverEnabled()) {
+            return;
+        }
+        String localJobInstanceId = JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId();
+        Set<String> registeredJobInstanceIds = instanceService.getRegisteredJobInstanceIds();
+        for (String each : failoverService.getOwnerJobInstanceIds()) {
+            if (!each.equals(localJobInstanceId) && !registeredJobInstanceIds.contains(each)) {
+                failoverCrashedInstance(each);
+            }
+        }
+    }
+    
+    private void failoverCrashedInstance(final String jobInstanceId) {
+        List<Integer> failoverItems = failoverService.getFailoveringItems(jobInstanceId);
+        if (!failoverItems.isEmpty()) {
+            for (int each : failoverItems) {
+                failoverService.setCrashedFailoverFlagDirectly(each);
+                executionService.clearRunningInfo(Collections.singletonList(each));
+                failoverService.failoverIfNecessary();
+            }
+        } else {
+            for (int each : shardingService.getCrashedShardingItems(jobInstanceId)) {
+                failoverService.setCrashedFailoverFlag(each);
+                failoverService.failoverIfNecessary();
+            }
+        }
+    }
+    
     class JobCrashedJobListener implements DataChangedEventListener {
         
         @Override
@@ -99,19 +132,7 @@ public final class FailoverListenerManager extends AbstractListenerManager {
                 if (jobInstanceId.equals(JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId())) {
                     return;
                 }
-                List<Integer> failoverItems = failoverService.getFailoveringItems(jobInstanceId);
-                if (!failoverItems.isEmpty()) {
-                    for (int each : failoverItems) {
-                        failoverService.setCrashedFailoverFlagDirectly(each);
-                        executionService.clearRunningInfo(Collections.singletonList(each));
-                        failoverService.failoverIfNecessary();
-                    }
-                } else {
-                    for (int each : shardingService.getCrashedShardingItems(jobInstanceId)) {
-                        failoverService.setCrashedFailoverFlag(each);
-                        failoverService.failoverIfNecessary();
-                    }
-                }
+                failoverCrashedInstance(jobInstanceId);
             }
         }
     }

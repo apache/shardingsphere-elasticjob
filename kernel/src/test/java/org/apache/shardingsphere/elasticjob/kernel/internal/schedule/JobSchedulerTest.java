@@ -733,6 +733,51 @@ class JobSchedulerTest {
     }
     
     @Test
+    void assertFailOverInstanceWhichCrashedWhileListenersWereRemoved() {
+        String crashedJobInstanceId = "10.0.0.9@-@1";
+        JobConfiguration failoverConfiguration = JobConfiguration.newBuilder("failover_job", 1).jobListenerTypes("DISTRIBUTE").failover(true).build();
+        lenient().when(regCenter.get("/failover_job/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(failoverConfiguration)));
+        lenient().when(regCenter.compareAndSet(anyString(), any(), any())).thenReturn(true);
+        lenient().when(regCenter.get("/failover_job/servers/10.0.0.9")).thenReturn("ENABLED");
+        // The job instance is registered before the window, and its instance node is removed in the window, so the removal is not notified to the listeners.
+        List<String> registeredJobInstanceIds = new ArrayList<>(Collections.singletonList(crashedJobInstanceId));
+        lenient().when(regCenter.getChildrenKeys("/failover_job/instances")).thenAnswer(invocation -> new ArrayList<>(registeredJobInstanceIds));
+        lenient().when(regCenter.getChildrenKeys("/failover_job/sharding")).thenReturn(Collections.singletonList("0"));
+        lenient().when(regCenter.getDirectly("/failover_job/sharding/0/instance")).thenReturn(crashedJobInstanceId);
+        Set<String> existingNodes = new HashSet<>(Arrays.asList("/failover_job", "/failover_job/sharding/0/running"));
+        lenient().when(regCenter.isExisted(anyString())).thenAnswer(invocation -> existingNodes.contains(invocation.getArgument(0)));
+        doAnswer(invocation -> {
+            existingNodes.remove(invocation.getArgument(0));
+            return null;
+        }).when(regCenter).remove(anyString());
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        AtomicBoolean failed = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                failed.set(true);
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        doAnswer(invocation -> {
+            if (failed.get()) {
+                registeredJobInstanceIds.remove(crashedJobInstanceId);
+            }
+            return null;
+        }).when(regCenter).removeDataListeners(anyString());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, failoverConfiguration);
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, failoverConfiguration));
+            // The restored scheduler fails over the sharding item of the crashed job instance, as the listener would have done on the removal of its node.
+            verify(regCenter).persist("/failover_job/leader/failover/items/0", "");
+            verify(regCenter).remove("/failover_job/sharding/0/running");
+        } finally {
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
     void assertPersistReshardingFlagWhenRestoredSchedulerReplaysInstanceChange() {
         stubJobConfiguration("replay_job");
         String leaderPath = "/replay_job/leader/election/instance";
