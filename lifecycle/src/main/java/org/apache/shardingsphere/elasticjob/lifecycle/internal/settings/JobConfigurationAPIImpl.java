@@ -64,12 +64,13 @@ public final class JobConfigurationAPIImpl implements JobConfigurationAPI {
             jobConfig.setDependsOn(null);
             jobConfig.setDependencyMode(null);
         }
+        // Rejects a job error handler type listed more than once, which would stop every instance of the job from executing. It is checked before the registry center
+        // is read, so that an invalid configuration is rejected without any access to it.
+        JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());
         // Building the job configuration checks cron against fixedRateMillis and the names of upstream jobs, then validation checks the cycles among the jobs
         // and the sharding total counts in item mode against the stored upstream jobs.
         DependencyService.validate(regCenter, jobConfig.toJobConfiguration());
         JobNodePath jobNodePath = new JobNodePath(jobConfig.getJobName());
-        // Rejects a job error handler type listed more than once, which would stop every instance of the job from executing.
-        JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());
         regCenter.update(jobNodePath.getConfigNodePath(), YamlEngine.marshal(jobConfig));
     }
     

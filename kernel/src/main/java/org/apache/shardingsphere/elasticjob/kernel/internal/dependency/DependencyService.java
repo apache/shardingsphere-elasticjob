@@ -62,8 +62,9 @@ public final class DependencyService {
     
     private final JobNodeStorage jobNodeStorage;
     
-    // The rounds which the sharding items being executed are ready for, they are consumed once the sharding items complete successfully.
-    private final Map<Integer, Long> readyRounds = new ConcurrentHashMap<>();
+    // The rounds which the sharding items being executed are ready for, with the consumed round each of them was ready after. They are consumed once the sharding
+    // items complete successfully, unless the consumed round has changed since.
+    private final Map<Integer, ReadyRound> readyRounds = new ConcurrentHashMap<>();
     
     public DependencyService(final CoordinatorRegistryCenter regCenter, final String jobName) {
         this.regCenter = regCenter;
@@ -146,7 +147,7 @@ public final class DependencyService {
      * @return ready sharding items, empty if the job does not depend on other jobs
      */
     public Collection<Integer> retainReadyShardingItems(final Collection<Integer> shardingItems) {
-        Map<Integer, Long> result = computeReadyRounds(shardingItems);
+        Map<Integer, ReadyRound> result = computeReadyRounds(shardingItems);
         readyRounds.clear();
         readyRounds.putAll(result);
         return result.keySet();
@@ -180,9 +181,9 @@ public final class DependencyService {
         return !computeReadyRounds(shardingItems).isEmpty();
     }
     
-    private Map<Integer, Long> computeReadyRounds(final Collection<Integer> shardingItems) {
+    private Map<Integer, ReadyRound> computeReadyRounds(final Collection<Integer> shardingItems) {
         JobConfiguration jobConfig = configService.load(true);
-        Map<Integer, Long> result = new LinkedHashMap<>(shardingItems.size(), 1);
+        Map<Integer, ReadyRound> result = new LinkedHashMap<>(shardingItems.size(), 1);
         if (!jobConfig.isDependent()) {
             return result;
         }
@@ -190,14 +191,15 @@ public final class DependencyService {
         long jobRound = itemMode ? 0L : findJobRound(jobConfig.getDependsOn());
         for (int each : shardingItems) {
             long round = itemMode ? findItemRound(jobConfig.getDependsOn(), each) : jobRound;
-            long consumedRound = getConsumedRound(each);
+            long storedConsumedRound = getConsumedRound(each);
+            long consumedRound = storedConsumedRound;
             // The completed rounds of the upstream jobs only go back when an upstream job is removed and set up again, as they start from zero then. The rounds
             // are all new to the sharding item, so the consumed round is treated as zero.
             if (round < consumedRound) {
                 consumedRound = 0L;
             }
             if (round > consumedRound) {
-                result.put(each, round);
+                result.put(each, new ReadyRound(round, storedConsumedRound));
             }
         }
         return result;
@@ -238,11 +240,15 @@ public final class DependencyService {
      * @param item sharding item which has completed successfully
      */
     public void registerItemSucceeded(final int item) {
-        Long readyRound = readyRounds.remove(item);
+        ReadyRound readyRound = readyRounds.remove(item);
         RuntimeException failure = null;
         if (null != readyRound) {
             try {
-                replaceJobNodeWithRetry(jobNodeStorage, DependencyNode.getConsumedNode(item), readyRound);
+                // The round is written only if the consumed round is unchanged since the sharding item was ready. Otherwise the consumed rounds were reset when an
+                // upstream job was set up again, and the round of the earlier upstream job must not be written over the rounds of the new one.
+                if (readyRound.consumedRound == getConsumedRound(item)) {
+                    replaceJobNodeWithRetry(jobNodeStorage, DependencyNode.getConsumedNode(item), readyRound.round);
+                }
                 // CHECKSTYLE:OFF
             } catch (final RuntimeException ex) {
                 // CHECKSTYLE:ON
@@ -269,8 +275,23 @@ public final class DependencyService {
         }
         long completedRound = getCompletedRound(jobName, item) + 1L;
         replaceJobNodeWithRetry(jobNodeStorage, DependencyNode.getCompletedNode(item), completedRound);
+        // A downstream job which cannot be notified does not stop the others from being notified, and the failure is thrown once all of them are tried.
+        RuntimeException failure = null;
         for (String each : downstreamJobNames) {
-            notifyDownstreamJob(each, completedRound);
+            try {
+                notifyDownstreamJob(each, completedRound);
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                if (null == failure) {
+                    failure = ex;
+                } else {
+                    failure.addSuppressed(ex);
+                }
+            }
+        }
+        if (null != failure) {
+            throw failure;
         }
     }
     
@@ -288,8 +309,8 @@ public final class DependencyService {
      * Register the job as a downstream job of an upstream job, so that the upstream job notifies it when its sharding items complete.
      *
      * <p>
-     * An upstream job which has not been set up is not registered with, as writing the marker would create its root node. The registration is made again when the
-     * upstream job is set up, see {@link DependencyListenerManager}.
+     * An upstream job which has not been set up is not registered with, as writing the marker would create its root node. The registration is made again by
+     * {@link DependencyListenerManager}, when the upstream job is set up, or when the upstream jobs are synchronized periodically.
      * </p>
      *
      * @param upstreamJobNames names of the upstream jobs
@@ -299,9 +320,16 @@ public final class DependencyService {
             JobNodeStorage upstreamJobNodeStorage = new JobNodeStorage(regCenter, each);
             String downstreamNode = DependencyNode.getDownstreamNode(jobName);
             if (upstreamJobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT) && !upstreamJobNodeStorage.isJobNodeExisted(downstreamNode)) {
+                // A missing marker means the upstream job has been set up again, so its completed rounds start from zero. The consumed rounds are reset before the
+                // marker is written, so that the upstream job does not notify this job of a round before the consumed rounds are reset.
+                resetConsumedRounds();
                 upstreamJobNodeStorage.replaceJobNode(downstreamNode, jobName);
             }
         }
+    }
+    
+    private void resetConsumedRounds() {
+        jobNodeStorage.removeJobNodeIfExisted(DependencyNode.getConsumedRootNode());
     }
     
     /**
@@ -349,5 +377,18 @@ public final class DependencyService {
     
     private static long parseRound(final String value) {
         return null == value ? 0L : Long.parseLong(value);
+    }
+    
+    // The round which a sharding item is ready for, and the consumed round stored when it was ready.
+    private static final class ReadyRound {
+        
+        private final long round;
+        
+        private final long consumedRound;
+        
+        ReadyRound(final long round, final long consumedRound) {
+            this.round = round;
+            this.consumedRound = consumedRound;
+        }
     }
 }

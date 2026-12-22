@@ -35,6 +35,8 @@ public final class DependencyNode {
     
     private static final String CONSUMED = ROOT + "/consumed/%s";
     
+    private static final String CONSUMED_ROOT = ROOT + "/consumed";
+    
     private static final String DOWNSTREAMS = ROOT + "/downstreams";
     
     private static final String DOWNSTREAM = DOWNSTREAMS + "/%s";
@@ -75,6 +77,15 @@ public final class DependencyNode {
      */
     public static String getConsumedNode(final int item) {
         return String.format(CONSUMED, item);
+    }
+    
+    /**
+     * Get the node of the rounds which the sharding items have consumed.
+     *
+     * @return node of the consumed rounds of all sharding items
+     */
+    public static String getConsumedRootNode() {
+        return CONSUMED_ROOT;
     }
     
     /**

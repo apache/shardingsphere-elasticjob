@@ -238,6 +238,42 @@ class DependencyServiceTest {
     }
     
     @Test
+    void assertRoundsOfUpstreamJobAreNewWhenItIsSetUpAgainWithTheSameNumberOfRounds() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        addDownstream(downstream, "upstream_job");
+        upstream.registerItemSucceeded(0);
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+        downstream.registerItemSucceeded(0);
+        assertFalse(downstream.hasReadyShardingItem());
+        // The upstream job is set up again, so its completed rounds start from zero, and its first round is not missed although it equals the consumed round.
+        regCenter.remove("/upstream_job");
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        addDownstream(downstream, "upstream_job");
+        upstream.registerItemSucceeded(0);
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+    }
+    
+    @Test
+    void assertConsumedRoundIsNotWrittenOverAChangedOneWhenItemSucceeds() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        addDownstream(downstream, "upstream_job");
+        upstream.registerItemSucceeded(0);
+        upstream.registerItemSucceeded(0);
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+        // The consumed round changes while the sharding item runs, so the round the sharding item was ready for is not written over it.
+        String consumedNode = "/downstream_job/" + DependencyNode.getConsumedNode(0);
+        regCenter.update(consumedNode, "1");
+        downstream.registerItemSucceeded(0);
+        assertThat(registry.get(consumedNode), is("1"));
+    }
+    
+    @Test
     void assertRemovedDownstreamJobIsNotNotifiedAndItsMarkerIsRemoved() {
         persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
         DependencyService upstream = new DependencyService(regCenter, "upstream_job");

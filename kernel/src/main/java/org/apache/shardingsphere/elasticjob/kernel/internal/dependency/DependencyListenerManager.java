@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.dependency;
 
+import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.AbstractListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerNotifierManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
@@ -32,16 +33,23 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Dependency listener manager.
  *
  * <p>
- * It triggers a dependent job when its upstream jobs complete a round. It also keeps the job registered with its upstream jobs as their downstream job, which is
- * made again when an upstream job is set up again, and changed when the upstream jobs of the job are changed.
+ * It triggers a dependent job when its upstream jobs complete a round. It also keeps the job registered with its upstream jobs as their downstream job. The
+ * registration is made again when an upstream job is set up again, and when the upstream jobs are synchronized periodically, as the watch of an upstream job is not
+ * in effect on every registry center. It is changed when the upstream jobs of the job are changed.
  * </p>
  */
+@Slf4j
 public final class DependencyListenerManager extends AbstractListenerManager {
+    
+    // The upstream jobs are synchronized again at this interval, so that the registration is made within a minute, even where a watch of an upstream job is not in effect.
+    private static final long UPSTREAM_SYNCHRONIZATION_MINUTES = 1L;
     
     private final CoordinatorRegistryCenter regCenter;
     
@@ -60,6 +68,9 @@ public final class DependencyListenerManager extends AbstractListenerManager {
     
     // A watch cannot be removed, so an upstream job which is no longer one of the upstream jobs of the job is only ignored.
     private final Set<String> watchedUpstreamJobNames = ConcurrentHashMap.newKeySet();
+    
+    // Whether the periodic synchronization of the upstream jobs has been scheduled, which only a job with upstream jobs does.
+    private boolean upstreamSynchronizationScheduled;
     
     public DependencyListenerManager(final CoordinatorRegistryCenter regCenter, final String jobName) {
         super(regCenter, jobName);
@@ -95,6 +106,36 @@ public final class DependencyListenerManager extends AbstractListenerManager {
             }
         }
         dependencyService.registerAsDownstream(latest);
+        if (!latest.isEmpty()) {
+            scheduleUpstreamSynchronization();
+        }
+    }
+    
+    // The schedule of the job keeps a thread while it has tasks, so only a job with upstream jobs schedules the synchronization, and it is scheduled once.
+    private void scheduleUpstreamSynchronization() {
+        ScheduledExecutorService scheduler = ListenerNotifierManager.getInstance().getJobNotifyScheduler(jobName);
+        if (!upstreamSynchronizationScheduled && null != scheduler) {
+            upstreamSynchronizationScheduled = true;
+            scheduler.scheduleWithFixedDelay(this::synchronizeUpstreamJobsIfRunning, UPSTREAM_SYNCHRONIZATION_MINUTES, UPSTREAM_SYNCHRONIZATION_MINUTES, TimeUnit.MINUTES);
+        }
+    }
+    
+    // A job which has no upstream jobs has nothing to synchronize, and a job which is shut down is not registered with its upstream jobs again.
+    private void synchronizeUpstreamJobsIfRunning() {
+        if (!upstreamJobNames.isEmpty() && !JobRegistry.getInstance().isShutdown(jobName)) {
+            synchronizeUpstreamJobs();
+        }
+    }
+    
+    // A failure is logged rather than thrown, as the next synchronization makes the registration again, and a schedule which throws does not run again.
+    void synchronizeUpstreamJobs() {
+        try {
+            syncUpstreamJobNames(dependencyService.loadUpstreamJobNames());
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.error("Elastic job: failed to synchronize the upstream jobs of job {}, it is tried again within {} minute(s).", jobName, UPSTREAM_SYNCHRONIZATION_MINUTES, ex);
+        }
     }
     
     class JobDataListener implements DataChangedEventListener {
