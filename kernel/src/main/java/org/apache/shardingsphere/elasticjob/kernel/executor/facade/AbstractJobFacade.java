@@ -271,7 +271,9 @@ abstract class AbstractJobFacade implements JobFacade {
      */
     @Override
     public boolean isExecuteMisfired(final Collection<Integer> shardingItems) {
-        return configService.load(true).isMisfire() && !isNeedSharding() && !executionService.getMisfiredJobItems(shardingItems).isEmpty();
+        JobConfiguration jobConfig = configService.load(true);
+        // The rounds a dependent job is ready for run only when it is triggered, so its misfired trigger runs even when misfire is disabled.
+        return (jobConfig.isMisfire() || jobConfig.isDependent()) && !isNeedSharding() && !executionService.getMisfiredJobItems(shardingItems).isEmpty();
     }
     
     /**

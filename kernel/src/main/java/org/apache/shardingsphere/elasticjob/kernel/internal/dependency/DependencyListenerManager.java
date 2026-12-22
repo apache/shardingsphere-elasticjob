@@ -225,8 +225,8 @@ public final class DependencyListenerManager extends AbstractListenerManager {
             if (jobRegistry.isShutdown(jobName) || !dependencyService.hasReadyShardingItem()) {
                 return;
             }
-            // The trigger is not dropped while the job is running, as the scheduler queues it until the running execution completes.
-            // The queued execution then finds the sharding items which the running execution has consumed no longer ready, and does nothing.
+            // A trigger which arrives while the job is running is recorded as misfired, and runs once the running execution completes, even when misfire is disabled
+            // for a dependent job. Its sharding items are then checked for readiness again, so the rounds which the running execution has consumed are not run twice.
             jobRegistry.getJobScheduleController(jobName).triggerJob();
         }
     }
