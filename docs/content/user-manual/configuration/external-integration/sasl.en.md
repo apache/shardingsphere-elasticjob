@@ -132,9 +132,9 @@ java -Dzookeeper.fips-mode=false -Djava.security.auth.login.config=/etc/elasticj
 
 ### GraalVM Native Image
 
-DIGEST-MD5 works in a GraalVM Native Image the same way as on the JVM, 
+DIGEST-MD5 works in a GraalVM Native Image the same way as on the JVM,
 with the JAAS configuration either in code or in a JAAS file.
-The reachability metadata of the SASL login is part of `elasticjob-reachability-metadata`, which `elasticjob-bootstrap` depends on, 
+The reachability metadata of the SASL login is part of `elasticjob-reachability-metadata`, which `elasticjob-bootstrap` depends on,
 so no extra build argument is needed.
 How to build the image is described in [GraalVM Native Image](/en/user-manual/configuration/graalvm-native-image/).
 
@@ -154,18 +154,18 @@ INFO org.apache.zookeeper.client.ZooKeeperSaslClient - Client will use DIGEST-MD
 ```
 
 The native tests of ElasticJob cover DIGEST-MD5.
-The test `ZookeeperSaslJavaTest` starts a Zookeeper Server that requires SASL authentication in a container, 
-connects with the JAAS configuration in code and in a JAAS file, 
+The test `ZookeeperSaslJavaTest` starts a Zookeeper Server that requires SASL authentication in a container,
+connects with the JAAS configuration in code and in a JAAS file,
 and checks that a wrong password and missing credentials are rejected.
 To run the native tests, execute `./mvnw -PnativeTestInElasticJob -T1C -e clean test`.
 
 If the connection fails, look for these messages in the log:
 
 - `Client will not use DIGEST-MD5 as SASL mechanism, because FIPS mode is enabled.`: set `zookeeper.fips-mode` to `false`.
-- `SASL config status: Will not attempt to authenticate using SASL`: the client found no `Client` section. 
+- `SASL config status: Will not attempt to authenticate using SASL`: the client found no `Client` section.
 Make sure that `Configuration.setConfiguration` runs before the registry center is created, or that the path of the JAAS file is right.
 - `SASL configuration failed.`: the JAAS file could not be read or is wrong. The exception that is logged with it tells why.
-- `the quorum member's saslToken is null`: the server did not accept the user name or the password. 
+- `the quorum member's saslToken is null`: the server did not accept the user name or the password.
 Compare them with the `user_bob` entry in the JAAS file of the server.
 
 ### Kerberos
