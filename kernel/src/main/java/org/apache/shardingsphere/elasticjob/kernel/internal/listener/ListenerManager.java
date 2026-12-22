@@ -147,6 +147,7 @@ public final class ListenerManager {
     public void replayChanges() {
         shardingListenerManager.replayChanges();
         rescheduleListenerManager.replayChanges();
+        triggerListenerManager.replayChanges();
     }
     
     /**

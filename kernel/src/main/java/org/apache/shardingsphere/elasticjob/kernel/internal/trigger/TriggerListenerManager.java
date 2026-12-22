@@ -47,6 +47,15 @@ public final class TriggerListenerManager extends AbstractListenerManager {
         addDataListener(new JobTriggerStatusJobListener());
     }
     
+    /**
+     * Run the trigger request of the local instance if it was written while the listener was removed, as the listener is not notified of such a request.
+     */
+    public void replayChanges() {
+        if (null != JobRegistry.getInstance().getJobInstance(jobName) && triggerService.hasTriggerFlag()) {
+            new JobTriggerStatusJobListener().onChange(new DataChangedEvent(Type.ADDED, triggerNode.getLocalTriggerFullPath(), ""));
+        }
+    }
+    
     class JobTriggerStatusJobListener implements DataChangedEventListener {
         
         @Override

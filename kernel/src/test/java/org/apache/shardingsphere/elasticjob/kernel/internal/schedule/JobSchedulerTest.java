@@ -45,8 +45,10 @@ import org.quartz.listeners.JobListenerSupport;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -692,6 +694,42 @@ class JobSchedulerTest {
         // Nothing uses the listener any more, so it is released, and another job can bind it.
         assertThat(DistributeOnceListenerBinder.bind("other_shutting_job", Collections.<ElasticJobListener>singletonList(listener), new GuaranteeService(regCenter, "other_shutting_job")).size(), is(1));
         DistributeOnceListenerBinder.release("other_shutting_job", Collections.<ElasticJobListener>singletonList(listener));
+    }
+    
+    @Test
+    void assertRunManualTriggerWrittenWhileListenersWereRemoved() {
+        stubJobConfiguration("trigger_job");
+        String triggerPath = "/trigger_job/trigger/" + JobInstance.createLocalInstance().getJobInstanceId();
+        Set<String> existingNodes = new HashSet<>();
+        lenient().when(regCenter.isExisted(anyString())).thenAnswer(invocation -> existingNodes.contains(invocation.getArgument(0)));
+        doAnswer(invocation -> {
+            existingNodes.remove(invocation.getArgument(0));
+            return null;
+        }).when(regCenter).remove(anyString());
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        AtomicBoolean failed = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                failed.set(true);
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        doAnswer(invocation -> {
+            // The listeners of the replaced scheduler are removed by the rollback, and the trigger request is written before they are started again.
+            if (failed.get()) {
+                existingNodes.add(triggerPath);
+            }
+            return null;
+        }).when(regCenter).removeDataListeners(anyString());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("trigger_job"));
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("trigger_job")));
+            verify(regCenter).remove(triggerPath);
+        } finally {
+            oldScheduler.shutdown();
+        }
     }
     
     @Test
