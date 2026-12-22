@@ -30,6 +30,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.config.Configuration
 import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionContextService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
@@ -65,6 +66,8 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
     
     private final InstanceService instanceService;
     
+    private final ServerService serverService;
+    
     public SingleShardingJobFacade(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
                                    final TracingConfiguration<?> tracingConfig) {
         this(regCenter, jobName, elasticJobListeners, null == tracingConfig ? Collections.emptyList() : Collections.singletonList(tracingConfig), true);
@@ -82,6 +85,7 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
         this.elasticJobListeners = elasticJobListeners.stream().sorted(Comparator.comparingInt(ElasticJobListener::order)).collect(Collectors.toList());
         jobNodeStorage = new JobNodeStorage(regCenter, jobName);
         instanceService = new InstanceService(regCenter, jobName);
+        serverService = new ServerService(regCenter, jobName);
     }
     
     /**
@@ -167,7 +171,7 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
             shardingItems = shardingService.getLocalShardingItems();
         } else {
             nextJobInstIP = jobNodeStorage.getJobNodeDataDirectly("next-job-instance-ip");
-            if (StringUtils.isBlank(nextJobInstIP)) {
+            if (StringUtils.isBlank(nextJobInstIP) || !serverService.isEnableServer(nextJobInstIP)) {
                 shardingService.shardingIfNecessary();
                 shardingItems = shardingService.getLocalShardingItems();
             } else {

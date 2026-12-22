@@ -19,7 +19,9 @@ package org.apache.shardingsphere.elasticjob.kernel.executor.facade;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -37,6 +39,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.config.Configuration
 import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionContextService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
@@ -86,6 +89,9 @@ class SingleShardingJobFacadeTest {
     @Mock
     private InstanceService instanceService;
     
+    @Mock
+    private ServerService serverService;
+    
     private SingleShardingJobFacade singleShardingJobFacade;
     
     private StringBuilder orderResult;
@@ -108,6 +114,8 @@ class SingleShardingJobFacadeTest {
         ReflectionUtils.setFieldValue(singleShardingJobFacade, "failoverService", failoverService);
         ReflectionUtils.setFieldValue(singleShardingJobFacade, "jobNodeStorage", jobNodeStorage);
         ReflectionUtils.setFieldValue(singleShardingJobFacade, "instanceService", instanceService);
+        ReflectionUtils.setFieldValue(singleShardingJobFacade, "serverService", serverService);
+        lenient().when(serverService.isEnableServer(any())).thenReturn(true);
     }
     
     @Test
@@ -386,5 +394,18 @@ class SingleShardingJobFacadeTest {
     void assertPostJobExecutionEvent() {
         singleShardingJobFacade.postJobExecutionEvent(null);
         verify(jobTracingEventBus).post(null);
+    }
+    
+    @Test
+    void assertGetShardingContextsIgnoresBatonOfDisabledServer() {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.singletonMap(0, "a"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").failover(false).build());
+        when(shardingService.isNeedSharding()).thenReturn(false);
+        when(jobNodeStorage.getJobNodeDataDirectly("next-job-instance-ip")).thenReturn("10.0.0.9");
+        when(serverService.isEnableServer("10.0.0.9")).thenReturn(false);
+        when(shardingService.getLocalShardingItems()).thenReturn(Lists.newArrayList(0));
+        when(executionContextService.getJobShardingContext(Collections.singletonList(0))).thenReturn(shardingContexts);
+        assertThat(singleShardingJobFacade.getShardingContexts(), is(shardingContexts));
+        verify(shardingService).shardingIfNecessary();
     }
 }
