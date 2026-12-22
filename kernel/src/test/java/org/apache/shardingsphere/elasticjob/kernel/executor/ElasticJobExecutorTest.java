@@ -988,6 +988,38 @@ class ElasticJobExecutorTest {
         awaitExecutorIdle(executor);
     }
     
+    @Test
+    void assertExecutorEndingDoesNotResetRunningStateWhileAnotherExecutorOfTheJobRuns() throws InterruptedException, ExecutionException, TimeoutException {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        AtomicBoolean firstItem = new AtomicBoolean(true);
+        // Only the first sharding item blocks, so the first executor is still in progress while the second one runs the job to its end.
+        doAnswer(invocation -> {
+            if (firstItem.compareAndSet(true, false)) {
+                entered.countDown();
+                released.await();
+            }
+            return null;
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
+        ElasticJobExecutor firstExecutor = createExecutorWithTimeout(0L, null);
+        ElasticJobExecutor secondExecutor = createExecutorWithTimeout(0L, null);
+        CompletableFuture<Void> firstExecution = CompletableFuture.runAsync(firstExecutor::execute);
+        try {
+            assertTrue(entered.await(5L, TimeUnit.SECONDS));
+            // The job is running, as registering its begin does in the registry center, which the mock of the job facade does not do.
+            JobRegistry.getInstance().setJobRunning("test_job", true);
+            secondExecutor.execute();
+            // The first execution is still in progress, so the end of the second one does not reset the running state of the job.
+            assertTrue(JobRegistry.getInstance().isJobRunning("test_job"));
+        } finally {
+            released.countDown();
+        }
+        firstExecution.get(5L, TimeUnit.SECONDS);
+        assertFalse(JobRegistry.getInstance().isJobRunning("test_job"));
+    }
+    
     private void clearKeptExecutions() throws ReflectiveOperationException {
         Field field = ElasticJobExecutor.class.getDeclaredField("KEPT_EXECUTIONS");
         field.setAccessible(true);

@@ -405,8 +405,8 @@ public final class JobScheduler {
         }
         // Unlike shutdown(), this does not remove the job from JobRegistry, as the scheduler is shut down without JobScheduler#shutdown(), for example by
         // the JVM shutdown hook. So its running state is reset here, or it would stay set.
-        // As in shutdown(), the executor is marked as shutting down, so that a sharding item which is still executing does not reset the running state when it
-        // returns, as that state may belong to a job of the same name which has been registered meanwhile.
+        // The running state is reset only once no execution of the job is in progress in this JVM, so a sharding item which is still executing and returns does not
+        // reset the running state of a job of the same name which has been registered meanwhile.
         jobExecutor.prepareShutdown();
         JobRegistry.getInstance().setJobRunning(jobConfig.getJobName(), false);
         setUpFacade.tearDown();

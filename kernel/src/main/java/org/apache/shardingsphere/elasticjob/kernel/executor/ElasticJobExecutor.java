@@ -51,6 +51,7 @@ import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
@@ -81,6 +82,12 @@ public final class ElasticJobExecutor {
     // in this JVM gets a new executor, so the executions are kept by job name, and the new executor does not run these sharding items again while their threads run them.
     private static final Map<String, Set<ShardingItemExecution>> KEPT_EXECUTIONS = new ConcurrentHashMap<>();
     
+    // The number of executions in progress by job name, guarded by RUNNING_LOCK. The running state of a job is judged from them for all of its executors in this
+    // JVM, so that an executor does not reset the running state while an execution of the same job runs on another executor.
+    private static final Object RUNNING_LOCK = new Object();
+    
+    private static final Map<String, Integer> EXECUTIONS_IN_PROGRESS = new HashMap<>();
+    
     private final ElasticJob elasticJob;
     
     private final JobFacade jobFacade;
@@ -97,11 +104,6 @@ public final class ElasticJobExecutor {
     private final String executorJobName;
     
     private final AtomicInteger rejectedTaskCount = new AtomicInteger();
-    
-    private final Object runningLock = new Object();
-    
-    // Guarded by runningLock.
-    private int executionsInProgress;
     
     private volatile Thread shuttingDownThread;
     
@@ -215,26 +217,26 @@ public final class ElasticJobExecutor {
         }
     }
     
-    // The job is running while an execution is in progress, and while a sharding item which an execution kept is still executing. The number of executions in
-    // progress and the running flag are changed under runningLock, so that a sharding item which returns does not reset the flag of an execution which has
-    // begun meanwhile.
+    // The job is running while an execution is in progress, and while a sharding item which an execution kept is still executing. The executions in
+    // progress and the running flag are changed under RUNNING_LOCK, so that a sharding item which returns does not reset the flag of an execution which has begun
+    // meanwhile.
     private void beginExecution() {
-        synchronized (runningLock) {
-            executionsInProgress++;
+        synchronized (RUNNING_LOCK) {
+            EXECUTIONS_IN_PROGRESS.merge(executorJobName, 1, Integer::sum);
         }
     }
     
     private void endExecution(final String jobName) {
-        synchronized (runningLock) {
-            executionsInProgress--;
+        synchronized (RUNNING_LOCK) {
+            EXECUTIONS_IN_PROGRESS.computeIfPresent(jobName, (key, count) -> 1 == count ? null : count - 1);
             resetJobRunningIfIdle(jobName);
         }
     }
     
-    // The job is not running any more once no execution is in progress and no sharding item is executing, unless the job is being shut down. A sharding item kept by
-    // an earlier executor of the job in this JVM is still executing too, as the running state is kept by job name. The caller holds runningLock.
+    // The job is not running any more once no execution of it is in progress in this JVM, and no sharding item of this executor is executing. A sharding item kept by
+    // any executor of the job in this JVM is still executing too. The caller holds RUNNING_LOCK.
     private void resetJobRunningIfIdle(final String jobName) {
-        if (0 == executionsInProgress && !isShuttingDown() && !isProcessingItems(Collections.emptySet()) && findKeptItems().isEmpty()) {
+        if (!EXECUTIONS_IN_PROGRESS.containsKey(jobName) && !isProcessingItems(Collections.emptySet()) && !hasKeptExecution(jobName)) {
             JobRegistry.getInstance().setJobRunning(jobName, false);
         }
     }
@@ -350,7 +352,12 @@ public final class ElasticJobExecutor {
             // The job keeps running while a kept sharding item is still executing, as the running node of the item is kept for it.
             // The flag is reset even if the registry center fails the calls above, as a job which is left running can neither fail over nor be triggered manually.
             if (finishedItemParameters.size() != executions.size() && !hasKeptItem && !isShuttingDown()) {
-                JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), false);
+                synchronized (RUNNING_LOCK) {
+                    // This execution is still counted, so the job is reset only if no other execution of it is in progress in this JVM.
+                    if (EXECUTIONS_IN_PROGRESS.getOrDefault(shardingContexts.getJobName(), 0) <= 1 && !hasKeptExecution(shardingContexts.getJobName())) {
+                        JobRegistry.getInstance().setJobRunning(shardingContexts.getJobName(), false);
+                    }
+                }
             }
         }
         if (!notStartedItemParameters.isEmpty()) {
@@ -581,6 +588,16 @@ public final class ElasticJobExecutor {
         return KEPT_EXECUTIONS.computeIfAbsent(executorJobName, each -> ConcurrentHashMap.newKeySet());
     }
     
+    // Whether a sharding item of the job which an executor of the job in this JVM kept is still executing.
+    private static boolean hasKeptExecution(final String jobName) {
+        Set<ShardingItemExecution> keptExecutions = KEPT_EXECUTIONS.get(jobName);
+        if (null == keptExecutions) {
+            return false;
+        }
+        keptExecutions.removeIf(each -> !each.isExecuting());
+        return !keptExecutions.isEmpty();
+    }
+    
     private void cancelUnfinished(final JobConfiguration jobConfig, final List<ShardingItemExecution> executions, final Map<Integer, String> itemErrorMessages) {
         // The last submitted are cancelled first, so that those still queued cannot take over the threads which the cancellation of the running ones frees.
         for (ShardingItemExecution each : Lists.reverse(executions)) {
@@ -652,9 +669,9 @@ public final class ElasticJobExecutor {
     }
     
     // The thread leaves the sharding items being processed, and the job is reset to not running if that was the last one. The removal and the check are under
-    // runningLock together, so that two sharding items which return at the same time cannot both see the other one, and neither reset the job.
+    // RUNNING_LOCK together, so that two sharding items which return at the same time cannot both see the other one, and neither reset the job.
     private void leaveProcessingItems(final String jobName) {
-        synchronized (runningLock) {
+        synchronized (RUNNING_LOCK) {
             itemProcessingThreads.remove(Thread.currentThread());
             resetJobRunningIfIdle(jobName);
         }
