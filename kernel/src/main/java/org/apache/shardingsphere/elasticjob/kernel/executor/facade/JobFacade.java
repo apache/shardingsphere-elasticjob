@@ -147,6 +147,13 @@ public interface JobFacade {
     boolean misfireIfRunning(Collection<Integer> shardingItems);
     
     /**
+     * Set misfire flag, whether or not the running nodes of the sharding items are written.
+     *
+     * @param shardingItems sharding items to be set misfire flag
+     */
+    void setMisfire(Collection<Integer> shardingItems);
+    
+    /**
      * Clear misfire flag.
      *
      * @param shardingItems sharding items to be cleared misfire flag

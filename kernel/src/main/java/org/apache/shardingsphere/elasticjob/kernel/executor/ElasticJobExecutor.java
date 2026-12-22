@@ -143,7 +143,14 @@ public final class ElasticJobExecutor {
         String localServerIp = null == localJobInstance ? null : localJobInstance.getServerIp();
         ShardingContexts shardingContexts = jobFacade.getShardingContexts();
         jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_STAGING, String.format("Job '%s' execute begin.", jobConfig.getJobName()));
-        if (jobFacade.misfireIfRunning(shardingContexts.getShardingItemParameters().keySet())) {
+        Collection<Integer> shardingItems = shardingContexts.getShardingItemParameters().keySet();
+        // A sharding item which an earlier execution kept is still executing on its thread. The running nodes show it only when monitorExecution is enabled,
+        // so the trigger is missed on this job instance whether or not it is, as the thread may still run the sharding item.
+        boolean keptItemExecuting = isProcessingItems(Collections.emptySet());
+        if (keptItemExecuting) {
+            jobFacade.setMisfire(shardingItems);
+        }
+        if (keptItemExecuting || jobFacade.misfireIfRunning(shardingItems)) {
             jobFacade.postJobMisfireEvent(new JobMisfireEvent(jobConfig.getJobName()));
             jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, String.format(
                     "Previous job '%s' - shardingItems '%s' is still running, misfired job will start after previous job completed.", jobConfig.getJobName(),
@@ -234,7 +241,8 @@ public final class ElasticJobExecutor {
         Map<Integer, String> itemErrorMessages = new ConcurrentHashMap<>(shardingContexts.getShardingItemParameters().size(), 1);
         // Sharding items are created in the try block, so that the completion is still reported if creating them fails.
         List<ShardingItemExecution> executions = new ArrayList<>(shardingContexts.getShardingItemParameters().size());
-        boolean itemsAwaited = true;
+        // Not awaited unless the execution returns normally, so that the job is not completed when its execution fails part way.
+        boolean itemsAwaited = false;
         try {
             for (int each : shardingContexts.getShardingItemParameters().keySet()) {
                 executions.add(createExecution(jobConfig, shardingContexts, executionSource, each, connectionVersion));
@@ -272,10 +280,10 @@ public final class ElasticJobExecutor {
     private void reportCompletion(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,
                                   final boolean itemsAwaited, final boolean interrupted, final Map<Integer, String> itemErrorMessages,
                                   final AtomicBoolean runCompleted) {
-        // A fenced sharding item is not completed as the job is, as the job would then complete the failover of an item which has not run. A sharding item which
-        // timed out and whose thread is still running is not completed either, so that its running node and its failover are kept until the thread returns, and
-        // the item is not run again while the thread runs. Reported as failed, it is not completed as if it had succeeded.
-        if (itemsAwaited && executions.stream().noneMatch(each -> each.isFenced() || each.isExecuting())) {
+        // The job is completed only if every sharding item has returned. A sharding item which has not run, as it is fenced, abandoned on its timeout before it
+        // started, or never submitted, must not be completed as the job is, as the job would then complete its failover. A sharding item which timed out while its
+        // thread is still running is kept, so that its running node and its failover stay until the thread returns.
+        if (itemsAwaited && executions.stream().allMatch(ShardingItemExecution::isReturned)) {
             jobFacade.registerJobCompleted(shardingContexts);
             runCompleted.set(true);
             return;
@@ -530,6 +538,9 @@ public final class ElasticJobExecutor {
     
     private void reportTimeout(final ShardingItemExecution execution, final JobExecutionTimeoutException cause, final Map<Integer, String> itemErrorMessages) {
         cause.setStackTrace(execution.getThread().getStackTrace());
+        // A sharding item which has not started yet, for example as its fencing check is still running, is abandoned, so that its thread never runs it.
+        // The execution is locked here, so it either starts before this, and is kept as it is executing, or does not start at all.
+        execution.abandonIfNotStarted();
         execution.getFuture().cancel(true);
         reportFailure(execution, cause, itemErrorMessages);
     }

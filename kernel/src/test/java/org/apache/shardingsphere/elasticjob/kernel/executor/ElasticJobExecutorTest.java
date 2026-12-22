@@ -896,26 +896,79 @@ class ElasticJobExecutorTest {
         String jobInstanceId = addJobInstanceToRegistry();
         // The running flag is set by the registration of the execution, which the facade mock does not do.
         JobRegistry.getInstance().setJobRunning("test_job", true);
-        ElasticJobExecutor executor = createExecutorWithTimeout(50L, null, true);
+        try {
+            // The failover variant, as only a failover job completes the failover of a sharding item which returns.
+            ElasticJobExecutor executor = createExecutorWithTimeout(50L, null, true);
+            try {
+                executor.execute();
+                assertTrue(stuckJob.awaitInterrupted());
+                verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+                verify(jobFacade, never()).registerShardingItemsCompleted(any());
+                verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
+                verify(jobFacade, never()).updateFailoverCompleteIfOwned(anyInt(), anyString());
+                // The thread still runs the sharding item, so the job is still running, and nobody runs the sharding item while its running node exists.
+                assertTrue(JobRegistry.getInstance().isJobRunning("test_job"));
+            } finally {
+                stuckJob.release();
+            }
+            // The sharding item returns after its timeout, so its running node and its failover are completed then, and the job is not running any more.
+            Awaitility.await().atMost(5L, TimeUnit.SECONDS).untilAsserted(() -> {
+                verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId);
+                verify(jobFacade).updateFailoverCompleteIfOwned(0, jobInstanceId);
+            });
+            Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> !JobRegistry.getInstance().isJobRunning("test_job"));
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertTimedOutShardingItemWhichHasNotStartedIsNeverRun() throws InterruptedException, ExecutionException, TimeoutException {
+        ShardingContexts shardingContexts = createSingleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        CountDownLatch fenceCheckStarted = new CountDownLatch(1);
+        CountDownLatch fenceCheckReleased = new CountDownLatch(1);
+        // The fencing check, which is made before the sharding item starts, outlasts the timeout, and its thread does not stop for the interruption.
+        when(jobFacade.isExecutionFenced(anyLong(), anyInt())).thenAnswer(invocation -> {
+            fenceCheckStarted.countDown();
+            Uninterruptibles.awaitUninterruptibly(fenceCheckReleased);
+            return false;
+        });
+        ElasticJobExecutor executor = createExecutorWithTimeout(50L, null);
+        try {
+            executor.execute();
+            assertTrue(fenceCheckStarted.await(5L, TimeUnit.SECONDS));
+            assertThat(getHandledTimeoutExceptions().get(0).getShardingItem(), is(0));
+            // The sharding item was abandoned by its timeout, so it is never run, and the job is not completed as if it had run.
+            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
+        } finally {
+            fenceCheckReleased.countDown();
+        }
+        Awaitility.await().atMost(5L, TimeUnit.SECONDS).untilAsserted(() -> verify(jobItemExecutor, never()).process(any(), any(), any(), any()));
+        awaitExecutorIdle(executor);
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertTriggerIsMissedWhileKeptItemIsExecutingWithoutMonitorExecution() throws InterruptedException, ExecutionException, TimeoutException {
+        ShardingContexts shardingContexts = createSingleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        StuckJob stuckJob = new StuckJob(false, 0);
+        doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
+        ElasticJobExecutor executor = createExecutorWithTimeout(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(false)
+                .jobErrorHandlerType("FOO").executionTimeoutMillis(50L).build());
         try {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
-            verify(jobFacade, never()).registerJobCompleted(shardingContexts);
-            verify(jobFacade, never()).registerShardingItemsCompleted(any());
-            verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
-            verify(jobFacade, never()).updateFailoverCompleteIfOwned(anyInt(), anyString());
-            // The thread still runs the sharding item, so the job is still running, and nobody runs the sharding item while its running node exists.
-            assertTrue(JobRegistry.getInstance().isJobRunning("test_job"));
+            // Without monitorExecution there are no running nodes, so the kept sharding item is seen by the executor of this instance instead.
+            executor.execute();
+            verify(jobFacade).setMisfire(shardingContexts.getShardingItemParameters().keySet());
+            verify(jobItemExecutor, times(1)).process(any(), any(), any(), any());
         } finally {
             stuckJob.release();
         }
-        // The sharding item returns after its timeout, so its running node and its failover are completed then, and the job is not running any more.
-        Awaitility.await().atMost(5L, TimeUnit.SECONDS).untilAsserted(() -> {
-            verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId);
-            verify(jobFacade).updateFailoverCompleteIfOwned(0, jobInstanceId);
-        });
-        Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> !JobRegistry.getInstance().isJobRunning("test_job"));
-        JobRegistry.getInstance().shutdown("test_job");
+        awaitExecutorIdle(executor);
     }
     
     @Test
@@ -1658,8 +1711,11 @@ class ElasticJobExecutorTest {
     }
     
     private ElasticJobExecutor createExecutorWithTimeout(final long executionTimeoutMillis, final String threadPoolType, final boolean failover) {
-        JobConfiguration timeoutJobConfig = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(failover)
-                .jobErrorHandlerType("FOO").jobExecutorThreadPoolSizeProviderType(threadPoolType).executionTimeoutMillis(executionTimeoutMillis).build();
+        return createExecutorWithTimeout(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(failover)
+                .jobErrorHandlerType("FOO").jobExecutorThreadPoolSizeProviderType(threadPoolType).executionTimeoutMillis(executionTimeoutMillis).build());
+    }
+    
+    private ElasticJobExecutor createExecutorWithTimeout(final JobConfiguration timeoutJobConfig) {
         when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(timeoutJobConfig);
         ElasticJobExecutor result = new ElasticJobExecutor(fooJob, timeoutJobConfig, jobFacade);
         ReflectionUtils.setFieldValue(result, "jobItemExecutor", jobItemExecutor);

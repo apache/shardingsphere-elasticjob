@@ -174,12 +174,12 @@ final class ShardingItemExecution {
     }
     
     /**
-     * Judge whether the sharding item has started and has not returned yet, so its thread may still be running it, even if its execution has ended.
+     * Judge whether the job has returned for the sharding item, so that it has run and nothing executes it any more.
      *
-     * @return whether the sharding item is still executing
+     * @return whether the sharding item has returned
      */
-    synchronized boolean isExecuting() {
-        return State.STARTED == state;
+    synchronized boolean isReturned() {
+        return State.RETURNED == state;
     }
     
     /**

@@ -45,7 +45,7 @@ class ScheduleKeptShardingItemE2ETest extends BaseE2ETest {
         // The execution times out, but its thread ignores the interruption, so the triggers which fire meanwhile are missed and nothing runs the sharding item again.
         Awaitility.await().during(3L, TimeUnit.SECONDS).atMost(10L, TimeUnit.SECONDS).until(() -> 1 == job.getExecutionCount());
         job.release();
-        // Once the thread has returned, the missed triggers are made up, as misfire is enabled.
-        Awaitility.await().atMost(15L, TimeUnit.SECONDS).untilAsserted(() -> assertThat(job.getExecutionCount(), greaterThanOrEqualTo(2)));
+        // The next execution after the thread has returned runs the regular round and then the missed one, as misfire is enabled. A regular round alone gives 2.
+        Awaitility.await().atMost(15L, TimeUnit.SECONDS).untilAsserted(() -> assertThat(job.getExecutionCount(), greaterThanOrEqualTo(3)));
     }
 }

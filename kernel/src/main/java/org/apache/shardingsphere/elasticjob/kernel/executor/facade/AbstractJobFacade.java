@@ -227,6 +227,16 @@ abstract class AbstractJobFacade implements JobFacade {
     }
     
     /**
+     * Set misfire flag, whether or not the running nodes of the sharding items are written.
+     *
+     * @param shardingItems sharding items to be set misfire flag
+     */
+    @Override
+    public void setMisfire(final Collection<Integer> shardingItems) {
+        executionService.setMisfire(shardingItems);
+    }
+    
+    /**
      * Clear misfire flag.
      *
      * @param shardingItems sharding items to be cleared misfire flag

@@ -18,16 +18,19 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.Mockito.lenient;
 
 @ExtendWith(MockitoExtension.class)
@@ -49,5 +52,18 @@ class JobSchedulerRemoteShutdownTest {
         jobScheduler.getJobScheduleController().shutdown();
         assertFalse(JobRegistry.getInstance().isJobRunning("remote_job"));
         JobRegistry.getInstance().shutdown("remote_job");
+    }
+    
+    @Test
+    void assertExecutorIsShuttingDownAfterSchedulerIsShutDownByOthers() {
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("remote_shutdown_job", 1).build();
+        lenient().when(regCenter.get("/remote_shutdown_job/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, jobConfig);
+        ElasticJobExecutor jobExecutor = (ElasticJobExecutor) ReflectionUtils.getFieldValue(jobScheduler, "jobExecutor");
+        // A sharding item which is still executing when the scheduler is shut down by others must not reset the running state of a job of the same name
+        // which is registered later, so the executor is marked as shutting down, as on shutdown().
+        jobScheduler.getJobScheduleController().shutdown();
+        assertNotNull(ReflectionUtils.getFieldValue(jobExecutor, "shuttingDownThread"));
+        JobRegistry.getInstance().shutdown("remote_shutdown_job");
     }
 }
