@@ -50,9 +50,10 @@ public final class JobTriggerListener extends TriggerListenerSupport {
         return !isCurrentScheduler.getAsBoolean();
     }
     
+    // A replaced scheduler does not report the misfires of the job, as the newer scheduler of the job is the one which runs it and reports them.
     @Override
     public void triggerMisfired(final Trigger trigger) {
-        if (null != trigger.getPreviousFireTime()) {
+        if (isCurrentScheduler.getAsBoolean() && null != trigger.getPreviousFireTime()) {
             executionService.setMisfire(shardingService.getLocalShardingItems());
         }
     }

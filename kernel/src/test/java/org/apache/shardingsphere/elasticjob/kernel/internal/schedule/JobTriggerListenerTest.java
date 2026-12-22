@@ -31,6 +31,9 @@ import java.util.Date;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -81,5 +84,13 @@ class JobTriggerListenerTest {
         when(trigger.getPreviousFireTime()).thenReturn(new Date());
         jobTriggerListener.triggerMisfired(trigger);
         verify(executionService).setMisfire(Collections.singletonList(0));
+    }
+    
+    @Test
+    void assertNotTriggerMisfiredWhenSchedulerIsReplaced() {
+        lenient().when(shardingService.getLocalShardingItems()).thenReturn(Collections.singletonList(0));
+        lenient().when(trigger.getPreviousFireTime()).thenReturn(new Date());
+        new JobTriggerListener(executionService, shardingService, () -> false).triggerMisfired(trigger);
+        verify(executionService, never()).setMisfire(anyList());
     }
 }
