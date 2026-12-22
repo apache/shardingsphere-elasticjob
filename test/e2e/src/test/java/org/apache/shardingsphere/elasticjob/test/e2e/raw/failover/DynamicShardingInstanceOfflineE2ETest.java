@@ -33,8 +33,8 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * With dynamic sharding, an instance which goes offline while it holds a sharding item causes a reshard, and the item is then executed by another instance
- * within a bounded time, without waiting for the reconciliation of the job.
+ * With dynamic sharding, an instance which goes offline causes a reshard, and the item it held, or the item it had taken over by failover, is executed by
+ * another instance within a bounded time, without waiting for the reconciliation of the job.
  */
 class DynamicShardingInstanceOfflineE2ETest extends BaseE2ETest {
     
@@ -57,33 +57,71 @@ class DynamicShardingInstanceOfflineE2ETest extends BaseE2ETest {
     void assertItemExecutedByLocalInstanceWithinBoundedTimeAfterOtherInstanceGoesOffline() {
         final ExecutionRecordingJob job = (ExecutionRecordingJob) getElasticJob();
         final String localInstanceId = JobRegistry.getInstance().getJobInstance(getJobName()).getJobInstanceId();
-        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> getRegistryCenter().isExisted(getJobPath("sharding/" + ITEM + "/fence")));
-        // The other instance comes online, and the reshard which it causes assigns items to both instances.
-        getRegistryCenter().persist(getJobPath("servers/" + OTHER_SERVER_IP), "ENABLED");
-        getRegistryCenter().persist(getJobPath("instances/" + OTHER_INSTANCE_ID), "jobInstanceId: " + OTHER_INSTANCE_ID + "\nserverIp: " + OTHER_SERVER_IP + "\n");
-        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> OTHER_INSTANCE_ID.equals(getShardingInstance(0)) || OTHER_INSTANCE_ID.equals(getShardingInstance(ITEM)));
-        // The item is held by the other instance, and the local instance keeps the other item.
-        assignItem(ITEM, OTHER_INSTANCE_ID);
+        joinOtherInstance();
         assignItem(0, localInstanceId);
+        assignItem(ITEM, OTHER_INSTANCE_ID);
         final int marker = job.size();
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> countItem(job.getExecutionsSince(marker), 0) >= 2);
         assertEquals(0L, countItem(job.getExecutionsSince(marker), ITEM), "The local instance executes an item which the other instance holds.");
-        // The other instance goes offline, which causes a reshard, and the local instance executes the item within the bounded time.
         final int offlineMarker = job.size();
         getRegistryCenter().remove(getJobPath("instances/" + OTHER_INSTANCE_ID));
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> countItem(job.getExecutionsSince(offlineMarker), ITEM) > 0L);
-        assertEquals(localInstanceId, getShardingInstance(ITEM));
+        assertEquals(localInstanceId, getRegistryCenter().get(getJobPath(instancePath())));
+    }
+    
+    @Test
+    void assertFailedOverItemExecutedByLocalInstanceWithinBoundedTimeAfterOtherInstanceGoesOffline() {
+        final ExecutionRecordingJob job = (ExecutionRecordingJob) getElasticJob();
+        final String localInstanceId = JobRegistry.getInstance().getJobInstance(getJobName()).getJobInstanceId();
+        joinOtherInstance();
+        assignItem(0, localInstanceId);
+        assignItem(ITEM, OTHER_INSTANCE_ID);
+        // The other instance has taken the item over by failover: its failover node is ephemeral to its session, and its failovering node is persistent.
+        getRegistryCenter().persistEphemeral(getJobPath(failoverPath()), OTHER_INSTANCE_ID);
+        getRegistryCenter().persist(getJobPath(failoveringPath()), OTHER_INSTANCE_ID);
+        final int marker = job.size();
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> countItem(job.getExecutionsSince(marker), 0) >= 2);
+        assertEquals(0L, countItem(job.getExecutionsSince(marker), ITEM), "The local instance executes an item which the other instance has taken over.");
+        // The session of the other instance expires, which removes its instance node and its failover node.
+        final int offlineMarker = job.size();
+        getRegistryCenter().remove(getJobPath(failoverPath()));
+        getRegistryCenter().remove(getJobPath("instances/" + OTHER_INSTANCE_ID));
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> countItem(job.getExecutionsSince(offlineMarker), ITEM) > 0L);
+    }
+    
+    private void joinOtherInstance() {
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> getRegistryCenter().isExisted(getJobPath("sharding/" + ITEM + "/fence")));
+        getRegistryCenter().persist(getJobPath("servers/" + OTHER_SERVER_IP), "ENABLED");
+        getRegistryCenter().persist(getJobPath("instances/" + OTHER_INSTANCE_ID), "jobInstanceId: " + OTHER_INSTANCE_ID + "\nserverIp: " + OTHER_SERVER_IP + "\n");
+        // The reshard which the other instance causes assigns items to both instances, so wait until the other instance holds one of them.
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> OTHER_INSTANCE_ID.equals(getShardingInstance(0)) || OTHER_INSTANCE_ID.equals(getShardingInstance(ITEM)));
     }
     
     private void assignItem(final int item, final String instanceId) {
-        long token = Long.parseLong(getRegistryCenter().get(getJobPath("leader/sharding/fencing-token"))) + 1L;
+        final long token = Long.parseLong(getRegistryCenter().get(getJobPath("leader/sharding/fencing-token"))) + 1L;
         getRegistryCenter().update(getJobPath("leader/sharding/fencing-token"), String.valueOf(token));
         getRegistryCenter().update(getJobPath("sharding/" + item + "/instance"), instanceId);
         getRegistryCenter().update(getJobPath("sharding/" + item + "/fence"), token + ":" + instanceId);
     }
     
     private String getShardingInstance(final int item) {
-        return getRegistryCenter().get(getJobPath("sharding/" + item + "/instance"));
+        return getRegistryCenter().get(getJobPath(instancePath(item)));
+    }
+    
+    private String instancePath() {
+        return instancePath(ITEM);
+    }
+    
+    private String instancePath(final int item) {
+        return "sharding/" + item + "/instance";
+    }
+    
+    private String failoverPath() {
+        return "sharding/" + ITEM + "/failover";
+    }
+    
+    private String failoveringPath() {
+        return "sharding/" + ITEM + "/failovering";
     }
     
     private long countItem(final List<Integer> executedItems, final int item) {
