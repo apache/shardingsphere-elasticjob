@@ -46,9 +46,6 @@ public final class JobRegistry {
     
     private final Map<String, Integer> currentShardingTotalCountMap = new ConcurrentHashMap<>();
     
-    // Whether the job has downstream jobs, which its sharding items notify when they complete. It is kept up to date by the dependency listeners of the job.
-    private final Map<String, Boolean> hasDownstreamJobsMap = new ConcurrentHashMap<>();
-    
     private final Map<String, RegistryCenterConnectionState> regCenterConnectionStateMap = new ConcurrentHashMap<>();
     
     /**
@@ -201,26 +198,6 @@ public final class JobRegistry {
     }
     
     /**
-     * Set whether the job has downstream jobs.
-     * 
-     * @param jobName job name
-     * @param hasDownstreamJobs whether the job has downstream jobs
-     */
-    public void setHasDownstreamJobs(final String jobName, final boolean hasDownstreamJobs) {
-        hasDownstreamJobsMap.put(jobName, hasDownstreamJobs);
-    }
-    
-    /**
-     * Judge whether the job has downstream jobs.
-     * 
-     * @param jobName job name
-     * @return whether the job has downstream jobs
-     */
-    public boolean hasDownstreamJobs(final String jobName) {
-        return hasDownstreamJobsMap.getOrDefault(jobName, false);
-    }
-    
-    /**
      * Shutdown job schedule.
      * 
      * @param jobName job name
@@ -233,7 +210,6 @@ public final class JobRegistry {
         jobRunningMap.remove(jobName);
         currentShardingTotalCountMap.remove(jobName);
         regCenterConnectionStateMap.remove(jobName);
-        hasDownstreamJobsMap.remove(jobName);
     }
     
     /**

@@ -91,6 +91,13 @@ public final class ListenerManager {
     }
     
     /**
+     * Check the ready sharding items of the job, and trigger it if any is ready.
+     */
+    public void checkReadyShardingItems() {
+        dependencyListenerManager.checkReadyShardingItems();
+    }
+    
+    /**
      * Stop the listeners which keep a schedule, when the job is torn down.
      */
     public void stopDependencyListeners() {

@@ -81,6 +81,13 @@ public final class SetUpFacade {
     }
     
     /**
+     * Check the ready sharding items of the job, and trigger it if any is ready.
+     */
+    public void checkReadyShardingItems() {
+        listenerManager.checkReadyShardingItems();
+    }
+    
+    /**
      * Stop the periodic synchronization of the upstream jobs.
      */
     public void stopDependencyListeners() {

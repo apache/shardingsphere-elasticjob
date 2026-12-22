@@ -367,16 +367,8 @@ public final class JobScheduler {
             return;
         }
         // The job is registered with its upstream jobs by its dependency listener, which is started with the other listeners. Here its ready sharding items are
-        // checked once, as an upstream job may have completed a round while the job was not running. A failure is logged, as the job is already set up.
-        try {
-            if (new DependencyService(regCenter, jobConfig.getJobName()).hasReadyShardingItem()) {
-                jobScheduleController.triggerJob();
-            }
-            // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
-            // CHECKSTYLE:ON
-            log.warn("Failed to check the ready sharding items of job '{}', they are checked when an upstream job completes a round.", jobConfig.getJobName(), ex);
-        }
+        // checked once, as an upstream job may have completed a round while the job was not running. A check which fails is made again by the periodic synchronization.
+        setUpFacade.checkReadyShardingItems();
     }
     
     private void registerStartUpInfo() {

@@ -42,15 +42,15 @@ import java.util.concurrent.TimeUnit;
  * Dependency listener manager.
  *
  * <p>
- * It triggers a dependent job when its upstream jobs complete a round. It also keeps the job registered with its upstream jobs as their downstream job. The
- * registration is made again when an upstream job is set up again, and when the upstream jobs are synchronized periodically, as the watch of an upstream job is not
- * in effect on every registry center. It is changed when the upstream jobs of the job are changed.
+ * It triggers a dependent job when its upstream jobs complete a round. It also keeps the job registered with its upstream jobs as their downstream job. An upstream
+ * job is watched, so that the job is registered with it as soon as the upstream job is set up, and the upstream jobs are synchronized periodically, for the watches
+ * which are not in effect. The registration is changed when the upstream jobs of the job are changed.
  * </p>
  */
 @Slf4j
 public final class DependencyListenerManager extends AbstractListenerManager {
     
-    // The upstream jobs are synchronized again at this interval, so that the registration is made within a minute, even where a watch of an upstream job is not in effect.
+    // The upstream jobs are synchronized again at this interval, so that a registration which failed or could not be watched is made within a minute.
     private static final long UPSTREAM_SYNCHRONIZATION_MINUTES = 1L;
     
     private final CoordinatorRegistryCenter regCenter;
@@ -63,8 +63,6 @@ public final class DependencyListenerManager extends AbstractListenerManager {
     
     private final String configPath;
     
-    private final String downstreamsPath;
-    
     // The upstream jobs of the job, which are replaced when the configuration of the job is changed.
     private volatile Set<String> upstreamJobNames = Collections.emptySet();
     
@@ -76,21 +74,21 @@ public final class DependencyListenerManager extends AbstractListenerManager {
     
     private boolean stopped;
     
+    // Set when the ready sharding items of the job could not be checked, so that the periodic synchronization checks them again.
+    private volatile boolean readyShardingItemsPending;
+    
     public DependencyListenerManager(final CoordinatorRegistryCenter regCenter, final String jobName) {
         super(regCenter, jobName);
         this.regCenter = regCenter;
         this.jobName = jobName;
         dependencyNode = new DependencyNode(jobName);
         dependencyService = new DependencyService(regCenter, jobName);
-        JobNodePath jobNodePath = new JobNodePath(jobName);
-        configPath = jobNodePath.getConfigNodePath();
-        downstreamsPath = jobNodePath.getFullPath(DependencyNode.getDownstreamsNode());
+        configPath = new JobNodePath(jobName).getConfigNodePath();
     }
     
     @Override
     public void start() {
         addDataListener(new JobDataListener());
-        dependencyService.refreshHasDownstreamJobs();
         synchronizeUpstreamJobs();
     }
     
@@ -111,7 +109,10 @@ public final class DependencyListenerManager extends AbstractListenerManager {
                 watchedUpstreamJobNames.add(each);
             }
         }
-        dependencyService.registerAsDownstream(latest);
+        if (dependencyService.registerAsDownstream(latest)) {
+            // The rounds which the upstream jobs completed while the job was not registered with them are counted, so the ready sharding items are checked now.
+            triggerIfReady();
+        }
         if (latest.isEmpty()) {
             cancelUpstreamSynchronization();
         } else {
@@ -123,7 +124,7 @@ public final class DependencyListenerManager extends AbstractListenerManager {
     private synchronized void scheduleUpstreamSynchronization() {
         ScheduledExecutorService scheduler = ListenerNotifierManager.getInstance().getJobNotifyScheduler(jobName);
         if (!stopped && null == upstreamSynchronization && null != scheduler) {
-            upstreamSynchronization = scheduler.scheduleWithFixedDelay(this::synchronizeUpstreamJobsIfRunning, UPSTREAM_SYNCHRONIZATION_MINUTES, UPSTREAM_SYNCHRONIZATION_MINUTES, TimeUnit.MINUTES);
+            upstreamSynchronization = scheduler.scheduleWithFixedDelay(this::synchronizeUpstreamJobsPeriodically, UPSTREAM_SYNCHRONIZATION_MINUTES, UPSTREAM_SYNCHRONIZATION_MINUTES, TimeUnit.MINUTES);
         }
     }
     
@@ -143,11 +144,28 @@ public final class DependencyListenerManager extends AbstractListenerManager {
         }
     }
     
-    // A job which is shut down is not registered with its upstream jobs again. The upstream jobs which cannot be read are synchronized at the next interval.
-    private void synchronizeUpstreamJobsIfRunning() {
-        if (!JobRegistry.getInstance().isShutdown(jobName)) {
-            synchronizeUpstreamJobs();
+    // A job which is shut down is not registered with its upstream jobs again. The upstream jobs which cannot be read are synchronized at the next interval, and the ready
+    // sharding items which could not be checked are checked again then.
+    void synchronizeUpstreamJobsPeriodically() {
+        if (JobRegistry.getInstance().isShutdown(jobName)) {
+            return;
         }
+        synchronizeUpstreamJobs();
+        if (readyShardingItemsPending) {
+            triggerIfReady();
+        }
+    }
+    
+    /**
+     * Check the ready sharding items of the job, and trigger it if any is ready.
+     *
+     * <p>
+     * A check which fails is logged, and it is made again by the periodic synchronization, so that a job which is set up while the registry center cannot be read
+     * does not miss the rounds which are ready.
+     * </p>
+     */
+    public void checkReadyShardingItems() {
+        triggerIfReady();
     }
     
     // The upstream jobs are synchronized periodically while they cannot be read, and after a failure, so that the registration is made again. A failure is logged
@@ -168,6 +186,25 @@ public final class DependencyListenerManager extends AbstractListenerManager {
         }
     }
     
+    // The job is triggered only if one of its sharding items is ready, and not once it is shut down. A check which fails is marked pending, to be made again.
+    private void triggerIfReady() {
+        JobRegistry jobRegistry = JobRegistry.getInstance();
+        if (jobRegistry.isShutdown(jobName)) {
+            return;
+        }
+        try {
+            if (dependencyService.hasReadyShardingItem()) {
+                jobRegistry.getJobScheduleController(jobName).triggerJob();
+            }
+            readyShardingItemsPending = false;
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            readyShardingItemsPending = true;
+            log.error("Elastic job: failed to check the ready sharding items of job {}, it is tried again within {} minute(s).", jobName, UPSTREAM_SYNCHRONIZATION_MINUTES, ex);
+        }
+    }
+    
     class JobDataListener implements DataChangedEventListener {
         
         @Override
@@ -175,12 +212,8 @@ public final class DependencyListenerManager extends AbstractListenerManager {
             String path = event.getKey();
             if (dependencyNode.isTriggerPath(path)) {
                 onTrigger(event);
-            } else if (configPath.equals(path)) {
-                if (Type.DELETED != event.getType()) {
-                    synchronizeUpstreamJobs();
-                }
-            } else if (path.equals(downstreamsPath) || path.startsWith(downstreamsPath + "/")) {
-                dependencyService.refreshHasDownstreamJobs();
+            } else if (configPath.equals(path) && Type.DELETED != event.getType()) {
+                synchronizeUpstreamJobs();
             }
         }
         
@@ -216,11 +249,15 @@ public final class DependencyListenerManager extends AbstractListenerManager {
         @Override
         public void onChange(final DataChangedEvent event) {
             String path = event.getKey();
-            // The registration is made again when the upstream job is set up again, or when the marker of this job is removed while the upstream job exists.
-            // Registering is idempotent, and it writes nothing while the marker exists, so the event of the marker does not repeat.
-            if (upstreamJobNames.contains(upstreamJobName) && (upstreamConfigPath.equals(path) || downstreamPath.equals(path))
-                    && dependencyService.isSetUp()) {
-                dependencyService.registerAsDownstream(Collections.singletonList(upstreamJobName));
+            // The registration is made when the upstream job is set up, or when the marker of this job is removed while the upstream job exists. A job which is shut
+            // down, or which no longer depends on the upstream job, is not registered again. Registering is idempotent, and it writes nothing while the marker exists.
+            if (!upstreamJobNames.contains(upstreamJobName) || JobRegistry.getInstance().isShutdown(jobName)) {
+                return;
+            }
+            if (upstreamConfigPath.equals(path) || downstreamPath.equals(path)) {
+                if (dependencyService.registerAsDownstream(Collections.singletonList(upstreamJobName))) {
+                    triggerIfReady();
+                }
             }
         }
     }

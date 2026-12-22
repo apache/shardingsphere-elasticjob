@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.dependency;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.api.JobDependencyMode;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
@@ -33,23 +34,33 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class DependencyServiceTest {
+    
+    private static final String UPSTREAM_COMPLETED = "/upstream_job/dependency/completed/0";
+    
+    private static final String DOWNSTREAM_TRIGGER = "/downstream_job/dependency/trigger";
+    
+    private static final String DOWNSTREAM_CONSUMED = "/downstream_job/dependency/consumed/0/upstream_job";
     
     private final Map<String, String> registry = new ConcurrentHashMap<>();
     
@@ -57,13 +68,13 @@ class DependencyServiceTest {
     
     @BeforeEach
     void setUp() {
-        // The job is marked as having no downstream jobs, as the registration of its downstream jobs makes it, see addDownstream().
-        JobRegistry.getInstance().setHasDownstreamJobs("upstream_job", false);
         regCenter = mock(CoordinatorRegistryCenter.class);
         when(regCenter.get(anyString())).thenAnswer(invocation -> registry.get(invocation.getArgument(0)));
         when(regCenter.getDirectly(anyString())).thenAnswer(invocation -> registry.get(invocation.getArgument(0)));
         when(regCenter.isExisted(anyString())).thenAnswer(invocation -> isExisted(invocation.getArgument(0)));
         when(regCenter.getChildrenKeys(anyString())).thenAnswer(invocation -> getChildrenKeys(invocation.getArgument(0)));
+        when(regCenter.compareAndSet(anyString(), any(), anyString()))
+                .thenAnswer(invocation -> compareAndSet(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2)));
         doAnswer(invocation -> {
             registry.put(invocation.getArgument(0), invocation.getArgument(1));
             return null;
@@ -84,21 +95,33 @@ class DependencyServiceTest {
     }
     
     private List<String> getChildrenKeys(final String path) {
-        String prefix = path + "/";
+        String prefix = "/".equals(path) ? "/" : path + "/";
         return registry.keySet().stream().filter(each -> each.startsWith(prefix)).map(each -> each.substring(prefix.length()).split("/")[0])
                 .distinct().collect(Collectors.toList());
+    }
+    
+    private synchronized boolean compareAndSet(final String key, final String expectedValue, final String value) {
+        if (!Objects.equals(expectedValue, registry.get(key))) {
+            return false;
+        }
+        registry.put(key, value);
+        return true;
+    }
+    
+    // The conditional writes to the path are refused for the given number of calls, as a registry center which drops them does.
+    private void refuseNextWrites(final String path, final int count) {
+        AtomicInteger refusals = new AtomicInteger(count);
+        doAnswer(invocation -> refusals.getAndDecrement() <= 0 && compareAndSet(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2)))
+                .when(regCenter).compareAndSet(eq(path), any(), anyString());
     }
     
     private void persistConfig(final JobConfiguration jobConfig) {
         registry.put(new JobNodePath(jobConfig.getJobName()).getConfigNodePath(), YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
     }
     
-    // Registers the downstream job, and refreshes whether the upstream jobs have downstream jobs, as their dependency listeners do.
+    // Registers the downstream job with the upstream jobs, as its dependency listeners do.
     private void addDownstream(final DependencyService downstream, final String... upstreamJobNames) {
         downstream.registerAsDownstream(Arrays.asList(upstreamJobNames));
-        for (String each : upstreamJobNames) {
-            new DependencyService(regCenter, each).refreshHasDownstreamJobs();
-        }
     }
     
     @Test
@@ -147,37 +170,190 @@ class DependencyServiceTest {
     }
     
     @Test
-    void assertCompletedItemNotifiesTriggerOfDownstreamOnly() {
+    void assertCompletedRoundIsCountedWithoutDownstreamJobs() {
         persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
         persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
         DependencyService upstream = new DependencyService(regCenter, "upstream_job");
         upstream.registerItemSucceeded(0);
-        assertFalse(registry.containsKey("/upstream_job/dependency/completed/0"));
+        // The round is counted whether or not the job has downstream jobs, so a downstream job registered later does not miss it.
+        assertThat(registry.get(UPSTREAM_COMPLETED), is("1"));
         addDownstream(new DependencyService(regCenter, "downstream_job"), "upstream_job");
         upstream.registerItemSucceeded(0);
-        assertThat(registry.get("/upstream_job/dependency/completed/0"), is("1"));
-        assertThat(registry.get("/downstream_job/dependency/trigger"), is("1"));
+        assertThat(registry.get(UPSTREAM_COMPLETED), is("2"));
+        assertThat(registry.get(DOWNSTREAM_TRIGGER), is("2"));
     }
     
     @Test
-    void assertCompletedRoundWhichCannotBeWrittenIsCountedByNextCompletion() {
+    void assertCompletedRoundRefusedByRegistryCenterIsCountedByNextCompletion() {
         persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
         persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
         addDownstream(new DependencyService(regCenter, "downstream_job"), "upstream_job");
         DependencyService upstream = new DependencyService(regCenter, "upstream_job");
-        String completed = "/upstream_job/dependency/completed/0";
-        IllegalStateException writeFailure = new IllegalStateException("The registry center failed.");
         // Each write is attempted three times, so the first completion fails as a whole, and the downstream job is not notified of it.
-        doThrow(writeFailure, writeFailure, writeFailure).doAnswer(invocation -> {
-            registry.put(invocation.getArgument(0), invocation.getArgument(1));
-            return null;
-        }).when(regCenter).persist(eq(completed), anyString());
-        assertThrows(IllegalStateException.class, () -> upstream.registerItemSucceeded(0));
-        assertFalse(registry.containsKey(completed));
+        refuseNextWrites(UPSTREAM_COMPLETED, 3);
+        assertThrows(JobSystemException.class, () -> upstream.registerItemSucceeded(0));
+        assertFalse(registry.containsKey(UPSTREAM_COMPLETED));
+        assertFalse(registry.containsKey(DOWNSTREAM_TRIGGER));
         // The second completion counts the round which the first one could not write, so the count is not one round behind.
         upstream.registerItemSucceeded(0);
-        assertThat(registry.get(completed), is("2"));
-        assertThat(registry.get("/downstream_job/dependency/trigger"), is("2"));
+        assertThat(registry.get(UPSTREAM_COMPLETED), is("2"));
+        assertThat(registry.get(DOWNSTREAM_TRIGGER), is("2"));
+    }
+    
+    @Test
+    void assertConcurrentCompletionIsNotLost() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        addDownstream(new DependencyService(regCenter, "downstream_job"), "upstream_job");
+        AtomicInteger writes = new AtomicInteger();
+        doAnswer(invocation -> {
+            if (1 == writes.incrementAndGet()) {
+                // Another execution counts its round first, so the write of this one is refused.
+                registry.put(UPSTREAM_COMPLETED, "1");
+            }
+            return compareAndSet(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2));
+        }).when(regCenter).compareAndSet(eq(UPSTREAM_COMPLETED), any(), anyString());
+        new DependencyService(regCenter, "upstream_job").registerItemSucceeded(0);
+        // Both rounds are counted, as a write made on the count read before the other execution would have lost one.
+        assertThat(registry.get(UPSTREAM_COMPLETED), is("2"));
+        assertThat(registry.get(DOWNSTREAM_TRIGGER), is("2"));
+    }
+    
+    @Test
+    void assertDroppedTriggerIsWrittenAgain() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        addDownstream(new DependencyService(regCenter, "downstream_job"), "upstream_job");
+        // The first write of the trigger is dropped without an error, so it is read back and written again.
+        doNothing().doAnswer(invocation -> {
+            registry.put(invocation.getArgument(0), invocation.getArgument(1));
+            return null;
+        }).when(regCenter).persist(eq(DOWNSTREAM_TRIGGER), anyString());
+        new DependencyService(regCenter, "upstream_job").registerItemSucceeded(0);
+        assertThat(registry.get(DOWNSTREAM_TRIGGER), is("1"));
+    }
+    
+    @Test
+    void assertTriggerWhichCannotBeWrittenFailsCompletion() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        addDownstream(new DependencyService(regCenter, "downstream_job"), "upstream_job");
+        doNothing().when(regCenter).persist(eq(DOWNSTREAM_TRIGGER), anyString());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        assertThrows(JobSystemException.class, () -> upstream.registerItemSucceeded(0));
+        // The round is counted, and the next completion notifies the downstream job again.
+        assertThat(registry.get(UPSTREAM_COMPLETED), is("1"));
+        doAnswer(invocation -> {
+            registry.put(invocation.getArgument(0), invocation.getArgument(1));
+            return null;
+        }).when(regCenter).persist(eq(DOWNSTREAM_TRIGGER), anyString());
+        upstream.registerItemSucceeded(0);
+        assertThat(registry.get(UPSTREAM_COMPLETED), is("2"));
+        assertThat(registry.get(DOWNSTREAM_TRIGGER), is("2"));
+    }
+    
+    @Test
+    void assertCompletedRoundWhileRegistryCenterIsUnavailableIsCountedByNextCompletion() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        addDownstream(new DependencyService(regCenter, "downstream_job"), "upstream_job");
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        upstream.registerItemSucceeded(0);
+        JobRegistry.getInstance().markRegistryCenterUnavailable("upstream_job");
+        try {
+            // The count is not read as missing, which would count the round from zero, so the completion fails.
+            assertThrows(JobSystemException.class, () -> upstream.registerItemSucceeded(0));
+        } finally {
+            JobRegistry.getInstance().markRegistryCenterReconnected("upstream_job");
+        }
+        assertThat(registry.get(UPSTREAM_COMPLETED), is("1"));
+        upstream.registerItemSucceeded(0);
+        // The round which could not be counted is added to this completion.
+        assertThat(registry.get(UPSTREAM_COMPLETED), is("3"));
+        assertThat(registry.get(DOWNSTREAM_TRIGGER), is("3"));
+    }
+    
+    @Test
+    void assertReadyShardingItemsCannotBeReadWhileRegistryCenterIsUnavailable() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        addDownstream(downstream, "upstream_job");
+        new DependencyService(regCenter, "upstream_job").registerItemSucceeded(0);
+        JobRegistry.getInstance().markRegistryCenterUnavailable("downstream_job");
+        try {
+            assertThrows(JobSystemException.class, downstream::hasReadyShardingItem);
+        } finally {
+            JobRegistry.getInstance().markRegistryCenterReconnected("downstream_job");
+        }
+        assertTrue(downstream.hasReadyShardingItem());
+    }
+    
+    @Test
+    void assertTriggerWrittenToRemovedJobDoesNotRecreateItsRoot() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        addDownstream(new DependencyService(regCenter, "downstream_job"), "upstream_job");
+        // The downstream job is removed after it is found, so writing its trigger creates its root node, which is removed again as the job is not set up.
+        doAnswer(invocation -> {
+            registry.keySet().removeIf(each -> each.startsWith("/downstream_job/") || each.equals("/downstream_job"));
+            registry.put(invocation.getArgument(0), invocation.getArgument(1));
+            return null;
+        }).when(regCenter).persist(eq(DOWNSTREAM_TRIGGER), anyString());
+        new DependencyService(regCenter, "upstream_job").registerItemSucceeded(0);
+        assertTrue(registry.keySet().stream().noneMatch(each -> each.startsWith("/downstream_job")));
+    }
+    
+    @Test
+    void assertConsumedRoundRefusedByRegistryCenterIsWrittenAgain() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        addDownstream(downstream, "upstream_job");
+        upstream.registerItemSucceeded(0);
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+        // The first write is refused, and written again, so the round is consumed.
+        refuseNextWrites(DOWNSTREAM_CONSUMED, 1);
+        downstream.registerItemSucceeded(0);
+        assertTrue(registry.get(DOWNSTREAM_CONSUMED).endsWith(":1"));
+        assertFalse(downstream.hasReadyShardingItem());
+    }
+    
+    @Test
+    void assertConsumedRoundWhichCannotBeWrittenIsReadyAgain() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        addDownstream(downstream, "upstream_job");
+        upstream.registerItemSucceeded(0);
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+        refuseNextWrites(DOWNSTREAM_CONSUMED, 3);
+        assertThrows(JobSystemException.class, () -> downstream.registerItemSucceeded(0));
+        // The round is not consumed, so the sharding item is ready for it again at the next trigger.
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+    }
+    
+    @Test
+    void assertRoundsAreConsumedPerUpstreamJob() {
+        persistConfig(JobConfiguration.newBuilder("upstream_a", 1).build());
+        persistConfig(JobConfiguration.newBuilder("upstream_b", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_a", "upstream_b").build());
+        DependencyService upstreamA = new DependencyService(regCenter, "upstream_a");
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        addDownstream(downstream, "upstream_a", "upstream_b");
+        upstreamA.registerItemSucceeded(0);
+        assertTrue(downstream.retainReadyShardingItems(Collections.singletonList(0)).isEmpty());
+        DependencyService upstreamB = new DependencyService(regCenter, "upstream_b");
+        upstreamB.registerItemSucceeded(0);
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+        downstream.registerItemSucceeded(0);
+        // Upstream A has completed a round since, but upstream B has not, so the sharding item is not ready for upstream A's round alone.
+        upstreamA.registerItemSucceeded(0);
+        assertTrue(downstream.retainReadyShardingItems(Collections.singletonList(0)).isEmpty());
+        upstreamB.registerItemSucceeded(0);
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
     }
     
     @Test
@@ -224,7 +400,7 @@ class DependencyServiceTest {
         persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
         DependencyService downstream = new DependencyService(regCenter, "downstream_job");
         addDownstream(downstream, "upstream_job");
-        assertThat(registry.get("/upstream_job/dependency/downstreams/downstream_job"), is("downstream_job"));
+        assertNotNull(registry.get("/upstream_job/dependency/downstreams/downstream_job"));
         downstream.unregisterFromUpstreamJobs(Collections.singletonList("upstream_job"));
         assertNull(registry.get("/upstream_job/dependency/downstreams/downstream_job"));
     }
@@ -256,6 +432,15 @@ class DependencyServiceTest {
     }
     
     @Test
+    void assertValidateRejectsUpstreamJobChangedAgainstItemModeDownstreamJob() {
+        persistConfig(JobConfiguration.newBuilder("job_a", 2).build());
+        persistConfig(JobConfiguration.newBuilder("job_b", 2).dependsOn("job_a").dependencyMode(JobDependencyMode.ITEM).build());
+        addDownstream(new DependencyService(regCenter, "job_b"), "job_a");
+        JobConfiguration candidate = JobConfiguration.newBuilder("job_a", 3).build();
+        assertThrows(JobConfigurationException.class, () -> DependencyService.validate(regCenter, candidate));
+    }
+    
+    @Test
     void assertRoundsOfUpstreamJobAreNewWhenItIsSetUpAgain() {
         persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
         persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
@@ -272,7 +457,7 @@ class DependencyServiceTest {
         persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
         addDownstream(downstream, "upstream_job");
         upstream.registerItemSucceeded(0);
-        assertThat(registry.get("/downstream_job/dependency/trigger"), is("1"));
+        assertThat(registry.get(DOWNSTREAM_TRIGGER), is("1"));
         assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
     }
     
@@ -319,8 +504,11 @@ class DependencyServiceTest {
     @Test
     void assertRemovedDownstreamJobIsNotNotifiedAndItsMarkerIsRemoved() {
         persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
-        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
         addDownstream(new DependencyService(regCenter, "downstream_job"), "upstream_job");
+        assertNotNull(registry.get("/upstream_job/dependency/downstreams/downstream_job"));
+        regCenter.remove("/downstream_job");
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
         upstream.registerItemSucceeded(0);
         assertNull(registry.get("/upstream_job/dependency/downstreams/downstream_job"));
         assertFalse(registry.keySet().stream().anyMatch(each -> each.startsWith("/downstream_job/")));
@@ -328,16 +516,8 @@ class DependencyServiceTest {
     
     @Test
     void assertUpstreamJobNotSetUpIsNotRegisteredWith() {
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
         new DependencyService(regCenter, "downstream_job").registerAsDownstream(Collections.singletonList("upstream_job"));
         assertFalse(registry.keySet().stream().anyMatch(each -> each.startsWith("/upstream_job")));
-    }
-    
-    @Test
-    void assertValidateRejectsUpstreamJobChangedAgainstItemModeDownstreamJob() {
-        persistConfig(JobConfiguration.newBuilder("job_a", 2).build());
-        persistConfig(JobConfiguration.newBuilder("job_b", 2).dependsOn("job_a").dependencyMode(JobDependencyMode.ITEM).build());
-        addDownstream(new DependencyService(regCenter, "job_b"), "job_a");
-        JobConfiguration candidate = JobConfiguration.newBuilder("job_a", 3).build();
-        assertThrows(JobConfigurationException.class, () -> DependencyService.validate(regCenter, candidate));
     }
 }

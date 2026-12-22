@@ -17,9 +17,11 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.dependency;
 
+import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.api.JobDependencyMode;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
@@ -33,10 +35,13 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Map.Entry;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -44,12 +49,20 @@ import java.util.stream.IntStream;
  * Dependency service.
  *
  * <p>
- * A round of a job is one successful execution of a sharding item. The round of a job for a sharding item is the number of its rounds completed, and it is read as the
- * readiness of its downstream jobs. A sharding item is ready to run for the rounds of its upstream jobs which it has not consumed yet. Each upstream round is consumed
- * once, when the sharding item completes successfully with it, so a failed sharding item is ready again for the next round of its upstream jobs. A run whose consumed round
- * cannot be recorded, for example as the registry center is disconnected, is ready again as well.
+ * Every successful execution of a sharding item is a round, which is counted in the registry center as the completed round of the sharding item, whether or not
+ * the job has dependent jobs. A sharding item of a dependent job is ready for the rounds of each upstream job which it has not consumed. The rounds are consumed
+ * per upstream job, when the sharding item completes successfully, so a failed sharding item is ready again. A round of an upstream job is only consumed while the
+ * dependent job is registered with it, and the registration is renewed when the upstream job is set up again or added, so the rounds of an upstream job which is set up
+ * again are new to the dependent job.
+ * </p>
+ *
+ * <p>
+ * The counters are changed with a conditional write, whose result tells whether it is applied, so a refused write is retried, and a round which still cannot be counted
+ * is added to the next completion. The notifications of the downstream jobs are written and read back, so a write which is dropped is retried, and a write which still
+ * fails is reported. The reads fail while the registry center connection of the job is unavailable, so a round is not counted from a count which is read as missing.
  * </p>
  */
+@Slf4j
 public final class DependencyService {
     
     // Attempts made to write a node before the write is given up, so that a transient failure of the registry center does not lose a round.
@@ -63,12 +76,11 @@ public final class DependencyService {
     
     private final JobNodeStorage jobNodeStorage;
     
-    // The rounds which the sharding items being executed are ready for, with the generation of the consumed rounds they were ready under. They are consumed once the
-    // sharding items complete successfully.
-    private final Map<Integer, ReadyRound> readyRounds = new ConcurrentHashMap<>();
+    // The rounds which the sharding items being executed are ready for, per upstream job. They are consumed once the sharding items complete successfully.
+    private final Map<Integer, Map<String, UpstreamRound>> readyRounds = new ConcurrentHashMap<>();
     
-    // The completed rounds of the sharding items which could not be written, so that the next completion of a sharding item counts them too.
-    private final Map<Integer, Long> unwrittenCompletedRounds = new ConcurrentHashMap<>();
+    // The completed rounds of the sharding items which could not be counted, so that the next completion of a sharding item counts them too.
+    private final Map<Integer, Long> uncountedRounds = new ConcurrentHashMap<>();
     
     public DependencyService(final CoordinatorRegistryCenter regCenter, final String jobName) {
         this.regCenter = regCenter;
@@ -81,8 +93,8 @@ public final class DependencyService {
      * Validate the dependencies of a job before its configuration is stored in the registry center.
      *
      * <p>
-     * Only the jobs which have been stored are checked, so a dependency on a job which has not started yet is checked when that job starts. The downstream jobs
-     * which are registered with the job are checked too, as a downstream job in item mode needs the same sharding total count as the job.
+     * Only the jobs which have been stored are checked, so a dependency on a job which has not started yet is checked when that job starts. The jobs which depend on
+     * the job are checked too, whether they are registered with it or not, as a downstream job in item mode needs the same sharding total count as the job.
      * </p>
      *
      * @param regCenter registry center
@@ -120,13 +132,12 @@ public final class DependencyService {
         }
     }
     
+    // The jobs which depend on the job are found among all the jobs of the registry center, as a job which is set up after them is not registered with it yet.
     private static void validateDownstreamJobs(final CoordinatorRegistryCenter regCenter, final JobConfiguration jobConfig) {
-        JobNodeStorage jobNodeStorage = new JobNodeStorage(regCenter, jobConfig.getJobName());
-        String downstreamsNode = DependencyNode.getDownstreamsNode();
-        if (!jobNodeStorage.isJobNodeExisted(downstreamsNode)) {
-            return;
-        }
-        for (String each : jobNodeStorage.getJobNodeChildrenKeys(downstreamsNode)) {
+        for (String each : regCenter.getChildrenKeys("/")) {
+            if (jobConfig.getJobName().equals(each)) {
+                continue;
+            }
             Optional<JobConfiguration> downstream = findJobConfiguration(regCenter, each);
             if (!downstream.isPresent() || !downstream.get().getDependsOn().contains(jobConfig.getJobName())) {
                 continue;
@@ -138,23 +149,35 @@ public final class DependencyService {
         }
     }
     
+    // A job whose stored configuration cannot be read is skipped, so that it does not stop the other jobs from being validated.
     private static Optional<JobConfiguration> findJobConfiguration(final CoordinatorRegistryCenter regCenter, final String jobName) {
-        return new JobNodeStorage(regCenter, jobName).isJobNodeExisted(ConfigurationNode.ROOT)
-                ? Optional.of(new ConfigurationService(regCenter, jobName).load(false))
-                : Optional.empty();
+        try {
+            return new ConfigurationService(regCenter, jobName).findDirectly();
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Elastic job: the stored configuration of job {} cannot be read, so it is not checked for dependencies.", jobName, ex);
+            return Optional.empty();
+        }
     }
     
     /**
-     * Retain the sharding items which are ready to run, and remember the round each of them is ready for.
+     * Retain the sharding items which are ready to run, and remember the rounds each of them is ready for.
      *
      * @param shardingItems sharding items to be checked
      * @return ready sharding items, empty if the job does not depend on other jobs
      */
     public Collection<Integer> retainReadyShardingItems(final Collection<Integer> shardingItems) {
-        Map<Integer, ReadyRound> result = computeReadyRounds(shardingItems);
-        readyRounds.clear();
-        readyRounds.putAll(result);
-        return result.keySet();
+        Map<Integer, Map<String, UpstreamRound>> ready = computeReadyRounds(shardingItems);
+        // The sharding items which are not checked keep the rounds they are ready for, as they may be executing.
+        for (int each : shardingItems) {
+            if (ready.containsKey(each)) {
+                readyRounds.put(each, ready.get(each));
+            } else {
+                readyRounds.remove(each);
+            }
+        }
+        return ready.keySet();
     }
     
     /**
@@ -190,51 +213,52 @@ public final class DependencyService {
         return !computeReadyRounds(shardingItems).isEmpty();
     }
     
-    private Map<Integer, ReadyRound> computeReadyRounds(final Collection<Integer> shardingItems) {
+    private Map<Integer, Map<String, UpstreamRound>> computeReadyRounds(final Collection<Integer> shardingItems) {
+        Map<Integer, Map<String, UpstreamRound>> result = new LinkedHashMap<>(shardingItems.size(), 1);
         JobConfiguration jobConfig = configService.load(true);
-        Map<Integer, ReadyRound> result = new LinkedHashMap<>(shardingItems.size(), 1);
-        if (!jobConfig.isDependent()) {
+        if (!jobConfig.isDependent() || shardingItems.isEmpty()) {
             return result;
         }
+        // An upstream job is only consumed while the job is registered with it. A job which is not registered yet has no ready rounds, and is registered with it again
+        // when the upstream job is set up, which makes the consumed rounds of the upstream job new.
+        Map<String, String> generations = new LinkedHashMap<>(jobConfig.getDependsOn().size(), 1);
+        for (String each : jobConfig.getDependsOn()) {
+            String generation = readRegistryCenter(() -> new JobNodeStorage(regCenter, each).getJobNodeDataDirectly(DependencyNode.getDownstreamNode(jobName)));
+            if (null == generation || generation.isEmpty()) {
+                return result;
+            }
+            generations.put(each, generation);
+        }
         boolean itemMode = JobDependencyMode.ITEM == jobConfig.getDependencyMode();
-        // The generation is read before the rounds, so that a round which is read after the generation is renewed is stored under the earlier generation, which
-        // is ignored, rather than being skipped.
-        String generation = getGeneration();
-        long jobRound = itemMode ? 0L : findJobRound(jobConfig.getDependsOn());
+        Map<String, Long> jobRounds = new LinkedHashMap<>(generations.size(), 1);
+        if (!itemMode) {
+            // The round of an upstream job is the one all its sharding items have completed, so each sharding item runs once for it.
+            for (String each : generations.keySet()) {
+                Optional<JobConfiguration> upstream = readRegistryCenter(() -> findJobConfiguration(regCenter, each));
+                if (!upstream.isPresent()) {
+                    return result;
+                }
+                long round = Long.MAX_VALUE;
+                for (int item = 0; item < upstream.get().getShardingTotalCount(); item++) {
+                    round = Math.min(round, getCompletedRound(each, item));
+                }
+                jobRounds.put(each, round);
+            }
+        }
         for (int each : shardingItems) {
-            long round = itemMode ? findItemRound(jobConfig.getDependsOn(), each) : jobRound;
-            long consumedRound = getConsumedRound(each, generation);
-            // The completed rounds of the upstream jobs only go back when an upstream job is removed and set up again, as they start from zero then. The rounds
-            // are all new to the sharding item, so the consumed round is treated as zero.
-            if (round < consumedRound) {
-                consumedRound = 0L;
+            Map<String, UpstreamRound> rounds = new LinkedHashMap<>(generations.size(), 1);
+            boolean ready = true;
+            for (Entry<String, String> upstream : generations.entrySet()) {
+                long round = itemMode ? getCompletedRound(upstream.getKey(), each) : jobRounds.get(upstream.getKey());
+                if (round <= getConsumedRound(each, upstream.getKey(), upstream.getValue())) {
+                    ready = false;
+                    break;
+                }
+                rounds.put(upstream.getKey(), new UpstreamRound(upstream.getValue(), round));
             }
-            if (round > consumedRound) {
-                result.put(each, new ReadyRound(round, generation));
+            if (ready) {
+                result.put(each, rounds);
             }
-        }
-        return result;
-    }
-    
-    // The round of the job is the one all sharding items of all upstream jobs have completed, so each sharding item runs once for it.
-    private long findJobRound(final Collection<String> upstreamJobNames) {
-        long result = Long.MAX_VALUE;
-        for (String each : upstreamJobNames) {
-            Optional<JobConfiguration> upstream = findJobConfiguration(regCenter, each);
-            if (!upstream.isPresent()) {
-                return 0L;
-            }
-            for (int item = 0; item < upstream.get().getShardingTotalCount(); item++) {
-                result = Math.min(result, getCompletedRound(each, item));
-            }
-        }
-        return result;
-    }
-    
-    private long findItemRound(final Collection<String> upstreamJobNames, final int item) {
-        long result = Long.MAX_VALUE;
-        for (String each : upstreamJobNames) {
-            result = Math.min(result, getCompletedRound(each, item));
         }
         return result;
     }
@@ -243,44 +267,51 @@ public final class DependencyService {
      * Register that a sharding item has completed successfully.
      *
      * <p>
-     * The round which the sharding item was ready for is consumed. If the job has downstream jobs, the completed round of the sharding item is increased, and the
-     * downstream jobs are notified of it by a write to their trigger nodes, which makes them check their ready sharding items. A downstream job which has been removed,
-     * or no longer depends on the job, is removed from the downstream jobs instead of being notified.
+     * The rounds which the sharding item was ready for are consumed, and its completed round is counted. The downstream jobs are notified of the counted round by a
+     * write to their trigger nodes, which makes them check their ready sharding items. A downstream job which has been removed, or no longer depends on the job, is
+     * removed from the downstream jobs instead of being notified. A failure is thrown once all of these are tried, so that the round is counted or consumed by the next
+     * completion.
      * </p>
      *
      * @param item sharding item which has completed successfully
      */
     public void registerItemSucceeded(final int item) {
-        ReadyRound readyRound = readyRounds.remove(item);
+        Map<String, UpstreamRound> consumedRounds = readyRounds.remove(item);
         RuntimeException failure = null;
-        if (null != readyRound) {
+        if (null != consumedRounds) {
             try {
-                // A removed job is not written to again, as writing its consumed round would create its root node again. The check is made within the try, so that
-                // a failure of the registry center does not stop the downstream jobs from being notified.
-                // The round is stored with the generation it was ready under. Once the generation is renewed, readers ignore the round, so a sharding item which
-                // was still running cannot count its round as consumed in the new generation.
-                if (isSetUp()) {
-                    replaceJobNodeWithRetry(jobNodeStorage, DependencyNode.getConsumedNode(item), readyRound.generation + ":" + readyRound.round);
-                }
+                consumeRounds(item, consumedRounds);
                 // CHECKSTYLE:OFF
             } catch (final RuntimeException ex) {
                 // CHECKSTYLE:ON
                 failure = ex;
             }
         }
-        // The downstream jobs are notified even if the consumed round is not written, so that the completed round is not lost. A failure to notify them is thrown
-        // with the one of the consumed round, rather than hiding it.
-        if (JobRegistry.getInstance().hasDownstreamJobs(jobName)) {
+        try {
+            notifyDownstreamJobs(countCompletedRound(item));
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            failure = combine(failure, ex);
+        }
+        if (null != failure) {
+            throw failure;
+        }
+    }
+    
+    private void consumeRounds(final int item, final Map<String, UpstreamRound> consumedRounds) {
+        // A job which is not set up is not written to, as writing its node would create its root node again.
+        if (!readRegistryCenter(this::isSetUp)) {
+            return;
+        }
+        RuntimeException failure = null;
+        for (Entry<String, UpstreamRound> each : consumedRounds.entrySet()) {
             try {
-                notifyDownstreamJobs(item);
+                writeConsumedRound(item, each.getKey(), each.getValue());
                 // CHECKSTYLE:OFF
             } catch (final RuntimeException ex) {
                 // CHECKSTYLE:ON
-                if (null == failure) {
-                    failure = ex;
-                } else {
-                    failure.addSuppressed(ex);
-                }
+                failure = combine(failure, ex);
             }
         }
         if (null != failure) {
@@ -288,26 +319,56 @@ public final class DependencyService {
         }
     }
     
-    private void notifyDownstreamJobs(final int item) {
-        String downstreamsNode = DependencyNode.getDownstreamsNode();
-        if (!jobNodeStorage.isJobNodeExisted(downstreamsNode)) {
-            return;
+    // The consumed round only moves forward under the same generation, so a write which is made late does not take it back.
+    private void writeConsumedRound(final int item, final String upstreamJobName, final UpstreamRound round) {
+        String node = DependencyNode.getConsumedNode(item, upstreamJobName);
+        String value = round.generation + ":" + round.round;
+        for (int attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
+            String current = readRegistryCenter(() -> jobNodeStorage.getJobNodeDataDirectly(node));
+            if (null != current && parseConsumedRound(current, round.generation) >= round.round) {
+                return;
+            }
+            if (jobNodeStorage.compareAndSetJobNode(node, current, value)) {
+                removeRootIfNotSetUp(jobName);
+                return;
+            }
         }
-        List<String> downstreamJobNames = jobNodeStorage.getJobNodeChildrenKeys(downstreamsNode);
-        if (downstreamJobNames.isEmpty()) {
-            return;
-        }
-        // A completed round which could not be written is counted again by the next completion of the sharding item, so the count does not lag behind it.
-        long completedRound = Math.max(getCompletedRound(jobName, item), unwrittenCompletedRounds.getOrDefault(item, 0L)) + 1L;
+        throw new JobSystemException("Cannot record the consumed round of sharding item %s of job '%s' from upstream job '%s'.", item, jobName, upstreamJobName);
+    }
+    
+    // The completed round is counted with a conditional write, so that a completion which runs concurrently with another one is not lost. The rounds which could not
+    // be counted are added to the next completion of the sharding item.
+    private long countCompletedRound(final int item) {
+        long increment = uncountedRounds.getOrDefault(item, 0L) + 1L;
+        Long counted = null;
         try {
-            replaceJobNodeWithRetry(jobNodeStorage, DependencyNode.getCompletedNode(item), completedRound);
-            unwrittenCompletedRounds.remove(item);
-            // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
-            // CHECKSTYLE:ON
-            unwrittenCompletedRounds.put(item, completedRound);
-            throw ex;
+            counted = incrementCompletedRound(item, increment);
+        } finally {
+            // A round which is not counted, whatever the cause, is added to the next completion of the sharding item.
+            if (null == counted) {
+                uncountedRounds.put(item, increment);
+            } else {
+                uncountedRounds.remove(item);
+            }
         }
+        return counted;
+    }
+    
+    private long incrementCompletedRound(final int item, final long increment) {
+        String node = DependencyNode.getCompletedNode(item);
+        for (int attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
+            String current = readRegistryCenter(() -> jobNodeStorage.getJobNodeDataDirectly(node));
+            long next = parseRound(current) + increment;
+            if (jobNodeStorage.compareAndSetJobNode(node, current, String.valueOf(next))) {
+                removeRootIfNotSetUp(jobName);
+                return next;
+            }
+        }
+        throw new JobSystemException("Cannot count the completed round of sharding item %s of job '%s'.", item, jobName);
+    }
+    
+    private void notifyDownstreamJobs(final long completedRound) {
+        List<String> downstreamJobNames = readRegistryCenter(() -> jobNodeStorage.getJobNodeChildrenKeys(DependencyNode.getDownstreamsNode()));
         // A downstream job which cannot be notified does not stop the others from being notified, and the failure is thrown once all of them are tried.
         RuntimeException failure = null;
         for (String each : downstreamJobNames) {
@@ -316,11 +377,7 @@ public final class DependencyService {
                 // CHECKSTYLE:OFF
             } catch (final RuntimeException ex) {
                 // CHECKSTYLE:ON
-                if (null == failure) {
-                    failure = ex;
-                } else {
-                    failure.addSuppressed(ex);
-                }
+                failure = combine(failure, ex);
             }
         }
         if (null != failure) {
@@ -329,51 +386,48 @@ public final class DependencyService {
     }
     
     private void notifyDownstreamJob(final String downstreamJobName, final long completedRound) {
-        Optional<JobConfiguration> downstream = findJobConfiguration(regCenter, downstreamJobName);
+        Optional<JobConfiguration> downstream = readRegistryCenter(() -> findJobConfiguration(regCenter, downstreamJobName));
         if (!downstream.isPresent() || !downstream.get().getDependsOn().contains(jobName)) {
             // Only the marker is removed, so that the root node of a removed job is not created again by writing its trigger node.
-            jobNodeStorage.removeJobNodeIfExisted(DependencyNode.getDownstreamNode(downstreamJobName));
+            String marker = DependencyNode.getDownstreamNode(downstreamJobName);
+            if (readRegistryCenter(() -> jobNodeStorage.isJobNodeExisted(marker))) {
+                jobNodeStorage.removeJobNode(marker);
+            }
             return;
         }
-        replaceJobNodeWithRetry(new JobNodeStorage(regCenter, downstreamJobName), DependencyNode.getTriggerNode(), completedRound);
+        replaceJobNodeVerified(downstreamJobName, DependencyNode.getTriggerNode(), String.valueOf(completedRound));
     }
     
     /**
-     * Register the job as a downstream job of an upstream job, so that the upstream job notifies it when its sharding items complete.
+     * Register the job as a downstream job of its upstream jobs, so that they notify it when their sharding items complete.
      *
      * <p>
-     * An upstream job which has not been set up is not registered with, as writing the marker would create its root node. The registration is made again by
-     * {@link DependencyListenerManager}, when the upstream job is set up, or when the upstream jobs are synchronized periodically.
+     * An upstream job which is not set up is not written to, as writing the marker would create its root node. The registration of an upstream job which is set up
+     * later is made by {@link DependencyListenerManager}, which watches it, and periodically for the upstream jobs which cannot be watched.
      * </p>
      *
      * @param upstreamJobNames names of the upstream jobs
+     * @return whether the job has been newly registered with any of the upstream jobs
      */
-    public void registerAsDownstream(final Collection<String> upstreamJobNames) {
-        // A job which is not set up, for example a removed one, is not registered, as writing its nodes would create its root node again.
-        if (upstreamJobNames.isEmpty() || !isSetUp()) {
-            return;
+    public boolean registerAsDownstream(final Collection<String> upstreamJobNames) {
+        if (upstreamJobNames.isEmpty() || !readRegistryCenter(this::isSetUp)) {
+            return false;
         }
+        boolean result = false;
+        String marker = DependencyNode.getDownstreamNode(jobName);
         for (String each : upstreamJobNames) {
             JobNodeStorage upstreamJobNodeStorage = new JobNodeStorage(regCenter, each);
-            String downstreamNode = DependencyNode.getDownstreamNode(jobName);
-            if (upstreamJobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT) && !upstreamJobNodeStorage.isJobNodeExisted(downstreamNode)) {
-                // A missing marker means the upstream job has been set up again, or has been added to the upstream jobs. The generation of the consumed rounds is renewed
-                // before the marker is written, so that the upstream job does not notify this job of a round before the consumed rounds are renewed.
-                renewGeneration();
-                upstreamJobNodeStorage.replaceJobNode(downstreamNode, jobName);
+            if (!readRegistryCenter(() -> upstreamJobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT))) {
+                continue;
             }
+            // The marker is created only if it is absent. Its data is a new generation, so the rounds consumed under a former marker are not counted for it, which is
+            // the case when the upstream job has been set up again, or has been added to the upstream jobs of the job.
+            if (upstreamJobNodeStorage.compareAndSetJobNode(marker, null, UUID.randomUUID().toString())) {
+                result = true;
+            }
+            removeRootIfNotSetUp(each);
         }
-    }
-    
-    // A new generation makes the consumed rounds stored with the former generation count as zero, so the rounds of an upstream job which is set up again are new.
-    // A sharding item which is still running writes its round with the former generation, which is ignored in the same way.
-    private void renewGeneration() {
-        replaceJobNodeWithRetry(jobNodeStorage, DependencyNode.getGenerationNode(), UUID.randomUUID().toString());
-    }
-    
-    private String getGeneration() {
-        String result = jobNodeStorage.getJobNodeDataDirectly(DependencyNode.getGenerationNode());
-        return null == result ? "" : result;
+        return result;
     }
     
     /**
@@ -387,40 +441,46 @@ public final class DependencyService {
         }
     }
     
-    /**
-     * Refresh whether the job has downstream jobs, which its sharding items check when they complete.
-     */
-    public void refreshHasDownstreamJobs() {
-        String downstreamsNode = DependencyNode.getDownstreamsNode();
-        boolean result = jobNodeStorage.isJobNodeExisted(downstreamsNode) && !jobNodeStorage.getJobNodeChildrenKeys(downstreamsNode).isEmpty();
-        JobRegistry.getInstance().setHasDownstreamJobs(jobName, result);
+    // A node written into a job which is not set up creates the root node of the job again, so the root is removed unless the job is set up, which is checked after
+    // each write. A registry center which is unavailable fails the check, so the root is not removed then.
+    private void removeRootIfNotSetUp(final String targetJobName) {
+        JobNodeStorage targetJobNodeStorage = new JobNodeStorage(regCenter, targetJobName);
+        try {
+            if (!readRegistryCenter(() -> targetJobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT))) {
+                targetJobNodeStorage.removeJobRootNode();
+            }
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            // The write before the check has been made and counted, so a check which cannot be made does not fail it.
+            log.warn("Elastic job: cannot check whether job {} is set up after a write to it.", targetJobName, ex);
+        }
     }
     
-    private static void replaceJobNodeWithRetry(final JobNodeStorage storage, final String node, final Object value) {
-        RuntimeException failure = null;
+    private void replaceJobNodeVerified(final String targetJobName, final String node, final String value) {
+        JobNodeStorage targetJobNodeStorage = new JobNodeStorage(regCenter, targetJobName);
         for (int attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
-            try {
-                storage.replaceJobNode(node, value);
+            targetJobNodeStorage.replaceJobNode(node, value);
+            String stored = readRegistryCenter(() -> targetJobNodeStorage.getJobNodeDataDirectly(node));
+            removeRootIfNotSetUp(targetJobName);
+            if (value.equals(stored)) {
                 return;
-                // CHECKSTYLE:OFF
-            } catch (final RuntimeException ex) {
-                // CHECKSTYLE:ON
-                failure = ex;
             }
         }
-        throw failure;
+        throw new JobSystemException("Cannot write node '%s' of job '%s'.", node, targetJobName);
     }
     
     private long getCompletedRound(final String upstreamJobName, final int item) {
-        return parseRound(new JobNodeStorage(regCenter, upstreamJobName).getJobNodeDataDirectly(DependencyNode.getCompletedNode(item)));
+        return parseRound(readRegistryCenter(() -> new JobNodeStorage(regCenter, upstreamJobName).getJobNodeDataDirectly(DependencyNode.getCompletedNode(item))));
+    }
+    
+    private long getConsumedRound(final int item, final String upstreamJobName, final String generation) {
+        String value = readRegistryCenter(() -> jobNodeStorage.getJobNodeDataDirectly(DependencyNode.getConsumedNode(item, upstreamJobName)));
+        return null == value ? 0L : parseConsumedRound(value, generation);
     }
     
     // The consumed round is stored with the generation it was consumed under, so it counts only under the same generation.
-    private long getConsumedRound(final int item, final String generation) {
-        String value = jobNodeStorage.getJobNodeDataDirectly(DependencyNode.getConsumedNode(item));
-        if (null == value) {
-            return 0L;
-        }
+    private static long parseConsumedRound(final String value, final String generation) {
         int separator = value.indexOf(':');
         return -1 != separator && generation.equals(value.substring(0, separator)) ? Long.parseLong(value.substring(separator + 1)) : 0L;
     }
@@ -429,16 +489,39 @@ public final class DependencyService {
         return null == value ? 0L : Long.parseLong(value);
     }
     
-    // The round which a sharding item is ready for, and the generation of the consumed rounds it was ready under.
-    private static final class ReadyRound {
-        
-        private final long round;
+    // A read fails while the registry center connection of the job is unavailable, or becomes unavailable while the read is made, as the registry center reads a node
+    // which is missing then, which must not be taken as a round which is not completed.
+    private <T> T readRegistryCenter(final Supplier<T> reader) {
+        JobRegistry jobRegistry = JobRegistry.getInstance();
+        OptionalLong connectionVersion = jobRegistry.findAvailableRegistryCenterConnectionVersion(jobName);
+        if (!connectionVersion.isPresent()) {
+            throw new JobSystemException("Cannot read the dependencies of job '%s', its registry center connection is unavailable.", jobName);
+        }
+        T result = reader.get();
+        if (!connectionVersion.equals(jobRegistry.findAvailableRegistryCenterConnectionVersion(jobName))) {
+            throw new JobSystemException("Cannot read the dependencies of job '%s', its registry center connection was lost while reading.", jobName);
+        }
+        return result;
+    }
+    
+    private static RuntimeException combine(final RuntimeException failure, final RuntimeException ex) {
+        if (null == failure) {
+            return ex;
+        }
+        failure.addSuppressed(ex);
+        return failure;
+    }
+    
+    // The round of an upstream job which a sharding item is ready for, with the generation of the registration of this job with the upstream job.
+    private static final class UpstreamRound {
         
         private final String generation;
         
-        ReadyRound(final long round, final String generation) {
-            this.round = round;
+        private final long round;
+        
+        UpstreamRound(final String generation, final long round) {
             this.generation = generation;
+            this.round = round;
         }
     }
 }

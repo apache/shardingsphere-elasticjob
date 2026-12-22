@@ -23,8 +23,9 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
  * Dependency node.
  *
  * <p>
- * A job keeps the completed rounds of its sharding items, which its downstream jobs read, and the rounds its sharding items have consumed.
- * It also keeps the downstream jobs it notifies, and the trigger which its upstream jobs write to notify it.
+ * A job keeps the completed rounds of its sharding items, which its downstream jobs read, and the downstream jobs it notifies, each with a marker which is the
+ * generation of its rounds for the downstream job. A dependent job keeps the rounds its sharding items have consumed from each upstream job, and the trigger which
+ * its upstream jobs write to notify it.
  * </p>
  */
 public final class DependencyNode {
@@ -33,9 +34,7 @@ public final class DependencyNode {
     
     private static final String COMPLETED = ROOT + "/completed/%s";
     
-    private static final String CONSUMED = ROOT + "/consumed/%s";
-    
-    private static final String GENERATION = ROOT + "/generation";
+    private static final String CONSUMED = ROOT + "/consumed/%s/%s";
     
     private static final String DOWNSTREAMS = ROOT + "/downstreams";
     
@@ -70,22 +69,14 @@ public final class DependencyNode {
     }
     
     /**
-     * Get the node of the round which a sharding item has consumed.
+     * Get the node of the round which a sharding item has consumed from an upstream job.
      *
      * @param item sharding item
+     * @param upstreamJobName name of the upstream job
      * @return node of the consumed round
      */
-    public static String getConsumedNode(final int item) {
-        return String.format(CONSUMED, item);
-    }
-    
-    /**
-     * Get the node of the generation of the consumed rounds, which is renewed when an upstream job is set up again or added.
-     *
-     * @return node of the generation
-     */
-    public static String getGenerationNode() {
-        return GENERATION;
+    public static String getConsumedNode(final int item, final String upstreamJobName) {
+        return String.format(CONSUMED, item, upstreamJobName);
     }
     
     /**
@@ -98,7 +89,7 @@ public final class DependencyNode {
     }
     
     /**
-     * Get the node of a downstream job.
+     * Get the node of a downstream job, whose data is the generation of the rounds of the job for the downstream job.
      *
      * @param downstreamJobName name of the downstream job
      * @return node of the downstream job
