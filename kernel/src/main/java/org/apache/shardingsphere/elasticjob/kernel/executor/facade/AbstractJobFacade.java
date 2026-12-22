@@ -22,6 +22,8 @@ import com.google.common.base.Strings;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
@@ -29,6 +31,7 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionE
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.context.TaskContext;
 import org.apache.shardingsphere.elasticjob.kernel.internal.context.TaskContext.MetaInfo;
+import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
@@ -75,6 +78,8 @@ abstract class AbstractJobFacade implements JobFacade {
     
     private final JobNodeStorage jobNodeStorage;
     
+    private final DependencyService dependencyService;
+    
     private final String jobName;
     
     private final Collection<ElasticJobListener> elasticJobListeners;
@@ -94,6 +99,7 @@ abstract class AbstractJobFacade implements JobFacade {
         executionService = new ExecutionService(regCenter, jobName);
         failoverService = new FailoverService(regCenter, jobName);
         jobNodeStorage = new JobNodeStorage(regCenter, jobName);
+        dependencyService = new DependencyService(regCenter, jobName);
         this.jobName = jobName;
         this.elasticJobListeners = elasticJobListeners.stream().sorted(Comparator.comparingInt(ElasticJobListener::order)).collect(Collectors.toList());
         this.jobTracingEventBus = new JobTracingEventBus(tracingConfigs);
@@ -177,7 +183,39 @@ abstract class AbstractJobFacade implements JobFacade {
         executionService.releaseRunningNodeIfOwned(item, jobInstanceId);
     }
     
-    public abstract ShardingContexts getShardingContexts();
+    /**
+     * Get sharding contexts of the sharding items which are ready to run.
+     *
+     * <p>
+     * A job which does not depend on other jobs runs all of its sharding items, so its sharding contexts are returned as they are.
+     * </p>
+     *
+     * @return sharding contexts of the sharding items which are ready to run
+     */
+    @Override
+    public final ShardingContexts getShardingContexts() {
+        return retainReadyShardingItems(createShardingContexts());
+    }
+    
+    private ShardingContexts retainReadyShardingItems(final ShardingContexts shardingContexts) {
+        if (!configService.load(true).isDependent()) {
+            return shardingContexts;
+        }
+        Map<Integer, String> shardingItemParameters = shardingContexts.getShardingItemParameters();
+        Map<Integer, String> readyItemParameters = new LinkedHashMap<>(shardingItemParameters.size(), 1);
+        for (int each : dependencyService.retainReadyShardingItems(shardingItemParameters.keySet())) {
+            readyItemParameters.put(each, shardingItemParameters.get(each));
+        }
+        return new ShardingContexts(shardingContexts.getTaskId(), shardingContexts.getJobName(), shardingContexts.getShardingTotalCount(),
+                shardingContexts.getJobParameter(), readyItemParameters, shardingContexts.getJobEventSamplingCount());
+    }
+    
+    @Override
+    public void registerShardingItemSucceeded(final int item) {
+        dependencyService.registerItemSucceeded(item);
+    }
+    
+    protected abstract ShardingContexts createShardingContexts();
     
     /**
      * Set task misfire flag.

@@ -22,6 +22,7 @@ import com.google.common.base.Strings;
 import lombok.RequiredArgsConstructor;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErrorHandlerFactory;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
+import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.lifecycle.api.JobConfigurationAPI;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
@@ -58,6 +59,14 @@ public final class JobConfigurationAPIImpl implements JobConfigurationAPI {
         Preconditions.checkArgument(fixedRateMillis >= 0, "fixedRateMillis should not be negative, but was %s.", fixedRateMillis);
         Preconditions.checkArgument(0 == fixedRateMillis || Strings.isNullOrEmpty(jobConfig.getCron()),
                 "cron and fixedRateMillis are mutually exclusive, but cron was '%s' and fixedRateMillis was %s.", jobConfig.getCron(), fixedRateMillis);
+        // Like the job instances do, leave out the dependency fields of a job without upstream jobs, so that versions which do not know them can read the configuration.
+        if (null == jobConfig.getDependsOn() || jobConfig.getDependsOn().isEmpty()) {
+            jobConfig.setDependsOn(null);
+            jobConfig.setDependencyMode(null);
+        }
+        // Building the job configuration checks cron against fixedRateMillis and the names of upstream jobs, then validation checks the cycles among the jobs
+        // and the sharding total counts in item mode against the stored upstream jobs.
+        DependencyService.validate(regCenter, jobConfig.toJobConfiguration());
         JobNodePath jobNodePath = new JobNodePath(jobConfig.getJobName());
         // Rejects a job error handler type listed more than once, which would stop every instance of the job from executing.
         JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());

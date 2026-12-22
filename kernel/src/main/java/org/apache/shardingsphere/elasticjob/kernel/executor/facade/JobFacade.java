@@ -85,7 +85,19 @@ public interface JobFacade {
     void releaseRunningNodeIfOwned(int item, String jobInstanceId);
     
     /**
-     * Get sharding contexts.
+     * Register that a sharding item has completed successfully, so that the jobs which depend on this job are notified of it.
+     *
+     * @param item sharding item which has completed successfully
+     */
+    default void registerShardingItemSucceeded(final int item) {
+    }
+    
+    /**
+     * Get sharding contexts of the sharding items which are ready to run.
+     *
+     * <p>
+     * A job which depends on other jobs has only the sharding items which are ready for the completed rounds of its upstream jobs.
+     * </p>
      *
      * @return sharding contexts
      */

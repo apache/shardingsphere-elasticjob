@@ -161,3 +161,9 @@ public class MyElasticJob implements SimpleJob {
     }
 }
 ```
+
+## Job Dependency
+
+A job with `dependsOn` does not run on a schedule. It runs for the rounds its upstream jobs have completed, see [Configuration](/en/user-manual/configuration).
+So `execute` may be called long after the upstream jobs started, and one run may cover several rounds the upstream jobs completed while the job was waiting.
+A sharding item whose execution fails does not consume its round, so `execute` should be safe to run again for the same data.

@@ -47,7 +47,7 @@ It is a lightweight, decentralized solution that provides distributed task shard
   - Misfired
   - Self diagnose and recover when distribute environment unstable
 
-- Job Dependency (TODO)
+- Job Dependency
   - DAG based job dependency
   - DAG based job item dependency
 

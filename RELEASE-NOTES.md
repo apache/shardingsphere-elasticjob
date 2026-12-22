@@ -10,6 +10,7 @@
 1. Kernel: Adds the `maxWaitMillis` option, which bounds how long the sharding and leader election wait loops block, to `JobConfiguration` and to the YAML, Spring Boot, Spring Namespace and annotation configurations - [#2546](https://github.com/apache/shardingsphere-elasticjob/pull/2546)
 1. Registry Center: Removes `getRawClient` and `getRawCache` from the registry center API, `elasticjob-kernel` depends on `elasticjob-registry-center-api` instead of the ZooKeeper registry center, and a project that uses the kernel, an executor or tracing without `elasticjob-bootstrap` has to add a registry center provider itself - [#2596](https://github.com/apache/shardingsphere-elasticjob/pull/2596)
 1. Bootstrap: `OneOffJobBootstrap(regCenter, elasticJob)`, which reads the job configuration from `@ElasticJobConfiguration`, throws `IllegalArgumentException` for a job with a `cron` or a `fixedRateMillis`, like the other constructors - [#2598](https://github.com/apache/shardingsphere-elasticjob/pull/2598)
+1. Kernel: `dependsOn` and `dependencyMode` make a job run for the completed rounds of its upstream jobs instead of a schedule, in `JobConfiguration`, the annotation, the job configuration YAML, Spring Boot Starter and Spring Namespace. A dependent job cannot set `cron` or `fixedRateMillis`. Earlier versions cannot read a job configuration which sets them, so upgrade all the instances of a job before using them - [#2570](https://github.com/apache/shardingsphere-elasticjob/issues/2570)
 
 ### Enhancements
 
@@ -25,6 +26,7 @@
 1. Kernel: `jobErrorHandlerType` accepts several types separated by commas - [#2594](https://github.com/apache/shardingsphere-elasticjob/pull/2594)
 1. Registry Center: Supports Nacos and in-memory storage as the registry center - [#2436](https://github.com/apache/shardingsphere-elasticjob/issues/2436)
 1. Kernel: Adds `executionTimeoutMillis` to interrupt the execution of a sharding item that runs too long - [#2590](https://github.com/apache/shardingsphere-elasticjob/pull/2590)
+1. Kernel: Adds job dependencies with `dependsOn`, `dependencyMode` `JOB` waits for every sharding item of the upstream jobs, and `ITEM` waits for the sharding item with the same index only, a job whose dependencies form a cycle is rejected - [#2570](https://github.com/apache/shardingsphere-elasticjob/issues/2570)
 1. Spring: Spring Boot Starter and Spring Namespace support etcd, Nacos and in-memory registry centers - [#2548](https://github.com/apache/shardingsphere-elasticjob/pull/2548)
 1. Kernel: The default job instance ID is `IP@-@PID-<random suffix>`, so that the containers of different hosts that have the same IP and process ID no longer get the same ID, and adds `elasticjob.instance.ip` and `elasticjob.instance.labels`, with the environment variables `ELASTICJOB_INSTANCE_IP` and `ELASTICJOB_INSTANCE_LABELS` - [#2585](https://github.com/apache/shardingsphere-elasticjob/pull/2585)
 1. Spring: Spring Boot Starter supports Spring Boot 2.7, 3.5 and 4.0, and Spring Namespace supports Spring Framework 5.3, 6.2 and 7.0 - [#2506](https://github.com/apache/shardingsphere-elasticjob/issues/2506)

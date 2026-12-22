@@ -1,0 +1,211 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.shardingsphere.elasticjob.kernel.internal.dependency;
+
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.api.JobDependencyMode;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
+import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
+import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
+import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
+
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class DependencyServiceTest {
+    
+    private final Map<String, String> registry = new ConcurrentHashMap<>();
+    
+    private CoordinatorRegistryCenter regCenter;
+    
+    @BeforeEach
+    void setUp() {
+        regCenter = mock(CoordinatorRegistryCenter.class);
+        when(regCenter.get(anyString())).thenAnswer(invocation -> registry.get(invocation.getArgument(0)));
+        when(regCenter.getDirectly(anyString())).thenAnswer(invocation -> registry.get(invocation.getArgument(0)));
+        when(regCenter.isExisted(anyString())).thenAnswer(invocation -> isExisted(invocation.getArgument(0)));
+        when(regCenter.getChildrenKeys(anyString())).thenAnswer(invocation -> getChildrenKeys(invocation.getArgument(0)));
+        doAnswer(invocation -> {
+            registry.put(invocation.getArgument(0), invocation.getArgument(1));
+            return null;
+        }).when(regCenter).persist(anyString(), anyString());
+        doAnswer(invocation -> {
+            registry.put(invocation.getArgument(0), invocation.getArgument(1));
+            return null;
+        }).when(regCenter).update(anyString(), anyString());
+        doAnswer(invocation -> {
+            String path = invocation.getArgument(0);
+            registry.keySet().removeIf(each -> each.equals(path) || each.startsWith(path + "/"));
+            return null;
+        }).when(regCenter).remove(anyString());
+    }
+    
+    private boolean isExisted(final String path) {
+        return registry.keySet().stream().anyMatch(each -> each.equals(path) || each.startsWith(path + "/"));
+    }
+    
+    private List<String> getChildrenKeys(final String path) {
+        String prefix = path + "/";
+        return registry.keySet().stream().filter(each -> each.startsWith(prefix)).map(each -> each.substring(prefix.length()).split("/")[0])
+                .distinct().collect(Collectors.toList());
+    }
+    
+    private void persistConfig(final JobConfiguration jobConfig) {
+        registry.put(new JobNodePath(jobConfig.getJobName()).getConfigNodePath(), YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
+    }
+    
+    private void addDownstream(final DependencyService downstream, final String... upstreamJobNames) {
+        downstream.registerAsDownstream(Arrays.asList(upstreamJobNames));
+    }
+    
+    @Test
+    void assertJobModeIsReadyOnlyWhenEveryShardingItemOfUpstreamCompletesRound() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 2).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        addDownstream(downstream, "upstream_job");
+        upstream.registerItemSucceeded(0);
+        assertTrue(downstream.retainReadyShardingItems(Collections.singletonList(0)).isEmpty());
+        upstream.registerItemSucceeded(1);
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+        downstream.registerItemSucceeded(0);
+        assertFalse(downstream.hasReadyShardingItem());
+        upstream.registerItemSucceeded(0);
+        assertTrue(downstream.retainReadyShardingItems(Collections.singletonList(0)).isEmpty());
+        upstream.registerItemSucceeded(1);
+        assertTrue(downstream.hasReadyShardingItem());
+    }
+    
+    @Test
+    void assertItemModeIsReadyPerSameIndexShardingItemOfUpstream() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 2).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 2).dependsOn("upstream_job").dependencyMode(JobDependencyMode.ITEM).build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        addDownstream(downstream, "upstream_job");
+        upstream.registerItemSucceeded(1);
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Arrays.asList(0, 1))), is(Collections.singletonList(1)));
+        downstream.registerItemSucceeded(1);
+        upstream.registerItemSucceeded(0);
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Arrays.asList(0, 1))), is(Collections.singletonList(0)));
+    }
+    
+    @Test
+    void assertFailedItemIsReadyAgainForTheSameRound() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        addDownstream(downstream, "upstream_job");
+        upstream.registerItemSucceeded(0);
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+    }
+    
+    @Test
+    void assertCompletedItemNotifiesTriggerOfDownstreamOnly() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        upstream.registerItemSucceeded(0);
+        assertFalse(registry.containsKey("/upstream_job/dependency/completed/0"));
+        addDownstream(new DependencyService(regCenter, "downstream_job"), "upstream_job");
+        upstream.registerItemSucceeded(0);
+        assertThat(registry.get("/upstream_job/dependency/completed/0"), is("1"));
+        assertThat(registry.get("/downstream_job/dependency/trigger"), is("1"));
+    }
+    
+    @Test
+    void assertNoRoundIsReadyWhileUpstreamHasNeverCompleted() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        addDownstream(downstream, "upstream_job");
+        assertFalse(downstream.hasReadyShardingItem());
+    }
+    
+    @Test
+    void assertUpstreamNotStartedIsNotReady() {
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        assertFalse(downstream.hasReadyShardingItem());
+        assertTrue(downstream.retainReadyShardingItems(Collections.singletonList(0)).isEmpty());
+    }
+    
+    @Test
+    void assertNotDependentJobRetainsNothing() {
+        persistConfig(JobConfiguration.newBuilder("single_job", 1).cron("0/1 * * * * ?").build());
+        assertTrue(new DependencyService(regCenter, "single_job").retainReadyShardingItems(Collections.singletonList(0)).isEmpty());
+    }
+    
+    @Test
+    void assertUnregisterRemovesDownstreamFromUpstream() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        addDownstream(downstream, "upstream_job");
+        assertThat(registry.get("/upstream_job/dependency/downstreams/downstream_job"), is("downstream_job"));
+        downstream.unregisterFromUpstreamJobs(Collections.singletonList("upstream_job"));
+        assertNull(registry.get("/upstream_job/dependency/downstreams/downstream_job"));
+    }
+    
+    @Test
+    void assertValidateAcceptsUpstreamJobNotStartedYet() {
+        JobConfiguration candidate = JobConfiguration.newBuilder("downstream_job", 2).dependsOn("upstream_job").dependencyMode(JobDependencyMode.ITEM).build();
+        DependencyService.validate(regCenter, candidate);
+    }
+    
+    @Test
+    void assertValidateRejectsCircularDependency() {
+        persistConfig(JobConfiguration.newBuilder("job_a", 1).dependsOn("job_b").build());
+        JobConfiguration candidate = JobConfiguration.newBuilder("job_b", 1).dependsOn("job_a").build();
+        assertThrows(JobConfigurationException.class, () -> DependencyService.validate(regCenter, candidate));
+    }
+    
+    @Test
+    void assertValidateRejectsItemModeWithDifferentShardingTotalCount() {
+        persistConfig(JobConfiguration.newBuilder("job_a", 2).build());
+        JobConfiguration candidate = JobConfiguration.newBuilder("job_b", 3).dependsOn("job_a").dependencyMode(JobDependencyMode.ITEM).build();
+        assertThrows(JobConfigurationException.class, () -> DependencyService.validate(regCenter, candidate));
+    }
+    
+    @Test
+    void assertValidateAcceptsJobModeWithDifferentShardingTotalCount() {
+        persistConfig(JobConfiguration.newBuilder("job_a", 2).build());
+        DependencyService.validate(regCenter, JobConfiguration.newBuilder("job_b", 3).dependsOn("job_a").build());
+    }
+}

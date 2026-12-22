@@ -71,6 +71,8 @@ Include IP and port, multiple addresses are separated by commas.
 | maxWaitMillis                     | long       | 60000          | Maximum time in milliseconds that the sharding and leader election wait loops block before giving up |
 | shutdownAfterLastFire             | boolean    | false          | Shut down the job on the local instance after its CRON expression has fired for the last time |
 | executionTimeoutMillis            | long       | 0 (no timeout) | Execution timeout in milliseconds of each sharding item, a sharding item still running after it is interrupted and reported as failed |
+| dependsOn                         | String[]   | empty          | Names of the upstream jobs in the same registry center namespace, the job runs for their completed rounds instead of a schedule |
+| dependencyMode                    | enum       | JOB            | `JOB` waits until every sharding item of every upstream job has completed a round, `ITEM` waits for the sharding item with the same index only |
 
 ### Core Configuration Description
 
@@ -232,6 +234,14 @@ Relationship with other features:
 - Registry center: the attribute is stored in the job configuration only if it is set. Older versions fail to read the configuration of a job with the timeout, so upgrade all the job servers and the console before configuring it.
 
 ## Job Listener Configuration
+
+**dependsOn and dependencyMode:**
+
+`dependsOn` lists the upstream jobs of a job. The upstream jobs must be in the same namespace of the registry center. A job which depends on other jobs cannot set a CRON expression or `fixedRateMillis`, and it runs for the completed rounds of its upstream jobs instead of a schedule. A sharding item completes a round when it has run successfully. When the upstream jobs have completed rounds which the sharding item has not consumed yet, the sharding item runs once for all of them. A failed run consumes nothing, so the sharding item runs again when the upstream jobs complete their next round.
+
+`dependencyMode` decides how the rounds of the upstream jobs gate the job. `JOB`, the default, waits until every sharding item of every upstream job has completed a round. `ITEM` lets each sharding item run once the sharding item with the same index in every upstream job has completed a round, so the job and its upstream jobs must have the same sharding total count.
+
+Triggering a dependent job manually runs only the sharding items which are ready. A job whose dependencies form a cycle, or which depends on itself, is rejected when it starts.
 
 ### Common Listener Configuration
 

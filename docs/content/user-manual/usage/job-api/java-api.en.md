@@ -57,7 +57,7 @@ Common annotation attributes map one-to-one to `JobConfiguration`:
 `monitorExecution`, `failover`, `misfire`, `maxTimeDiffSeconds`, `reconcileIntervalMinutes`,
 `jobShardingStrategyType`, `jobExecutorThreadPoolSizeProviderType`, `jobErrorHandlerType`,
 `jobListenerTypes`, `extraConfigurations`, `description`, `props`, `disabled`, `overwrite`,
-`label`, `staticSharding`, `maxWaitMillis`, `executionTimeoutMillis`.
+`label`, `staticSharding`, `maxWaitMillis`, `executionTimeoutMillis`, `dependsOn`, `dependencyMode`.
 `registryCenter` is only used by Spring scanning to select the registry center bean and is ignored by `JobAnnotationBuilder`.
 The attribute `shutdownAfterLastFire` shuts the job down on the local instance after its CRON expression has fired for the last time, see [Job Configuration](/en/user-manual/configuration).
 

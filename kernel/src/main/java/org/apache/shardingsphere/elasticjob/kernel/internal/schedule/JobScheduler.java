@@ -37,6 +37,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.listener.AbstractDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.ShutdownListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerStatus;
@@ -149,6 +150,7 @@ public final class JobScheduler {
         this.regCenter = regCenter;
         String jobClassName = JobClassNameProviderFactory.getProvider().getJobClassName(elasticJob);
         localTracingConfigurations = findLocalTracingConfigurations(jobConfig);
+        DependencyService.validate(regCenter, jobConfig);
         this.jobConfig = setUpJobConfiguration(regCenter, jobClassName, jobConfig);
         jobListeners = ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates);
         Collection<AbstractDistributeOnceElasticJobListener> newlyBoundListeners = setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
@@ -167,6 +169,7 @@ public final class JobScheduler {
             validateJobProperties();
             jobExecutor = new ElasticJobExecutor(elasticJob, this.jobConfig, jobFacade);
             jobScheduleController = createJobScheduleController();
+            registerDependency();
             created = true;
         } finally {
             if (!created) {
@@ -200,6 +203,7 @@ public final class JobScheduler {
         Preconditions.checkNotNull(listenerCandidates, "Listener candidates cannot be null.");
         this.regCenter = regCenter;
         localTracingConfigurations = findLocalTracingConfigurations(jobConfig);
+        DependencyService.validate(regCenter, jobConfig);
         this.jobConfig = setUpJobConfiguration(regCenter, elasticJobType, jobConfig);
         jobListeners = ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates);
         Collection<AbstractDistributeOnceElasticJobListener> newlyBoundListeners = setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
@@ -218,6 +222,7 @@ public final class JobScheduler {
             validateJobProperties();
             jobExecutor = new ElasticJobExecutor(elasticJobType, this.jobConfig, jobFacade);
             jobScheduleController = createJobScheduleController();
+            registerDependency();
             created = true;
         } finally {
             if (!created) {
@@ -356,6 +361,18 @@ public final class JobScheduler {
         JobDetail result = JobBuilder.newJob(LiteJob.class).withIdentity(getJobConfig().getJobName()).build();
         result.getJobDataMap().put(JOB_EXECUTOR_DATA_MAP_KEY, jobExecutor);
         return result;
+    }
+    
+    // A dependent job is registered with its upstream jobs once its listeners are started, and it runs at once if its upstream jobs have completed rounds it has not consumed.
+    private void registerDependency() {
+        if (!jobConfig.isDependent()) {
+            return;
+        }
+        DependencyService dependencyService = new DependencyService(regCenter, jobConfig.getJobName());
+        dependencyService.registerAsDownstream(jobConfig.getDependsOn());
+        if (dependencyService.hasReadyShardingItem()) {
+            jobScheduleController.triggerJob();
+        }
     }
     
     private void registerStartUpInfo() {
@@ -518,6 +535,7 @@ public final class JobScheduler {
     
     private void removeJobData() {
         String jobPath = "/" + jobConfig.getJobName();
+        new DependencyService(regCenter, jobConfig.getJobName()).unregisterFromUpstreamJobs(jobConfig.getDependsOn());
         regCenter.remove(jobPath);
         // The registry center may have become unavailable in the meantime and ignored the removal.
         if (!regCenter.isExisted("/") || regCenter.isExisted(jobPath)) {

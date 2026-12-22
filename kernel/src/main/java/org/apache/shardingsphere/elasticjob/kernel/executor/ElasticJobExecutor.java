@@ -122,6 +122,10 @@ public final class ElasticJobExecutor {
             jobErrorHandler.handleException(jobConfig.getJobName(), cause);
         }
         ShardingContexts shardingContexts = jobFacade.getShardingContexts();
+        if (jobConfig.isDependent() && shardingContexts.getShardingItemParameters().isEmpty()) {
+            // A dependent job without a ready sharding item has nothing to run, so it is not started, and its listeners are not called.
+            return;
+        }
         jobFacade.postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_STAGING, String.format("Job '%s' execute begin.", jobConfig.getJobName()));
         if (jobFacade.misfireIfRunning(shardingContexts.getShardingItemParameters().keySet())) {
             jobFacade.postJobMisfireEvent(new JobMisfireEvent(jobConfig.getJobName()));
@@ -529,7 +533,18 @@ public final class ElasticJobExecutor {
                     jobConfig.getJobName(), execution.getItem(), execution.getElapsedMillis());
             return;
         }
+        registerShardingItemSucceeded(jobConfig, execution.getItem());
         log.trace("Job '{}' executed, item is: '{}'.", jobConfig.getJobName(), execution.getItem());
+    }
+    
+    private void registerShardingItemSucceeded(final JobConfiguration jobConfig, final int item) {
+        try {
+            jobFacade.registerShardingItemSucceeded(item);
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to register the completion of sharding item {} of job '{}', the jobs which depend on it may not be notified of it.", item, jobConfig.getJobName(), ex);
+        }
     }
     
     private void processFailure(final JobConfiguration jobConfig, final ShardingItemExecution execution, final Throwable cause, final Map<Integer, String> itemErrorMessages) {

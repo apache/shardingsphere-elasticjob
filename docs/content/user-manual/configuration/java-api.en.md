@@ -72,3 +72,5 @@ Configuration:
 | maxWaitMillis                     | No                    |
 | shutdownAfterLastFire             | No                    |
 | executionTimeoutMillis            | No                    |
+| dependsOn                         | No                    |
+| dependencyMode                    | No                    |
