@@ -61,12 +61,25 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         if (JobRegistry.getInstance().isShutdown(jobName)) {
             return;
         }
-        JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
         if (State.UNAVAILABLE == newState) {
             JobRegistry.getInstance().markRegistryCenterUnavailable(jobName);
-            jobScheduleController.pauseJob();
         } else if (State.RECONNECTED == newState) {
             JobRegistry.getInstance().markRegistryCenterReconnected(jobName);
+        } else {
+            return;
+        }
+        // The state is recorded at once, even while the job lock is held, and the effects are delivered outside the job lock, so the callback does not wait for it.
+        JobRegistry.getInstance().deliverWhenJobLockReleased(jobName, () -> deliver(newState));
+    }
+    
+    private void deliver(final State newState) {
+        JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
+        if (JobRegistry.getInstance().isShutdown(jobName) || null == jobScheduleController) {
+            return;
+        }
+        if (State.UNAVAILABLE == newState) {
+            jobScheduleController.pauseJob();
+        } else {
             persistInstanceOnline();
             restoreServerNode();
             clearRunningInfoOfIdleJob();

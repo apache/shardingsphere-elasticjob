@@ -20,10 +20,16 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerNotifierManager;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
@@ -32,6 +38,7 @@ import java.util.concurrent.locks.ReentrantLock;
 /**
  * Job registry.
  */
+@Slf4j
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class JobRegistry {
     
@@ -95,6 +102,32 @@ public final class JobRegistry {
             existing.references--;
             return 0 == existing.references ? null : existing;
         });
+        // The deliveries which were deferred while the lock was held run now, outside the lock, and a failing one does not keep the others from running.
+        for (Runnable each : jobLock.takeDeferredDeliveries()) {
+            try {
+                each.run();
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                log.warn("Failed to deliver the registry center connection state of job '{}' which was deferred by the job lock.", jobName, ex);
+            }
+        }
+    }
+    
+    /**
+     * Deliver a registry center connection state of the job outside the job lock.
+     *
+     * <p>A delivery made while the job lock is held, by another thread or by the thread which holds it, is deferred until the lock is released, so that the
+     * connection callback does not wait for the lifecycle of the job. A delivery made while the lock is free runs at once.</p>
+     *
+     * @param jobName job name
+     * @param delivery delivery of the connection state
+     */
+    public void deliverWhenJobLockReleased(final String jobName, final Runnable delivery) {
+        JobLock jobLock = jobLocks.get(jobName);
+        if (null == jobLock || !jobLock.deferDelivery(delivery)) {
+            delivery.run();
+        }
     }
     
     /**
@@ -430,10 +463,31 @@ public final class JobRegistry {
         
         private final ReentrantLock lock = new ReentrantLock();
         
+        private final Deque<Runnable> deferredDeliveries = new ArrayDeque<>();
+        
         private int references;
         
         private JobLock(final String jobName) {
             this.jobName = jobName;
+        }
+        
+        // The check and the deferral are atomic with the taking of the deliveries, so a delivery is either deferred to the holder which releases the lock, or
+        // run by the caller because the lock is free.
+        private synchronized boolean deferDelivery(final Runnable delivery) {
+            if (!lock.isLocked()) {
+                return false;
+            }
+            deferredDeliveries.add(delivery);
+            return true;
+        }
+        
+        private synchronized List<Runnable> takeDeferredDeliveries() {
+            if (lock.isLocked()) {
+                return Collections.emptyList();
+            }
+            List<Runnable> result = new ArrayList<>(deferredDeliveries);
+            deferredDeliveries.clear();
+            return result;
         }
         
         @Override

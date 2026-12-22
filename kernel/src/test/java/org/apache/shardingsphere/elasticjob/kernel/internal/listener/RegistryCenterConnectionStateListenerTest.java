@@ -43,7 +43,6 @@ import java.util.OptionalLong;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.inOrder;
@@ -184,36 +183,55 @@ class RegistryCenterConnectionStateListenerTest {
     void assertPersistInstanceAfterJobLockIsReleasedWhenConnectionStateIsReconnected() throws InterruptedException {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
         Thread thread;
         try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock("test_job")) {
-            when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
             thread = new Thread(() -> regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED));
             thread.start();
-            thread.join(300L);
-            // A rollback of a failed scheduler holds the job lock while it removes the instance, so the instance is not persisted until the lock is released.
-            assertTrue(thread.isAlive());
+            thread.join(5000L);
+            // A rollback of a failed scheduler holds the job lock while it removes the instance. The callback does not wait for the lock, the state is recorded at
+            // once, and the instance is persisted only after the lock is released.
+            assertFalse(thread.isAlive());
+            assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job"), is(OptionalLong.of(1L)));
             verify(instanceService, never()).persistOnline();
+            verify(jobScheduleController, never()).resumeJob();
         }
-        thread.join(5000L);
         verify(instanceService).persistOnline();
+        verify(jobScheduleController).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
-    void assertNotPersistInstanceWhenJobIsShutDownWhileWaitingForJobLock() throws InterruptedException {
+    void assertPauseJobAfterJobLockIsReleasedWhenConnectionStateIsLost() throws InterruptedException {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         Thread thread;
         try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock("test_job")) {
-            when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
-            thread = new Thread(() -> regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED));
+            thread = new Thread(() -> regCenterConnectionStateListener.onStateChanged(null, State.UNAVAILABLE));
             thread.start();
-            thread.join(300L);
-            assertTrue(thread.isAlive());
-            // The job is shut down while the connection listener waits for the lock, so the instance of the shut down job is not persisted.
+            thread.join(5000L);
+            assertFalse(thread.isAlive());
+            // The connection state is recorded at once, but the job is paused only after the lock is released.
+            assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
+            verify(jobScheduleController, never()).pauseJob();
+        }
+        verify(jobScheduleController).pauseJob();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertNotPersistInstanceWhenJobIsShutDownWhileConnectionStateIsDeferred() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock("test_job")) {
+            Thread thread = new Thread(() -> regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED));
+            thread.start();
+            thread.join(5000L);
+            assertFalse(thread.isAlive());
+            // The job is shut down while the connection state is deferred, so the instance of the shut down job is not persisted when the lock is released.
             JobRegistry.getInstance().shutdown("test_job");
         }
-        thread.join(5000L);
         verify(instanceService, never()).persistOnline();
+        verify(jobScheduleController, never()).resumeJob();
     }
 }
