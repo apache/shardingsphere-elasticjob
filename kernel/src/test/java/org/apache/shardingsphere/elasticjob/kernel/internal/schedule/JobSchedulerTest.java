@@ -36,7 +36,6 @@ import org.mockito.MockedConstruction;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.quartz.JobExecutionContext;
 import org.quartz.Scheduler;
-import org.quartz.SchedulerContext;
 import org.quartz.SchedulerException;
 import org.quartz.impl.SchedulerRepository;
 import org.quartz.impl.StdSchedulerFactory;
@@ -45,7 +44,6 @@ import org.quartz.listeners.JobListenerSupport;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -654,8 +652,8 @@ class JobSchedulerTest {
             return null;
         }).when(regCenter).watch(anyString(), any(), any());
         JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("restart_fail_job"));
-        Scheduler oldQuartzScheduler = quartzSchedulersOf("restart_fail_job").get(0);
         unavailable.set(true);
+        Scheduler oldQuartzScheduler = quartzSchedulersOf("restart_fail_job").get(0);
         // The new scheduler fails at its first listener, and the replaced one cannot start its listeners again, so it is shut down rather than run without them.
         assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("restart_fail_job")));
         assertTrue(oldScheduler.getJobScheduleController().isShutdownStarted());
@@ -848,7 +846,8 @@ class JobSchedulerTest {
         failNextWatch.set(true);
         assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("shutting_job"), Collections.<ElasticJobListener>singletonList(listener)));
         // Nothing uses the listener any more, so it is released, and another job can bind it.
-        assertThat(DistributeOnceListenerBinder.bind("other_shutting_job", Collections.<ElasticJobListener>singletonList(listener), new GuaranteeService(regCenter, "other_shutting_job")).size(), is(1));
+        assertThat(DistributeOnceListenerBinder.bind("other_shutting_job", Collections.<ElasticJobListener>singletonList(listener),
+                new GuaranteeService(regCenter, "other_shutting_job")).size(), is(1));
         DistributeOnceListenerBinder.release("other_shutting_job", Collections.<ElasticJobListener>singletonList(listener));
     }
     

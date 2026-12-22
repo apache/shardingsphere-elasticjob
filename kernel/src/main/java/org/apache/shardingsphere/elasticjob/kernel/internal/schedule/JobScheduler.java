@@ -291,7 +291,8 @@ public final class JobScheduler {
         try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobConfig.getJobName())) {
             JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobConfig.getJobName());
             Collection<? extends ElasticJobListener> inUse = null == registered || registered == getCurrentController()
-                    ? Collections.emptyList() : registered.getJobListeners();
+                    ? Collections.emptyList()
+                    : registered.getJobListeners();
             List<ElasticJobListener> releasable = listeners.stream().filter(each -> inUse.stream().noneMatch(other -> other == each)).collect(Collectors.toList());
             DistributeOnceListenerBinder.release(jobConfig.getJobName(), releasable);
         }
