@@ -109,18 +109,18 @@ public final class FailoverListenerManager extends AbstractListenerManager {
                 Collection<Integer> executingItems = instanceService.getGracefulShutdownItems(jobInstanceId);
                 List<Integer> failoverItems = failoverService.getFailoveringItems(jobInstanceId);
                 if (!failoverItems.isEmpty()) {
-                    failoverFailoveringItems(failoverItems, executingItems);
+                    failoverFailoveringItems(failoverItems, executingItems, jobInstanceId);
                 } else {
                     failoverCrashedItems(jobInstanceId, executingItems);
                 }
             }
         }
         
-        private void failoverFailoveringItems(final List<Integer> failoverItems, final Collection<Integer> executingItems) {
+        private void failoverFailoveringItems(final List<Integer> failoverItems, final Collection<Integer> executingItems, final String jobInstanceId) {
             for (int each : failoverItems) {
                 if (!executingItems.contains(each)) {
                     failoverService.setCrashedFailoverFlagDirectly(each);
-                    executionService.clearRunningInfo(Collections.singletonList(each));
+                    failoverService.removeRunningNodeOwnedBy(each, jobInstanceId);
                     failoverService.failoverIfNecessary();
                 }
             }
@@ -129,7 +129,7 @@ public final class FailoverListenerManager extends AbstractListenerManager {
         private void failoverCrashedItems(final String jobInstanceId, final Collection<Integer> executingItems) {
             for (int each : shardingService.getCrashedShardingItems(jobInstanceId)) {
                 if (!executingItems.contains(each)) {
-                    failoverService.setCrashedFailoverFlag(each);
+                    failoverService.setCrashedFailoverFlag(each, jobInstanceId);
                     failoverService.failoverIfNecessary();
                 }
             }
@@ -162,7 +162,7 @@ public final class FailoverListenerManager extends AbstractListenerManager {
             }
             for (int each = 0; each < jobConfig.getShardingTotalCount(); each++) {
                 if (executionService.isRunningOwnedBy(each, jobInstanceId)) {
-                    failoverService.setCrashedFailoverFlag(each);
+                    failoverService.setCrashedFailoverFlag(each, jobInstanceId);
                     failoverService.failoverIfNecessary();
                 }
             }
@@ -196,26 +196,27 @@ public final class FailoverListenerManager extends AbstractListenerManager {
                 return;
             }
             for (Entry<Integer, JobInstance> entry : allFailoveringItems.entrySet()) {
-                if (!availableJobInstances.contains(entry.getValue()) && !isExecutingOnGracefulShutdown(entry.getKey(), entry.getValue())) {
+                if (isCrashed(entry.getKey(), entry.getValue())) {
                     int item = entry.getKey();
                     failoverService.setCrashedFailoverFlagDirectly(item);
                     failoverService.clearFailoveringItem(item);
-                    executionService.clearRunningInfo(Collections.singletonList(item));
+                    failoverService.removeRunningNodeOwnedBy(item, entry.getValue().getJobInstanceId());
                     allRunningItems.remove(item);
                 }
             }
             for (Entry<Integer, JobInstance> entry : allRunningItems.entrySet()) {
-                if (!availableJobInstances.contains(entry.getValue()) && !isExecutingOnGracefulShutdown(entry.getKey(), entry.getValue())) {
-                    failoverService.setCrashedFailoverFlag(entry.getKey());
-                    executionService.clearRunningInfo(Collections.singletonList(entry.getKey()));
+                if (isCrashed(entry.getKey(), entry.getValue())) {
+                    failoverService.setCrashedFailoverFlag(entry.getKey(), entry.getValue().getJobInstanceId());
+                    failoverService.removeRunningNodeOwnedBy(entry.getKey(), entry.getValue().getJobInstanceId());
                 }
             }
             failoverService.failoverIfNecessary();
         }
         
-        // The sharding items which an instance still executes when it shuts down gracefully are not taken over, the same as JobCrashedJobListener does.
-        private boolean isExecutingOnGracefulShutdown(final int item, final JobInstance owner) {
-            return instanceService.getGracefulShutdownItems(owner.getJobInstanceId()).contains(item);
+        // Only an instance whose instance node is gone has crashed. An instance on a disabled server is still alive, and its sharding items are not taken over.
+        // The sharding items which an instance still executes when it shuts down gracefully are not taken over either, the same as JobCrashedJobListener does.
+        private boolean isCrashed(final int item, final JobInstance owner) {
+            return !instanceService.isJobInstanceOnline(owner.getJobInstanceId()) && !instanceService.getGracefulShutdownItems(owner.getJobInstanceId()).contains(item);
         }
         
         private boolean isCurrentInstanceOnline(final DataChangedEvent event) {

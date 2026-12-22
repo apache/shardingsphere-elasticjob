@@ -35,6 +35,7 @@ import java.util.List;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
@@ -151,6 +152,18 @@ class InstanceServiceTest {
     void assertIsLocalJobInstanceExisted() {
         when(jobNodeStorage.isJobNodeExisted("instances/127.0.0.1@-@0")).thenReturn(true);
         assertTrue(instanceService.isLocalJobInstanceExisted());
+    }
+    
+    @Test
+    void assertIsJobInstanceOnlineWhenInstanceNodeExists() {
+        when(jobNodeStorage.isJobNodeExisted("instances/127.0.0.1@-@1")).thenReturn(true);
+        assertTrue(instanceService.isJobInstanceOnline("127.0.0.1@-@1"));
+    }
+    
+    @Test
+    void assertIsJobInstanceOnlineWhenInstanceNodeIsGone() {
+        when(jobNodeStorage.isJobNodeExisted("instances/127.0.0.1@-@1")).thenReturn(false);
+        assertFalse(instanceService.isJobInstanceOnline("127.0.0.1@-@1"));
     }
     
     @Test

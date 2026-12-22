@@ -46,6 +46,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -154,8 +155,8 @@ class FailoverListenerManagerTest {
         when(instanceNode.isInstancePath("/test_job/instances/127.0.0.1@-@1")).thenReturn(true);
         when(instanceNode.getInstanceFullPath()).thenReturn("/test_job/instances");
         failoverListenerManager.new JobCrashedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@1", ""));
-        verify(failoverService).setCrashedFailoverFlag(0);
-        verify(failoverService).setCrashedFailoverFlag(2);
+        verify(failoverService).setCrashedFailoverFlag(0, "127.0.0.1@-@1");
+        verify(failoverService).setCrashedFailoverFlag(2, "127.0.0.1@-@1");
         verify(failoverService, times(2)).failoverIfNecessary();
         JobRegistry.getInstance().shutdown("test_job");
     }
@@ -171,8 +172,8 @@ class FailoverListenerManagerTest {
         when(instanceNode.isInstancePath("/test_job/instances/127.0.0.1@-@1")).thenReturn(true);
         when(instanceNode.getInstanceFullPath()).thenReturn("/test_job/instances");
         failoverListenerManager.new JobCrashedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@1", ""));
-        verify(failoverService, times(0)).setCrashedFailoverFlag(0);
-        verify(failoverService).setCrashedFailoverFlag(2);
+        verify(failoverService, times(0)).setCrashedFailoverFlag(0, "127.0.0.1@-@1");
+        verify(failoverService).setCrashedFailoverFlag(2, "127.0.0.1@-@1");
         verify(failoverService).failoverIfNecessary();
         JobRegistry.getInstance().shutdown("test_job");
     }
@@ -189,9 +190,9 @@ class FailoverListenerManagerTest {
         when(instanceNode.getInstanceFullPath()).thenReturn("/test_job/instances");
         failoverListenerManager.new JobCrashedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@1", ""));
         verify(failoverService, times(0)).setCrashedFailoverFlagDirectly(1);
-        verify(executionService, times(0)).clearRunningInfo(Collections.singletonList(1));
+        verify(failoverService, times(0)).removeRunningNodeOwnedBy(1, "127.0.0.1@-@1");
         verify(failoverService).setCrashedFailoverFlagDirectly(2);
-        verify(executionService).clearRunningInfo(Collections.singletonList(2));
+        verify(failoverService).removeRunningNodeOwnedBy(2, "127.0.0.1@-@1");
         verify(failoverService).failoverIfNecessary();
         JobRegistry.getInstance().shutdown("test_job");
     }
@@ -206,7 +207,7 @@ class FailoverListenerManagerTest {
         when(instanceNode.getInstanceFullPath()).thenReturn("/test_job/instances");
         failoverListenerManager.new JobCrashedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@1", ""));
         verify(failoverService).setCrashedFailoverFlagDirectly(1);
-        verify(executionService).clearRunningInfo(Collections.singletonList(1));
+        verify(failoverService).removeRunningNodeOwnedBy(1, "127.0.0.1@-@1");
         verify(failoverService).failoverIfNecessary();
         JobRegistry.getInstance().shutdown("test_job");
     }
@@ -251,9 +252,9 @@ class FailoverListenerManagerTest {
         failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "/test_job/instances/127.0.0.1@-@1", ""));
         verify(failoverService).setCrashedFailoverFlagDirectly(1);
         verify(failoverService).clearFailoveringItem(1);
-        verify(executionService).clearRunningInfo(Collections.singletonList(1));
-        verify(failoverService).setCrashedFailoverFlag(0);
-        verify(executionService).clearRunningInfo(Collections.singletonList(0));
+        verify(failoverService).removeRunningNodeOwnedBy(1, "127.0.0.1@-@2");
+        verify(failoverService).setCrashedFailoverFlag(0, "127.0.0.1@-@2");
+        verify(failoverService).removeRunningNodeOwnedBy(0, "127.0.0.1@-@2");
         verify(failoverService).failoverIfNecessary();
     }
     
@@ -273,11 +274,29 @@ class FailoverListenerManagerTest {
         when(executionService.getAllRunningItems()).thenReturn(allRunningItems);
         when(failoverService.getAllFailoveringItems()).thenReturn(Collections.emptyMap());
         failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "/test_job/instances/127.0.0.1@-@1", ""));
-        verify(failoverService, never()).setCrashedFailoverFlag(0);
-        verify(executionService, never()).clearRunningInfo(Collections.singletonList(0));
-        verify(failoverService).setCrashedFailoverFlag(1);
-        verify(executionService).clearRunningInfo(Collections.singletonList(1));
+        verify(failoverService, never()).setCrashedFailoverFlag(0, "127.0.0.1@-@2");
+        verify(failoverService, never()).removeRunningNodeOwnedBy(0, "127.0.0.1@-@2");
+        verify(failoverService).setCrashedFailoverFlag(1, "127.0.0.1@-@2");
+        verify(failoverService).removeRunningNodeOwnedBy(1, "127.0.0.1@-@2");
         verify(failoverService).failoverIfNecessary();
+    }
+    
+    @Test
+    void assertLegacyCrashedRunningItemListenerWhenOwnerIsOnDisabledServer() {
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@1");
+        JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+        JobRegistry.getInstance().addJobInstance("test_job", jobInstance);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        when(instanceNode.getLocalInstancePath()).thenReturn("instances/127.0.0.1@-@1");
+        // The server of instance 127.0.0.1@-@2 is disabled, so the instance is not an available one, but its instance node still exists.
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(jobInstance));
+        when(instanceService.isJobInstanceOnline("127.0.0.1@-@2")).thenReturn(true);
+        Map<Integer, JobInstance> allRunningItems = new LinkedHashMap<>(2, 1);
+        allRunningItems.put(0, new JobInstance("127.0.0.1@-@2"));
+        when(executionService.getAllRunningItems()).thenReturn(allRunningItems);
+        failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "/test_job/instances/127.0.0.1@-@1", ""));
+        verify(failoverService, never()).setCrashedFailoverFlag(anyInt(), anyString());
+        verify(failoverService, never()).removeRunningNodeOwnedBy(anyInt(), anyString());
     }
     
     @Test
@@ -295,8 +314,8 @@ class FailoverListenerManagerTest {
         when(executionService.isRunningOwnedBy(1, "127.0.0.1@-@1")).thenReturn(false);
         when(executionService.isRunningOwnedBy(2, "127.0.0.1@-@1")).thenReturn(true);
         failoverListenerManager.new GracefulShutdownJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/graceful-shutdown/127.0.0.1@-@1", ""));
-        verify(failoverService).setCrashedFailoverFlag(0);
-        verify(failoverService).setCrashedFailoverFlag(2);
+        verify(failoverService).setCrashedFailoverFlag(0, "127.0.0.1@-@1");
+        verify(failoverService).setCrashedFailoverFlag(2, "127.0.0.1@-@1");
         verify(failoverService, times(2)).failoverIfNecessary();
         JobRegistry.getInstance().shutdown("test_job");
     }
@@ -307,7 +326,7 @@ class FailoverListenerManagerTest {
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
         failoverListenerManager.new GracefulShutdownJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/graceful-shutdown/127.0.0.1@-@1", ""));
-        verify(failoverService, never()).setCrashedFailoverFlag(anyInt());
+        verify(failoverService, never()).setCrashedFailoverFlag(anyInt(), anyString());
         verify(failoverService, never()).failoverIfNecessary();
         JobRegistry.getInstance().shutdown("test_job");
     }

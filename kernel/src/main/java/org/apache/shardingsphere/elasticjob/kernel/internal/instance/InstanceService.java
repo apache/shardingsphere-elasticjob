@@ -104,6 +104,16 @@ public final class InstanceService {
     }
     
     /**
+     * Judge whether a job instance is online, which is the case as long as its instance node exists, whether its server is enabled or not.
+     *
+     * @param jobInstanceId job instance ID
+     * @return whether the job instance is online
+     */
+    public boolean isJobInstanceOnline(final String jobInstanceId) {
+        return jobNodeStorage.isJobNodeExisted(instanceNode.getInstancePath(jobInstanceId));
+    }
+    
+    /**
      * Get available job instances.
      *
      * @return available job instances
