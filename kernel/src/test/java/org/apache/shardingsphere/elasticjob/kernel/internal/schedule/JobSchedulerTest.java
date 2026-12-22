@@ -264,17 +264,25 @@ class JobSchedulerTest {
         stubJobConfiguration("registry_shutdown_job");
         lenient().when(regCenter.isExisted(anyString())).thenAnswer(invocation -> isInstanceOrLeaderPath(invocation.getArgument(0), "registry_shutdown_job"));
         lenient().when(regCenter.get("/registry_shutdown_job/leader/election/instance")).thenReturn(JobInstance.createLocalInstance().getJobInstanceId());
-        JobScheduler scheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("registry_shutdown_job"));
-        JobScheduleController controller = scheduler.getJobScheduleController();
-        // The registry shutdown unregisters the scheduler before its Quartz scheduler is shut down, so the instance and the leader must be removed before that,
-        // while the scheduler is still registered, as they are for a shutdown of the job.
+        // The stubs are set up before the scheduler is created, as its reconcile thread calls the registry center concurrently. A stub which is registered while
+        // another thread invokes the mock can be attached to that invocation instead of the removal. The removals are recorded only during the shutdown below.
+        AtomicBoolean shuttingDown = new AtomicBoolean();
+        AtomicReference<JobScheduleController> registeredController = new AtomicReference<>();
         List<Boolean> registeredWhenRemoved = new ArrayList<>();
-        doAnswer(invocation -> {
-            registeredWhenRemoved.add(JobRegistry.getInstance().getJobScheduleController("registry_shutdown_job") == controller);
+        lenient().doAnswer(invocation -> {
+            if (shuttingDown.get()) {
+                registeredWhenRemoved.add(JobRegistry.getInstance().getJobScheduleController("registry_shutdown_job") == registeredController.get());
+            }
             return null;
         }).when(regCenter).remove(argThat(path -> isInstanceOrLeaderPath(path, "registry_shutdown_job")));
+        JobScheduler scheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("registry_shutdown_job"));
+        JobScheduleController controller = scheduler.getJobScheduleController();
+        registeredController.set(controller);
+        // The registry shutdown unregisters the scheduler before its Quartz scheduler is shut down, so the instance and the leader must be removed before that,
+        // while the scheduler is still registered, as they are for a shutdown of the job.
         Scheduler quartzScheduler = quartzSchedulersOf("registry_shutdown_job").get(0);
         try {
+            shuttingDown.set(true);
             new SchedulerFacade(regCenter, "registry_shutdown_job").shutdownInstance(controller);
             assertThat(registeredWhenRemoved, is(Arrays.asList(true, true)));
             assertTrue(quartzScheduler.isShutdown());
