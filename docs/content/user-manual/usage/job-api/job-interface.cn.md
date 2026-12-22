@@ -162,3 +162,11 @@ public class MyElasticJob implements SimpleJob {
     }
 }
 ```
+
+## 防护令牌（Fencing Token）
+
+`ShardingContext#getFencingToken()` 返回分片项的防护令牌。
+每当作业的分片项因重新分片或故障转移而被重新分配时，令牌都会增加，因此之后启动的执行会携带比之前执行更大的令牌。
+
+ElasticJob 在启动执行前会检查令牌，但无法停止已经在运行的执行。
+这样的执行可能在其他实例接管分片项之后仍然写入下游系统，因此下游系统必须拒绝携带的令牌小于其对该分片项已接受的最大令牌的写入。

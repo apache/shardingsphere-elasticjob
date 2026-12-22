@@ -162,3 +162,11 @@ public class MyElasticJob implements SimpleJob {
     }
 }
 ```
+
+## Fencing Token
+
+`ShardingContext#getFencingToken()` returns the fencing token of the sharding item.
+It increases whenever the sharding items of the job are assigned again, by resharding or by failover, so an execution started later carries a larger token than the executions started before it.
+
+ElasticJob checks the token before it starts an execution, but it cannot stop an execution which is already running.
+Such an execution may still write after another instance has taken over its sharding item, so the downstream system must reject a write which carries a smaller token than the largest token it has accepted for the sharding item.
