@@ -973,11 +973,15 @@ class ElasticJobExecutorTest {
         try {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
+            // The job is running, as registering its begin does in the registry center, which the mock of the job facade does not do.
+            JobRegistry.getInstance().setJobRunning("test_job", true);
             // The scheduler of the job is created again in this JVM, so it has a new executor, which must not run the stuck sharding item on another thread.
             ElasticJobExecutor createdAgainExecutor = createExecutorWithTimeout(50L, null);
             createdAgainExecutor.execute();
             verify(jobFacade).setMisfire(shardingContexts.getShardingItemParameters().keySet());
             verify(jobItemExecutor, times(1)).process(any(), any(), any(), argThat(context -> 0 == context.getShardingItem()));
+            // The thread still runs the stuck sharding item, so the job stays running, and a reconnection does not clear the running node of the item.
+            assertTrue(JobRegistry.getInstance().isJobRunning("test_job"));
         } finally {
             stuckJob.release();
         }

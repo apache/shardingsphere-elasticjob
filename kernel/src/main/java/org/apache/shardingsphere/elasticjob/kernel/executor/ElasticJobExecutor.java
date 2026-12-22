@@ -231,10 +231,10 @@ public final class ElasticJobExecutor {
         }
     }
     
-    // The job is not running any more once no execution is in progress and no sharding item is executing, unless the job is being shut down. The caller holds
-    // runningLock.
+    // The job is not running any more once no execution is in progress and no sharding item is executing, unless the job is being shut down. A sharding item kept by
+    // an earlier executor of the job in this JVM is still executing too, as the running state is kept by job name. The caller holds runningLock.
     private void resetJobRunningIfIdle(final String jobName) {
-        if (0 == executionsInProgress && !isShuttingDown() && !isProcessingItems(Collections.emptySet())) {
+        if (0 == executionsInProgress && !isShuttingDown() && !isProcessingItems(Collections.emptySet()) && findKeptItems().isEmpty()) {
             JobRegistry.getInstance().setJobRunning(jobName, false);
         }
     }
