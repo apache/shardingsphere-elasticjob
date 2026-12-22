@@ -25,6 +25,7 @@ import org.apache.shardingsphere.elasticjob.test.e2e.raw.fixture.job.E2EFixtureJ
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDateTime;
 import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.CoreMatchers.is;
@@ -54,11 +55,17 @@ class ShutdownAfterLastFireFinishedFlagE2ETest extends BaseE2ETest {
     void assertNoFinishedFlagWhenLastFireIsMissed() {
         final String instanceId = JobRegistry.getInstance().getJobInstance(getJobName()).getJobInstanceId();
         ((ScheduleJobBootstrap) getJobBootstrap()).pause();
-        long lastFireTimePassed = System.currentTimeMillis() + 7000L;
-        Awaitility.await().atMost(15L, TimeUnit.SECONDS).until(() -> System.currentTimeMillis() > lastFireTimePassed);
+        LocalDateTime lastFireTime = getLastFireTime();
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> LocalDateTime.now().isAfter(lastFireTime.plusSeconds(1L)));
         ((ScheduleJobBootstrap) getJobBootstrap()).resume();
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> JobRegistry.getInstance().isShutdown(getJobName()));
         assertFalse(getRegistryCenter().isExisted(getFinishedFlagPath(instanceId)));
+    }
+    
+    private LocalDateTime getLastFireTime() {
+        String[] fields = getJobConfiguration().getCron().split(" ");
+        return LocalDateTime.of(Integer.parseInt(fields[6]), Integer.parseInt(fields[4]), Integer.parseInt(fields[3]),
+                Integer.parseInt(fields[2]), Integer.parseInt(fields[1]), Integer.parseInt(fields[0]));
     }
     
     @Test
