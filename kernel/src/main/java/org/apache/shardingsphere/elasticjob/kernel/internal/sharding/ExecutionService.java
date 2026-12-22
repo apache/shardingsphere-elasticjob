@@ -53,7 +53,8 @@ public final class ExecutionService {
      * Register job begin.
      * 
      * <p>
-     * The running nodes are not written here. Each sharding item writes its own running node as it starts, see {@link #registerRunningNode(int, String)}.
+     * The running nodes are not written here. The executor writes the running node of a sharding item under failover as the run begins, and every sharding item
+     * writes its own running node as it starts, see {@link #registerRunningNode(int, String)}.
      * </p>
      * 
      * @param shardingContexts sharding contexts

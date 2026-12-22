@@ -162,6 +162,77 @@ class ElasticJobExecutorFencingTest {
         verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
     }
     
+    @Test
+    void assertExecuteRegistersRunningNodesOfShardingItemsWhichDoNotStartWhenRunBegins() {
+        ShardingContexts shardingContexts = createTwoShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        String jobInstanceId = addJobInstanceToRegistry();
+        when(jobFacade.isItemAssignedTo(0, jobInstanceId)).thenReturn(true);
+        when(jobFacade.isItemAssignedTo(1, jobInstanceId)).thenReturn(true);
+        elasticJobExecutor.shutdown();
+        elasticJobExecutor.execute();
+        // The pool is shut down, so neither sharding item starts. Under failover their running nodes are written as the run begins, so that they are there for the
+        // failover of another instance once the sharding items are dropped.
+        verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+        verify(jobFacade).registerRunningNode(0, jobInstanceId);
+        verify(jobFacade).registerRunningNode(1, jobInstanceId);
+    }
+    
+    @Test
+    void assertExecuteDoesNotRegisterRunningNodeOfShardingItemWhichIsNotAssignedWhenRunBegins() {
+        ShardingContexts shardingContexts = createTwoShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        String jobInstanceId = addJobInstanceToRegistry();
+        when(jobFacade.isItemAssignedTo(0, jobInstanceId)).thenReturn(false);
+        when(jobFacade.isItemAssignedTo(1, jobInstanceId)).thenReturn(true);
+        elasticJobExecutor.shutdown();
+        elasticJobExecutor.execute();
+        // Sharding item 0 is assigned to another job instance, so its running node is left to that instance, and the one of sharding item 1 is written.
+        verify(jobFacade, never()).registerRunningNode(eq(0), any());
+        verify(jobFacade).registerRunningNode(1, jobInstanceId);
+    }
+    
+    @Test
+    void assertShutdownKeepsRunningNodesOfShardingItemsWhichAreNotStartedUnderFailover() {
+        ShardingContexts shardingContexts = createTwoShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        String jobInstanceId = addJobInstanceToRegistry();
+        when(jobFacade.isItemAssignedTo(0, jobInstanceId)).thenReturn(true);
+        when(jobFacade.isItemAssignedTo(1, jobInstanceId)).thenReturn(true);
+        elasticJobExecutor.prepareShutdown();
+        elasticJobExecutor.shutdown();
+        elasticJobExecutor.execute();
+        verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+        // The job is shut down, so the sharding items which have not started are dropped, and their running nodes are kept for the failover of another instance.
+        // Their failover is completed, as their failover nodes belong to this job instance.
+        verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
+        verify(jobFacade, never()).registerShardingItemsCompleted(any(), any());
+        verify(jobFacade).updateFailoverCompleteIfOwned(0, jobInstanceId);
+        verify(jobFacade).updateFailoverCompleteIfOwned(1, jobInstanceId);
+    }
+    
+    @Test
+    void assertShutdownReleasesRunningNodesOfShardingItemsWhichAreNotStartedAndNoLongerAssigned() {
+        ShardingContexts shardingContexts = createTwoShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        final String jobInstanceId = addJobInstanceToRegistry();
+        // Both sharding items have been assigned to other job instances since the run began, so the running nodes of this job instance are released.
+        elasticJobExecutor.prepareShutdown();
+        elasticJobExecutor.shutdown();
+        elasticJobExecutor.execute();
+        verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId);
+        verify(jobFacade).releaseRunningNodeIfOwned(1, jobInstanceId);
+        verify(jobFacade).updateFailoverCompleteIfOwned(0, jobInstanceId);
+        verify(jobFacade).updateFailoverCompleteIfOwned(1, jobInstanceId);
+    }
+    
+    private ShardingContexts createTwoShardingContexts() {
+        Map<Integer, String> map = new HashMap<>(2, 1);
+        map.put(0, "A");
+        map.put(1, "B");
+        return new ShardingContexts("test_job@-@0@-@READY@-@127.0.0.1@-@1", "test_job", 2, "", map);
+    }
+    
     private String addJobInstanceToRegistry() {
         JobRegistry.getInstance().addJobInstance("test_job", JobInstance.createLocalInstance());
         return JobRegistry.getInstance().getJobInstance("test_job").getJobInstanceId();

@@ -84,13 +84,26 @@ public interface JobFacade {
     void registerShardingItemsCompleted(ShardingContexts shardingContexts, String jobInstanceId);
     
     /**
-     * Register the running node of a sharding item, as the sharding item starts.
+     * Register the running node of a sharding item, as the run begins under failover, or as the sharding item starts.
      *
      * @param item sharding item
      * @param jobInstanceId job instance which starts the sharding item
      * @return whether the running node is registered
      */
     boolean registerRunningNode(int item, String jobInstanceId);
+    
+    /**
+     * Judge whether a sharding item is still assigned to the job instance by its latest sharding.
+     *
+     * <p>
+     * It reads the fence of the sharding item only, so it holds after the job instance has been removed from the local registry, as it is when a job is shut down.
+     * </p>
+     *
+     * @param item sharding item
+     * @param jobInstanceId job instance which the sharding item was assigned to when its run began
+     * @return whether the sharding item is still assigned to the job instance
+     */
+    boolean isItemAssignedTo(int item, String jobInstanceId);
     
     /**
      * Get the fencing token of the job, which the sharding items carry from now on.

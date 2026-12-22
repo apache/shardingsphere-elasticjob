@@ -176,6 +176,11 @@ abstract class AbstractJobFacade implements JobFacade {
         return executionService.registerRunningNode(item, jobInstanceId);
     }
     
+    @Override
+    public boolean isItemAssignedTo(final int item, final String jobInstanceId) {
+        return jobInstanceId.equals(shardingService.getItemFence(item).getJobInstanceId());
+    }
+    
     /**
      * Get the fencing token of the job, which the sharding items carry from now on.
      *
