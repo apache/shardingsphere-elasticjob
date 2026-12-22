@@ -143,7 +143,8 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
     private void rotateNextJobInstanceIp(final String localServerIp) {
         JobConfiguration jobConfig = configService.load(true);
         if (null == localServerIp) {
-            log.warn("Error! Can't find the job instance with name:{}, the rotation starts from the first available instance.", jobConfig.getJobName());
+            log.warn("Error! Can't find the job instance with name:{}, the rotation moves on to an available instance other than the local one, if any.",
+                    jobConfig.getJobName());
         }
         List<JobInstance> availJobInst = instanceService.getAvailableJobInstances();
         int size = availJobInst.size();

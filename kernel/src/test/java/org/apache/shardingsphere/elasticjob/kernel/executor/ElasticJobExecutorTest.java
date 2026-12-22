@@ -679,6 +679,22 @@ class ElasticJobExecutorTest {
     
     @Test
     @Timeout(10)
+    void assertRegisterRunCompletedErrorIsSuppressedWhenExecutionThrows() {
+        ShardingContexts shardingContexts = createSingleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        doThrow(new IllegalStateException("job failure")).when(jobItemExecutor).process(any(), any(), any(), any());
+        doThrow(new JobSystemException("error handler failure")).when(jobErrorHandler).handleException(any(), any());
+        doThrow(new AssertionError("registry center failure")).when(jobFacade).registerRunCompleted(any());
+        ElasticJobExecutor executor = createExecutorWithTimeout(0L, null);
+        JobSystemException actual = assertThrows(JobSystemException.class, executor::execute);
+        // An error of the registry center is kept as a suppressed exception too, so it does not replace the failure of the job.
+        assertThat(actual.getMessage(), is("error handler failure"));
+        assertThat(actual.getSuppressed().length, is(1));
+        assertThat(actual.getSuppressed()[0].getMessage(), is("registry center failure"));
+    }
+    
+    @Test
+    @Timeout(10)
     void assertRegisterRunCompletedOnceWhenMisfiredExecutionThrows() {
         ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
         when(jobFacade.getShardingContexts()).thenReturn(shardingContexts);
