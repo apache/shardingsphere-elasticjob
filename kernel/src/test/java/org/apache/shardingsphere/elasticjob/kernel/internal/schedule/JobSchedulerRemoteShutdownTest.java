@@ -28,6 +28,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 
 @ExtendWith(MockitoExtension.class)
@@ -43,6 +45,8 @@ class JobSchedulerRemoteShutdownTest {
     void assertJobIsNotRunningAfterSchedulerIsShutDownByOthers() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("remote_job", 1).build();
         lenient().when(regCenter.get("/remote_job/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
+        // The server status is written by compare-and-set, which succeeds unless a test stubs a conflict.
+        lenient().when(regCenter.compareAndSet(anyString(), any(), any())).thenReturn(true);
         JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, jobConfig);
         JobRegistry.getInstance().setJobRunning("remote_job", true);
         // The scheduler is shut down without JobScheduler#shutdown(), as the JVM shutdown hook does.
