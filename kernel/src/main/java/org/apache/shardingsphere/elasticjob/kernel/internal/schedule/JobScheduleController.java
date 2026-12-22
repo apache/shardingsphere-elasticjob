@@ -23,6 +23,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
+import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.quartz.CronScheduleBuilder;
 import org.quartz.CronTrigger;
 import org.quartz.JobDetail;
@@ -35,9 +36,11 @@ import org.quartz.TriggerBuilder;
 import org.quartz.TriggerKey;
 import org.quartz.impl.matchers.GroupMatcher;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.TimeZone;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Job schedule controller.
@@ -68,6 +71,29 @@ public final class JobScheduleController {
     // Set when the shutdown of this scheduler starts. A scheduler which is shut down is not restored, and its listeners are not started again.
     private volatile boolean shutdownStarted;
     
+    // Set while this scheduler starts. A scheduler which is starting finishes or fails its own start, so a newer scheduler which fails does not restore it.
+    private volatile boolean starting;
+    
+    // The scheduler which was registered for the job when this one started, and the registry state which this one found, so that a newer scheduler which fails
+    // while this one is still starting restores the scheduler which this one replaces, with the state that scheduler had.
+    private volatile JobScheduleController replaced;
+    
+    private volatile JobRegistry.StartUpState replacedStartUpState;
+    
+    // Replays the registry state which the listeners of this scheduler may have missed while they were removed, once they are started again.
+    private volatile Runnable listenersStateReplayer = () -> {
+    };
+    
+    // Shuts down the scheduler which owns this controller, which releases the resources of the scheduler as well.
+    private volatile Runnable ownerShutdown = () -> {
+    };
+    
+    // The listeners of the job which this scheduler uses. A distribute once listener which another scheduler of the job uses is not released.
+    private volatile Collection<? extends ElasticJobListener> jobListeners = Collections.emptyList();
+    
+    // Set when a triggered execution of the job is vetoed because this scheduler is not the current one, so that it is fired again once it is restored.
+    private final AtomicBoolean fireVetoed = new AtomicBoolean();
+    
     /**
      * Mark this scheduler as superseded, it is no longer the current one of the job.
      */
@@ -90,12 +116,72 @@ public final class JobScheduleController {
         return shutdownStarted;
     }
     
+    void markShutdownStarted() {
+        shutdownStarted = true;
+    }
+    
     void setListenersStarter(final Runnable listenersStarter) {
         this.listenersStarter = listenersStarter;
     }
     
-    void startListeners() {
+    /**
+     * Start the listeners of this scheduler again, removing the ones of the job first, so that none of them is registered twice.
+     */
+    public void startListeners() {
         listenersStarter.run();
+    }
+    
+    void setStateReplayer(final Runnable listenersStateReplayer) {
+        this.listenersStateReplayer = listenersStateReplayer;
+    }
+    
+    void replayListenersState() {
+        listenersStateReplayer.run();
+    }
+    
+    void setOwnerShutdown(final Runnable ownerShutdown) {
+        this.ownerShutdown = ownerShutdown;
+    }
+    
+    void shutdownOwner() {
+        ownerShutdown.run();
+    }
+    
+    void setStarting(final boolean starting) {
+        this.starting = starting;
+    }
+    
+    boolean isStarting() {
+        return starting;
+    }
+    
+    void setReplaced(final JobScheduleController replaced, final JobRegistry.StartUpState replacedStartUpState) {
+        this.replaced = replaced;
+        this.replacedStartUpState = replacedStartUpState;
+    }
+    
+    JobScheduleController getReplaced() {
+        return replaced;
+    }
+    
+    JobRegistry.StartUpState getReplacedStartUpState() {
+        return replacedStartUpState;
+    }
+    
+    void setJobListeners(final Collection<? extends ElasticJobListener> jobListeners) {
+        this.jobListeners = jobListeners;
+    }
+    
+    Collection<? extends ElasticJobListener> getJobListeners() {
+        return jobListeners;
+    }
+    
+    void markFireVetoed() {
+        fireVetoed.set(true);
+    }
+    
+    boolean takeFireVetoed() {
+        return fireVetoed.getAndSet(false);
     }
     
     /**

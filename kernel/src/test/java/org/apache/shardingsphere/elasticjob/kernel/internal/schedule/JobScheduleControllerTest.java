@@ -98,6 +98,10 @@ class JobScheduleControllerTest {
     
     private static final String FIRST_EXECUTION_RELEASE_LATCH_KEY = "firstExecutionReleaseLatch";
     
+    private static final String CONTROLLER_KEY = "controller";
+    
+    private static final String SHUTDOWN_RETURNED_LATCH_KEY = "shutdownReturnedLatch";
+    
     @Mock
     private Scheduler scheduler;
     
@@ -433,6 +437,25 @@ class JobScheduleControllerTest {
         final AtomicInteger assignmentCount = new AtomicInteger();
         jobScheduleController.assignExecution(assignmentCount::incrementAndGet);
         assertThat(assignmentCount.get(), is(0));
+    }
+    
+    @Test
+    void assertShutdownFromOwnExecutionDoesNotWaitForWorkerThread() throws SchedulerException, InterruptedException {
+        final Scheduler realScheduler = createRealScheduler();
+        final CountDownLatch shutdownReturned = new CountDownLatch(1);
+        final JobDetail realJobDetail = JobBuilder.newJob(ShutdownOwnSchedulerJob.class).withIdentity("test_job").build();
+        final JobScheduleController realJobScheduleController = new JobScheduleController(realScheduler, realJobDetail, "test_job_Trigger");
+        realJobDetail.getJobDataMap().put(CONTROLLER_KEY, realJobScheduleController);
+        realJobDetail.getJobDataMap().put(SHUTDOWN_RETURNED_LATCH_KEY, shutdownReturned);
+        try {
+            realJobScheduleController.triggerJob();
+            // The execution runs on the only worker thread of the scheduler, and it shuts the scheduler down without waiting for jobs. Quartz does not wait for the
+            // worker which calls it, so the shutdown returns, the execution completes, and the scheduler is shut down.
+            assertTrue(shutdownReturned.await(10L, TimeUnit.SECONDS), "The shutdown from the worker thread did not return.");
+            assertTrue(realScheduler.isShutdown());
+        } finally {
+            realScheduler.shutdown();
+        }
     }
     
     private JobDetail createBlockingJobDetail(final AtomicInteger executionCount, final CountDownLatch executionStartedLatch, final CountDownLatch executionReleaseLatch) {
@@ -779,6 +802,16 @@ class JobScheduleControllerTest {
                 Thread.currentThread().interrupt();
                 throw new JobExecutionException(ex);
             }
+        }
+    }
+    
+    public static final class ShutdownOwnSchedulerJob implements Job {
+        
+        @Override
+        public void execute(final JobExecutionContext context) {
+            final JobDataMap jobDataMap = context.getMergedJobDataMap();
+            ((JobScheduleController) jobDataMap.get(CONTROLLER_KEY)).shutdown(false);
+            ((CountDownLatch) jobDataMap.get(SHUTDOWN_RETURNED_LATCH_KEY)).countDown();
         }
     }
     

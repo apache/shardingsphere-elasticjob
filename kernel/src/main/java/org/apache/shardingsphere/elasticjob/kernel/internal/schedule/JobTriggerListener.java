@@ -17,7 +17,6 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
-import lombok.RequiredArgsConstructor;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.quartz.JobExecutionContext;
@@ -29,7 +28,6 @@ import java.util.function.BooleanSupplier;
 /**
  * Job trigger listener.
  */
-@RequiredArgsConstructor
 public final class JobTriggerListener extends TriggerListenerSupport {
     
     private final ExecutionService executionService;
@@ -38,16 +36,44 @@ public final class JobTriggerListener extends TriggerListenerSupport {
     
     private final BooleanSupplier isCurrentScheduler;
     
+    private final Runnable vetoedExecutionHandler;
+    
+    public JobTriggerListener(final ExecutionService executionService, final ShardingService shardingService, final BooleanSupplier isCurrentScheduler) {
+        this(executionService, shardingService, isCurrentScheduler, () -> {
+        });
+    }
+    
+    /**
+     * Create job trigger listener.
+     *
+     * @param executionService execution service
+     * @param shardingService sharding service
+     * @param isCurrentScheduler tells whether the scheduler of the listener is still the current one of the job
+     * @param vetoedExecutionHandler handles a vetoed execution, which is run again if the scheduler becomes the current one
+     */
+    public JobTriggerListener(final ExecutionService executionService, final ShardingService shardingService, final BooleanSupplier isCurrentScheduler,
+                              final Runnable vetoedExecutionHandler) {
+        this.executionService = executionService;
+        this.shardingService = shardingService;
+        this.isCurrentScheduler = isCurrentScheduler;
+        this.vetoedExecutionHandler = vetoedExecutionHandler;
+    }
+    
     @Override
     public String getName() {
         return "JobTriggerListener";
     }
     
     // A scheduler which has been replaced by a newer one of the job must not execute the job, as the newer one executes it. Its triggers are not removed,
-    // as the scheduler is shut down later, and each fire of them is vetoed meanwhile.
+    // as the scheduler is shut down later, and each fire of them is vetoed meanwhile. The vetoed execution is handed over, so that the job is not lost if
+    // the newer scheduler fails to start and this one is restored.
     @Override
     public boolean vetoJobExecution(final Trigger trigger, final JobExecutionContext context) {
-        return !isCurrentScheduler.getAsBoolean();
+        if (isCurrentScheduler.getAsBoolean()) {
+            return false;
+        }
+        vetoedExecutionHandler.run();
+        return true;
     }
     
     // A replaced scheduler does not report the misfires of the job, as the newer scheduler of the job is the one which runs it and reports them.

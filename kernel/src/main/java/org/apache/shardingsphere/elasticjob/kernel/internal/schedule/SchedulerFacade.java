@@ -72,7 +72,19 @@ public final class SchedulerFacade {
      * @return job trigger listener
      */
     public JobTriggerListener newJobTriggerListener(final BooleanSupplier isCurrentScheduler) {
-        return new JobTriggerListener(executionService, shardingService, isCurrentScheduler);
+        return newJobTriggerListener(isCurrentScheduler, () -> {
+        });
+    }
+    
+    /**
+     * Create job trigger listener.
+     *
+     * @param isCurrentScheduler tells whether the scheduler of the listener is still the current one of the job
+     * @param vetoedExecutionHandler handles an execution which is vetoed because the scheduler is not the current one
+     * @return job trigger listener
+     */
+    public JobTriggerListener newJobTriggerListener(final BooleanSupplier isCurrentScheduler, final Runnable vetoedExecutionHandler) {
+        return new JobTriggerListener(executionService, shardingService, isCurrentScheduler, vetoedExecutionHandler);
     }
     
     /**
