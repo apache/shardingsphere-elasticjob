@@ -176,6 +176,16 @@ public final class ServerService {
     }
     
     /**
+     * Judge whether the server is disabled. A server node which is absent is not disabled.
+     *
+     * @param ip IP of the server
+     * @return whether the server is disabled
+     */
+    public boolean isDisabledServer(final String ip) {
+        return ServerStatus.DISABLED.name().equals(jobNodeStorage.getJobNodeData(serverNode.getServerNode(ip)));
+    }
+    
+    /**
      * Judge is server enabled or not.
      *
      * @param ip job server IP address

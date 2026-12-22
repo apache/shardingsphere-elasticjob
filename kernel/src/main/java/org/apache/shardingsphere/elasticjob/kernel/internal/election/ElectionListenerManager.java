@@ -60,6 +60,22 @@ public final class ElectionListenerManager extends AbstractListenerManager {
         addDataListener(new LeaderAbdicationJobListener());
     }
     
+    /**
+     * Remove the leader when the local server is disabled while it is leader, or elect a leader when there is none, as the listeners do on these changes. The
+     * changes which happen while the listeners are removed are not notified, so the state is checked again once they are started.
+     */
+    public void replayChanges() {
+        if (JobRegistry.getInstance().isShutdown(jobName)) {
+            return;
+        }
+        String serverIp = JobRegistry.getInstance().getJobInstance(jobName).getServerIp();
+        if (leaderService.isLeader() && serverService.isDisabledServer(serverIp)) {
+            leaderService.removeLeader();
+        } else if (!leaderService.hasLeader() && serverService.isAvailableServer(serverIp)) {
+            leaderService.electLeader();
+        }
+    }
+    
     class LeaderElectionJobListener implements DataChangedEventListener {
         
         @Override

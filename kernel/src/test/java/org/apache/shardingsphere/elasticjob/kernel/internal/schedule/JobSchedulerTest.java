@@ -45,8 +45,10 @@ import org.quartz.listeners.JobListenerSupport;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -68,6 +70,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
@@ -733,6 +736,77 @@ class JobSchedulerTest {
     }
     
     @Test
+    void assertElectLeaderWhenLeaderCrashedWhileListenersWereRemoved() {
+        JobConfiguration jobConfiguration = createJobConfiguration("leader_job");
+        Map<String, String> nodes = stubNodesOfJob("leader_job", jobConfiguration);
+        JobInstance localJobInstance = JobInstance.createLocalInstance();
+        nodes.put("/leader_job/servers/" + localJobInstance.getServerIp(), "ENABLED");
+        nodes.put("/leader_job/leader/election/instance", "10.0.0.9@-@1");
+        lenient().when(regCenter.getChildrenKeys("/leader_job/instances")).thenReturn(Collections.singletonList(localJobInstance.getJobInstanceId()));
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        AtomicBoolean failed = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                failed.set(true);
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        doAnswer(invocation -> {
+            // The leader crashes in the window, and its node is removed while the listeners of the job are removed, so the removal is not notified.
+            if (failed.get()) {
+                nodes.remove("/leader_job/leader/election/instance");
+            }
+            return null;
+        }).when(regCenter).removeDataListeners(anyString());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, jobConfiguration);
+        failNextWatch.set(true);
+        clearInvocations(regCenter);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, jobConfiguration));
+            // The restored scheduler runs the election, as there is no leader and its server is enabled.
+            verify(regCenter).executeInLeader(eq("/leader_job/leader/election/latch"), any());
+        } finally {
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertRemoveLeaderWhenLocalServerWasDisabledWhileListenersWereRemoved() {
+        JobConfiguration jobConfiguration = createJobConfiguration("abdication_job");
+        Map<String, String> nodes = stubNodesOfJob("abdication_job", jobConfiguration);
+        JobInstance localJobInstance = JobInstance.createLocalInstance();
+        String serverNode = "/abdication_job/servers/" + localJobInstance.getServerIp();
+        nodes.put(serverNode, "ENABLED");
+        nodes.put("/abdication_job/leader/election/instance", localJobInstance.getJobInstanceId());
+        lenient().when(regCenter.getChildrenKeys("/abdication_job/instances")).thenReturn(Collections.singletonList(localJobInstance.getJobInstanceId()));
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        AtomicBoolean failed = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                failed.set(true);
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        doAnswer(invocation -> {
+            // The server is disabled while the listeners of the job are removed, so the leader which is this instance steps down when they are started again.
+            if (failed.get()) {
+                nodes.put(serverNode, "DISABLED");
+            }
+            return null;
+        }).when(regCenter).removeDataListeners(anyString());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, jobConfiguration);
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, jobConfiguration));
+            verify(regCenter).remove("/abdication_job/leader/election/instance");
+        } finally {
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
     void assertFailOverInstanceWhichCrashedWhileListenersWereRemoved() {
         String crashedJobInstanceId = "10.0.0.9@-@1";
         JobConfiguration failoverConfiguration = JobConfiguration.newBuilder("failover_job", 1).jobListenerTypes("DISTRIBUTE").failover(true).build();
@@ -879,6 +953,22 @@ class JobSchedulerTest {
     
     private JobConfiguration createJobConfiguration(final String jobName) {
         return JobConfiguration.newBuilder(jobName, 1).jobListenerTypes("DISTRIBUTE").build();
+    }
+    
+    // The nodes of a job are kept in the returned map, which the reads of the scheduler see, so a node removed or written in a window is seen by the reads after it.
+    private Map<String, String> stubNodesOfJob(final String jobName, final JobConfiguration jobConfiguration) {
+        Map<String, String> result = new HashMap<>();
+        result.put("/" + jobName, "");
+        result.put("/" + jobName + "/config", YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfiguration)));
+        lenient().when(regCenter.isExisted(anyString())).thenAnswer(invocation -> result.containsKey(invocation.getArgument(0)));
+        lenient().when(regCenter.get(anyString())).thenAnswer(invocation -> result.get(invocation.getArgument(0)));
+        lenient().when(regCenter.getDirectly(anyString())).thenAnswer(invocation -> result.get(invocation.getArgument(0)));
+        lenient().when(regCenter.compareAndSet(anyString(), any(), any())).thenReturn(true);
+        lenient().doAnswer(invocation -> {
+            result.remove(invocation.getArgument(0));
+            return null;
+        }).when(regCenter).remove(anyString());
+        return result;
     }
     
     // A job scheduler loads the job configuration from the registry center, which the mock does not keep.

@@ -145,6 +145,7 @@ public final class ListenerManager {
      * Deliver the changes of the registry center which the listeners may have missed while they were removed.
      */
     public void replayChanges() {
+        electionListenerManager.replayChanges();
         shardingListenerManager.replayChanges();
         failoverListenerManager.replayChanges();
         rescheduleListenerManager.replayChanges();
