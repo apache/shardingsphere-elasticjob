@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.listener;
 
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.RescheduleListenerManager;
+import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.ElectionListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeListenerManager;
@@ -62,6 +63,9 @@ class ListenerManagerTest {
     private TriggerListenerManager triggerListenerManager;
     
     @Mock
+    private DependencyListenerManager dependencyListenerManager;
+    
+    @Mock
     private RescheduleListenerManager rescheduleListenerManager;
     
     @Mock
@@ -81,6 +85,7 @@ class ListenerManagerTest {
         ReflectionUtils.setFieldValue(listenerManager, "monitorExecutionListenerManager", monitorExecutionListenerManager);
         ReflectionUtils.setFieldValue(listenerManager, "shutdownListenerManager", shutdownListenerManager);
         ReflectionUtils.setFieldValue(listenerManager, "triggerListenerManager", triggerListenerManager);
+        ReflectionUtils.setFieldValue(listenerManager, "dependencyListenerManager", dependencyListenerManager);
         ReflectionUtils.setFieldValue(listenerManager, "rescheduleListenerManager", rescheduleListenerManager);
         ReflectionUtils.setFieldValue(listenerManager, "guaranteeListenerManager", guaranteeListenerManager);
         ReflectionUtils.setFieldValue(listenerManager, "regCenterConnectionStateListener", regCenterConnectionStateListener);
@@ -94,6 +99,7 @@ class ListenerManagerTest {
         verify(failoverListenerManager).start();
         verify(monitorExecutionListenerManager).start();
         verify(shutdownListenerManager).start();
+        verify(dependencyListenerManager).start();
         verify(rescheduleListenerManager).start();
         verify(guaranteeListenerManager).start();
         verify(jobNodeStorage).addConnectionStateListener(regCenterConnectionStateListener);
