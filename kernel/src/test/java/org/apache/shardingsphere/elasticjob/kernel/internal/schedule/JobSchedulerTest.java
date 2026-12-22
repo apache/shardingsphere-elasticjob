@@ -801,6 +801,8 @@ class JobSchedulerTest {
     // A job scheduler loads the job configuration from the registry center, which the mock does not keep.
     private void stubJobConfiguration(final String jobName) {
         lenient().when(regCenter.get("/" + jobName + "/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(createJobConfiguration(jobName))));
+        // The server status is written by compare-and-set, which succeeds unless a test stubs a conflict.
+        lenient().when(regCenter.compareAndSet(anyString(), any(), any())).thenReturn(true);
     }
     
     // Each scheduler of a job has its own Quartz scheduler, whose name starts with the job name.

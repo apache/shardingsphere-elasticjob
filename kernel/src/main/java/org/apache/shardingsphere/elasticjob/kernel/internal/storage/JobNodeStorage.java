@@ -153,6 +153,18 @@ public final class JobNodeStorage {
     }
     
     /**
+     * Replace the value of job node only if the node still holds the expected value.
+     *
+     * @param node node
+     * @param expectedValue expected value, null if the node is expected to be absent
+     * @param value new value
+     * @return whether the value is replaced
+     */
+    public boolean compareAndSetJobNode(final String node, final String expectedValue, final String value) {
+        return regCenter.compareAndSet(jobNodePath.getFullPath(node), expectedValue, value);
+    }
+    
+    /**
      * Fill ephemeral job node.
      * 
      * @param node node

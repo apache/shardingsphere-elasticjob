@@ -27,6 +27,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.reconcile.ReconcileS
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService.ServerStatusReplacement;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 
@@ -90,8 +91,7 @@ public final class SetUpFacade {
      * @param enabled enable job on startup
      */
     public void registerStartUpInfo(final boolean enabled) {
-        String previousServerStatus = serverService.getServerStatus();
-        boolean serverStatusWritten = false;
+        ServerStatusReplacement serverStatusReplacement = null;
         boolean started = false;
         try {
             // The listeners of the job belong to the scheduler which is current now, so the listeners of an older scheduler are replaced.
@@ -101,9 +101,8 @@ public final class SetUpFacade {
             // and the server status, and once it has shut down, the job is no longer held by this scheduler, so it must not write them then.
             ensureCurrent();
             leaderService.electLeader();
-            serverStatusWritten = true;
             ensureCurrent();
-            serverService.persistOnline(enabled);
+            serverStatusReplacement = serverService.persistOnline(enabled);
             ensureCurrent();
             instanceService.persistOnline();
             ensureCurrent();
@@ -117,7 +116,7 @@ public final class SetUpFacade {
             started = true;
         } finally {
             if (!started) {
-                rollbackStartUp(serverStatusWritten, previousServerStatus);
+                rollbackStartUp(serverStatusReplacement);
             }
         }
     }
@@ -202,7 +201,7 @@ public final class SetUpFacade {
     // in this JVM, and the scheduler which is registered again starts its own listeners again, so they are removed by the path. Each step is tried on its own,
     // so that a failing one does not keep the others from running. The status of the server node is restored, because an operator may have enabled or disabled
     // the server before, and it is only restored when this scheduler has written it.
-    private void rollbackStartUp(final boolean serverStatusWritten, final String previousServerStatus) {
+    private void rollbackStartUp(final ServerStatusReplacement serverStatusReplacement) {
         // A newer scheduler of the job which is registered meanwhile owns the listeners and the server status of the job, so they are left alone. Once that one has
         // shut down, nothing is registered and nothing else owns them, so the failed scheduler removes them as usual.
         if (null != JobRegistry.getInstance().getJobScheduleController(jobName) && !isCurrentScheduler.getAsBoolean()) {
@@ -210,8 +209,8 @@ public final class SetUpFacade {
         }
         rollbackStep(() -> regCenter.removeConnStateListener("/" + jobName), "remove the connection state listener");
         rollbackStep(() -> regCenter.removeDataListeners("/" + jobName), "remove the data listeners");
-        if (serverStatusWritten) {
-            rollbackStep(() -> serverService.restoreServerStatus(previousServerStatus), "restore the status of the server");
+        if (null != serverStatusReplacement) {
+            rollbackStep(() -> serverService.restoreServerStatus(serverStatusReplacement), "restore the status of the server");
         }
     }
     
