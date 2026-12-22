@@ -221,7 +221,7 @@ The result of a sharding item returning after its timeout is discarded: no execu
 A job that does not respond to the interruption:
 
 - keeps running in the background, and keeps occupying a thread of the job executor thread pool until it returns;
-- is not tracked any more, the running status of its sharding item is cleared like for any other failed sharding item. The sharding item is executed again at the next trigger, which overlaps with the previous run if that one is still running, so the job should be idempotent;
+- is not run again on this job instance until its thread returns, as described above. Another instance may take over the sharding item by failover in the meantime, so the job should be idempotent;
 - delays the following sharding items if it takes all the threads of the pool, such as the single thread of the `SINGLE_THREAD` thread pool. They wait in the queue of the pool, the timeout does not count their waiting time, and the job execution waits for them. Use a thread pool with more threads, and make the job respond to the interruption.
 
 Relationship with other features:

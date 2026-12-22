@@ -56,6 +56,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.mockito.stubbing.Answer;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Collection;
@@ -147,8 +148,10 @@ class ElasticJobExecutorTest {
     }
     
     @AfterEach
-    void tearDown() {
+    void tearDown() throws ReflectiveOperationException {
         timeoutExecutors.forEach(ElasticJobExecutor::shutdown);
+        // The executions a test keeps are kept by job name, so the tests which run after it must not see them.
+        clearKeptExecutions();
         // The sharding items which a test released may still be leaving their executor. The one which leaves last resets the running state of the job, which
         // the next test may be asserting on, so the executors are given a moment to go idle. A test which keeps an item stuck is not failed here.
         try {
@@ -957,6 +960,34 @@ class ElasticJobExecutorTest {
             stuckJob.release();
         }
         awaitExecutorIdle(executor);
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertExecutorCreatedAgainInSameJvmDoesNotRunKeptItemWhileItsThreadRunsIt() throws InterruptedException, ExecutionException, TimeoutException {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        StuckJob stuckJob = new StuckJob(false, 0);
+        doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
+        ElasticJobExecutor executor = createExecutorWithTimeout(50L, null);
+        try {
+            executor.execute();
+            assertTrue(stuckJob.awaitInterrupted());
+            // The scheduler of the job is created again in this JVM, so it has a new executor, which must not run the stuck sharding item on another thread.
+            ElasticJobExecutor createdAgainExecutor = createExecutorWithTimeout(50L, null);
+            createdAgainExecutor.execute();
+            verify(jobFacade).setMisfire(shardingContexts.getShardingItemParameters().keySet());
+            verify(jobItemExecutor, times(1)).process(any(), any(), any(), argThat(context -> 0 == context.getShardingItem()));
+        } finally {
+            stuckJob.release();
+        }
+        awaitExecutorIdle(executor);
+    }
+    
+    private void clearKeptExecutions() throws ReflectiveOperationException {
+        Field field = ElasticJobExecutor.class.getDeclaredField("KEPT_EXECUTIONS");
+        field.setAccessible(true);
+        ((Map<?, ?>) field.get(null)).clear();
     }
     
     @SuppressWarnings("unchecked")

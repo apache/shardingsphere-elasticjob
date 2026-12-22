@@ -77,6 +77,10 @@ import java.util.stream.Collectors;
 @Slf4j
 public final class ElasticJobExecutor {
     
+    // The executions of the sharding items whose threads still run them after a timeout or a shutdown, by job name. A scheduler of the same job which is created again
+    // in this JVM gets a new executor, so the executions are kept by job name, and the new executor does not run these sharding items again while their threads run them.
+    private static final Map<String, Set<ShardingItemExecution>> KEPT_EXECUTIONS = new ConcurrentHashMap<>();
+    
     private final ElasticJob elasticJob;
     
     private final JobFacade jobFacade;
@@ -90,8 +94,7 @@ public final class ElasticJobExecutor {
     
     private final Set<Thread> itemProcessingThreads = ConcurrentHashMap.newKeySet();
     
-    // The executions of the sharding items which timed out while their threads were running them. The threads keep running them until they return.
-    private final Set<ShardingItemExecution> keptExecutions = ConcurrentHashMap.newKeySet();
+    private final String executorJobName;
     
     private final AtomicInteger rejectedTaskCount = new AtomicInteger();
     
@@ -115,6 +118,7 @@ public final class ElasticJobExecutor {
         this.jobFacade = jobFacade;
         this.jobItemExecutor = jobItemExecutor;
         JobConfiguration loadedJobConfig = jobFacade.loadJobConfiguration(true);
+        executorJobName = loadedJobConfig.getJobName();
         executorServiceReloader = new ExecutorServiceReloader(loadedJobConfig);
         jobErrorHandlerReloader = new JobErrorHandlerReloader(loadedJobConfig);
     }
@@ -307,7 +311,11 @@ public final class ElasticJobExecutor {
             if (ShardingItemExecution.Outcome.FINISHED == outcome) {
                 finishedItemParameters.put(each.getItem(), shardingContexts.getShardingItemParameters().get(each.getItem()));
             } else {
-                hasKeptItem |= ShardingItemExecution.Outcome.KEPT == outcome;
+                if (ShardingItemExecution.Outcome.KEPT == outcome) {
+                    // The thread of the sharding item still runs it, so the sharding item is kept as one which timed out, see findKeptItems().
+                    getKeptExecutions().add(each);
+                    hasKeptItem = true;
+                }
                 if (each.isFenced()) {
                     // A fenced sharding item may have been taken over by another instance, so its running node is released only if this instance still owns it.
                     // Its failover is left as it is, so that the next run of the job takes it over again.
@@ -555,7 +563,7 @@ public final class ElasticJobExecutor {
         // An execution which is still executing on its thread is kept until the thread returns, see findKeptItems(). An execution which was abandoned as fenced
         // before its timeout never starts, and its thread does not return it, so it is not kept.
         if (execution.isExecuting()) {
-            keptExecutions.add(execution);
+            getKeptExecutions().add(execution);
         }
         execution.getFuture().cancel(true);
         reportFailure(execution, cause, itemErrorMessages);
@@ -564,8 +572,13 @@ public final class ElasticJobExecutor {
     // The sharding items whose threads still execute them after their timeouts. An execution is removed once it is no longer executing, as its thread has returned,
     // or it was abandoned before it started.
     private Set<Integer> findKeptItems() {
+        Set<ShardingItemExecution> keptExecutions = getKeptExecutions();
         keptExecutions.removeIf(each -> !each.isExecuting());
         return keptExecutions.stream().map(ShardingItemExecution::getItem).collect(Collectors.toSet());
+    }
+    
+    private Set<ShardingItemExecution> getKeptExecutions() {
+        return KEPT_EXECUTIONS.computeIfAbsent(executorJobName, each -> ConcurrentHashMap.newKeySet());
     }
     
     private void cancelUnfinished(final JobConfiguration jobConfig, final List<ShardingItemExecution> executions, final Map<Integer, String> itemErrorMessages) {
@@ -630,6 +643,8 @@ public final class ElasticJobExecutor {
                     releaseRunningNode(execution);
                     completeFailoverOfKeptItem(jobConfig, execution);
                 }
+                // The thread has returned, so the execution is no longer kept, see findKeptItems().
+                getKeptExecutions().remove(execution);
             }
         } finally {
             leaveProcessingItems(jobConfig.getJobName());
