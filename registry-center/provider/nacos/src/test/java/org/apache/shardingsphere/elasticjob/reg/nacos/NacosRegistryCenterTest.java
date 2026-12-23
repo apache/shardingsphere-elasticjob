@@ -337,7 +337,6 @@ class NacosRegistryCenterTest {
         assertNull(unreachable.getConfigService());
     }
     
-    // Lets the other registry center remove the ephemeral node of one whose session went missing.
     @Test
     void assertCompareAndSetOnlyWhenExpectedValueMatchesAcrossClients() {
         NacosRegistryCenter other = createRegistryCenter(server.createClient());
@@ -368,6 +367,75 @@ class NacosRegistryCenterTest {
         assertFalse(registryCenter.isExisted("/job/running/1"));
     }
     
+    @Test
+    void assertCompareAndSetAndRemoveChangeNothingWhenClosed() {
+        registryCenter.persist("/job/token", "1");
+        registryCenter.close();
+        assertFalse(registryCenter.compareAndSet("/job/token", "1", "2", false));
+        assertFalse(registryCenter.compareAndSet("/job/new", null, "1", true));
+        assertFalse(registryCenter.compareAndRemove("/job/token", "1"));
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        assertThat(other.getDirectly("/job/token"), is("1"));
+        assertFalse(other.isExisted("/job/new"));
+    }
+    
+    @Test
+    void assertCompareAndSetAndRemoveChangeNothingOfRoot() {
+        assertFalse(registryCenter.compareAndSet("/", null, "1", false));
+        assertFalse(registryCenter.compareAndSet("", null, "1", true));
+        assertFalse(registryCenter.compareAndRemove("/", "1"));
+        assertThat(registryCenter.getChildrenKeys("/"), is(Collections.<String>emptyList()));
+    }
+    
+    @Test
+    void assertCompareAndRemoveWithoutExpectedValueRemovesNothing() {
+        registryCenter.persist("/job/running/0", "instance-a");
+        assertFalse(registryCenter.compareAndRemove("/job/running/0", null));
+        assertThat(registryCenter.getDirectly("/job/running/0"), is("instance-a"));
+    }
+    
+    @Test
+    void assertCompareAndSetWithoutValueStoresEmptyValue() {
+        assertTrue(registryCenter.compareAndSet("/job/token", null, null, false));
+        assertThat(registryCenter.getDirectly("/job/token"), is(""));
+        assertFalse(registryCenter.compareAndSet("/job/token", null, "1", false));
+        assertTrue(registryCenter.compareAndSet("/job/token", "", "1", false));
+        assertThat(registryCenter.getDirectly("/job/token"), is("1"));
+    }
+    
+    @Test
+    void assertCompareAndSetFailsWhenTheServerCannotBeReached() {
+        registryCenter.persist("/job/token", "1");
+        server.setAvailable(false);
+        // An interrupted thread gives up at once instead of waiting until the loss of the connection is reported
+        Thread.currentThread().interrupt();
+        try {
+            RegException actual = assertThrows(RegException.class, () -> registryCenter.compareAndSet("/job/token", "1", "2", false));
+            assertThat(actual.getCause().getMessage(), is("Cannot reach nacos to change key /job/token"));
+        } finally {
+            assertTrue(Thread.interrupted());
+            server.setAvailable(true);
+        }
+        assertThat(registryCenter.getDirectly("/job/token"), is("1"));
+    }
+    
+    @Test
+    void assertCompareAndRemoveFailsWhenTheServerCannotBeReached() {
+        registryCenter.persist("/job/running/0", "instance-a");
+        server.setAvailable(false);
+        // An interrupted thread gives up at once instead of waiting until the loss of the connection is reported
+        Thread.currentThread().interrupt();
+        try {
+            RegException actual = assertThrows(RegException.class, () -> registryCenter.compareAndRemove("/job/running/0", "instance-a"));
+            assertThat(actual.getCause().getMessage(), is("Cannot reach nacos to change key /job/running/0"));
+        } finally {
+            assertTrue(Thread.interrupted());
+            server.setAvailable(true);
+        }
+        assertThat(registryCenter.getDirectly("/job/running/0"), is("instance-a"));
+    }
+    
+    // Lets the other registry center remove the ephemeral node of one whose session went missing.
     private void expire(final NacosRegistryCenter paused, final NamingService pausedNamingClient, final String key) throws InterruptedException {
         paused.persistEphemeral(key, "");
         registryCenter.persistEphemeral("/job/instances/alive", "");

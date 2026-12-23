@@ -68,6 +68,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -191,6 +192,69 @@ class ShardingJobFacadeTest {
         when(shardingService.getItemFence(0)).thenReturn(new ItemFence(0L, "127.0.0.1@-@1"));
         assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 0L));
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertIsExecutionFencedWhenExecutionBeganWithUnavailableConnection() {
+        String jobName = "unavailable_connection_facade_job";
+        ShardingJobFacade facade = createFacadeOfJob(jobName);
+        JobRegistry.getInstance().addJobInstance(jobName, new JobInstance("127.0.0.1@-@0"));
+        try {
+            JobRegistry.getInstance().markRegistryCenterUnavailable(jobName);
+            long connectionVersion = facade.getRegistryCenterConnectionVersion();
+            assertThat(connectionVersion, is(JobFacade.UNAVAILABLE_CONNECTION_VERSION));
+            // The version has not changed since the execution began, as the connection was unavailable then too, but the execution must not run on it.
+            assertTrue(facade.isExecutionFenced(connectionVersion, 0, 0L));
+            verifyNoInteractions(shardingService);
+        } finally {
+            JobRegistry.getInstance().shutdown(jobName);
+        }
+    }
+    
+    @Test
+    void assertIsExecutionFencedWhenJobInstanceIsNotRegistered() {
+        ShardingJobFacade facade = createFacadeOfJob("unregistered_instance_facade_job");
+        assertTrue(facade.isExecutionFenced(facade.getRegistryCenterConnectionVersion(), 0, 0L));
+        verifyNoInteractions(shardingService);
+    }
+    
+    @Test
+    void assertRegisterRunningNode() {
+        when(executionService.registerRunningNode(0, "127.0.0.1@-@0")).thenReturn(true);
+        when(executionService.registerRunningNode(1, "127.0.0.1@-@0")).thenReturn(false);
+        assertTrue(shardingJobFacade.registerRunningNode(0, "127.0.0.1@-@0"));
+        assertFalse(shardingJobFacade.registerRunningNode(1, "127.0.0.1@-@0"));
+    }
+    
+    @Test
+    void assertIsItemAssignedTo() {
+        when(shardingService.getItemFence(2)).thenReturn(new ItemFence(3L, "127.0.0.1@-@0"));
+        assertTrue(shardingJobFacade.isItemAssignedTo(2, "127.0.0.1@-@0"));
+        assertFalse(shardingJobFacade.isItemAssignedTo(2, "127.0.0.1@-@1"));
+    }
+    
+    @Test
+    void assertGetFencingToken() {
+        when(shardingService.getFencingToken()).thenReturn(9L);
+        assertThat(shardingJobFacade.getFencingToken(), is(9L));
+    }
+    
+    @Test
+    void assertUpdateFailoverCompleteIfOwned() {
+        shardingJobFacade.updateFailoverCompleteIfOwned(1, "127.0.0.1@-@0");
+        verify(failoverService).updateFailoverCompleteIfOwned(1, "127.0.0.1@-@0");
+    }
+    
+    @Test
+    void assertRearmFailoverItemIfOwned() {
+        shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        verify(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+    }
+    
+    @Test
+    void assertSetMisfire() {
+        shardingJobFacade.setMisfire(Arrays.asList(0, 2));
+        verify(executionService).setMisfire(Arrays.asList(0, 2));
     }
     
     @Test
@@ -607,5 +671,11 @@ class ShardingJobFacadeTest {
         ArgumentCaptor<JobStatusTraceEvent> captor = ArgumentCaptor.forClass(JobStatusTraceEvent.class);
         verify(jobTracingEventBus).post(captor.capture());
         return captor.getValue();
+    }
+    
+    private ShardingJobFacade createFacadeOfJob(final String jobName) {
+        ShardingJobFacade result = new ShardingJobFacade(null, jobName, Collections.emptyList(), null);
+        ReflectionUtils.setSuperclassFieldValue(result, "shardingService", shardingService);
+        return result;
     }
 }

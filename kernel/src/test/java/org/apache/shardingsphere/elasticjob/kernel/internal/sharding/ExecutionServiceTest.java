@@ -33,11 +33,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -147,6 +149,37 @@ class ExecutionServiceTest {
         // The failure of one node does not leave the other running nodes of the execution behind.
         verify(jobNodeStorage).compareAndRemoveJobNode("sharding/1/running", "127.0.0.1@-@1");
         verify(jobNodeStorage).compareAndRemoveJobNode("sharding/2/running", "127.0.0.1@-@1");
+    }
+    
+    @Test
+    void assertRegisterJobCompletedWithoutJobInstanceRemovesNothing() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
+        executionService.registerJobCompleted(getShardingContext(), null);
+        verify(jobNodeStorage, never()).compareAndRemoveJobNode(any(), any());
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted(any());
+    }
+    
+    @Test
+    void assertRegisterShardingItemsCompletedWithoutJobInstanceRemovesNothing() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
+        executionService.registerShardingItemsCompleted(getShardingContext(), null);
+        verify(jobNodeStorage, never()).compareAndRemoveJobNode(any(), any());
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted(any());
+    }
+    
+    @Test
+    void assertRegisterJobCompletedThrowsFirstFailureAndSuppressesTheOthers() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
+        IllegalStateException firstFailure = new IllegalStateException("The registry center is unavailable for item 0.");
+        IllegalStateException secondFailure = new IllegalStateException("The registry center is unavailable for item 2.");
+        doThrow(firstFailure).when(jobNodeStorage).compareAndRemoveJobNode("sharding/0/running", "127.0.0.1@-@1");
+        when(jobNodeStorage.compareAndRemoveJobNode("sharding/1/running", "127.0.0.1@-@1")).thenReturn(true);
+        doThrow(secondFailure).when(jobNodeStorage).compareAndRemoveJobNode("sharding/2/running", "127.0.0.1@-@1");
+        IllegalStateException actual = assertThrows(IllegalStateException.class, () -> executionService.registerJobCompleted(getOrderedShardingContext(), "127.0.0.1@-@1"));
+        assertSame(firstFailure, actual);
+        assertThat(Arrays.asList(actual.getSuppressed()), is(Collections.singletonList(secondFailure)));
+        // The removal between the failures is still made.
+        verify(jobNodeStorage).compareAndRemoveJobNode("sharding/1/running", "127.0.0.1@-@1");
     }
     
     @Test
@@ -315,6 +348,14 @@ class ExecutionServiceTest {
     
     private ShardingContexts getShardingContext() {
         Map<Integer, String> map = new HashMap<>(3, 1);
+        map.put(0, "");
+        map.put(1, "");
+        map.put(2, "");
+        return new ShardingContexts("fake_task_id", "test_job", 10, "", map);
+    }
+    
+    private ShardingContexts getOrderedShardingContext() {
+        Map<Integer, String> map = new LinkedHashMap<>(3, 1);
         map.put(0, "");
         map.put(1, "");
         map.put(2, "");

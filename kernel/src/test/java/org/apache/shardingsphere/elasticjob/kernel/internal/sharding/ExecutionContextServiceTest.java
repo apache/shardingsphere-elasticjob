@@ -134,6 +134,16 @@ class ExecutionContextServiceTest {
         assertThat(actual.createShardingContext(1).getFencingToken(), is(7L));
     }
     
+    @Test
+    void assertGetShardingContextWithEmptyFencingToken() {
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3)
+                .cron("0/1 * * * * ?").shardingItemParameters("0=A,1=B,2=C").monitorExecution(false).build());
+        when(jobNodeStorage.getJobNodeDataDirectly("leader/sharding/fencing-token")).thenReturn("");
+        ShardingContexts actual = executionContextService.getJobShardingContext(Lists.newArrayList(1), ExecutionType.READY);
+        assertThat(actual.getFencingToken(), is(0L));
+        assertThat(actual.createShardingContext(1).getFencingToken(), is(0L));
+    }
+    
     private void assertShardingContext(final ShardingContexts actual, final ShardingContexts expected) {
         assertThat(actual.getJobName(), is(expected.getJobName()));
         assertThat(actual.getShardingTotalCount(), is(expected.getShardingTotalCount()));

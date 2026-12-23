@@ -86,6 +86,17 @@ class ZookeeperRegistryCenterClosedTest {
     }
     
     @Test
+    void assertCompareAndSetReturnsFalse() {
+        assertFalse(zkRegCenter.compareAndSet("/test", "test", "other", false));
+        assertFalse(zkRegCenter.compareAndSet("/new", null, "other", true));
+    }
+    
+    @Test
+    void assertCompareAndRemoveReturnsFalse() {
+        assertFalse(zkRegCenter.compareAndRemove("/test", "test"));
+    }
+    
+    @Test
     void assertWatchIgnoredWhenCacheIsAbsent() {
         assertDoesNotThrow(() -> zkRegCenter.watch("/no-cache", NOOP_LISTENER, null));
     }

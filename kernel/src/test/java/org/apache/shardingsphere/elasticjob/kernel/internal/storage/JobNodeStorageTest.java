@@ -37,6 +37,7 @@ import java.util.concurrent.Executor;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -155,6 +156,32 @@ class JobNodeStorageTest {
     void assertReplaceJobNode() {
         jobNodeStorage.replaceJobNode("config/cron", "0/1 * * * * ?");
         verify(regCenter).persist("/test_job/config/cron", "0/1 * * * * ?");
+    }
+    
+    @Test
+    void assertCompareAndSetJobNode() {
+        when(regCenter.compareAndSet("/test_job/leader/sharding/fencing-token", "4", "5")).thenReturn(true);
+        assertTrue(jobNodeStorage.compareAndSetJobNode("leader/sharding/fencing-token", "4", 5L));
+        assertFalse(jobNodeStorage.compareAndSetJobNode("leader/sharding/fencing-token", "3", 5L));
+        verify(regCenter).compareAndSet("/test_job/leader/sharding/fencing-token", "3", "5");
+    }
+    
+    @Test
+    void assertCompareAndSetJobNodeWithEphemeral() {
+        when(regCenter.compareAndSet("/test_job/sharding/0/running", null, "127.0.0.1@-@0", true)).thenReturn(true);
+        when(regCenter.compareAndSet("/test_job/sharding/1/running", "127.0.0.1@-@1", "127.0.0.1@-@0", false)).thenReturn(true);
+        assertTrue(jobNodeStorage.compareAndSetJobNode("sharding/0/running", null, "127.0.0.1@-@0", true));
+        assertTrue(jobNodeStorage.compareAndSetJobNode("sharding/1/running", "127.0.0.1@-@1", "127.0.0.1@-@0", false));
+        assertFalse(jobNodeStorage.compareAndSetJobNode("sharding/1/running", "127.0.0.1@-@1", "127.0.0.1@-@0", true));
+        verify(regCenter).compareAndSet("/test_job/sharding/1/running", "127.0.0.1@-@1", "127.0.0.1@-@0", true);
+    }
+    
+    @Test
+    void assertCompareAndRemoveJobNode() {
+        when(regCenter.compareAndRemove("/test_job/sharding/0/running", "127.0.0.1@-@0")).thenReturn(true);
+        assertTrue(jobNodeStorage.compareAndRemoveJobNode("sharding/0/running", "127.0.0.1@-@0"));
+        assertFalse(jobNodeStorage.compareAndRemoveJobNode("sharding/0/running", "127.0.0.1@-@1"));
+        verify(regCenter).compareAndRemove("/test_job/sharding/0/running", "127.0.0.1@-@1");
     }
     
     @Test

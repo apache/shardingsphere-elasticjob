@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
 import lombok.RequiredArgsConstructor;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
@@ -71,6 +72,7 @@ import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
@@ -80,6 +82,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -422,6 +425,32 @@ class JobScheduleControllerTest {
             jobReleaseLatch.countDown();
             realScheduler.shutdown();
         }
+    }
+    
+    @Test
+    void assertInterruptRunningItems() {
+        ElasticJobExecutor jobExecutor = mock(ElasticJobExecutor.class);
+        JobDataMap jobDataMap = new JobDataMap();
+        jobDataMap.put(JobScheduleController.JOB_EXECUTOR_DATA_MAP_KEY, jobExecutor);
+        when(jobDetail.getJobDataMap()).thenReturn(jobDataMap);
+        jobScheduleController.interruptRunningItems();
+        verify(jobExecutor).interruptRunningItems();
+    }
+    
+    @Test
+    void assertInterruptRunningItemsWithoutJobExecutor() {
+        when(jobDetail.getJobDataMap()).thenReturn(new JobDataMap());
+        assertDoesNotThrow(() -> jobScheduleController.interruptRunningItems());
+        verify(jobDetail).getJobDataMap();
+    }
+    
+    @Test
+    void assertInterruptRunningItemsWithOtherValueOfJobExecutorKey() {
+        JobDataMap jobDataMap = new JobDataMap();
+        jobDataMap.put(JobScheduleController.JOB_EXECUTOR_DATA_MAP_KEY, "not a job executor");
+        when(jobDetail.getJobDataMap()).thenReturn(jobDataMap);
+        assertDoesNotThrow(() -> jobScheduleController.interruptRunningItems());
+        verify(jobDetail).getJobDataMap();
     }
     
     @Test

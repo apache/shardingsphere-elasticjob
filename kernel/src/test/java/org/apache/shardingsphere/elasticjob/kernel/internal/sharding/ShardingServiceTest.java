@@ -50,6 +50,7 @@ import java.util.stream.Collectors;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
@@ -140,6 +141,54 @@ class ShardingServiceTest {
     @Test
     void assertGetFencingTokenWhenNeverIncreased() {
         assertThat(shardingService.getFencingToken(), is(0L));
+    }
+    
+    @Test
+    void assertIncreaseFencingTokenFromEmptyValue() {
+        when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN)).thenReturn("");
+        assertThat(shardingService.increaseFencingToken(), is(1L));
+        verify(jobNodeStorage).compareAndSetJobNode(ShardingNode.FENCING_TOKEN, "", 1L, false);
+    }
+    
+    @Test
+    void assertGetFencingTokenFromPersistedValue() {
+        when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN)).thenReturn("7");
+        assertThat(shardingService.getFencingToken(), is(7L));
+    }
+    
+    @Test
+    void assertGetFencingTokenFromEmptyValue() {
+        when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN)).thenReturn("");
+        assertThat(shardingService.getFencingToken(), is(0L));
+    }
+    
+    @Test
+    void assertGetItemFence() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/fence")).thenReturn("5:127.0.0.1@-@2");
+        ItemFence actual = shardingService.getItemFence(1);
+        assertThat(actual.getFencingToken(), is(5L));
+        assertThat(actual.getJobInstanceId(), is("127.0.0.1@-@2"));
+    }
+    
+    @Test
+    void assertGetItemFenceWithoutFenceNode() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/fence")).thenReturn(null);
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/instance")).thenReturn("127.0.0.1@-@3");
+        ItemFence actual = shardingService.getItemFence(1);
+        assertThat(actual.getFencingToken(), is(0L));
+        assertThat(actual.getJobInstanceId(), is("127.0.0.1@-@3"));
+    }
+    
+    @Test
+    void assertGetShardingItemInstance() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/2/instance")).thenReturn("127.0.0.1@-@1");
+        assertThat(shardingService.getShardingItemInstance(2), is("127.0.0.1@-@1"));
+    }
+    
+    @Test
+    void assertGetShardingItemInstanceWhenItemIsNotAssigned() {
+        assertNull(shardingService.getShardingItemInstance(2));
+        verify(jobNodeStorage).getJobNodeDataDirectly("sharding/2/instance");
     }
     
     @Test

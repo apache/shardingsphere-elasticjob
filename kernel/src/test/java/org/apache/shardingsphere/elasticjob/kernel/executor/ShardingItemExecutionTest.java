@@ -95,6 +95,36 @@ class ShardingItemExecutionTest {
     }
     
     @Test
+    void assertAbandonAsFencedSucceedsOnlyOnce() {
+        ShardingItemExecution execution = createExecution(0);
+        assertFalse(execution.isFenced());
+        assertTrue(execution.abandonAsFenced());
+        assertTrue(execution.isFenced());
+        assertTrue(execution.isAbandoned());
+        assertFalse(execution.abandonAsFenced());
+        assertTrue(execution.isFenced());
+    }
+    
+    @Test
+    void assertAbandonAsFencedFailsWhenShardingItemWasAbandonedBeforeStart() {
+        ShardingItemExecution execution = createExecution(0);
+        assertTrue(execution.abandonIfNotStarted());
+        assertFalse(execution.abandonAsFenced());
+        assertFalse(execution.isFenced());
+        assertTrue(execution.isAbandoned());
+    }
+    
+    @Test
+    void assertAbandonAsFencedFailsWhenShardingItemHasStarted() {
+        ShardingItemExecution execution = createExecution(0);
+        assertTrue(execution.markStarted());
+        assertFalse(execution.abandonAsFenced());
+        assertFalse(execution.isFenced());
+        assertFalse(execution.isAbandoned());
+        assertTrue(execution.isExecuting());
+    }
+    
+    @Test
     void assertCompleteSucceedsOnlyOnce() {
         ShardingItemExecution execution = createExecution(0);
         AtomicInteger reportCount = new AtomicInteger();

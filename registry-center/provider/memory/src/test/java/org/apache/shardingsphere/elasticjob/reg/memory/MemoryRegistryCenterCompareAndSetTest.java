@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import java.util.UUID;
 
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -68,6 +69,21 @@ class MemoryRegistryCenterCompareAndSetTest {
         registryCenter.persist("/job/token", "1");
         assertFalse(registryCenter.compareAndSet("/job/token", null, "2", false));
         assertThat(registryCenter.getDirectly("/job/token"), is("1"));
+    }
+    
+    @Test
+    void assertCompareAndSetEphemeralKeyIsRemovedWhenRegistryCenterIsClosed() {
+        assertTrue(registryCenter.compareAndSet("/job/running", null, "instance-a", true));
+        assertTrue(registryCenter.compareAndSet("/job/token", null, "1", false));
+        registryCenter.close();
+        MemoryRegistryCenter another = new MemoryRegistryCenter(new MemoryConfiguration(namespace));
+        try {
+            another.init();
+            assertThat(another.getDirectly("/job/running"), is(nullValue()));
+            assertThat(another.getDirectly("/job/token"), is("1"));
+        } finally {
+            another.close();
+        }
     }
     
     @Test
