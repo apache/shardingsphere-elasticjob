@@ -31,6 +31,7 @@ import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
 import org.apache.shardingsphere.elasticjob.test.util.EmbedTestingServer;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
+import org.quartz.TriggerKey;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -149,6 +150,36 @@ class JobBootstrapShutdownTest {
         } finally {
             newBootstrap.shutdown();
         }
+    }
+    
+    @Test
+    void assertScheduleBootstrapsOfSameJobWhichAreCreatedBeforeEitherIsScheduled() throws SchedulerException {
+        String jobName = "test_schedule_job_two_bootstraps_created_first";
+        JobConfiguration jobConfig = JobConfiguration.newBuilder(jobName, 1).cron("0 0 0 1 1 ? 2099").build();
+        // The order of issue #2012: the second bootstrap is created before the first one is scheduled, so it has replaced the first one by then.
+        ScheduleJobBootstrap firstBootstrap = new ScheduleJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
+        }, jobConfig);
+        ScheduleJobBootstrap secondBootstrap = new ScheduleJobBootstrap(zkRegCenter, (SimpleJob) shardingContext -> {
+        }, jobConfig);
+        Scheduler currentQuartzScheduler = findQuartzScheduler(jobName);
+        try {
+            // The replaced bootstrap does not schedule the job, and the one which replaced it does.
+            assertDoesNotThrow(() -> {
+                firstBootstrap.schedule();
+                secondBootstrap.schedule();
+            });
+            assertTrue(currentQuartzScheduler.isStarted());
+            assertTrue(currentQuartzScheduler.checkExists(TriggerKey.triggerKey(jobName)));
+            // The shutdown of the replaced bootstrap leaves the one which replaced it running.
+            assertDoesNotThrow(firstBootstrap::shutdown);
+            assertFalse(currentQuartzScheduler.isShutdown());
+            assertFalse(JobRegistry.getInstance().isShutdown(jobName));
+            assertFalse(zkRegCenter.getChildrenKeys("/" + jobName + "/instances").isEmpty());
+        } finally {
+            secondBootstrap.shutdown();
+        }
+        assertTrue(currentQuartzScheduler.isShutdown());
+        assertTrue(JobRegistry.getInstance().isShutdown(jobName));
     }
     
     @Test

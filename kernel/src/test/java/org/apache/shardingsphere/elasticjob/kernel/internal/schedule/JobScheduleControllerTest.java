@@ -590,6 +590,24 @@ class JobScheduleControllerTest {
     }
     
     @Test
+    void assertScheduleJobOfSupersededSchedulerDoesNothing() throws SchedulerException {
+        jobScheduleController.markSuperseded();
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        verify(scheduler, times(0)).checkExists(any(TriggerKey.class));
+        verify(scheduler, times(0)).scheduleJob(any(JobDetail.class), anySet(), anyBoolean());
+        verify(scheduler, times(0)).start();
+    }
+    
+    @Test
+    void assertScheduleJobOfRestoredSchedulerSchedulesJob() throws SchedulerException {
+        jobScheduleController.markSuperseded();
+        jobScheduleController.clearSuperseded();
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        assertThat(captureScheduledTrigger(CronTrigger.class, 1).get(0).getKey(), is(TRIGGER_KEY));
+        verify(scheduler).start();
+    }
+    
+    @Test
     void assertRescheduleJobIfShutdown() throws SchedulerException {
         when(scheduler.isShutdown()).thenReturn(true);
         jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());

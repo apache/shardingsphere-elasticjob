@@ -187,9 +187,17 @@ public final class JobScheduleController {
     /**
      * Schedule job.
      * 
+     * <p>
+     * A scheduler which has been replaced by a newer scheduler of the job does not schedule it, as the newer scheduler runs the job, and the replaced one has been shut down.
+     * </p>
+     * 
      * @param jobConfig job configuration with a CRON expression or a fixed rate
      */
     public synchronized void scheduleJob(final JobConfiguration jobConfig) {
+        if (superseded) {
+            log.warn("Job '{}' is not scheduled by this scheduler, which has been replaced by a newer scheduler of the job.", jobConfig.getJobName());
+            return;
+        }
         try {
             if (!scheduler.checkExists(TriggerKey.triggerKey(triggerIdentity))) {
                 // A manual trigger may keep the job, which Quartz removes as soon as that execution completes, so add the job and the trigger in one step.
