@@ -132,7 +132,9 @@ class ElasticJobExecutorRoundCompletionTest {
     void assertMisfiredExecutionOfDependentJobCarriesFencingTokenOfTheTimeItRuns() {
         ShardingContexts shardingContexts = createSingleShardingContexts();
         shardingContexts.setFencingToken(3L);
-        JobConfiguration dependentJobConfig = JobConfiguration.newBuilder("test_job", 1).dependsOn("upstream_job").build();
+        // The running node is written only if a job instance is registered for the job in the JobRegistry, which other tests leave behind, and the fence is checked once more
+        // then. The running node is not monitored here, so that the fence is checked once for each token, whichever tests have run before.
+        JobConfiguration dependentJobConfig = JobConfiguration.newBuilder("test_job", 1).dependsOn("upstream_job").monitorExecution(false).build();
         when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(dependentJobConfig);
         ElasticJobExecutor executor = new ElasticJobExecutor(fooJob, dependentJobConfig, jobFacade);
         ReflectionUtils.setFieldValue(executor, "jobItemExecutor", jobItemExecutor);
