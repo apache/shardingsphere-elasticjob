@@ -35,6 +35,7 @@ import java.util.concurrent.CompletableFuture;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -60,6 +61,24 @@ class EtcdRegistryCenterCompareAndSetTest {
         registryCenter = new EtcdRegistryCenter(new EtcdConfiguration("http://localhost:2379", "test"));
         Plugins.getMemberAccessor().set(EtcdRegistryCenter.class.getDeclaredField("client"), registryCenter, client);
         Plugins.getMemberAccessor().set(EtcdRegistryCenter.class.getDeclaredField("kvClient"), registryCenter, kvClient);
+    }
+    
+    @Test
+    void assertCompareAndSetWritesOnlyWhenTransactionSucceeds() {
+        when(txnResponse.isSucceeded()).thenReturn(true, false);
+        prepareTransaction(CompletableFuture.completedFuture(txnResponse));
+        assertTrue(registryCenter.compareAndSet("/job/counter", "1", "2"));
+        assertFalse(registryCenter.compareAndSet("/job/counter", "1", "3"));
+        verify(txn, times(2)).If(any(Cmp.class));
+        verify(txn, times(2)).Then(any(Op.class));
+    }
+    
+    @Test
+    void assertCompareAndSetFailsWhenRegistryCenterIsUnavailable() {
+        CompletableFuture<TxnResponse> failed = new CompletableFuture<>();
+        failed.completeExceptionally(new IllegalStateException("The etcd cluster is unavailable."));
+        prepareTransaction(failed);
+        assertFalse(registryCenter.compareAndSet("/job/counter", null, "1"));
     }
     
     @Test
@@ -93,10 +112,14 @@ class EtcdRegistryCenterCompareAndSetTest {
     }
     
     private void prepareTransaction(final boolean succeeded) {
+        when(txnResponse.isSucceeded()).thenReturn(succeeded);
+        prepareTransaction(CompletableFuture.completedFuture(txnResponse));
+    }
+    
+    private void prepareTransaction(final CompletableFuture<TxnResponse> commitResult) {
         when(kvClient.txn()).thenReturn(txn);
         when(txn.If(any(Cmp.class))).thenReturn(txn);
         when(txn.Then(any(Op.class))).thenReturn(txn);
-        when(txn.commit()).thenReturn(CompletableFuture.completedFuture(txnResponse));
-        when(txnResponse.isSucceeded()).thenReturn(succeeded);
+        when(txn.commit()).thenReturn(commitResult);
     }
 }

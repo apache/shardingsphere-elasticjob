@@ -1,0 +1,313 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.shardingsphere.elasticjob.kernel.internal.dependency;
+
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
+import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
+import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerNotifierManager;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
+import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
+import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
+import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import java.lang.reflect.Field;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledFuture;
+import java.util.stream.Collectors;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class DependencyListenerManagerTest {
+    
+    private static final String JOB_NAME = "downstream_job";
+    
+    private static final String UPSTREAM_MARKER = "/upstream_job/dependency/downstreams/downstream_job";
+    
+    private static final String UPSTREAM_COMPLETED = "/upstream_job/dependency/completed/0";
+    
+    private final Map<String, String> registry = new ConcurrentHashMap<>();
+    
+    private CoordinatorRegistryCenter regCenter;
+    
+    @BeforeEach
+    void setUp() {
+        regCenter = mock(CoordinatorRegistryCenter.class);
+        when(regCenter.get(anyString())).thenAnswer(invocation -> registry.get(invocation.getArgument(0)));
+        when(regCenter.getDirectly(anyString())).thenAnswer(invocation -> registry.get(invocation.getArgument(0)));
+        when(regCenter.isExisted(anyString())).thenAnswer(invocation -> isExisted(invocation.getArgument(0)));
+        when(regCenter.getChildrenKeys(anyString())).thenAnswer(invocation -> getChildrenKeys(invocation.getArgument(0)));
+        when(regCenter.compareAndSet(anyString(), any(), anyString()))
+                .thenAnswer(invocation -> compareAndSet(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2)));
+        doAnswer(invocation -> {
+            registry.put(invocation.getArgument(0), invocation.getArgument(1));
+            return null;
+        }).when(regCenter).persist(anyString(), anyString());
+        doAnswer(invocation -> {
+            registry.put(invocation.getArgument(0), invocation.getArgument(1));
+            return null;
+        }).when(regCenter).update(anyString(), anyString());
+        doAnswer(invocation -> {
+            String path = invocation.getArgument(0);
+            registry.keySet().removeIf(each -> each.equals(path) || each.startsWith(path + "/"));
+            return null;
+        }).when(regCenter).remove(anyString());
+    }
+    
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().shutdown(JOB_NAME);
+    }
+    
+    private boolean isExisted(final String path) {
+        return registry.keySet().stream().anyMatch(each -> each.equals(path) || each.startsWith(path + "/"));
+    }
+    
+    private List<String> getChildrenKeys(final String path) {
+        String prefix = "/".equals(path) ? "/" : path + "/";
+        return registry.keySet().stream().filter(each -> each.startsWith(prefix)).map(each -> each.substring(prefix.length()).split("/")[0])
+                .distinct().collect(Collectors.toList());
+    }
+    
+    private synchronized boolean compareAndSet(final String key, final String expectedValue, final String value) {
+        if (!Objects.equals(expectedValue, registry.get(key))) {
+            return false;
+        }
+        registry.put(key, value);
+        return true;
+    }
+    
+    private void persistConfig(final JobConfiguration jobConfig) {
+        registry.put(new JobNodePath(jobConfig.getJobName()).getConfigNodePath(), YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
+    }
+    
+    // The job is registered as running, so that it is not shut down, with a mocked schedule controller.
+    private void registerRunningJob() {
+        JobRegistry.getInstance().registerJob(JOB_NAME, mock(JobScheduleController.class));
+        JobRegistry.getInstance().addJobInstance(JOB_NAME, JobInstance.createLocalInstance());
+    }
+    
+    // The upstream job is watched, so its listener is the one which the watch is given.
+    private DataChangedEventListener getUpstreamListener() {
+        ArgumentCaptor<DataChangedEventListener> captor = ArgumentCaptor.forClass(DataChangedEventListener.class);
+        verify(regCenter).watch(eq("/upstream_job"), captor.capture(), any());
+        return captor.getValue();
+    }
+    
+    @Test
+    void assertDownstreamJobIsRegisteredWithUpstreamJobWhenItIsSetUpAfterwards() {
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.synchronizeUpstreamJobs();
+        // The upstream job is not set up yet, so the marker is not written, which would create its root node.
+        assertFalse(registry.containsKey(UPSTREAM_MARKER));
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        // The next synchronization registers the downstream job with the upstream job which has been set up afterwards.
+        downstream.synchronizeUpstreamJobs();
+        assertNotNull(registry.get(UPSTREAM_MARKER));
+    }
+    
+    @Test
+    void assertUpstreamJobIsRegisteredWhenItsConfigurationIsWatched() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.synchronizeUpstreamJobs();
+        DataChangedEventListener upstreamListener = getUpstreamListener();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        // The upstream job is set up after it is watched, so the downstream job is registered at once, without waiting for the periodic synchronization.
+        upstreamListener.onChange(new DataChangedEvent(DataChangedEvent.Type.ADDED, new JobNodePath("upstream_job").getConfigNodePath(), "config"));
+        assertNotNull(registry.get(UPSTREAM_MARKER));
+    }
+    
+    @Test
+    void assertUpstreamJobRegistersDownstreamJobAgainWhenItsMarkerIsRemoved() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.synchronizeUpstreamJobs();
+        String marker = registry.get(UPSTREAM_MARKER);
+        assertNotNull(marker);
+        // The marker is removed while the downstream job still depends on the upstream job, so it is written again at once.
+        registry.remove(UPSTREAM_MARKER);
+        getUpstreamListener().onChange(new DataChangedEvent(DataChangedEvent.Type.DELETED, UPSTREAM_MARKER, null));
+        assertNotNull(registry.get(UPSTREAM_MARKER));
+    }
+    
+    @Test
+    void assertShutdownJobIsNotRegisteredWithUpstreamJobAgain() {
+        // The job is not registered, so it is shut down, while its listener stays on the upstream job, which cannot be unwatched.
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.synchronizeUpstreamJobs();
+        DataChangedEventListener upstreamListener = getUpstreamListener();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        upstreamListener.onChange(new DataChangedEvent(DataChangedEvent.Type.ADDED, new JobNodePath("upstream_job").getConfigNodePath(), "config"));
+        assertNull(registry.get(UPSTREAM_MARKER));
+    }
+    
+    @Test
+    void assertUpstreamJobsAreKeptWhileConfigurationCannotBeRead() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.synchronizeUpstreamJobs();
+        assertNotNull(registry.get(UPSTREAM_MARKER));
+        // A registry center which is disconnected reads the configuration as missing. The upstream jobs are unknown then, so the registration is kept.
+        String configPath = new JobNodePath(JOB_NAME).getConfigNodePath();
+        String config = registry.remove(configPath);
+        downstream.synchronizeUpstreamJobs();
+        assertNotNull(registry.get(UPSTREAM_MARKER));
+        registry.put(configPath, config);
+        downstream.synchronizeUpstreamJobs();
+        assertNotNull(registry.get(UPSTREAM_MARKER));
+    }
+    
+    private ScheduledFuture<?> getUpstreamSynchronization(final DependencyListenerManager manager) throws ReflectiveOperationException {
+        Field field = DependencyListenerManager.class.getDeclaredField("upstreamSynchronization");
+        field.setAccessible(true);
+        return (ScheduledFuture<?>) field.get(manager);
+    }
+    
+    @Test
+    void assertUpstreamSynchronizationIsScheduledWhileConfigurationCannotBeReadAtStart() throws ReflectiveOperationException {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        String configPath = new JobNodePath(JOB_NAME).getConfigNodePath();
+        // A registry center which is disconnected reads the configuration as missing, so the upstream jobs are not known when the job starts.
+        String config = registry.remove(configPath);
+        ListenerNotifierManager.getInstance().registerJobNotifyExecutor(JOB_NAME);
+        try {
+            DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+            downstream.start();
+            assertNotNull(getUpstreamSynchronization(downstream));
+            registry.put(configPath, config);
+            // The synchronization which is scheduled registers the job with the upstream job once the configuration can be read.
+            downstream.synchronizeUpstreamJobs();
+            assertNotNull(registry.get(UPSTREAM_MARKER));
+        } finally {
+            ListenerNotifierManager.getInstance().removeJobNotifyExecutor(JOB_NAME);
+        }
+    }
+    
+    @Test
+    void assertUpstreamSynchronizationIsCancelledWhenNoUpstreamJobIsLeft() throws ReflectiveOperationException {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        ListenerNotifierManager.getInstance().registerJobNotifyExecutor(JOB_NAME);
+        try {
+            DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+            downstream.start();
+            ScheduledFuture<?> synchronization = getUpstreamSynchronization(downstream);
+            assertNotNull(synchronization);
+            persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).build());
+            downstream.synchronizeUpstreamJobs();
+            assertNull(getUpstreamSynchronization(downstream));
+            assertTrue(synchronization.isCancelled());
+        } finally {
+            ListenerNotifierManager.getInstance().removeJobNotifyExecutor(JOB_NAME);
+        }
+    }
+    
+    @Test
+    void assertUpstreamJobIsWatchedAgainAfterWatchFails() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        doThrow(new IllegalStateException("The registry center failed.")).doNothing().when(regCenter).watch(eq("/upstream_job"), any(DataChangedEventListener.class), any());
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        // The failure is logged rather than thrown, and the next synchronization watches the upstream job again.
+        downstream.synchronizeUpstreamJobs();
+        downstream.synchronizeUpstreamJobs();
+        verify(regCenter, times(2)).watch(eq("/upstream_job"), any(DataChangedEventListener.class), any());
+    }
+    
+    @Test
+    void assertReadyShardingItemsAreCheckedAgainOnPeriodicSynchronizationWhenCheckFails() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        registry.put(UPSTREAM_MARKER, "generation");
+        registry.put(UPSTREAM_COMPLETED, "1");
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        doThrow(new IllegalStateException("The registry center failed.")).when(regCenter).getDirectly(UPSTREAM_COMPLETED);
+        // The check fails, so the job is not triggered by the setup, and the check is made again by the periodic synchronization.
+        downstream.checkReadyShardingItems();
+        JobScheduleController controller = JobRegistry.getInstance().getJobScheduleController(JOB_NAME);
+        verify(controller, never()).triggerJob();
+        doAnswer(invocation -> registry.get(invocation.getArgument(0))).when(regCenter).getDirectly(UPSTREAM_COMPLETED);
+        downstream.synchronizeUpstreamJobsPeriodically();
+        verify(controller, times(1)).triggerJob();
+    }
+    
+    @Test
+    void assertTriggerTriggersJobWhenShardingItemIsReady() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        registry.put(UPSTREAM_MARKER, "generation");
+        new DependencyListenerManager(regCenter, JOB_NAME).new JobDataListener()
+                .onChange(new DataChangedEvent(DataChangedEvent.Type.UPDATED, "/downstream_job/dependency/trigger", "0"));
+        JobScheduleController controller = JobRegistry.getInstance().getJobScheduleController(JOB_NAME);
+        verify(controller, never()).triggerJob();
+        registry.put(UPSTREAM_COMPLETED, "1");
+        new DependencyListenerManager(regCenter, JOB_NAME).new JobDataListener()
+                .onChange(new DataChangedEvent(DataChangedEvent.Type.UPDATED, "/downstream_job/dependency/trigger", "1"));
+        verify(controller).triggerJob();
+    }
+    
+    @Test
+    void assertUpstreamSynchronizationIsCancelledWhenStopped() throws ReflectiveOperationException {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        ListenerNotifierManager.getInstance().registerJobNotifyExecutor(JOB_NAME);
+        try {
+            DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+            downstream.start();
+            ScheduledFuture<?> synchronization = getUpstreamSynchronization(downstream);
+            assertNotNull(synchronization);
+            downstream.stop();
+            assertTrue(synchronization.isCancelled());
+        } finally {
+            ListenerNotifierManager.getInstance().removeJobNotifyExecutor(JOB_NAME);
+        }
+    }
+}

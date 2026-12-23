@@ -21,7 +21,6 @@ import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
-import org.apache.shardingsphere.elasticjob.test.e2e.raw.BaseE2ETest;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
@@ -35,21 +34,22 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class ShutdownAfterLastFireCronChangedE2ETest extends BaseE2ETest {
+class ShutdownAfterLastFireCronChangedE2ETest extends BaseLastFireE2ETest {
     
     private static final String NEW_CRON = "0/1 * * * * ?";
     
     ShutdownAfterLastFireCronChangedE2ETest() {
-        super(TestType.SCHEDULE, new BlockingFirstExecutionJob());
+        super(new BlockingFirstExecutionJob());
     }
     
     @Override
     protected JobConfiguration getJobConfiguration(final String jobName) {
-        return JobConfiguration.newBuilder(jobName, 1).cron(OneShotCron.createFiringAfterSeconds(15)).shutdownAfterLastFire(true).overwrite(true).build();
+        return JobConfiguration.newBuilder(jobName, 1).cron(OneShotCron.NEVER_FIRING).shutdownAfterLastFire(true).overwrite(true).build();
     }
     
     @Test
     void assertKeepRunningWhenCronIsChangedDuringLastFire() throws InterruptedException {
+        setOneShotFireTime(5);
         BlockingFirstExecutionJob job = (BlockingFirstExecutionJob) getElasticJob();
         assertTrue(job.awaitFirstExecutionStarted());
         changeCron();

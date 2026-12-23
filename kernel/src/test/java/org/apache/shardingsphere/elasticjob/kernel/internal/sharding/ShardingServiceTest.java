@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
+import org.apache.shardingsphere.elasticjob.kernel.infra.util.WaitTimeoutNotifier;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceNode;
@@ -30,16 +31,21 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.base.transaction.TransactionOperation;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -50,6 +56,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -80,6 +88,9 @@ class ShardingServiceTest {
     
     @Mock
     private InstanceService instanceService;
+    
+    @Captor
+    private ArgumentCaptor<List<TransactionOperation>> shardingResultCaptor;
     
     private final ShardingService shardingService = new ShardingService(null, "test_job");
     
@@ -173,6 +184,132 @@ class ShardingServiceTest {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
         shardingService.shardingIfNecessary();
         verify(jobNodeStorage, times(0)).fillEphemeralJobNode(ShardingNode.PROCESSING, "");
+    }
+    
+    @Test
+    void assertShardingWhenElectedAsLeaderWhileWaitingForSharding() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(false, true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        when(jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.ROOT)).thenReturn(Arrays.asList("0", "1", "2"));
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
+        shardingService.shardingIfNecessary();
+        verify(jobNodeStorage).fillEphemeralJobNode("leader/sharding/processing", "");
+        verify(jobNodeStorage).executeInTransactionStrict(shardingResultCaptor.capture());
+        // The fence of each sharding item is written in the transaction of its assignment, with the token which the sharding has increased.
+        assertThat(describe(shardingResultCaptor.getValue()), is(Arrays.asList("ADD /test_job/sharding/0/instance 127.0.0.1@-@0", "ADD /test_job/sharding/0/fence 1:127.0.0.1@-@0",
+                "ADD /test_job/sharding/1/instance 127.0.0.1@-@0", "ADD /test_job/sharding/1/fence 1:127.0.0.1@-@0",
+                "ADD /test_job/sharding/2/instance 127.0.0.1@-@0", "ADD /test_job/sharding/2/fence 1:127.0.0.1@-@0",
+                "DELETE /test_job/leader/sharding/necessary", "DELETE /test_job/leader/sharding/processing")));
+    }
+    
+    @Test
+    void assertShardingWithJobInstancesReadAfterElectedAsLeaderWhileWaitingForSharding() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Arrays.asList(new JobInstance("127.0.0.1@-@0"), new JobInstance("127.0.0.2@-@0")),
+                Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(false, true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        when(jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.ROOT)).thenReturn(Arrays.asList("0", "1", "2"));
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
+        shardingService.shardingIfNecessary();
+        verify(jobNodeStorage).executeInTransactionStrict(shardingResultCaptor.capture());
+        // The fence of each sharding item is written in the transaction of its assignment, with the token which the sharding has increased.
+        assertThat(describe(shardingResultCaptor.getValue()), is(Arrays.asList("ADD /test_job/sharding/0/instance 127.0.0.1@-@0", "ADD /test_job/sharding/0/fence 1:127.0.0.1@-@0",
+                "ADD /test_job/sharding/1/instance 127.0.0.1@-@0", "ADD /test_job/sharding/1/fence 1:127.0.0.1@-@0",
+                "ADD /test_job/sharding/2/instance 127.0.0.1@-@0", "ADD /test_job/sharding/2/fence 1:127.0.0.1@-@0",
+                "DELETE /test_job/leader/sharding/necessary", "DELETE /test_job/leader/sharding/processing")));
+    }
+    
+    @Test
+    void assertShardingOnceWhenLeaderIsLostTwiceWhileWaitingForSharding() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(false, true, false, true, true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        when(jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.ROOT)).thenReturn(Arrays.asList("0", "1", "2"));
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
+        shardingService.shardingIfNecessary();
+        verify(leaderService, times(5)).isLeaderUntilBlock();
+        verify(jobNodeStorage).fillEphemeralJobNode("leader/sharding/processing", "");
+        verify(jobNodeStorage).executeInTransactionStrict(any(List.class));
+    }
+    
+    @Test
+    void assertNotShardingWhenOtherLeaderCompletesShardingWhileWaiting() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")), Collections.singletonList(new JobInstance("127.0.0.1@-@0")))
+                .thenThrow(new AssertionError("Job instances must be read once before and once after waiting for the sharding."));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true, true, false);
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/processing")).thenReturn(true, false);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(false);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        shardingService.shardingIfNecessary();
+        verify(jobNodeStorage, never()).fillEphemeralJobNode("leader/sharding/processing", "");
+        verify(jobNodeStorage, never()).executeInTransactionStrict(any(List.class));
+    }
+    
+    @Test
+    void assertNotShardingWhenShardingIsCompletedBeforeElectedAsLeader() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")), Collections.singletonList(new JobInstance("127.0.0.1@-@0")))
+                .thenThrow(new AssertionError("Job instances must be read once before and once after waiting for the sharding."));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true, false);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(false, true);
+        shardingService.shardingIfNecessary();
+        verify(jobNodeStorage, never()).fillEphemeralJobNode("leader/sharding/processing", "");
+        verify(jobNodeStorage, never()).executeInTransactionStrict(any(List.class));
+    }
+    
+    @Test
+    void assertNotShardingWhenWaitingForShardingTimesOut() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")))
+                .thenThrow(new AssertionError("Job instances must not be read again after giving up waiting."));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(false);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").maxWaitMillis(1L).build());
+        try (MockedStatic<WaitTimeoutNotifier> notifier = mockStatic(WaitTimeoutNotifier.class)) {
+            shardingService.shardingIfNecessary();
+            notifier.verify(() -> WaitTimeoutNotifier.notifyTimeout(eq("test_job"), any(JobConfiguration.class), eq("sharding to complete")));
+        }
+        verify(jobNodeStorage, never()).fillEphemeralJobNode("leader/sharding/processing", "");
+        verify(jobNodeStorage, never()).executeInTransactionStrict(any(List.class));
+    }
+    
+    @Test
+    void assertNotShardingWhenInterruptedWhileWaitingForSharding() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")))
+                .thenThrow(new AssertionError("Job instances must not be read again after giving up waiting."));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(false);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        boolean interrupted;
+        try (MockedStatic<WaitTimeoutNotifier> notifier = mockStatic(WaitTimeoutNotifier.class)) {
+            try {
+                Thread.currentThread().interrupt();
+                shardingService.shardingIfNecessary();
+            } finally {
+                interrupted = Thread.interrupted();
+            }
+            notifier.verify(() -> WaitTimeoutNotifier.notifyTimeout(eq("test_job"), any(JobConfiguration.class), eq("sharding to complete (interrupted)")));
+        }
+        assertTrue(interrupted);
+        verify(jobNodeStorage, never()).fillEphemeralJobNode("leader/sharding/processing", "");
+        verify(jobNodeStorage, never()).executeInTransactionStrict(any(List.class));
+    }
+    
+    @Test
+    void assertNotShardingWhenJobConfigurationIsRemovedWhileWaitingForSharding() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")))
+                .thenThrow(new AssertionError("Job instances must not be read again after giving up waiting."));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(false);
+        when(configService.load(true)).thenThrow(new JobConfigurationException("JobConfiguration was not found."));
+        try (MockedStatic<WaitTimeoutNotifier> notifier = mockStatic(WaitTimeoutNotifier.class)) {
+            shardingService.shardingIfNecessary();
+            notifier.verifyNoInteractions();
+        }
+        verify(jobNodeStorage, never()).fillEphemeralJobNode("leader/sharding/processing", "");
+        verify(jobNodeStorage, never()).executeInTransactionStrict(any(List.class));
     }
     
     @Test
@@ -432,5 +569,9 @@ class ShardingServiceTest {
         when(jobNodeStorage.isJobNodeExisted("sharding/2/running")).thenReturn(true);
         assertThat(shardingService.getCrashedShardingItems("2001:db8::1@-@0"), is(Arrays.asList(0, 2)));
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    private List<String> describe(final List<TransactionOperation> operations) {
+        return operations.stream().map(each -> each.getType() + " " + each.getKey() + (null == each.getValue() ? "" : " " + each.getValue())).collect(Collectors.toList());
     }
 }

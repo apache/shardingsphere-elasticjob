@@ -122,6 +122,18 @@ class NacosRegistryCenterTest {
     }
     
     @Test
+    void assertCompareAndSetReplacesOnlyExpectedValueAcrossClients() {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        registryCenter.persist("/job/counter", "1");
+        assertTrue(other.compareAndSet("/job/counter", "1", "2"));
+        assertFalse(registryCenter.compareAndSet("/job/counter", "1", "3"));
+        assertThat(registryCenter.getDirectly("/job/counter"), is("2"));
+        assertTrue(registryCenter.compareAndSet("/job/absent", null, "1"));
+        assertFalse(other.compareAndSet("/job/absent", null, "2"));
+        assertThat(other.getDirectly("/job/absent"), is("1"));
+    }
+    
+    @Test
     void assertGetChildrenKeys() {
         registryCenter.persist("/job/sharding/0/instance", "a");
         registryCenter.persist("/job/sharding/1/instance", "b");

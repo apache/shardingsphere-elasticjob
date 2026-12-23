@@ -18,8 +18,128 @@ chapter = true
 
 Starter 以 Spring Boot 2.7 编译。同一套构件在 Spring Boot 2.7、3.5 和 4.0 上测试，应用无论运行在哪一条线上，都使用同一个依赖。
 
-- Spring Boot 2.7 要求 JDK 8 或更高版本。
+- Spring Boot 2.7 要求 JDK 8 或更高版本。应用需要使用 SnakeYAML 2；如果应用带有 `application.yml`，还需要使用 Spring Boot 2.7.10 或更高版本，参见 [SnakeYAML 与 Spring Boot 2](#snakeyaml-与-spring-boot-2)。
 - Spring Boot 3.5 和 4.0 要求 JDK 17 或更高版本，与 Spring Boot 本身的要求一致。
+
+## SLF4J 与 Spring Boot 2
+
+ElasticJob 通过 SLF4J 2.0 输出日志，它的构件已声明对 SLF4J 2.0 的依赖。
+Spring Boot 3.5 和 4.0 同样使用 SLF4J 2.0，运行在这两条线上的应用无需额外处理。
+
+Spring Boot 2.7 需要 SLF4J 1.7 搭配 Logback 1.2。它的 `LogbackLoggingSystem` 需要类 `org.slf4j.impl.StaticLoggerBinder`，Logback 1.2 提供这个类，Logback 1.3 及以上版本不提供，
+而 SLF4J 2.0 不会使用 Logback 1.2 的绑定：它找不到任何 provider，因此不输出日志。
+ElasticJob 自身只调用 SLF4J 1.7 同样提供的日志方法，因此无需任何改动就能运行在 SLF4J 1.7 上。
+Spring Boot 2.7 应用在 SLF4J 和 Logback 方面该怎么做，取决于它的构建方式：
+
+- 构建使用了 Spring Boot BOM，即在 Maven 中以 `spring-boot-starter-parent` 为父 POM，或在 `dependencyManagement` 中导入 `spring-boot-dependencies`。
+  SLF4J 和 Logback 方面无需任何处理。BOM 会为整个应用统一指定 SLF4J 1.7.36 和 Logback 1.2，其优先级高于 ElasticJob 声明的 SLF4J 2.0。
+  SnakeYAML 是另一回事，参见 [SnakeYAML 与 Spring Boot 2](#snakeyaml-与-spring-boot-2)。
+- 构建没有使用 Spring Boot BOM。应用会同时得到 ElasticJob 声明的 SLF4J 2.0 和 Spring Boot 自带的 Logback 1.2，不会输出任何日志。
+  请按下面的方式，把 SLF4J 和 Logback 的版本指定为 Spring Boot 2.7 需要的 SLF4J 1.7 和 Logback 1.2 系列。
+  使用其他构建工具时，请以对应的方式强制指定相同的版本。
+
+在 Maven 中，把这些版本写在应用的 `dependencyManagement` 里：
+
+```xml
+<dependencyManagement>
+    <dependencies>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+            <version>1.7.36</version>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>jcl-over-slf4j</artifactId>
+            <version>1.7.36</version>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>jul-to-slf4j</artifactId>
+            <version>1.7.36</version>
+        </dependency>
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-classic</artifactId>
+            <version>1.2.13</version>
+        </dependency>
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-core</artifactId>
+            <version>1.2.13</version>
+        </dependency>
+    </dependencies>
+</dependencyManagement>
+```
+
+SLF4J 和 Logback 的版本不匹配时，应用不会输出日志，或者无法启动：
+
+- SLF4J 2.0 搭配 Logback 1.2，没有使用 BOM 的 Spring Boot 2.7 应用就是这种情况：Spring Boot 可以启动，但不会输出任何日志，也没有报错。
+  控制台上只会看到 SLF4J 打印的警告，其中包括 `SLF4J(W): No SLF4J providers were found.`、`SLF4J(W): Defaulting to no-operation (NOP) logger implementation`、
+  `SLF4J(W): Class path contains SLF4J bindings targeting slf4j-api versions 1.7.x or earlier.` 和 `SLF4J(W): Ignoring binding found at [jar:file:/.../logback-classic-1.2.12.jar!/org/slf4j/impl/StaticLoggerBinder.class]`。
+- Spring Boot 2.7 搭配 Logback 1.3 及以上版本，无论 SLF4J 是 1.7 还是 2.0：应用启动失败，抛出 `java.lang.NoClassDefFoundError: org/slf4j/impl/StaticLoggerBinder`，
+  异常位于 `org.springframework.boot.logging.logback.LogbackLoggingSystem`。
+
+Starter 的测试分别运行在：Spring Boot 2.7 搭配 SLF4J 1.7 和 Logback 1.2，Spring Boot 3.5 搭配 SLF4J 2.0 和 Logback 1.5，以及 Spring Boot 4.0 搭配 SLF4J 2.0 和 Logback 1.5。
+
+## SnakeYAML 与 Spring Boot 2
+
+ElasticJob 需要 SnakeYAML 2.0 及其以上版本来读取作业配置：它会调用 `LoaderOptions#setTagInspector`，这个方法是 SnakeYAML 2.0 加入的。
+Spring Boot 3.5 和 4.0 管理的是 SnakeYAML 2，运行在这两条线上的应用无需额外处理。
+
+Spring Boot 2.7 管理的是 SnakeYAML 1.30，因此 Spring Boot 2.7 应用必须升级它，无论是否使用 Spring Boot BOM。
+否则应用无法启动：Spring Boot 会输出 `Application run failed`，并抛出 `java.lang.NoClassDefFoundError: org/yaml/snakeyaml/inspector/TagInspector`，
+异常位于 `org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine`，发生在 ElasticJob 创建第一个作业并读取其配置时。
+在 JDK 8 上，这个错误会被包装成 `java.lang.BootstrapMethodError`。
+
+Spring Boot 2.7.10 是第一个能用 SnakeYAML 2 读取 `application.yml` 的版本。
+使用 Spring Boot 2.7.9 及更早版本时，带有 `application.yml` 的应用同样无法启动：Spring Boot 会输出 `Application run failed`，
+并抛出针对构造方法 `org.yaml.snakeyaml.representer.Representer.<init>()` 的 `java.lang.NoSuchMethodError`，异常位于 `org.springframework.boot.env.OriginTrackedYamlLoader`。
+因此这样的应用需要使用 Spring Boot 2.7.10 及其以上版本。
+
+在 Maven 中，怎么处理取决于应用的构建方式。下面的示例使用 SnakeYAML 2.2，即 ElasticJob 构建和测试时使用的版本：
+
+- 构建以 `spring-boot-starter-parent` 为父 POM。设置属性 `snakeyaml.version`：
+
+  ```xml
+  <properties>
+      <snakeyaml.version>2.2</snakeyaml.version>
+  </properties>
+  ```
+
+- 构建在 `dependencyManagement` 中导入了 `spring-boot-dependencies`。把 SnakeYAML 加到同一个 `dependencyManagement` 中。应用自己声明的版本优先于导入的 BOM：
+
+  ```xml
+  <dependencyManagement>
+      <dependencies>
+          <dependency>
+              <groupId>org.yaml</groupId>
+              <artifactId>snakeyaml</artifactId>
+              <version>2.2</version>
+          </dependency>
+          <dependency>
+              <groupId>org.springframework.boot</groupId>
+              <artifactId>spring-boot-dependencies</artifactId>
+              <version>2.7.18</version>
+              <type>pom</type>
+              <scope>import</scope>
+          </dependency>
+      </dependencies>
+  </dependencyManagement>
+  ```
+
+- 构建没有使用 Spring Boot BOM。Maven 会采用 `spring-boot-starter` 声明的 SnakeYAML 1.30，因为它优先选择离应用更近的声明，而不是 ElasticJob 的声明。
+  请把下面这一项加到应用的 `dependencyManagement` 中，与上文的 SLF4J 和 Logback 版本放在一起：
+
+  ```xml
+  <dependency>
+      <groupId>org.yaml</groupId>
+      <artifactId>snakeyaml</artifactId>
+      <version>2.2</version>
+  </dependency>
+  ```
+
+使用其他构建工具时，请以对应的方式强制指定相同的版本。
 
 ## 注册中心配置
 
@@ -88,6 +208,8 @@ elasticjob.reg-center.namespace=elasticjob-springboot
 | max-wait-millis                   | 否    |
 | shutdown-after-last-fire          | 否    |
 | execution-timeout-millis          | 否    |
+| depends-on                        | 否    |
+| dependency-mode                   | 否    |
 
 **elasticJobClass 与 elasticJobType 互斥，每项作业只能有一种类型**
 

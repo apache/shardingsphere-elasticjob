@@ -8,6 +8,8 @@ A job listener can be a bean of the Spring container, so that Spring injects its
 
 The following content is demonstrated through Spring Boot 3. The same content applies to Spring Boot 2.7 and 4.0,
 see [Spring Boot Compatibility](/en/user-manual/configuration/spring-boot-starter/#spring-boot-compatibility).
+A Spring Boot 2.7 application needs SLF4J 1.7 and SnakeYAML 2, see [SLF4J and Spring Boot 2](/en/user-manual/configuration/spring-boot-starter/#slf4j-and-spring-boot-2)
+and [SnakeYAML and Spring Boot 2](/en/user-manual/configuration/spring-boot-starter/#snakeyaml-and-spring-boot-2).
 
 ## Listener Bean
 

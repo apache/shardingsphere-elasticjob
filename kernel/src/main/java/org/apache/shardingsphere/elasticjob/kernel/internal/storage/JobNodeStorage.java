@@ -129,6 +129,13 @@ public final class JobNodeStorage {
     }
     
     /**
+     * Remove the job root node, with all the nodes of the job under it.
+     */
+    public void removeJobRootNode() {
+        regCenter.remove("/" + jobName);
+    }
+    
+    /**
      * Remove job node and the nodes under it, without judging whether it is existed.
      *
      * <p>
@@ -163,6 +170,38 @@ public final class JobNodeStorage {
     }
     
     /**
+     * Update job node.
+     * 
+     * @param node node
+     * @param value data of job node
+     */
+    public void updateJobNode(final String node, final Object value) {
+        regCenter.update(jobNodePath.getFullPath(node), value.toString());
+    }
+    
+    /**
+     * Replace data.
+     * 
+     * @param node node
+     * @param value to be replaced data
+     */
+    public void replaceJobNode(final String node, final Object value) {
+        regCenter.persist(jobNodePath.getFullPath(node), value.toString());
+    }
+    
+    /**
+     * Replace data of job node only if it still holds the expected data, as one operation of the registry center.
+     *
+     * @param node node
+     * @param expectedValue expected data, {@code null} if the node is expected to be absent
+     * @param value to be replaced data
+     * @return whether the data is replaced, {@code false} if the node does not hold the expected data
+     */
+    public boolean compareAndSetJobNode(final String node, final String expectedValue, final Object value) {
+        return regCenter.compareAndSet(jobNodePath.getFullPath(node), expectedValue, value.toString());
+    }
+    
+    /**
      * Set job node only if its current value is the expected one, as one atomic step of the registry center.
      * 
      * @param node node
@@ -184,26 +223,6 @@ public final class JobNodeStorage {
      */
     public boolean compareAndRemoveJobNode(final String node, final String expectedValue) {
         return regCenter.compareAndRemove(jobNodePath.getFullPath(node), expectedValue);
-    }
-    
-    /**
-     * Update job node.
-     * 
-     * @param node node
-     * @param value data of job node
-     */
-    public void updateJobNode(final String node, final Object value) {
-        regCenter.update(jobNodePath.getFullPath(node), value.toString());
-    }
-    
-    /**
-     * Replace data.
-     * 
-     * @param node node
-     * @param value to be replaced data
-     */
-    public void replaceJobNode(final String node, final Object value) {
-        regCenter.persist(jobNodePath.getFullPath(node), value.toString());
     }
     
     /**

@@ -43,7 +43,7 @@ ElasticJob 已于 2020 年 5 月 28 日成为 [Apache ShardingSphere](https://sh
   - 错过作业重新执行
   - 自诊断修复
 
-- 作业依赖(TODO)
+- 作业依赖
   - 基于有向无环图（DAG）的作业间依赖
   - 基于有向无环图（DAG）的作业分片间依赖
 
@@ -62,13 +62,24 @@ ElasticJob 已于 2020 年 5 月 28 日成为 [Apache ShardingSphere](https://sh
 ### Java
 
 请使用 Java 8 及其以上版本。
-Spring Boot Starter 以 Spring Boot 2.7 编译，支持 Spring Boot 2.7、3.5 和 4.0。Spring Boot 3 和 4 要求 Java 17 及其以上版本。
+Spring Boot Starter 以 Spring Boot 2.7 编译，支持 Spring Boot 2.7.10 及其以上版本、3.5 和 4.0。Spring Boot 3 和 4 要求 Java 17 及其以上版本。
 Spring 命名空间模块以 Spring Framework 5.3 编译，支持 Spring Framework 5.3、6.2 和 7.0。Spring Framework 6 和 7 要求 Java 17 及其以上版本。
+
+### 日志
+
+ElasticJob 通过 SLF4J 2.0 输出日志，因此应用需要使用适配 SLF4J 2 的日志实现，例如 Logback 1.3 及其以上版本。
+Spring Boot 2.7 需要 SLF4J 1.7 和 Logback 1.2，处理方法参见 [SLF4J 与 Spring Boot 2](docs/content/user-manual/configuration/spring-boot-starter.cn.md#slf4j-与-spring-boot-2)。
+
+### SnakeYAML
+
+ElasticJob 需要 SnakeYAML 2.0 及其以上版本来读取作业配置。
+Spring Boot 2.7 管理的是 SnakeYAML 1.30，处理方法参见 [SnakeYAML 与 Spring Boot 2](docs/content/user-manual/configuration/spring-boot-starter.cn.md#snakeyaml-与-spring-boot-2)。
 
 ### Maven
 
 请使用 Maven 3.5.0 及其以上版本。
 如需针对 Spring Boot 3.5 或 4.0 构建和测试 Spring Boot Starter，请使用 `spring-boot-3` 或 `spring-boot-4` Maven profile。这两个 profile 要求 Java 17 及其以上版本。
+默认构建对应 Spring Boot 2.7 这条线，基于 SLF4J 2 编译，Spring Boot Starter 的测试运行在 SLF4J 1.7 和 Logback 1.2 上。`spring-boot-2` Maven profile 则会让各模块改为基于 SLF4J 1.7 和 Logback 1.2 构建，这样调用只有 SLF4J 2 才有的 API 时无法通过编译。CI 会用这个 profile 运行 Spring 相关的测试。
 
 ### ZooKeeper
 

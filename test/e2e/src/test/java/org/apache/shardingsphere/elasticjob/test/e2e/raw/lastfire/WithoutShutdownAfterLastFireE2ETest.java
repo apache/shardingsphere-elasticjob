@@ -19,7 +19,6 @@ package org.apache.shardingsphere.elasticjob.test.e2e.raw.lastfire;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
-import org.apache.shardingsphere.elasticjob.test.e2e.raw.BaseE2ETest;
 import org.apache.shardingsphere.elasticjob.test.e2e.raw.fixture.job.E2EFixtureJobImpl;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
@@ -28,19 +27,20 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class WithoutShutdownAfterLastFireE2ETest extends BaseE2ETest {
+class WithoutShutdownAfterLastFireE2ETest extends BaseLastFireE2ETest {
     
     WithoutShutdownAfterLastFireE2ETest() {
-        super(TestType.SCHEDULE, new E2EFixtureJobImpl());
+        super(new E2EFixtureJobImpl());
     }
     
     @Override
     protected JobConfiguration getJobConfiguration(final String jobName) {
-        return JobConfiguration.newBuilder(jobName, 1).cron(OneShotCron.createFiringAfterSeconds(15)).overwrite(true).build();
+        return JobConfiguration.newBuilder(jobName, 1).cron(OneShotCron.NEVER_FIRING).overwrite(true).build();
     }
     
     @Test
-    void assertJobIsNotShutdownAfterLastFire() {
+    void assertJobIsNotShutdownAfterLastFire() throws InterruptedException {
+        setOneShotFireTime(5);
         Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> ((E2EFixtureJobImpl) getElasticJob()).isCompleted());
         Awaitility.await().during(3L, TimeUnit.SECONDS).atMost(10L, TimeUnit.SECONDS).until(() -> !JobRegistry.getInstance().isShutdown(getJobName()));
         assertTrue(getRegistryCenter().isExisted("/" + getJobName() + "/instances/" + JobRegistry.getInstance().getJobInstance(getJobName()).getJobInstanceId()));

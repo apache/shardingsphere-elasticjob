@@ -71,10 +71,20 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter {
     
+    /**
+     * Max attempts to write a node, a write is attempted again if another client has created or removed the node since it was checked.
+     */
+    private static final int MAX_WRITE_ATTEMPTS = 10;
+    
     @Getter(AccessLevel.PROTECTED)
     private final ZookeeperConfiguration zkConfig;
     
     private final Map<String, CuratorCache> caches = new ConcurrentHashMap<>();
+    
+    /**
+     * Caches which only serve the watches of the paths which have no cache, so that such a watch is in effect even before its path exists.
+     */
+    private final Map<String, CuratorCache> watchCaches = new ConcurrentHashMap<>();
     
     /**
      * Data listener list.
@@ -144,6 +154,8 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
             each.getValue().close();
         }
         caches.clear();
+        watchCaches.values().forEach(CuratorCache::close);
+        watchCaches.clear();
         waitForCacheClose();
         CloseableUtils.closeQuietly(client);
     }
@@ -262,26 +274,43 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         }
     }
     
+    /**
+     * Persist the node, which is created if it does not exist.
+     *
+     * <p>After this method returns, the node holds the value, unless the connection to ZooKeeper is lost or the thread is interrupted, which are ignored.
+     * If another client creates or removes the node meanwhile, the node is updated or created instead.
+     * If other clients keep doing so, the method fails with a {@link RegException}, rather than returning without having written the value.</p>
+     *
+     * <p>If a parent of the node is removed by another client while the node is being created, nothing is written and no exception is thrown.</p>
+     *
+     * @param key key
+     * @param value value
+     */
     @Override
     public void persist(final String key, final String value) {
         try {
-            if (!isExisted(key)) {
-                client.create().creatingParentsIfNeeded().withMode(CreateMode.PERSISTENT).forPath(key, value.getBytes(StandardCharsets.UTF_8));
-            } else {
-                update(key, value);
+            byte[] data = value.getBytes(StandardCharsets.UTF_8);
+            boolean existed = isExisted(key);
+            for (int i = 0; i < MAX_WRITE_ATTEMPTS; i++) {
+                if (existed ? updateNode(key, data) : createNode(key, data, CreateMode.PERSISTENT)) {
+                    return;
+                }
+                // The node has been created or removed by another client since it was checked, so the other operation applies.
+                existed = !existed;
             }
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
             RegExceptionHandler.handleException(ex);
+            return;
         }
+        throw createWriteFailedException(key);
     }
     
     @Override
     public void update(final String key, final String value) {
         try {
-            TransactionOp transactionOp = client.transactionOp();
-            client.transaction().forOperations(transactionOp.check().forPath(key), transactionOp.setData().forPath(key, value.getBytes(StandardCharsets.UTF_8)));
+            updateNode(key, value.getBytes(StandardCharsets.UTF_8));
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
@@ -289,18 +318,76 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         }
     }
     
+    /**
+     * Persist the ephemeral node, which is replaced if it exists.
+     *
+     * <p>After this method returns, the node holds the value and belongs to the session of this registry center,
+     * unless the connection to ZooKeeper is lost or the thread is interrupted, which are ignored.
+     * An existing node is removed first, whichever session it belongs to, for example that of an instance which has crashed and whose session has not expired yet.
+     * It does not matter if that session expires meanwhile and the node is gone by itself.
+     * If another client creates the node before this registry center does, that node is removed in turn and the creation is tried again.
+     * If other clients keep creating the node, the method fails with a {@link RegException}, rather than returning without the node.</p>
+     *
+     * <p>If a parent of the node is removed by another client while the node is being created, nothing is written and no exception is thrown.
+     * The removal wins, because creating the parents again would bring back what has just been removed, for example a job.</p>
+     *
+     * @param key key
+     * @param value value
+     */
     @Override
     public void persistEphemeral(final String key, final String value) {
         try {
-            if (isExisted(key)) {
-                client.delete().deletingChildrenIfNeeded().forPath(key);
+            byte[] data = value.getBytes(StandardCharsets.UTF_8);
+            boolean existed = isExisted(key);
+            for (int i = 0; i < MAX_WRITE_ATTEMPTS; i++) {
+                if (existed) {
+                    log.debug("Elastic job: ephemeral node `{}` exists, replace it.", key);
+                    removeNode(key);
+                }
+                if (createNode(key, data, CreateMode.EPHEMERAL)) {
+                    return;
+                }
+                // The node has been created by another client since it was checked.
+                existed = true;
             }
-            client.create().creatingParentsIfNeeded().withMode(CreateMode.EPHEMERAL).forPath(key, value.getBytes(StandardCharsets.UTF_8));
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
             RegExceptionHandler.handleException(ex);
+            return;
         }
+        throw createWriteFailedException(key);
+    }
+    
+    private boolean createNode(final String key, final byte[] data, final CreateMode createMode) throws Exception {
+        try {
+            client.create().creatingParentsIfNeeded().withMode(createMode).forPath(key, data);
+            return true;
+        } catch (final KeeperException.NodeExistsException ignore) {
+            return false;
+        }
+    }
+    
+    private boolean updateNode(final String key, final byte[] data) throws Exception {
+        try {
+            TransactionOp transactionOp = client.transactionOp();
+            client.transaction().forOperations(transactionOp.check().forPath(key), transactionOp.setData().forPath(key, data));
+            return true;
+        } catch (final KeeperException.NoNodeException ignore) {
+            return false;
+        }
+    }
+    
+    private void removeNode(final String key) throws Exception {
+        try {
+            client.delete().deletingChildrenIfNeeded().forPath(key);
+        } catch (final KeeperException.NoNodeException ignore) {
+            // The node is gone already, for example because the session it belonged to has expired.
+        }
+    }
+    
+    private RegException createWriteFailedException(final String key) {
+        return new RegException(new IllegalStateException(String.format("Cannot write node `%s`, other clients keep changing it, gave up after %d attempts.", key, MAX_WRITE_ATTEMPTS)));
     }
     
     @Override
@@ -527,11 +614,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     
     @Override
     public void watch(final String key, final DataChangedEventListener listener, final Executor executor) {
-        CuratorCache cache = caches.get(key + "/");
-        if (null == cache) {
-            log.warn("Elastic job: no cache for path {}, watch ignored.", key);
-            return;
-        }
+        CuratorCache cache = findOrStartWatchCache(key);
         CuratorCacheListener cacheListener = (curatorType, oldData, newData) -> {
             if (null == newData && null == oldData) {
                 return;
@@ -552,18 +635,30 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         dataListeners.computeIfAbsent(key, k -> new LinkedList<>()).add(cacheListener);
     }
     
+    private CuratorCache findOrStartWatchCache(final String key) {
+        CuratorCache result = caches.get(key + "/");
+        if (null != result) {
+            return result;
+        }
+        return watchCaches.computeIfAbsent(key + "/", ignored -> {
+            CuratorCache watchCache = CuratorCache.build(client, key);
+            watchCache.start();
+            return watchCache;
+        });
+    }
+    
     @Override
     public void removeDataListeners(final String key) {
         final CuratorCache cache = caches.get(key + "/");
-        if (Objects.isNull(cache)) {
-            dataListeners.remove(key);
-            return;
-        }
         List<CuratorCacheListener> cacheListenerList = dataListeners.remove(key);
-        if (Objects.isNull(cacheListenerList)) {
-            return;
+        if (null != cache && null != cacheListenerList) {
+            cacheListenerList.forEach(listener -> cache.listenable().removeListener(listener));
         }
-        cacheListenerList.forEach(listener -> cache.listenable().removeListener(listener));
+        // The cache of a watch which has no cache of its own is closed with its listeners, as it serves nothing else.
+        CuratorCache watchCache = watchCaches.remove(key + "/");
+        if (null != watchCache) {
+            watchCache.close();
+        }
     }
     
     @Override

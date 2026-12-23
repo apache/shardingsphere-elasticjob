@@ -355,6 +355,14 @@
           "parameterTypes": []
         },
         {
+          "name": "getDependencyMode",
+          "parameterTypes": []
+        },
+        {
+          "name": "getDependsOn",
+          "parameterTypes": []
+        },
+        {
           "name": "getDescription",
           "parameterTypes": []
         },
@@ -458,6 +466,18 @@
           "name": "setCron",
           "parameterTypes": [
             "java.lang.String"
+          ]
+        },
+        {
+          "name": "setDependencyMode",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "setDependsOn",
+          "parameterTypes": [
+            "java.util.Collection"
           ]
         },
         {
@@ -590,6 +610,18 @@
           "name": "setCron",
           "parameterTypes": [
             "java.lang.String"
+          ]
+        },
+        {
+          "name": "setDependencyMode",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "setDependsOn",
+          "parameterTypes": [
+            "java.util.Collection"
           ]
         },
         {
@@ -751,6 +783,18 @@
         {
           "name": "<init>",
           "parameterTypes": []
+        },
+        {
+          "name": "setDependencyMode",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "setDependsOn",
+          "parameterTypes": [
+            "java.util.Collection"
+          ]
         },
         {
           "name": "setDisabled",
@@ -983,6 +1027,18 @@
           "parameterTypes": []
         },
         {
+          "name": "setDependencyMode",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "setDependsOn",
+          "parameterTypes": [
+            "java.util.Collection"
+          ]
+        },
+        {
           "name": "setDisabled",
           "parameterTypes": [
             "boolean"
@@ -1114,6 +1170,18 @@
           "name": "setCron",
           "parameterTypes": [
             "java.lang.String"
+          ]
+        },
+        {
+          "name": "setDependencyMode",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "setDependsOn",
+          "parameterTypes": [
+            "java.util.Collection"
           ]
         },
         {
@@ -1273,6 +1341,14 @@
           "parameterTypes": []
         },
         {
+          "name": "getDependencyMode",
+          "parameterTypes": []
+        },
+        {
+          "name": "getDependsOn",
+          "parameterTypes": []
+        },
+        {
           "name": "getDescription",
           "parameterTypes": []
         },
@@ -1376,6 +1452,18 @@
           "name": "setCron",
           "parameterTypes": [
             "java.lang.String"
+          ]
+        },
+        {
+          "name": "setDependencyMode",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "setDependsOn",
+          "parameterTypes": [
+            "java.util.Collection"
           ]
         },
         {
@@ -1502,6 +1590,18 @@
           "name": "setCron",
           "parameterTypes": [
             "java.lang.String"
+          ]
+        },
+        {
+          "name": "setDependencyMode",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "setDependsOn",
+          "parameterTypes": [
+            "java.util.Collection"
           ]
         },
         {

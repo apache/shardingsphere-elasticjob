@@ -139,6 +139,27 @@ class ElasticJobExecutorFencingTest {
     }
     
     @Test
+    void assertExecuteDoesNotRegisterFencedShardingItemAsSucceeded() {
+        ShardingContexts shardingContexts = createTwoShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.isExecutionFenced(anyLong(), eq(0), anyLong())).thenReturn(true);
+        elasticJobExecutor.execute();
+        // The fenced sharding item is not run, so its round is not completed, and the other one completes its round once.
+        verify(jobFacade, never()).registerShardingItemSucceeded(0);
+        verify(jobFacade).registerShardingItemSucceeded(1);
+    }
+    
+    @Test
+    void assertExecuteDoesNotRegisterShardingItemWhichDoesNotStartAsSucceeded() {
+        ShardingContexts shardingContexts = createTwoShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        elasticJobExecutor.shutdown();
+        elasticJobExecutor.execute();
+        verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+        verify(jobFacade, never()).registerShardingItemSucceeded(anyInt());
+    }
+    
+    @Test
     void assertExecuteDoesNotRegisterJobBeginWhenConnectionChangedBeforeBegin() {
         ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
         prepareForIsNotMisfire(jobFacade, shardingContexts);
@@ -204,11 +225,27 @@ class ElasticJobExecutorFencingTest {
         elasticJobExecutor.execute();
         verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
         // The job is shut down, so the sharding items which have not started are dropped, and their running nodes are kept for the failover of another instance.
-        // Their failover is completed, as their failover nodes belong to this job instance.
+        // Their failover is not completed either, as a sharding item which this job instance had taken over by failover is taken over again through its failover
+        // node, once this job instance has left.
         verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
         verify(jobFacade, never()).registerShardingItemsCompleted(any(), any());
-        verify(jobFacade).updateFailoverCompleteIfOwned(0, jobInstanceId);
-        verify(jobFacade).updateFailoverCompleteIfOwned(1, jobInstanceId);
+        verify(jobFacade, never()).updateFailoverCompleteIfOwned(anyInt(), anyString());
+    }
+    
+    @Test
+    void assertExecuteKeepsRunningNodesAndFailoverOfShardingItemsWhichAreNotStartedWhenJobIsNotShutDown() {
+        ShardingContexts shardingContexts = createTwoShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        addJobInstanceToRegistry();
+        // Only the pool is shut down, not the job. A job with failover keeps the running nodes, and the failover nodes, of the sharding items which have not
+        // started, even though neither sharding item is assigned to this job instance, which the facade answers by default. Only a job which is shut down releases
+        // the running nodes of the sharding items which are no longer assigned to it.
+        elasticJobExecutor.shutdown();
+        elasticJobExecutor.execute();
+        verify(jobItemExecutor, never()).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+        verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
+        verify(jobFacade, never()).registerShardingItemsCompleted(any(), any());
+        verify(jobFacade, never()).updateFailoverCompleteIfOwned(anyInt(), anyString());
     }
     
     @Test
@@ -222,8 +259,9 @@ class ElasticJobExecutorFencingTest {
         elasticJobExecutor.execute();
         verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId);
         verify(jobFacade).releaseRunningNodeIfOwned(1, jobInstanceId);
-        verify(jobFacade).updateFailoverCompleteIfOwned(0, jobInstanceId);
-        verify(jobFacade).updateFailoverCompleteIfOwned(1, jobInstanceId);
+        // Only the running nodes are released. The failover nodes of the sharding items stay, so that the failover of another instance still takes them over.
+        verify(jobFacade, never()).registerShardingItemsCompleted(any(), any());
+        verify(jobFacade, never()).updateFailoverCompleteIfOwned(anyInt(), anyString());
     }
     
     private ShardingContexts createTwoShardingContexts() {

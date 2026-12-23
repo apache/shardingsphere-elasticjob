@@ -376,7 +376,7 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         addJob(jobPath, false);
         AtomicBoolean matched = new AtomicBoolean();
         // The check runs again on newer content if the change is retried, so the result is that of the content which is published.
-        if (!findDocument(normalized).change(draft -> matched.set(draft.compareAndSet(normalized, expectedValue, value, ephemeral ? sessions.getId() : null)))) {
+        if (!findDocument(normalized).change(draft -> matched.set(draft.compareAndSet(normalized, expectedValue, null == value ? "" : value, ephemeral ? sessions.getId() : null)))) {
             throw cannotReach(normalized);
         }
         if (!matched.get()) {

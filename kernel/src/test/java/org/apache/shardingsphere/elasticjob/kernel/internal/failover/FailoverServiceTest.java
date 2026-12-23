@@ -266,6 +266,14 @@ class FailoverServiceTest {
     }
     
     @Test
+    void assertUpdateFailoverCompleteWithoutJobInstanceCompletesNothing() {
+        failoverService.updateFailoverComplete(Arrays.asList(0, 1), null);
+        // The job was not registered when the items began, so no failover node can be said to belong to the job instance, and none is read or removed.
+        verify(jobNodeStorage, never()).getJobNodeDataDirectly(any());
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted(any());
+    }
+    
+    @Test
     void assertUpdateFailoverCompleteKeepsFailoverOfAnotherInstance() {
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failover")).thenReturn("127.0.0.1@-@1");
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failovering")).thenReturn("127.0.0.1@-@1");

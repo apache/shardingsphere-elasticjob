@@ -37,6 +37,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.listener.AbstractDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.ShutdownListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerStatus;
@@ -165,6 +166,7 @@ public final class JobScheduler {
             validateJobProperties();
             jobExecutor = new ElasticJobExecutor(elasticJob, this.jobConfig, jobFacade);
             jobScheduleController = createJobScheduleController();
+            registerDependency();
             created = true;
         } finally {
             if (!created) {
@@ -216,6 +218,7 @@ public final class JobScheduler {
             validateJobProperties();
             jobExecutor = new ElasticJobExecutor(elasticJobType, this.jobConfig, jobFacade);
             jobScheduleController = createJobScheduleController();
+            registerDependency();
             created = true;
         } finally {
             if (!created) {
@@ -356,6 +359,16 @@ public final class JobScheduler {
         return result;
     }
     
+    // A dependent job is registered with its upstream jobs once its listeners are started, and it runs at once if its upstream jobs have completed rounds it has not consumed.
+    private void registerDependency() {
+        if (!jobConfig.isDependent()) {
+            return;
+        }
+        // The job is registered with its upstream jobs by its dependency listener, which is started with the other listeners. Here its ready sharding items are
+        // checked once, as an upstream job may have completed a round while the job was not running. A check which fails is made again by the periodic synchronization.
+        setUpFacade.checkReadyShardingItems();
+    }
+    
     private void registerStartUpInfo() {
         JobRegistry.getInstance().registerRegistryCenter(jobConfig.getJobName(), regCenter);
         JobRegistry.getInstance().addJobInstance(jobConfig.getJobName(), JobInstance.createLocalInstance());
@@ -377,14 +390,17 @@ public final class JobScheduler {
             return;
         }
         shutdownStarted = true;
-        jobExecutor.prepareShutdown();
         try {
+            jobExecutor.prepareShutdown();
             // Stop the schedule controller before tearing down the registry center.
             jobScheduleController.shutdown(false);
             setUpFacade.tearDown();
             schedulerFacade.shutdownInstance();
             jobExecutor.shutdown();
         } finally {
+            // The periodic synchronization of the upstream jobs is stopped even if the schedule controller fails to shut down, so that the job is not registered with
+            // them again.
+            setUpFacade.stopDependencyListeners();
             releaseDistributeOnceListeners();
         }
     }
@@ -518,7 +534,10 @@ public final class JobScheduler {
     
     private void removeJobData() {
         String jobPath = "/" + jobConfig.getJobName();
+        // The job data is removed before the job is unregistered from its upstream jobs, so that a listener of an upstream job, which still runs in this JVM, does
+        // not register the job again while its data exists.
         regCenter.remove(jobPath);
+        new DependencyService(regCenter, jobConfig.getJobName()).unregisterFromUpstreamJobs(jobConfig.getDependsOn());
         // The registry center may have become unavailable in the meantime and ignored the removal.
         if (!regCenter.isExisted("/") || regCenter.isExisted(jobPath)) {
             throw new JobSystemException("Cannot remove job '%s', its data may be left in the registry center.", jobConfig.getJobName());

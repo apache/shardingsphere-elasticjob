@@ -37,6 +37,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -71,6 +72,34 @@ class MemoryRegistryCenterTest {
         registryCenter.persist("/job/config", "value-0");
         registryCenter.update("/job/config", "value-1");
         assertThat(registryCenter.get("/job/config"), is("value-1"));
+    }
+    
+    @Test
+    void assertCompareAndSetReplacesOnlyExpectedValue() {
+        registryCenter.persist("/job/counter", "1");
+        assertTrue(registryCenter.compareAndSet("/job/counter", "1", "2"));
+        assertFalse(registryCenter.compareAndSet("/job/counter", "1", "3"));
+        assertThat(registryCenter.getDirectly("/job/counter"), is("2"));
+    }
+    
+    @Test
+    void assertCompareAndSetCreatesOnlyAbsentKey() {
+        assertTrue(registryCenter.compareAndSet("/job/counter", null, "1"));
+        assertFalse(registryCenter.compareAndSet("/job/counter", null, "2"));
+        assertThat(registryCenter.getDirectly("/job/counter"), is("1"));
+    }
+    
+    @Test
+    void assertCompareAndSetNotifiesWatchersOnlyWhenWritten() {
+        List<DataChangedEvent> events = new CopyOnWriteArrayList<>();
+        registryCenter.watch("/job", events::add, null);
+        registryCenter.compareAndSet("/job/counter", null, "1");
+        registryCenter.compareAndSet("/job/counter", null, "2");
+        registryCenter.compareAndSet("/job/counter", "1", "3");
+        assertThat(events.size(), is(2));
+        assertThat(events.get(0).getType(), is(DataChangedEvent.Type.ADDED));
+        assertThat(events.get(1).getType(), is(DataChangedEvent.Type.UPDATED));
+        assertThat(events.get(1).getValue(), is("3"));
     }
     
     @Test

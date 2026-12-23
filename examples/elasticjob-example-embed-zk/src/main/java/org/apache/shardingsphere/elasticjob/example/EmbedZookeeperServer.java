@@ -21,6 +21,8 @@ import org.apache.curator.test.TestingServer;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 
 /**
  * Embed ZooKeeper.
@@ -40,6 +42,7 @@ public final class EmbedZookeeperServer {
      */
     public static void start(final int port) {
         try {
+            Files.createDirectories(Paths.get("target/test_zk_data"));
             testingServer = new TestingServer(port, new File(String.format("target/test_zk_data/%s/", System.nanoTime())));
         // CHECKSTYLE:OFF
         } catch (final Exception ex) {

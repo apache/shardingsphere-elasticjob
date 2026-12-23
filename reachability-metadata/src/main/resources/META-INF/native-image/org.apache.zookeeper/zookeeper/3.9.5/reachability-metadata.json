@@ -23,6 +23,38 @@
           "parameterTypes": []
         }
       ]
+    },
+    {
+      "condition": {
+        "typeReached": "org.apache.zookeeper.client.ZooKeeperSaslClient"
+      },
+      "type": "org.apache.zookeeper.server.auth.DigestLoginModule",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "condition": {
+        "typeReached": "org.apache.zookeeper.client.ZooKeeperSaslClient"
+      },
+      "type": "sun.security.provider.ConfigFile",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    }
+  ],
+  "resources": [
+    {
+      "condition": {
+        "typeReached": "org.apache.zookeeper.client.ZooKeeperSaslClient"
+      },
+      "bundle": "sun.security.util.resources.security"
     }
   ]
 }

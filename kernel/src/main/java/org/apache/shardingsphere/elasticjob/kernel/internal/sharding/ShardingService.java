@@ -167,15 +167,26 @@ public final class ShardingService {
      * Sharding if current job server is leader server;
      * Do not sharding if no available job server. 
      * </p>
+     * 
+     * <p>
+     * A job server which is not the leader server waits for the leader server to complete the sharding.
+     * If it is elected as the leader server while it waits, for example because the previous one has gone, it does the sharding by itself.
+     * It gives up without sharding if it waits longer than the max wait time of the job configuration, if it is interrupted, or if the job configuration has been removed.
+     * </p>
      */
     public void shardingIfNecessary() {
-        List<JobInstance> availableJobInstances = instanceService.getAvailableJobInstances();
-        if (!isNeedSharding() || availableJobInstances.isEmpty()) {
-            return;
-        }
-        if (!leaderService.isLeaderUntilBlock()) {
-            blockUntilShardingCompleted();
-            return;
+        List<JobInstance> availableJobInstances;
+        while (true) {
+            availableJobInstances = instanceService.getAvailableJobInstances();
+            if (!isNeedSharding() || availableJobInstances.isEmpty()) {
+                return;
+            }
+            if (leaderService.isLeaderUntilBlock()) {
+                break;
+            }
+            if (!blockUntilShardingCompleted()) {
+                return;
+            }
         }
         waitingOtherShardingItemCompleted();
         final long fencingToken = increaseFencingToken();
@@ -199,7 +210,8 @@ public final class ShardingService {
         log.debug("Job '{}' sharding complete.", jobName);
     }
     
-    private void blockUntilShardingCompleted() {
+    // Returns true if the wait is over, because the sharding flags are gone or this job server is the leader server now, and false if the wait is given up.
+    private boolean blockUntilShardingCompleted() {
         JobConfiguration jobConfig = null;
         BoundedWaitGuard waitGuard = null;
         while (!leaderService.isLeaderUntilBlock() && (jobNodeStorage.isJobNodeExisted(ShardingNode.NECESSARY) || jobNodeStorage.isJobNodeExisted(ShardingNode.PROCESSING))) {
@@ -207,17 +219,18 @@ public final class ShardingService {
                 try {
                     jobConfig = configService.load(true);
                 } catch (final JobConfigurationException ex) {
-                    return;
+                    return false;
                 }
                 waitGuard = BoundedWaitGuard.start(jobConfig.getMaxWaitMillis());
             }
             if (waitGuard.shouldGiveUp()) {
                 WaitTimeoutNotifier.notifyTimeout(jobName, jobConfig, waitGuard.isInterrupted() ? "sharding to complete (interrupted)" : "sharding to complete");
-                return;
+                return false;
             }
             log.debug("Job '{}' sleep short time until sharding completed.", jobName);
             BlockUtils.waitingShortTime();
         }
+        return true;
     }
     
     private void waitingOtherShardingItemCompleted() {

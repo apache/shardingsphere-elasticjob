@@ -30,23 +30,37 @@ import java.time.ZoneId;
 final class OneShotCron {
     
     /**
-     * Create a cron expression that fires only once, a few seconds from now.
+     * CRON expression which has no fire time in the tests, the one fire time is set once the job is scheduled.
+     */
+    static final String NEVER_FIRING = "0 0 0 1 1 ? 2099";
+    
+    /**
+     * Create a cron expression that fires only once, at the given time.
      *
      * <p>
      * The expression specifies the second, minute, hour, day, month and year, so it has no fire time after that one.
      * </p>
      *
-     * <p>
-     * The delay has to cover the time from creating the configuration to scheduling the job, as the scheduler rejects a trigger whose fire time has
-     * passed. That time includes the first use of the job bootstrap and of the spy in a JVM, which is long on a cold Windows runner.
-     * </p>
-     *
-     * @param delaySeconds seconds from now to the only fire time
+     * @param fireTime the only fire time
      * @return cron expression
      */
-    static String createFiringAfterSeconds(final int delaySeconds) {
-        LocalDateTime fireTime = LocalDateTime.now().plusSeconds(delaySeconds);
+    static String createFiringAt(final LocalDateTime fireTime) {
         return String.format("%d %d %d %d %d ? %d", fireTime.getSecond(), fireTime.getMinute(), fireTime.getHour(), fireTime.getDayOfMonth(), fireTime.getMonthValue(), fireTime.getYear());
+    }
+    
+    /**
+     * Create a cron expression that fires twice, at the given time and two seconds later.
+     *
+     * @param firstFireTime the first fire time
+     * @return cron expression, or null if the second fire time is in another minute
+     */
+    static String createFiringTwice(final LocalDateTime firstFireTime) {
+        LocalDateTime secondFireTime = firstFireTime.plusSeconds(2L);
+        if (firstFireTime.getMinute() != secondFireTime.getMinute()) {
+            return null;
+        }
+        return String.format("%d,%d %d %d %d %d ? %d", firstFireTime.getSecond(), secondFireTime.getSecond(),
+                firstFireTime.getMinute(), firstFireTime.getHour(), firstFireTime.getDayOfMonth(), firstFireTime.getMonthValue(), firstFireTime.getYear());
     }
     
     /**
@@ -56,7 +70,7 @@ final class OneShotCron {
      * The seconds field may list several seconds of the same minute, such as {@code 5,7}. The time of the last of them is returned.
      * </p>
      *
-     * @param cron cron expression created by {@link #createFiringAfterSeconds(int)}, or one listing several seconds of the same minute
+     * @param cron cron expression created by {@link #createFiringAt(LocalDateTime)} or {@link #createFiringTwice(LocalDateTime)}
      * @return fire time in milliseconds since the epoch
      */
     static long getFireTimeMillis(final String cron) {

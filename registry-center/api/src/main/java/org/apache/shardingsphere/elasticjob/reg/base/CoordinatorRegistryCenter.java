@@ -125,16 +125,21 @@ public interface CoordinatorRegistryCenter extends RegistryCenter {
     void executeInTransaction(List<TransactionOperation> transactionOperations) throws Exception;
     
     /**
-     * Remove all data listeners that have been bound to the current key.
-     * @param key key to be watched
+     * Replace the value of a key only if the key still holds the expected value, as one operation of the registry center.
+     *
+     * <p>
+     * The write is conditional, so a concurrent writer which has changed the value makes the write fail rather than be overwritten.
+     * A registry center which is unavailable does not make the write, and the write fails the same way.
+     * </p>
+     *
+     * @param key key
+     * @param expectedValue expected current value, {@code null} if the key is expected to be absent
+     * @param value new value
+     * @return whether the value is replaced, {@code false} if the key does not hold the expected value
      */
-    void removeDataListeners(String key);
-    
-    /**
-     * Remove conn state listener that have been bound to the current key.
-     * @param key key to be watched
-     */
-    void removeConnStateListener(String key);
+    default boolean compareAndSet(final String key, final String expectedValue, final String value) {
+        return compareAndSet(key, expectedValue, value, false);
+    }
     
     /**
      * Set the value of a key only if its current value is the expected one, as one atomic step of the registry center.
@@ -155,4 +160,16 @@ public interface CoordinatorRegistryCenter extends RegistryCenter {
      * @return whether the key is removed, {@code false} if the current value is not the expected one or the key does not exist
      */
     boolean compareAndRemove(String key, String expectedValue);
+    
+    /**
+     * Remove all data listeners that have been bound to the current key.
+     * @param key key to be watched
+     */
+    void removeDataListeners(String key);
+    
+    /**
+     * Remove conn state listener that have been bound to the current key.
+     * @param key key to be watched
+     */
+    void removeConnStateListener(String key);
 }

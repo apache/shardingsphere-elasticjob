@@ -79,6 +79,8 @@ chapter = true
 | max-wait-millis                   | 否    |
 | shutdown-after-last-fire          | 否    |
 | execution-timeout-millis          | 否    |
+| depends-on                        | 否    |
+| dependency-mode                   | 否    |
 
 `fixed-rate-millis` 的单位为毫秒，可替代 `cron`，缺省值为 `0`，表示未设置。
 它与 `cron` 互斥。配置了 `fixed-rate-millis` 而没有配置 `cron` 的作业会自动调度，其行为详见 [fixedRateMillis](/cn/user-manual/configuration)。

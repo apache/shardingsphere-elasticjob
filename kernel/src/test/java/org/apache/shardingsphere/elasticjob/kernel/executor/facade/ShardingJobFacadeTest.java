@@ -21,6 +21,7 @@ import com.google.common.collect.Lists;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionEnvironmentException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionContextService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
@@ -51,6 +52,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -86,6 +89,9 @@ class ShardingJobFacadeTest {
     private FailoverService failoverService;
     
     @Mock
+    private DependencyService dependencyService;
+    
+    @Mock
     private JobTracingEventBus jobTracingEventBus;
     
     @Mock
@@ -108,6 +114,7 @@ class ShardingJobFacadeTest {
         ReflectionUtils.setSuperclassFieldValue(shardingJobFacade, "executionContextService", executionContextService);
         ReflectionUtils.setSuperclassFieldValue(shardingJobFacade, "executionService", executionService);
         ReflectionUtils.setSuperclassFieldValue(shardingJobFacade, "failoverService", failoverService);
+        ReflectionUtils.setSuperclassFieldValue(shardingJobFacade, "dependencyService", dependencyService);
         ReflectionUtils.setSuperclassFieldValue(shardingJobFacade, "jobTracingEventBus", jobTracingEventBus);
         ReflectionUtils.setSuperclassFieldValue(shardingJobFacade, "jobNodeStorage", jobNodeStorage);
         ReflectionUtils.setFieldValue(shardingJobFacade, "configService", configService);
@@ -305,9 +312,101 @@ class ShardingJobFacadeTest {
     }
     
     @Test
+    void assertRetainReadyShardingContextsKeepsFencingToken() {
+        Map<Integer, String> shardingItemParameters = new LinkedHashMap<>(2, 1);
+        shardingItemParameters.put(0, "a");
+        shardingItemParameters.put(1, "b");
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 3, "param", shardingItemParameters);
+        shardingContexts.setFencingToken(7L);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).dependsOn("upstream_job").build());
+        when(dependencyService.retainReadyShardingItems(shardingItemParameters.keySet())).thenReturn(Collections.singletonList(1));
+        ShardingContexts actual = shardingJobFacade.retainReadyShardingContexts(shardingContexts);
+        assertThat(actual.getShardingItemParameters(), is(Collections.singletonMap(1, "b")));
+        // The sharding items which are left run under the assignment which the fencing token of their sharding contexts stands for, so they are not fenced.
+        assertThat(actual.getFencingToken(), is(7L));
+        assertThat(actual.getTaskId(), is("fake_task_id"));
+        assertThat(actual.getJobParameter(), is("param"));
+    }
+    
+    @Test
+    void assertRetainReadyShardingContextsReturnsShardingContextsOfJobWithoutDependency() {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 3, "", Collections.singletonMap(0, "a"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        assertSame(shardingContexts, shardingJobFacade.retainReadyShardingContexts(shardingContexts));
+        verify(dependencyService, never()).retainReadyShardingItems(any());
+    }
+    
+    @Test
+    void assertGetShardingContextOfDependentJobKeepsFencingToken() {
+        Map<Integer, String> shardingItemParameters = new LinkedHashMap<>(2, 1);
+        shardingItemParameters.put(0, "a");
+        shardingItemParameters.put(1, "b");
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 3, "", shardingItemParameters);
+        shardingContexts.setFencingToken(9L);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).dependsOn("upstream_job").build());
+        when(shardingService.getLocalShardingItems()).thenReturn(Lists.newArrayList(0, 1));
+        when(executionContextService.getJobShardingContext(Arrays.asList(0, 1))).thenReturn(shardingContexts);
+        when(dependencyService.retainReadyShardingItems(shardingItemParameters.keySet())).thenReturn(Collections.singletonList(0));
+        ShardingContexts actual = shardingJobFacade.getShardingContexts();
+        assertThat(actual.getShardingItemParameters(), is(Collections.singletonMap(0, "a")));
+        assertThat(actual.getFencingToken(), is(9L));
+    }
+    
+    @Test
+    void assertGetShardingContextOfDependentJobCompletesFailoverOfItemsNotReadyForJobInstance() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@1"));
+        try {
+            prepareFailoverShardingContextsOfDependentJob();
+            ShardingContexts actual = shardingJobFacade.getShardingContexts();
+            assertThat(actual.getShardingItemParameters(), is(Collections.singletonMap(2, "c")));
+            // The sharding item which is not ready completed its round before its instance crashed, so its failover is complete, as far as its failover nodes still
+            // belong to the job instance, which the failover service checks.
+            verify(failoverService).updateFailoverComplete(Collections.singletonList(1), "127.0.0.1@-@1");
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+    }
+    
+    @Test
+    void assertGetShardingContextOfDependentJobWithoutJobInstanceNamesNoOwnerOfFailover() {
+        JobRegistry.getInstance().shutdown("test_job");
+        prepareFailoverShardingContextsOfDependentJob();
+        ShardingContexts actual = shardingJobFacade.getShardingContexts();
+        assertThat(actual.getShardingItemParameters(), is(Collections.singletonMap(2, "c")));
+        // Without a job instance the failover nodes cannot be checked for their owner, so no job instance is named, and the failover service completes nothing.
+        verify(failoverService).updateFailoverComplete(Collections.singletonList(1), null);
+    }
+    
+    @Test
+    void assertGetShardingContextOfDependentJobWithoutFailoverDoesNotCompleteFailover() {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 3, "", Collections.singletonMap(0, "a"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).dependsOn("upstream_job").build());
+        when(shardingService.getLocalShardingItems()).thenReturn(Lists.newArrayList(0));
+        when(executionContextService.getJobShardingContext(Collections.singletonList(0))).thenReturn(shardingContexts);
+        when(dependencyService.retainReadyShardingItems(shardingContexts.getShardingItemParameters().keySet())).thenReturn(Collections.singletonList(0));
+        assertThat(shardingJobFacade.getShardingContexts().getShardingItemParameters(), is(Collections.singletonMap(0, "a")));
+        verify(failoverService, never()).getLocalFailoverItems();
+        verify(failoverService, never()).updateFailoverComplete(any(), any());
+    }
+    
+    @Test
     void assertMisfireIfRunning() {
         when(executionService.misfireIfHasRunningItems(Arrays.asList(0, 1))).thenReturn(true);
         assertThat(shardingJobFacade.misfireIfRunning(Arrays.asList(0, 1)), is(true));
+    }
+    
+    @Test
+    void assertIsExecuteMisfiredForDependentJobWhenMisfireIsDisabled() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).dependsOn("upstream_job").misfire(false).build());
+        when(shardingService.isNeedSharding()).thenReturn(false);
+        when(executionService.getMisfiredJobItems(Arrays.asList(0, 1))).thenReturn(Collections.singletonList(0));
+        assertThat(shardingJobFacade.isExecuteMisfired(Arrays.asList(0, 1)), is(true));
+    }
+    
+    @Test
+    void assertIsNotExecuteMisfiredForJobWithoutDependencyWhenMisfireIsDisabled() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").misfire(false).build());
+        assertThat(shardingJobFacade.isExecuteMisfired(Arrays.asList(0, 1)), is(false));
     }
     
     @Test
@@ -475,6 +574,19 @@ class ShardingJobFacadeTest {
         when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenThrow(new IllegalStateException("registry center"));
         shardingJobFacade.postJobStateEvent();
         verify(jobTracingEventBus, never()).post(any());
+    }
+    
+    // The local failover items 1 and 2 of a dependent job with failover, of which only the item 2 is ready.
+    private void prepareFailoverShardingContextsOfDependentJob() {
+        Map<Integer, String> shardingItemParameters = new LinkedHashMap<>(2, 1);
+        shardingItemParameters.put(1, "b");
+        shardingItemParameters.put(2, "c");
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 3, "", shardingItemParameters);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).dependsOn("upstream_job").failover(true).build());
+        when(failoverService.getLocalFailoverItems()).thenReturn(Arrays.asList(1, 2));
+        when(dependencyService.retainReadyShardingItems(Arrays.asList(1, 2))).thenReturn(Collections.singletonList(2));
+        when(executionContextService.getJobShardingContext(Arrays.asList(1, 2), ExecutionType.FAILOVER)).thenReturn(shardingContexts);
+        when(dependencyService.retainReadyShardingItems(shardingItemParameters.keySet())).thenReturn(Collections.singletonList(2));
     }
     
     private void prepareShardingContexts() {

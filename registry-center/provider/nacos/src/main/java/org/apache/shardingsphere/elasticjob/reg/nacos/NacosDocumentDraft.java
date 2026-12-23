@@ -54,6 +54,11 @@ final class NacosDocumentDraft {
         return nodes.containsKey(key);
     }
     
+    String findValue(final String key) {
+        NacosNode node = nodes.get(key);
+        return null == node ? null : node.getValue();
+    }
+    
     // A node keeps its owner when it is written again, as a ZooKeeper node stays ephemeral.
     void put(final String key, final String value) {
         NacosNode previous = nodes.get(key);
@@ -65,15 +70,9 @@ final class NacosDocumentDraft {
         nodes.put(key, new NacosNode(value, null == previous ? revision : previous.getCreated(), revision, owner));
     }
     
-    // The value of the node, or null if the node does not exist.
-    String getValue(final String key) {
-        NacosNode node = nodes.get(key);
-        return null == node ? null : node.getValue();
-    }
-    
     // Sets the value only if the current value is the expected one, which is checked against the base content of this draft.
     boolean compareAndSet(final String key, final String expectedValue, final String value, final String owner) {
-        if (!Objects.equals(expectedValue, getValue(key))) {
+        if (!Objects.equals(expectedValue, findValue(key))) {
             return false;
         }
         NacosNode previous = nodes.get(key);
@@ -83,7 +82,7 @@ final class NacosDocumentDraft {
     
     // Removes the node only if its current value is the expected one.
     boolean compareAndRemove(final String key, final String expectedValue) {
-        if (null == expectedValue || !expectedValue.equals(getValue(key))) {
+        if (null == expectedValue || !expectedValue.equals(findValue(key))) {
             return false;
         }
         remove(key);

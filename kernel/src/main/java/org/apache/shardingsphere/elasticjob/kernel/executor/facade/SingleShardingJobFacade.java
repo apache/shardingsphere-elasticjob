@@ -176,7 +176,7 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
      * @return sharding contexts
      */
     @Override
-    public ShardingContexts getShardingContexts() {
+    protected ShardingContexts createShardingContexts() {
         JobConfiguration jobConfig = configService.load(true);
         // Read before the sharding of the run, so that a resharding of the run also keeps the rotation from overwriting its assignment.
         fenceAtRunStart = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getFenceNode(0));

@@ -316,6 +316,8 @@ public class ExampleUtils {
 
 5. Jobs defined by `elasticjob:job` with `job-type` as `HTTP` connect to `http` URIs with `java.net.HttpURLConnection`, so the GraalVM Native Image build must enable the `http` URL protocol, for example with `--enable-url-protocols=http`.
 
+6. `org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter` connects to a Zookeeper Server with DIGEST-MD5 SASL authentication enabled, with the JAAS configuration set in code or in a JAAS file, and native tests cover it. The reachability metadata for it is part of `elasticjob-reachability-metadata`, so no build argument is needed. When the native executable starts, pass `-Dzookeeper.fips-mode=false`, and `-Djava.security.auth.login.config=<path of the JAAS file>` if the JAAS configuration is in a file. See [Connect to Zookeeper Server with SASL authentication enabled](/en/user-manual/configuration/external-integration/sasl/) for the details.
+
 ## Contribute GraalVM Reachability Metadata
 
 ElasticJob's usability verification under GraalVM Native Image is done by the Maven Plugin subproject of GraalVM Native Build Tools.

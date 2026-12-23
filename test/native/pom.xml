@@ -29,11 +29,11 @@
     <properties>
         <maven.deploy.skip>true</maven.deploy.skip>
         <maven.compiler.release>${native.java.version}</maven.compiler.release>
-        <!--TODO Blocked by https://github.com/apache/shardingsphere-elasticjob/issues/2425 -->
-        <spring-boot-dependencies.version>3.5.16</spring-boot-dependencies.version>
+        <!-- The native tests run on Spring Boot 3.5 with its SLF4J and Logback, whichever of the spring-boot-N profiles is active -->
+        <spring-boot-dependencies.version>${spring-boot-dependencies-boot3.version}</spring-boot-dependencies.version>
         <micrometer.version>1.15.12</micrometer.version>
-        <slf4j.version>2.0.18</slf4j.version>
-        <logback.version>1.5.34</logback.version>
+        <slf4j.version>${slf4j-boot3.version}</slf4j.version>
+        <logback.version>${logback-boot3.version}</logback.version>
         <!-- Jackson 2.21.x uses jackson-annotations 2.21 (without patch version), see jackson-bom 2.21.4 -->
         <jackson-annotations.version>2.21</jackson-annotations.version>
     </properties>

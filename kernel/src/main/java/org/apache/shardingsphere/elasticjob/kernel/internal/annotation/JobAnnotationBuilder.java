@@ -65,7 +65,8 @@ public final class JobAnnotationBuilder {
                 .staticSharding(annotation.staticSharding())
                 .maxWaitMillis(annotation.maxWaitMillis())
                 .shutdownAfterLastFire(annotation.shutdownAfterLastFire())
-                .executionTimeoutMillis(annotation.executionTimeoutMillis());
+                .executionTimeoutMillis(annotation.executionTimeoutMillis())
+                .dependsOn(annotation.dependsOn()).dependencyMode(annotation.dependencyMode());
         for (Class<? extends JobExtraConfigurationFactory> clazz : annotation.extraConfigurations()) {
             try {
                 Optional<JobExtraConfiguration> jobExtraConfig = clazz.newInstance().getJobExtraConfiguration();
