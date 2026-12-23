@@ -41,7 +41,7 @@ chapter = true
     - [x] Web Console
 - [x] Job Dependency
     - [x] Listener
-    - [ ] DAG
+    - [x] DAG
 - [x] Spring Integrate
     - [x] Namespace
     - [x] Bean Injection

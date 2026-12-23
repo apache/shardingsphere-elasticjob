@@ -261,6 +261,20 @@ public final class SetUpFacade {
     }
     
     /**
+     * Check the ready sharding items of the job, and trigger it if any is ready.
+     */
+    public void checkReadyShardingItems() {
+        listenerManager.checkReadyShardingItems();
+    }
+    
+    /**
+     * Stop the periodic synchronization of the upstream jobs.
+     */
+    public void stopDependencyListeners() {
+        listenerManager.stopDependencyListeners();
+    }
+    
+    /**
      * Tear down.
      */
     public void tearDown() {
@@ -273,6 +287,8 @@ public final class SetUpFacade {
      * @param removeListeners whether the listeners of the job are removed; only the current scheduler of the job removes them, as they are shared by all schedulers of the job
      */
     public void tearDown(final boolean removeListeners) {
+        // The dependency listeners of the scheduler are not shared with the other schedulers of the job, so they are stopped whether or not the scheduler is the current one.
+        listenerManager.stopDependencyListeners();
         // The ownership is checked again before each removal, because the registry center can call back into the application and create a new scheduler of the job.
         if (removeListeners && isCurrentScheduler.getAsBoolean()) {
             removeConnectionStateListener();

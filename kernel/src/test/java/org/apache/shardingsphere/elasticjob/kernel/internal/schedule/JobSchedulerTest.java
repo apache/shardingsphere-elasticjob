@@ -23,6 +23,7 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurat
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
+import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.TestDistributeOnceElasticJobListener;
@@ -157,8 +158,9 @@ class JobSchedulerTest {
         // The old scheduler releases the listener when its Quartz scheduler shuts down. Then it removes the job from the job registry, which evicts the cache
         // of the registry center. In that call, a new scheduler of the same job binds the listener as its constructor does, and the old scheduler releases
         // the listener once more afterwards.
-        // The configuration is stored before the old scheduler starts its reconcile thread, which calls the registry center concurrently.
-        lenient().doAnswer(invocation -> {
+        // The stub is set up before the old scheduler is created, as the scheduler calls the registry center from its own threads, and a stub set up while
+        // another thread calls the mock can be lost, so the eviction would not bind the listener.
+        doAnswer(invocation -> {
             if (boundByNewScheduler.compareAndSet(false, true)) {
                 DistributeOnceListenerBinder.bind("shutdown_job", Collections.<ElasticJobListener>singletonList(listener), new GuaranteeService(regCenter, "shutdown_job"));
             }
@@ -1100,6 +1102,57 @@ class JobSchedulerTest {
             verify(regCenter, times((int) watchCallsOfOldScheduler + 1)).watch(anyString(), any(), any());
         } finally {
             oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertStopDependencyListenersOfFailedSchedulerAndStartThoseOfRestoredSchedulerAgain() {
+        stubJobConfiguration("dependency_restore_job");
+        AtomicBoolean unavailable = new AtomicBoolean();
+        // The new scheduler fails after all its listeners are started, when it persists its instance node.
+        doAnswer(invocation -> {
+            if (unavailable.get()) {
+                throw new RegException(new IllegalStateException("Registry center is unavailable."));
+            }
+            return null;
+        }).when(regCenter).persistEphemeral(startsWith("/dependency_restore_job/instances/"), anyString());
+        try (MockedConstruction<DependencyListenerManager> managers = mockConstruction(DependencyListenerManager.class)) {
+            JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("dependency_restore_job"));
+            unavailable.set(true);
+            try {
+                assertThrows(RegException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("dependency_restore_job")));
+                DependencyListenerManager restored = managers.constructed().get(0);
+                DependencyListenerManager failed = managers.constructed().get(1);
+                // The restored scheduler starts its dependency listeners again, checks what they have missed, and keeps them running.
+                verify(restored, times(2)).start();
+                verify(restored).replayChanges();
+                verify(restored, never()).stop();
+                // The failed scheduler is never returned, so nothing but its own failure stops its dependency listeners.
+                verify(failed).start();
+                verify(failed, atLeastOnce()).stop();
+                verify(failed, never()).replayChanges();
+            } finally {
+                oldScheduler.shutdown();
+            }
+        }
+    }
+    
+    @Test
+    void assertStopDependencyListenersOfReplacedSchedulerOnly() {
+        stubJobConfiguration("dependency_replace_job");
+        try (MockedConstruction<DependencyListenerManager> managers = mockConstruction(DependencyListenerManager.class)) {
+            new JobScheduler(regCenter, fooJob, createJobConfiguration("dependency_replace_job"));
+            JobScheduler newScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("dependency_replace_job"));
+            DependencyListenerManager replaced = managers.constructed().get(0);
+            DependencyListenerManager newer = managers.constructed().get(1);
+            try {
+                // The replaced scheduler is shut down by the one which replaces it, which stops its dependency listeners and leaves those of the newer one running.
+                verify(replaced, atLeastOnce()).stop();
+                verify(newer, never()).stop();
+            } finally {
+                newScheduler.shutdown();
+            }
+            verify(newer, atLeastOnce()).stop();
         }
     }
     

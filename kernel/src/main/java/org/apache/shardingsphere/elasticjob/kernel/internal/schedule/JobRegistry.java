@@ -112,19 +112,20 @@ public final class JobRegistry {
                 // CHECKSTYLE:OFF
             } catch (final RuntimeException ex) {
                 // CHECKSTYLE:ON
-                log.warn("Failed to deliver the registry center connection state of job '{}' which was deferred by the job lock.", jobName, ex);
+                log.warn("Failed to deliver an effect on job '{}' which was deferred by the job lock.", jobName, ex);
             }
         }
     }
     
     /**
-     * Deliver a registry center connection state of the job outside the job lock.
+     * Deliver an effect on the job, such as a registry center connection state or the trigger of the job, outside the job lock.
      *
      * <p>A delivery made while the job lock is held, by another thread or by the thread which holds it, is deferred until the lock is released, so that the
-     * connection callback does not wait for the lifecycle of the job. A delivery made while the lock is free runs at once.</p>
+     * callback does not wait for the lifecycle of the job, and the thread which holds the job lock does not take the lock of the schedule controller, which is
+     * taken before the job lock. A delivery made while the lock is free runs at once.</p>
      *
      * @param jobName job name
-     * @param delivery delivery of the connection state
+     * @param delivery delivery of the effect
      */
     public void deliverWhenJobLockReleased(final String jobName, final Runnable delivery) {
         JobLock jobLock = jobLocks.get(jobName);

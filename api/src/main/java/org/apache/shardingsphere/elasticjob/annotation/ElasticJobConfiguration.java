@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.annotation;
 
+import org.apache.shardingsphere.elasticjob.api.JobDependencyMode;
 import org.apache.shardingsphere.elasticjob.api.JobExtraConfigurationFactory;
 
 import java.lang.annotation.Documented;
@@ -235,4 +236,18 @@ public @interface ElasticJobConfiguration {
      * @return execution timeout milliseconds
      */
     long executionTimeoutMillis() default 0L;
+    
+    /**
+     * Names of the upstream jobs which this job depends on.
+     *
+     * @return names of the upstream jobs
+     */
+    String[] dependsOn() default {};
+    
+    /**
+     * Dependency mode, which takes effect only for a job which depends on other jobs.
+     *
+     * @return dependency mode
+     */
+    JobDependencyMode dependencyMode() default JobDependencyMode.JOB;
 }

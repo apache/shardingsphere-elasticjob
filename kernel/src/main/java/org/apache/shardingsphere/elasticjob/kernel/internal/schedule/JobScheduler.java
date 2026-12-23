@@ -37,6 +37,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.listener.AbstractDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.ShutdownListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerStatus;
@@ -176,6 +177,7 @@ public final class JobScheduler {
             jobExecutor = new ElasticJobExecutor(elasticJob, this.jobConfig, jobFacade);
             replaced = JobRegistry.getInstance().getJobScheduleController(this.jobConfig.getJobName());
             jobScheduleController = createJobScheduleController();
+            registerDependency();
             created = true;
         } finally {
             if (!created) {
@@ -232,6 +234,7 @@ public final class JobScheduler {
             jobExecutor = new ElasticJobExecutor(elasticJobType, this.jobConfig, jobFacade);
             replaced = JobRegistry.getInstance().getJobScheduleController(this.jobConfig.getJobName());
             jobScheduleController = createJobScheduleController();
+            registerDependency();
             created = true;
         } finally {
             if (!created) {
@@ -626,6 +629,16 @@ public final class JobScheduler {
         return result;
     }
     
+    // A dependent job is registered with its upstream jobs once its listeners are started, and it runs at once if its upstream jobs have completed rounds it has not consumed.
+    private void registerDependency() {
+        if (!jobConfig.isDependent()) {
+            return;
+        }
+        // The job is registered with its upstream jobs by its dependency listener, which is started with the other listeners. Here its ready sharding items are
+        // checked once, as an upstream job may have completed a round while the job was not running. A check which fails is made again by the periodic synchronization.
+        setUpFacade.checkReadyShardingItems();
+    }
+    
     private void registerStartUpInfo() {
         JobRegistry.getInstance().registerRegistryCenter(jobConfig.getJobName(), regCenter);
         JobRegistry.getInstance().addJobInstance(jobConfig.getJobName(), JobInstance.createLocalInstance());
@@ -647,25 +660,28 @@ public final class JobScheduler {
             return;
         }
         shutdownStarted = true;
-        jobExecutor.prepareShutdown();
-        // The start of the shutdown is recorded under the job lock, so that a rollback of a failed scheduler, which decides under the same lock whether to restore
-        // the scheduler, either sees the shutdown or is done before it.
-        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobConfig.getJobName())) {
-            jobScheduleController.markShutdownStarted();
-        }
-        // The schedule controller is shut down before the job lock is taken, as its shutdown waits for the Quartz shutdown plugins, which take the job lock
-        // while the controller lock is held. Taking the job lock first would reverse that order and could deadlock.
-        jobScheduleController.shutdown(false);
-        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobConfig.getJobName())) {
-            try {
+        try {
+            jobExecutor.prepareShutdown();
+            // The start of the shutdown is recorded under the job lock, so that a rollback of a failed scheduler, which decides under the same lock whether to restore
+            // the scheduler, either sees the shutdown or is done before it.
+            try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobConfig.getJobName())) {
+                jobScheduleController.markShutdownStarted();
+            }
+            // The schedule controller is shut down before the job lock is taken, as its shutdown waits for the Quartz shutdown plugins, which take the job lock
+            // while the controller lock is held. Taking the job lock first would reverse that order and could deadlock.
+            jobScheduleController.shutdown(false);
+            try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobConfig.getJobName())) {
                 // Tear down the registry center after the schedule controller is stopped.
                 setUpFacade.tearDown(isCurrent());
                 // The schedule controller has been shut down above, outside the job lock, so it is not shut down again here.
                 schedulerFacade.shutdownInstance(jobScheduleController, false);
                 jobExecutor.shutdown();
-            } finally {
-                releaseDistributeOnceListeners();
             }
+        } finally {
+            // The periodic synchronization of the upstream jobs is stopped even if the schedule controller fails to shut down, so that the job is not registered with
+            // them again.
+            setUpFacade.stopDependencyListeners();
+            releaseDistributeOnceListeners();
         }
     }
     
@@ -803,7 +819,10 @@ public final class JobScheduler {
     
     private void removeJobData() {
         String jobPath = "/" + jobConfig.getJobName();
+        // The job data is removed before the job is unregistered from its upstream jobs, so that a listener of an upstream job, which still runs in this JVM, does
+        // not register the job again while its data exists.
         regCenter.remove(jobPath);
+        new DependencyService(regCenter, jobConfig.getJobName()).unregisterFromUpstreamJobs(jobConfig.getDependsOn());
         // The registry center may have become unavailable in the meantime and ignored the removal.
         if (!regCenter.isExisted("/") || regCenter.isExisted(jobPath)) {
             throw new JobSystemException("Cannot remove job '%s', its data may be left in the registry center.", jobConfig.getJobName());

@@ -12,8 +12,12 @@
 </dependency>
 ```
 
-The starter is compiled against Spring Boot 2.7 and supports Spring Boot 2.7, 3.5 and 4.0 with the same artifacts.
+The starter is compiled against Spring Boot 2.7 and supports Spring Boot 2.7.10 or above, 3.5 and 4.0 with the same artifacts.
 Spring Boot 3 and 4 require Java 17 or above.
+
+ElasticJob logs through SLF4J 2.0, while Spring Boot 2.7 needs SLF4J 1.7 and Logback 1.2.
+Applications that use the Spring Boot BOM get the right SLF4J and Logback versions, others have to set them, see [SLF4J and Spring Boot 2](../../docs/content/user-manual/configuration/spring-boot-starter.en.md#slf4j-and-spring-boot-2).
+ElasticJob needs SnakeYAML 2.0 or above, while Spring Boot 2.7 manages SnakeYAML 1.30, so a Spring Boot 2.7 application has to raise it, see [SnakeYAML and Spring Boot 2](../../docs/content/user-manual/configuration/spring-boot-starter.en.md#snakeyaml-and-spring-boot-2).
 
 Tracing starter is optional.
 User can provide a bean of `TracingConfiguration` manually.

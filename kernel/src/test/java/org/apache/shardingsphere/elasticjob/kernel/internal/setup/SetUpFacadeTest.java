@@ -36,6 +36,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.Collections;
 
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -98,5 +99,15 @@ class SetUpFacadeTest {
         verify(reconcileService).stopAsync();
         verify(regCenter).removeDataListeners("/test_job");
         verify(regCenter).removeConnStateListener("/test_job");
+        verify(listenerManager).stopDependencyListeners();
+    }
+    
+    @Test
+    void assertTearDownWithoutRemovingListenersStopsDependencyListeners() {
+        setUpFacade.tearDown(false);
+        // The listeners of the job belong to the scheduler which replaced this one, but the dependency listeners belong to this scheduler alone.
+        verify(listenerManager).stopDependencyListeners();
+        verify(regCenter, never()).removeDataListeners("/test_job");
+        verify(regCenter, never()).removeConnStateListener("/test_job");
     }
 }

@@ -26,6 +26,9 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStora
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.kernel.infra.time.TimeService;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
+import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
+
+import java.util.Optional;
 
 /**
  * Configuration service.
@@ -34,9 +37,12 @@ public final class ConfigurationService {
     
     private final TimeService timeService;
     
+    private final CoordinatorRegistryCenter regCenter;
+    
     private final JobNodeStorage jobNodeStorage;
     
     public ConfigurationService(final CoordinatorRegistryCenter regCenter, final String jobName) {
+        this.regCenter = regCenter;
         jobNodeStorage = new JobNodeStorage(regCenter, jobName);
         timeService = new TimeService();
     }
@@ -65,6 +71,21 @@ public final class ConfigurationService {
     }
     
     /**
+     * Find job configuration from registry center directly, without throwing when there is none.
+     *
+     * <p>
+     * Unlike {@link #load(boolean)}, the configuration is absent rather than thrown when the registry center has no data for the job, which a disconnected
+     * registry center reports too.
+     * </p>
+     *
+     * @return job configuration, absent if the registry center has no data for it
+     */
+    public Optional<JobConfiguration> findDirectly() {
+        String result = jobNodeStorage.getJobNodeDataDirectly(ConfigurationNode.ROOT);
+        return null == result ? Optional.empty() : Optional.of(YamlEngine.unmarshal(result, JobConfigurationPOJO.class).toJobConfiguration());
+    }
+    
+    /**
      * Set up job configuration.
      * 
      * @param jobClassName job class name
@@ -76,11 +97,34 @@ public final class ConfigurationService {
         if (!jobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT) || jobConfig.isOverwrite()) {
             // Reject invalid job error handler types before they are stored, as every instance reads the stored job configuration.
             JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());
+            // Dependencies are validated where the configuration is stored, so that the configuration which is used is the one validated, even if it is not overwritten.
+            DependencyService.validate(regCenter, jobConfig);
+            String previousConfig = jobNodeStorage.getJobNodeDataDirectly(ConfigurationNode.ROOT);
+            boolean rootExisted = jobNodeStorage.isJobRootNodeExisted();
             jobNodeStorage.replaceJobNode(ConfigurationNode.ROOT, YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
+            try {
+                // The configuration is validated again once it is stored, as a job which depends on this one and is set up at the same time may not have been stored
+                // when this one was validated. Both jobs may be refused then, which is preferred to a cycle which is accepted.
+                DependencyService.validate(regCenter, jobConfig);
+            } catch (final JobConfigurationException ex) {
+                restoreJobConfiguration(previousConfig, rootExisted);
+                throw ex;
+            }
             jobNodeStorage.replaceJobRootNode(jobClassName);
             return jobConfig;
         }
         return load(false);
+    }
+    
+    // The configuration which was stored before is restored, or the one which was written is removed with the root node it has created.
+    private void restoreJobConfiguration(final String previousConfig, final boolean rootExisted) {
+        if (null != previousConfig) {
+            jobNodeStorage.replaceJobNode(ConfigurationNode.ROOT, previousConfig);
+        } else if (rootExisted) {
+            jobNodeStorage.removeJobNode(ConfigurationNode.ROOT);
+        } else {
+            jobNodeStorage.removeJobRootNode();
+        }
     }
     
     private void checkConflictJob(final String newJobClassName, final JobConfiguration jobConfig) {
