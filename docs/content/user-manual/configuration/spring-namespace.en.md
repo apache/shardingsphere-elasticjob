@@ -80,6 +80,8 @@ Configuration:
 | max-wait-millis                   | No       |
 | shutdown-after-last-fire          | No       |
 | execution-timeout-millis          | No       |
+| depends-on                        | No       |
+| dependency-mode                   | No       |
 
 `fixed-rate-millis` is in milliseconds, an alternative to `cron`. The default value is `0`, which means it is not set.
 It is mutually exclusive with `cron`. A job with `fixed-rate-millis` and without `cron` is scheduled automatically,

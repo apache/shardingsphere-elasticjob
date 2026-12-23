@@ -90,6 +90,41 @@
             <scope>test</scope>
         </dependency>
         
+        <!-- The LogbackLoggingSystem of Spring Boot 2.7 needs org.slf4j.impl.StaticLoggerBinder, which Logback 1.2 provides and Logback 1.3 and above do not.
+             SLF4J 2.0 does not use the binding of Logback 1.2, it finds no provider. So Spring Boot 2.7 needs SLF4J 1.7 together with Logback 1.2.
+             This module is tested on the SLF4J and Logback of the Spring Boot line, see spring-boot-slf4j.version and spring-boot-logback.version in the root pom.
+             The SLF4J artifacts are in provided scope and Logback is in test scope, which applications do not inherit: they get SLF4J 2 from the other ElasticJob modules. -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+            <version>${spring-boot-slf4j.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>jcl-over-slf4j</artifactId>
+            <version>${spring-boot-slf4j.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>jul-to-slf4j</artifactId>
+            <version>${spring-boot-slf4j.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-classic</artifactId>
+            <version>${spring-boot-logback.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-core</artifactId>
+            <version>${spring-boot-logback.version}</version>
+            <scope>test</scope>
+        </dependency>
+        
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>

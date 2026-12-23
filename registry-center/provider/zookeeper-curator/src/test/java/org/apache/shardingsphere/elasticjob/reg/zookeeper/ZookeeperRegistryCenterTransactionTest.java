@@ -31,6 +31,8 @@ import java.util.List;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ZookeeperRegistryCenterTransactionTest {
     
@@ -61,6 +63,23 @@ class ZookeeperRegistryCenterTransactionTest {
         operations.add(TransactionOperation.opAdd("/test/transaction", "transaction"));
         zkRegCenter.executeInTransaction(operations);
         assertThat(zkRegCenter.getDirectly("/test/transaction"), is("transaction"));
+    }
+    
+    @Test
+    void assertCompareAndSetReplacesOnlyExpectedValue() {
+        zkRegCenter.persist("/test/counter", "1");
+        assertTrue(zkRegCenter.compareAndSet("/test/counter", "1", "2"));
+        assertFalse(zkRegCenter.compareAndSet("/test/counter", "1", "3"));
+        assertThat(zkRegCenter.getDirectly("/test/counter"), is("2"));
+    }
+    
+    @Test
+    void assertCompareAndSetCreatesOnlyAbsentNode() {
+        assertTrue(zkRegCenter.compareAndSet("/test/absent/counter", null, "1"));
+        assertFalse(zkRegCenter.compareAndSet("/test/absent/counter", null, "2"));
+        assertThat(zkRegCenter.getDirectly("/test/absent/counter"), is("1"));
+        assertFalse(zkRegCenter.compareAndSet("/test/absent/missing", "1", "2"));
+        assertNull(zkRegCenter.getDirectly("/test/absent/missing"));
     }
     
     @Test

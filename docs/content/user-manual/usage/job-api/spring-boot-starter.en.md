@@ -10,6 +10,8 @@ What developers need to solve distributed scheduling problem are job implementat
 
 The following content is demonstrated through Spring Boot 3. The same content applies to Spring Boot 2.7 and 4.0,
 see [Spring Boot Compatibility](/en/user-manual/configuration/spring-boot-starter/#spring-boot-compatibility).
+A Spring Boot 2.7 application needs SLF4J 1.7 and SnakeYAML 2, see [SLF4J and Spring Boot 2](/en/user-manual/configuration/spring-boot-starter/#slf4j-and-spring-boot-2)
+and [SnakeYAML and Spring Boot 2](/en/user-manual/configuration/spring-boot-starter/#snakeyaml-and-spring-boot-2).
 
 ## Job configuration
 
@@ -135,7 +137,7 @@ Notes:
 - Annotation attributes cover `timeZone`, `jobParameter`, `monitorExecution`, `failover`, `misfire`,
   `maxTimeDiffSeconds`, `reconcileIntervalMinutes`, `jobShardingStrategyType`,
   `jobExecutorThreadPoolSizeProviderType`, `jobErrorHandlerType`, `jobListenerTypes`,
-  `extraConfigurations`, `description`, `props`, `disabled`, `overwrite`, `label`, `staticSharding`, `maxWaitMillis`, `executionTimeoutMillis`.
+  `extraConfigurations`, `description`, `props`, `disabled`, `overwrite`, `label`, `staticSharding`, `maxWaitMillis`, `executionTimeoutMillis`, `dependsOn`, `dependencyMode`.
 - The attribute `shutdownAfterLastFire` shuts the job down on the local instance after its CRON expression has fired for the last time, see [Job Configuration](/en/user-manual/configuration).
 - Annotation jobs record trace events too when the container has a `TracingConfiguration` bean, for example after setting `elasticjob.tracing.type` to `RDB`.
   `elasticjob.tracing.includeJobNames` and `elasticjob.tracing.excludeJobNames` match the `jobName` of the annotation.

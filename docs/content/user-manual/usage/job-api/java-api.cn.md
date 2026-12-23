@@ -57,7 +57,7 @@ new OneOffJobBootstrap(createRegistryCenter(), new MyOneOffJob()).execute();
 `monitorExecution`、`failover`、`misfire`、`maxTimeDiffSeconds`、`reconcileIntervalMinutes`、
 `jobShardingStrategyType`、`jobExecutorThreadPoolSizeProviderType`、`jobErrorHandlerType`、
 `jobListenerTypes`、`extraConfigurations`、`description`、`props`、`disabled`、`overwrite`、
-`label`、`staticSharding`、`maxWaitMillis`、`executionTimeoutMillis`。
+`label`、`staticSharding`、`maxWaitMillis`、`executionTimeoutMillis`、`dependsOn`、`dependencyMode`。
 其中 `registryCenter` 仅用于 Spring 扫描时选择注册中心 Bean，会被 `JobAnnotationBuilder` 忽略。
 注解属性 `shutdownAfterLastFire` 用于在 CRON 表达式最后一次触发后关闭本实例上的作业，详见[作业配置](/cn/user-manual/configuration)。
 
@@ -65,6 +65,8 @@ new OneOffJobBootstrap(createRegistryCenter(), new MyOneOffJob()).execute();
 
 ElasticJob 调度器分为定时调度和一次性调度两种类型。
 每种调度器启动时均需要注册中心配置、作业对象（或作业类型）以及作业配置这 3 个参数。
+
+不要在删除作业的同时启动同名的作业，ElasticJob 不支持这种操作。
 
 ### 定时调度
 
@@ -251,6 +253,7 @@ public class JobDemo {
 作业运行时可以由作业自身调用 `remove()`，调用方所在的分片项不会被等待。
 调用时注册中心必须处于打开且可用的状态，否则 `remove()` 会抛出异常，注册中心中可能残留作业数据，作业也可能保持禁用状态；请在注册中心可用后再次调用。
 作业删除后，再次调用 `remove()` 不做任何事。
+不要同时删除并启动同名的作业，ElasticJob 不支持这种操作。
 
 关闭较慢的实例可能在作业数据被删除后又写入作业数据。极少数情况下，注册中心里会留下少量该作业的节点。
 可以调用[运维 API](/cn/user-manual/usage/operation-api/#删除作业设置) 的 `removeJobConfiguration` 清理它们。

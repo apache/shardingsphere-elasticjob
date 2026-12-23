@@ -71,3 +71,5 @@ ElasticJob 支持 `ZooKeeper`（默认）、`etcd`、`Nacos` 和内存注册中�
 | maxWaitMillis                     | 否     |
 | shutdownAfterLastFire             | 否     |
 | executionTimeoutMillis            | 否     |
+| dependsOn                         | 否     |
+| dependencyMode                    | 否     |

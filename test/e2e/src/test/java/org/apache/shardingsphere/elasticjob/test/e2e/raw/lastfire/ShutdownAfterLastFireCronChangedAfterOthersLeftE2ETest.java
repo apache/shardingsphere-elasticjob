@@ -20,43 +20,54 @@ package org.apache.shardingsphere.elasticjob.test.e2e.raw.lastfire;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
-import org.apache.shardingsphere.elasticjob.test.e2e.raw.BaseE2ETest;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
+import org.quartz.CronTrigger;
+import org.quartz.Scheduler;
+import org.quartz.SchedulerException;
+import org.quartz.TriggerKey;
 
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class ShutdownAfterLastFireCronChangedAfterOthersLeftE2ETest extends BaseE2ETest {
+class ShutdownAfterLastFireCronChangedAfterOthersLeftE2ETest extends BaseLastFireE2ETest {
     
     private static final String OTHER_SERVER_IP = "10.0.0.2";
     
     private static final String OTHER_INSTANCE_ID = OTHER_SERVER_IP + "@-@finished";
     
     ShutdownAfterLastFireCronChangedAfterOthersLeftE2ETest() {
-        super(TestType.SCHEDULE, new BlockingFirstExecutionJob());
+        super(new BlockingFirstExecutionJob());
     }
     
     @Override
     protected JobConfiguration getJobConfiguration(final String jobName) {
-        return JobConfiguration.newBuilder(jobName, 2).cron(OneShotCron.createFiringAfterSeconds(20)).shutdownAfterLastFire(true).overwrite(true).build();
+        return JobConfiguration.newBuilder(jobName, 2).cron(OneShotCron.NEVER_FIRING).shutdownAfterLastFire(true).overwrite(true).build();
     }
     
     @Test
     void assertExecuteItemsOfFinishedInstanceUnderNewCron() throws InterruptedException {
         registerOtherInstance();
+        setOneShotFireTime(5);
         BlockingFirstExecutionJob job = (BlockingFirstExecutionJob) getElasticJob();
         assertTrue(job.awaitFirstExecutionStarted());
         final int otherItem = 1 - job.getExecutedItems().get(0);
         finishAndLeaveOtherInstance();
-        // Let this instance handle the removal of the other one before the CRON expression changes.
-        Thread.sleep(1000L);
+        // The removal is waited to be read back before the CRON expression changes, because the listener of the change reads the instances.
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> null == getRegistryCenter().get(getJobPath("instances/" + OTHER_INSTANCE_ID)));
         changeCron("0/1 * * * * ?");
-        Thread.sleep(1000L);
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> "0/1 * * * * ?".equals(getScheduledCron()));
         job.releaseFirstExecution();
         Awaitility.await().atMost(20L, TimeUnit.SECONDS).until(() -> job.getExecutedItems().size() >= 5);
         assertTrue(job.getExecutedItems().contains(otherItem), "Item " + otherItem + " is never executed under the new CRON expression: " + job.getExecutedItems());
+    }
+    
+    private String getScheduledCron() throws SchedulerException {
+        Scheduler scheduler = (Scheduler) ReflectionUtils.getFieldValue(JobRegistry.getInstance().getJobScheduleController(getJobName()), "scheduler");
+        return ((CronTrigger) scheduler.getTrigger(TriggerKey.triggerKey(getJobName()))).getCronExpression();
     }
     
     private void registerOtherInstance() {
@@ -66,7 +77,7 @@ class ShutdownAfterLastFireCronChangedAfterOthersLeftE2ETest extends BaseE2ETest
     
     // The same as what the other instance does when it is shut down after executing the last fire.
     private void finishAndLeaveOtherInstance() {
-        getRegistryCenter().persist(getJobPath("leader/sharding/finished/" + OTHER_INSTANCE_ID), getJobConfiguration().getCron());
+        getRegistryCenter().persist(getJobPath("leader/sharding/finished/" + OTHER_INSTANCE_ID), getOneShotCron());
         getRegistryCenter().remove(getJobPath("instances/" + OTHER_INSTANCE_ID));
     }
     

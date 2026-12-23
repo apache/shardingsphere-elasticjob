@@ -10,6 +10,8 @@ ElasticJob 提供自定义的 Spring Boot Starter，可以与 Spring Boot 配合
 
 以下内容以 Spring Boot 3 作为演示，同样适用于 Spring Boot 2.7 和 4.0，
 参见 [Spring Boot 兼容性](/cn/user-manual/configuration/spring-boot-starter/)。
+Spring Boot 2.7 应用需要使用 SLF4J 1.7 和 SnakeYAML 2，参见 [SLF4J 与 Spring Boot 2](/cn/user-manual/configuration/spring-boot-starter/#slf4j-与-spring-boot-2)
+和 [SnakeYAML 与 Spring Boot 2](/cn/user-manual/configuration/spring-boot-starter/#snakeyaml-与-spring-boot-2)。
 
 ## 作业配置
 
@@ -134,7 +136,7 @@ public class ElasticJobConfig {
 - 注解属性覆盖 `timeZone`、`jobParameter`、`monitorExecution`、`failover`、`misfire`、
   `maxTimeDiffSeconds`、`reconcileIntervalMinutes`、`jobShardingStrategyType`、
   `jobExecutorThreadPoolSizeProviderType`、`jobErrorHandlerType`、`jobListenerTypes`、
-  `extraConfigurations`、`description`、`props`、`disabled`、`overwrite`、`label`、`staticSharding`、`maxWaitMillis`、`executionTimeoutMillis`。
+  `extraConfigurations`、`description`、`props`、`disabled`、`overwrite`、`label`、`staticSharding`、`maxWaitMillis`、`executionTimeoutMillis`、`dependsOn`、`dependencyMode`。
 - 注解属性 `shutdownAfterLastFire` 用于在 CRON 表达式最后一次触发后关闭本实例上的作业，详见[作业配置](/cn/user-manual/configuration)。
 - 容器中存在 `TracingConfiguration` Bean 时（例如将 `elasticjob.tracing.type` 设为 `RDB`），注解作业同样会记录事件追踪，
   `elasticjob.tracing.includeJobNames` 和 `elasticjob.tracing.excludeJobNames` 匹配的是注解中的 `jobName`，

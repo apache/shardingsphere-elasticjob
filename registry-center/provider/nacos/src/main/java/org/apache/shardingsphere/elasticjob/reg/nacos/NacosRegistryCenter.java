@@ -42,6 +42,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -311,6 +312,30 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     }
     
     @Override
+    public boolean compareAndSet(final String key, final String expectedValue, final String value) {
+        String normalized = normalizeKey(key);
+        if (closed || "/".equals(normalized)) {
+            return false;
+        }
+        String jobPath = getJobPath(normalized);
+        addJob(jobPath, false);
+        // The change is applied again to newer content when it is published again, so the outcome is kept for the content which is published.
+        boolean[] matched = {false};
+        if (!findDocument(normalized).change(draft -> {
+            matched[0] = Objects.equals(expectedValue, draft.findValue(normalized));
+            if (matched[0]) {
+                draft.put(normalized, null == value ? "" : value);
+            }
+        })) {
+            throw cannotReach(normalized);
+        }
+        if (matched[0]) {
+            addJob(jobPath, true);
+        }
+        return matched[0];
+    }
+    
+    @Override
     public void persistEphemeral(final String key, final String value) {
         String normalized = normalizeKey(key);
         if (closed || "/".equals(normalized)) {
@@ -397,7 +422,7 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         AtomicBoolean matched = new AtomicBoolean();
         // The change is applied to the newest content, and only published if that content is still the base of it, so the check and the removal are atomic.
         if (!findDocument(normalized).change(draft -> {
-            matched.set(expectedValue.equals(draft.getValue(normalized)));
+            matched.set(expectedValue.equals(draft.findValue(normalized)));
             if (matched.get()) {
                 draft.remove(normalized);
             }

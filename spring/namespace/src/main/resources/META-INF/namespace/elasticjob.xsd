@@ -68,6 +68,8 @@
                     <xsd:attribute name="max-wait-millis" type="xsd:string" default="60000" />
                     <xsd:attribute name="shutdown-after-last-fire" type="xsd:string" default="false" />
                     <xsd:attribute name="execution-timeout-millis" type="xsd:string" default="0" />
+                    <xsd:attribute name="depends-on" type="xsd:string" />
+                    <xsd:attribute name="dependency-mode" type="xsd:string" default="JOB" />
                 </xsd:extension>
             </xsd:complexContent>
         </xsd:complexType>

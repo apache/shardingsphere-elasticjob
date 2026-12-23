@@ -22,6 +22,9 @@ import com.google.common.base.Strings;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
@@ -29,6 +32,7 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionE
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.context.TaskContext;
 import org.apache.shardingsphere.elasticjob.kernel.internal.context.TaskContext.MetaInfo;
+import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
@@ -75,6 +79,8 @@ abstract class AbstractJobFacade implements JobFacade {
     
     private final JobNodeStorage jobNodeStorage;
     
+    private final DependencyService dependencyService;
+    
     private final String jobName;
     
     private final Collection<ElasticJobListener> elasticJobListeners;
@@ -94,6 +100,7 @@ abstract class AbstractJobFacade implements JobFacade {
         executionService = new ExecutionService(regCenter, jobName);
         failoverService = new FailoverService(regCenter, jobName);
         jobNodeStorage = new JobNodeStorage(regCenter, jobName);
+        dependencyService = new DependencyService(regCenter, jobName);
         this.jobName = jobName;
         this.elasticJobListeners = elasticJobListeners.stream().sorted(Comparator.comparingInt(ElasticJobListener::order)).collect(Collectors.toList());
         this.jobTracingEventBus = new JobTracingEventBus(tracingConfigs);
@@ -179,7 +186,68 @@ abstract class AbstractJobFacade implements JobFacade {
         executionService.releaseRunningNodeIfOwned(item, jobInstanceId);
     }
     
-    public abstract ShardingContexts getShardingContexts();
+    /**
+     * Get sharding contexts of the sharding items which are ready to run.
+     *
+     * <p>
+     * A job which does not depend on other jobs runs all of its sharding items, so its sharding contexts are returned as they are.
+     * </p>
+     *
+     * @return sharding contexts of the sharding items which are ready to run
+     */
+    @Override
+    public final ShardingContexts getShardingContexts() {
+        if (configService.load(true).isDependent()) {
+            releaseFailoverItemsNotReady();
+        }
+        return retainReadyShardingContexts(createShardingContexts());
+    }
+    
+    // A failover item which is not ready has completed its round before its instance crashed, so its failover is complete. Releasing it here keeps it from
+    // taking the job over the other sharding items, which are then created as usual. The failover nodes are removed only if they still belong to this job
+    // instance, as they are when a sharding item completes.
+    private void releaseFailoverItemsNotReady() {
+        if (!configService.load(true).isFailover()) {
+            return;
+        }
+        List<Integer> failoverItems = failoverService.getLocalFailoverItems();
+        if (failoverItems.isEmpty()) {
+            return;
+        }
+        Collection<Integer> readyItems = dependencyService.retainReadyShardingItems(failoverItems);
+        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+        // A job which is shut down meanwhile has no job instance to release the failover nodes for.
+        if (null != jobInstance) {
+            failoverService.updateFailoverComplete(failoverItems.stream().filter(each -> !readyItems.contains(each)).collect(Collectors.toList()), jobInstance.getJobInstanceId());
+        }
+    }
+    
+    /**
+     * Retain the sharding items of the sharding contexts which are ready to run.
+     *
+     * @param shardingContexts sharding contexts to be checked
+     * @return sharding contexts of the sharding items which are ready to run, the sharding contexts as they are if the job does not depend on other jobs
+     */
+    @Override
+    public ShardingContexts retainReadyShardingContexts(final ShardingContexts shardingContexts) {
+        if (!configService.load(true).isDependent()) {
+            return shardingContexts;
+        }
+        Map<Integer, String> shardingItemParameters = shardingContexts.getShardingItemParameters();
+        Map<Integer, String> readyItemParameters = new LinkedHashMap<>(shardingItemParameters.size(), 1);
+        for (int each : dependencyService.retainReadyShardingItems(shardingItemParameters.keySet())) {
+            readyItemParameters.put(each, shardingItemParameters.get(each));
+        }
+        return new ShardingContexts(shardingContexts.getTaskId(), shardingContexts.getJobName(), shardingContexts.getShardingTotalCount(),
+                shardingContexts.getJobParameter(), readyItemParameters, shardingContexts.getJobEventSamplingCount());
+    }
+    
+    @Override
+    public void registerShardingItemSucceeded(final int item) {
+        dependencyService.registerItemSucceeded(item);
+    }
+    
+    protected abstract ShardingContexts createShardingContexts();
     
     /**
      * Set task misfire flag.
@@ -210,7 +278,9 @@ abstract class AbstractJobFacade implements JobFacade {
      */
     @Override
     public boolean isExecuteMisfired(final Collection<Integer> shardingItems) {
-        return configService.load(true).isMisfire() && !isNeedSharding() && !executionService.getMisfiredJobItems(shardingItems).isEmpty();
+        JobConfiguration jobConfig = configService.load(true);
+        // The rounds a dependent job is ready for run only when it is triggered, so its misfired trigger runs even when misfire is disabled.
+        return (jobConfig.isMisfire() || jobConfig.isDependent()) && !isNeedSharding() && !executionService.getMisfiredJobItems(shardingItems).isEmpty();
     }
     
     /**

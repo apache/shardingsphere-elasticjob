@@ -158,11 +158,17 @@ public final class JobBeanDefinitionParser extends AbstractBeanDefinitionParser 
         result.addPropertyValue("maxWaitMillis", element.getAttribute(JobBeanDefinitionTag.MAX_WAIT_MILLIS_ATTRIBUTE));
         result.addPropertyValue("shutdownAfterLastFire", element.getAttribute(JobBeanDefinitionTag.SHUTDOWN_AFTER_LAST_FIRE_ATTRIBUTE));
         result.addPropertyValue("executionTimeoutMillis", element.getAttribute(JobBeanDefinitionTag.EXECUTION_TIMEOUT_MILLIS_ATTRIBUTE));
+        result.addPropertyValue("dependsOn", parseDependsOn(element));
+        result.addPropertyValue("dependencyMode", element.getAttribute(JobBeanDefinitionTag.DEPENDENCY_MODE_ATTRIBUTE));
         return result.getBeanDefinition();
     }
     
     private String[] parseJobListenerTypes(final Element element) {
         return StringUtils.tokenizeToStringArray(element.getAttribute(JobBeanDefinitionTag.JOB_LISTENER_TYPES_ATTRIBUTE), ",");
+    }
+    
+    private String[] parseDependsOn(final Element element) {
+        return StringUtils.tokenizeToStringArray(element.getAttribute(JobBeanDefinitionTag.DEPENDS_ON_ATTRIBUTE), ",");
     }
     
     private String[] parsePropertyKeyValues(final Element propsElement, final ParserContext parserContext) {

@@ -147,7 +147,7 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
      * @return sharding contexts
      */
     @Override
-    public ShardingContexts getShardingContexts() {
+    protected ShardingContexts createShardingContexts() {
         JobConfiguration jobConfig = configService.load(true);
         boolean isFailover = jobConfig.isFailover();
         if (isFailover) {

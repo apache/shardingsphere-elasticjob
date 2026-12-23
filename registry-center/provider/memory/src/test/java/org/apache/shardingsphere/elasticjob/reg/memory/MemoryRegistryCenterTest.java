@@ -95,6 +95,34 @@ class MemoryRegistryCenterTest {
     }
     
     @Test
+    void assertCompareAndSetReplacesOnlyExpectedValue() {
+        registryCenter.persist("/job/counter", "1");
+        assertTrue(registryCenter.compareAndSet("/job/counter", "1", "2"));
+        assertFalse(registryCenter.compareAndSet("/job/counter", "1", "3"));
+        assertThat(registryCenter.getDirectly("/job/counter"), is("2"));
+    }
+    
+    @Test
+    void assertCompareAndSetCreatesOnlyAbsentKey() {
+        assertTrue(registryCenter.compareAndSet("/job/counter", null, "1"));
+        assertFalse(registryCenter.compareAndSet("/job/counter", null, "2"));
+        assertThat(registryCenter.getDirectly("/job/counter"), is("1"));
+    }
+    
+    @Test
+    void assertCompareAndSetNotifiesWatchersOnlyWhenWritten() {
+        List<DataChangedEvent> events = new CopyOnWriteArrayList<>();
+        registryCenter.watch("/job", events::add, null);
+        registryCenter.compareAndSet("/job/counter", null, "1");
+        registryCenter.compareAndSet("/job/counter", null, "2");
+        registryCenter.compareAndSet("/job/counter", "1", "3");
+        assertThat(events.size(), is(2));
+        assertThat(events.get(0).getType(), is(DataChangedEvent.Type.ADDED));
+        assertThat(events.get(1).getType(), is(DataChangedEvent.Type.UPDATED));
+        assertThat(events.get(1).getValue(), is("3"));
+    }
+    
+    @Test
     void assertIsExisted() {
         assertThat(registryCenter.isExisted("/"), is(true));
         assertThat(registryCenter.isExisted("/not-existed"), is(false));

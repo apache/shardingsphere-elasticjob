@@ -18,54 +18,54 @@
 package org.apache.shardingsphere.elasticjob.example.controller;
 
 import org.apache.shardingsphere.elasticjob.bootstrap.type.OneOffJobBootstrap;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import javax.annotation.Resource;
 
 @RestController
 public class OneOffJobController {
     
     private static final String RES_TEXT = "{\"msg\":\"OK\"}";
     
-    @Resource(name = "manualScriptJobBean")
-    private OneOffJobBootstrap manualScriptJob;
+    @Autowired
+    @Qualifier(value = "manualScriptJobBean")
+    private ObjectProvider<OneOffJobBootstrap> manualScriptJob;
 
     @Autowired
     @Qualifier(value = "occurErrorNoticeDingtalkBean")
-    private OneOffJobBootstrap occurErrorNoticeDingtalkJob;
+    private ObjectProvider<OneOffJobBootstrap> occurErrorNoticeDingtalkJob;
 
     @Autowired
     @Qualifier(value = "occurErrorNoticeWechatBean")
-    private OneOffJobBootstrap occurErrorNoticeWechatJob;
+    private ObjectProvider<OneOffJobBootstrap> occurErrorNoticeWechatJob;
 
     @Autowired
     @Qualifier(value = "occurErrorNoticeEmailBean")
-    private OneOffJobBootstrap occurErrorNoticeEmailJob;
+    private ObjectProvider<OneOffJobBootstrap> occurErrorNoticeEmailJob;
     
     @GetMapping("/execute/manualScriptJob")
     public String executeManualScriptJob() {
-        manualScriptJob.execute();
+        manualScriptJob.getObject().execute();
         return RES_TEXT;
     }
     
     @GetMapping("/execute/occurErrorNoticeDingtalkJob")
     public String executeOneOffJob() {
-        occurErrorNoticeDingtalkJob.execute();
+        occurErrorNoticeDingtalkJob.getObject().execute();
         return RES_TEXT;
     }
     
     @GetMapping("/execute/occurErrorNoticeWechatJob")
     public String executeOccurErrorNoticeWechatJob() {
-        occurErrorNoticeWechatJob.execute();
+        occurErrorNoticeWechatJob.getObject().execute();
         return RES_TEXT;
     }
     
     @GetMapping("/execute/occurErrorNoticeEmailJob")
     public String executeOccurErrorNoticeEmailJob() {
-        occurErrorNoticeEmailJob.execute();
+        occurErrorNoticeEmailJob.getObject().execute();
         return RES_TEXT;
     }
 }

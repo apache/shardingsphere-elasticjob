@@ -352,6 +352,37 @@ class ElasticJobExecutorTest {
     }
     
     @Test
+    void assertMisfiredExecutionOfDependentJobChecksReadyShardingItemsAgain() {
+        ShardingContexts shardingContexts = createSingleShardingContexts();
+        JobConfiguration dependentJobConfig = JobConfiguration.newBuilder("test_job", 1).dependsOn("upstream_job").build();
+        when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(dependentJobConfig);
+        ElasticJobExecutor executor = new ElasticJobExecutor(fooJob, dependentJobConfig, jobFacade);
+        ReflectionUtils.setFieldValue(executor, "jobItemExecutor", jobItemExecutor);
+        when(jobFacade.getShardingContexts()).thenReturn(shardingContexts);
+        when(jobFacade.misfireIfRunning(shardingContexts.getShardingItemParameters().keySet())).thenReturn(false);
+        when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true, false);
+        // The round of the item has been consumed by another instance meanwhile, so the misfired execution must not complete it again.
+        when(jobFacade.retainReadyShardingContexts(shardingContexts))
+                .thenReturn(new ShardingContexts("test_job@-@0@-@READY@-@127.0.0.1@-@1", "test_job", 1, "", Collections.emptyMap()));
+        executor.execute();
+        verify(jobFacade).retainReadyShardingContexts(shardingContexts);
+        verify(jobItemExecutor, times(1)).process(any(), any(), any(), any());
+    }
+    
+    @Test
+    void assertDependentJobWithoutReadyShardingItemStillChecksFailover() {
+        JobConfiguration dependentJobConfig = JobConfiguration.newBuilder("test_job", 1).dependsOn("upstream_job").build();
+        when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(dependentJobConfig);
+        ElasticJobExecutor executor = new ElasticJobExecutor(fooJob, dependentJobConfig, jobFacade);
+        ReflectionUtils.setFieldValue(executor, "jobItemExecutor", jobItemExecutor);
+        when(jobFacade.getShardingContexts())
+                .thenReturn(new ShardingContexts("test_job@-@0@-@READY@-@127.0.0.1@-@1", "test_job", 1, "", Collections.emptyMap()));
+        executor.execute();
+        verify(jobFacade).failoverIfNecessary();
+        verify(jobItemExecutor, never()).process(any(), any(), any(), any());
+    }
+    
+    @Test
     void assertExecuteWithNormalTriggerExecutionSource() {
         prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
         elasticJobExecutor.execute();
@@ -1124,7 +1155,7 @@ class ElasticJobExecutorTest {
     
     @Test
     @Timeout(10)
-    void assertExecuteKeepsQueuedShardingItemsOfFailoverJobWhenInterrupted() throws InterruptedException, ExecutionException, TimeoutException {
+    void assertExecuteKeepsRunningNodesOfQueuedShardingItemsOfFailoverJobWhenInterrupted() throws InterruptedException, ExecutionException, TimeoutException {
         ShardingContexts shardingContexts = createMultipleShardingContexts();
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         StuckJob stuckJob = new StuckJob(false, 0);
@@ -1139,10 +1170,10 @@ class ElasticJobExecutorTest {
                 executeThread.interrupt();
                 executeThread.join(TimeUnit.SECONDS.toMillis(5L));
                 assertFalse(executeThread.isAlive());
-                // Sharding item 1 is queued behind the stuck sharding item 0. It is never run by this job instance, and its running node is kept for the failover
-                // of another instance, whatever the registry center does with an interrupted thread.
-                verify(jobFacade, never()).releaseRunningNodeIfOwned(eq(1), anyString());
+                // Sharding item 1 is queued behind the stuck sharding item 0. It is never run by this job instance, and a job with failover keeps its running node,
+                // so that the failover of another instance takes it over. The node is kept deterministically, whatever the registry center does with an interrupted thread.
                 verify(jobFacade, never()).registerShardingItemsCompleted(any(), any());
+                verify(jobFacade, never()).releaseRunningNodeIfOwned(eq(1), anyString());
             } finally {
                 stuckJob.release();
             }
@@ -1166,9 +1197,9 @@ class ElasticJobExecutorTest {
             executor.shutdown();
             executor.execute();
             verify(jobItemExecutor, never()).process(any(), any(), any(), any());
-            // Neither sharding item runs on this job instance, and their running nodes are kept for the failover of another instance.
-            verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
+            // Neither sharding item runs on this job instance. A job with failover keeps their running nodes for the failover of another instance.
             verify(jobFacade, never()).registerShardingItemsCompleted(any(), any());
+            verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
             verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
         } finally {
             JobRegistry.getInstance().shutdown("test_job");

@@ -53,7 +53,7 @@ final class NacosDocumentDraft {
         return nodes.containsKey(key);
     }
     
-    String getValue(final String key) {
+    String findValue(final String key) {
         NacosNode node = nodes.get(key);
         return null == node ? null : node.getValue();
     }

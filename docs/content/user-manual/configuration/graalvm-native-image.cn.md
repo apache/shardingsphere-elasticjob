@@ -307,6 +307,8 @@ public class ExampleUtils {
 
 5. `job-type` 为 `HTTP` 的作业通过 `java.net.HttpURLConnection` 访问 `http` 地址，因此 GraalVM Native Image 构建时需要启用 `http` URL 协议，例如使用 `--enable-url-protocols=http`。
 
+6. `org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter` 可以连接至开启 DIGEST-MD5 SASL 鉴权的 Zookeeper Server，JAAS 配置既可以写在代码中，也可以放在 JAAS 文件里，且已有 native 测试覆盖。所需的 reachability metadata 已包含在 `elasticjob-reachability-metadata` 中，无需额外的构建参数。启动 native 可执行文件时请传入 `-Dzookeeper.fips-mode=false`；若 JAAS 配置放在文件里，还需传入 `-Djava.security.auth.login.config=<JAAS 文件的路径>`。详情请参见[连接至开启 SASL 鉴权的 Zookeeper Server](/cn/user-manual/configuration/external-integration/sasl/)。
+
 ## 贡献 GraalVM Reachability Metadata
 
 ElasticJob 对在 GraalVM Native Image 下的可用性的验证，是通过 GraalVM Native Build Tools 的 Maven Plugin 子项目来完成的。
