@@ -21,16 +21,19 @@ Job Sharding Strategy, used to sharding job to distributed tasks.
 ## Identify job instances in a custom sharding strategy
 
 The `jobInstances` argument of `JobShardingStrategy#sharding` contains all job instances which participate in sharding.
+If the job has a `label`, only the job instances which have the label are in it, so a custom sharding strategy does not need to filter the job instances by the label of the job. See "Run a job on specific job instances" in the [Deploy Guide](/en/user-manual/operation/deploy-guide).
 A custom sharding strategy can identify job instances via `JobInstance` and assign sharding items to specified job instances, for example, by data center or unit:
 
 - `JobInstance#getServerIp()`: the IP address of the job server where the job instance runs. It is an IPv4 address, or an IPv6 address in the canonical compressed form such as `2001:db8::1`. It can be specified by the system property `elasticjob.instance.ip` or the environment variable `ELASTICJOB_INSTANCE_IP`.
 - `JobInstance#getLabels()`: the labels of the job instance, separated by comma, or `null` if no label is configured. They can be configured by the system property `elasticjob.instance.labels` or the environment variable `ELASTICJOB_INSTANCE_LABELS`.
+- `JobInstance#hasLabel(String)`: whether the job instance has the label, which has to be equal to one of the labels of the job instance. Blanks around labels are ignored, and upper and lower case are different.
 
 See the [Deploy Guide](/en/user-manual/operation/deploy-guide) for details of these settings. The labels are read when the job instance starts, so the job instance needs to be restarted after the labels are changed.
 
 The job instance ID (`JobInstance#getJobInstanceId()`) is only used to identify a job instance uniquely, and its format is an internal implementation. Please do not parse it to get information such as the IP address.
 
-The following example assigns all sharding items evenly to the job instances with the label `zone-a`, or shards evenly among all job instances if there is no such job instance:
+The following example assigns all sharding items evenly to the job instances with the label `zone-a`, or shards evenly among all job instances if there is no such job instance.
+If the job has a `label`, such as `gray`, the strategy only receives the job instances which have the label `gray`, and the example filters them by `zone-a`:
 
 ```java
 public final class ZoneFirstJobShardingStrategy implements JobShardingStrategy {
@@ -39,12 +42,8 @@ public final class ZoneFirstJobShardingStrategy implements JobShardingStrategy {
     
     @Override
     public Map<JobInstance, List<Integer>> sharding(final List<JobInstance> jobInstances, final String jobName, final int shardingTotalCount) {
-        List<JobInstance> zoneJobInstances = jobInstances.stream().filter(each -> hasLabel(each, ZONE_LABEL)).collect(Collectors.toList());
+        List<JobInstance> zoneJobInstances = jobInstances.stream().filter(each -> each.hasLabel(ZONE_LABEL)).collect(Collectors.toList());
         return new AverageAllocationJobShardingStrategy().sharding(zoneJobInstances.isEmpty() ? jobInstances : zoneJobInstances, jobName, shardingTotalCount);
-    }
-    
-    private boolean hasLabel(final JobInstance jobInstance, final String label) {
-        return null != jobInstance.getLabels() && Arrays.asList(jobInstance.getLabels().split(",")).contains(label);
     }
     
     @Override
