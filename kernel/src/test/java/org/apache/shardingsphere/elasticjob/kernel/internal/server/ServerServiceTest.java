@@ -237,6 +237,19 @@ class ServerServiceTest {
     }
     
     @Test
+    void assertRestoreServerStatusWhenOnlyThisInstanceAndInstancesOfOtherServersAreRegistered() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(jobNodeStorage.getJobNodeDataDirectly("servers/127.0.0.1")).thenReturn(ServerStatus.ENABLED.name());
+        ServerService.ServerStatusReplacement replacement = serverService.persistOnline(false);
+        // The instance of this start and the instance of another server are registered, but no other instance of this server is, so nobody else manages the status and it is restored.
+        when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Arrays.asList("127.0.0.1@-@0", "127.0.0.2@-@0"));
+        serverService.restoreServerStatus(replacement);
+        verify(jobNodeStorage).compareAndSetJobNode("servers/127.0.0.1", ServerStatus.DISABLED.name(), ServerStatus.ENABLED.name());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
     void assertHasAvailableServers() {
         when(jobNodeStorage.getJobNodeChildrenKeys("servers")).thenReturn(Arrays.asList("127.0.0.1", "127.0.0.2", "127.0.0.3"));
         when(jobNodeStorage.getJobNodeData("servers/127.0.0.1")).thenReturn(ServerStatus.DISABLED.name());

@@ -205,6 +205,34 @@ class DependencyListenerManagerTest {
         assertNotNull(registry.get(UPSTREAM_MARKER));
     }
     
+    @Test
+    void assertShutdownJobIsNotSynchronizedPeriodically() {
+        // The job is not registered, so it is shut down, while its manager is not stopped.
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.synchronizeUpstreamJobsPeriodically();
+        verify(regCenter, never()).watch(anyString(), any(DataChangedEventListener.class), any());
+        assertNull(registry.get(UPSTREAM_MARKER));
+    }
+    
+    @Test
+    void assertNotRegisterWithNoLongerUpstreamJobAgain() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.synchronizeUpstreamJobs();
+        final DataChangedEventListener upstreamListener = getUpstreamListener();
+        assertNotNull(registry.get(UPSTREAM_MARKER));
+        // The job no longer depends on the upstream job, so it is unregistered from it, while its listener stays on the upstream job, which cannot be unwatched.
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).build());
+        downstream.synchronizeUpstreamJobs();
+        assertNull(registry.get(UPSTREAM_MARKER));
+        upstreamListener.onChange(new DataChangedEvent(DataChangedEvent.Type.UPDATED, new JobNodePath("upstream_job").getConfigNodePath(), "config"));
+        assertNull(registry.get(UPSTREAM_MARKER));
+    }
+    
     private ScheduledFuture<?> getUpstreamSynchronization(final DependencyListenerManager manager) throws ReflectiveOperationException {
         Field field = DependencyListenerManager.class.getDeclaredField("upstreamSynchronization");
         field.setAccessible(true);

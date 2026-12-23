@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.listener;
 
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.RescheduleListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.ElectionListenerManager;
@@ -33,14 +34,22 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith(MockitoExtension.class)
 class ListenerManagerTest {
@@ -82,17 +91,21 @@ class ListenerManagerTest {
     
     @BeforeEach
     void setUp() {
-        ReflectionUtils.setFieldValue(listenerManager, "jobNodeStorage", jobNodeStorage);
-        ReflectionUtils.setFieldValue(listenerManager, "electionListenerManager", electionListenerManager);
-        ReflectionUtils.setFieldValue(listenerManager, "shardingListenerManager", shardingListenerManager);
-        ReflectionUtils.setFieldValue(listenerManager, "failoverListenerManager", failoverListenerManager);
-        ReflectionUtils.setFieldValue(listenerManager, "monitorExecutionListenerManager", monitorExecutionListenerManager);
-        ReflectionUtils.setFieldValue(listenerManager, "shutdownListenerManager", shutdownListenerManager);
-        ReflectionUtils.setFieldValue(listenerManager, "triggerListenerManager", triggerListenerManager);
-        ReflectionUtils.setFieldValue(listenerManager, "dependencyListenerManager", dependencyListenerManager);
-        ReflectionUtils.setFieldValue(listenerManager, "rescheduleListenerManager", rescheduleListenerManager);
-        ReflectionUtils.setFieldValue(listenerManager, "guaranteeListenerManager", guaranteeListenerManager);
-        ReflectionUtils.setFieldValue(listenerManager, "regCenterConnectionStateListener", regCenterConnectionStateListener);
+        injectMocks(listenerManager);
+    }
+    
+    private void injectMocks(final ListenerManager target) {
+        ReflectionUtils.setFieldValue(target, "jobNodeStorage", jobNodeStorage);
+        ReflectionUtils.setFieldValue(target, "electionListenerManager", electionListenerManager);
+        ReflectionUtils.setFieldValue(target, "shardingListenerManager", shardingListenerManager);
+        ReflectionUtils.setFieldValue(target, "failoverListenerManager", failoverListenerManager);
+        ReflectionUtils.setFieldValue(target, "monitorExecutionListenerManager", monitorExecutionListenerManager);
+        ReflectionUtils.setFieldValue(target, "shutdownListenerManager", shutdownListenerManager);
+        ReflectionUtils.setFieldValue(target, "triggerListenerManager", triggerListenerManager);
+        ReflectionUtils.setFieldValue(target, "dependencyListenerManager", dependencyListenerManager);
+        ReflectionUtils.setFieldValue(target, "rescheduleListenerManager", rescheduleListenerManager);
+        ReflectionUtils.setFieldValue(target, "guaranteeListenerManager", guaranteeListenerManager);
+        ReflectionUtils.setFieldValue(target, "regCenterConnectionStateListener", regCenterConnectionStateListener);
     }
     
     @Test
@@ -107,6 +120,43 @@ class ListenerManagerTest {
         verify(rescheduleListenerManager).start();
         verify(guaranteeListenerManager).start();
         verify(jobNodeStorage).addConnectionStateListener(regCenterConnectionStateListener);
+    }
+    
+    @Test
+    void assertNotStartListenersWhenSchedulerIsReplacedBeforeStart() {
+        ListenerManager replacedListenerManager = new ListenerManager(null, "test_job", Collections.emptyList(), () -> false);
+        injectMocks(replacedListenerManager);
+        JobSystemException actual = assertThrows(JobSystemException.class, replacedListenerManager::startAllListeners);
+        assertThat(actual.getMessage(), is("The listeners of job are not started, as another scheduler of the job has replaced the one which starts them."));
+        verifyNoInteractions(electionListenerManager, shardingListenerManager, failoverListenerManager, monitorExecutionListenerManager, shutdownListenerManager, triggerListenerManager,
+                dependencyListenerManager, rescheduleListenerManager, guaranteeListenerManager, jobNodeStorage);
+    }
+    
+    @Test
+    void assertStopStartingListenersWhenSchedulerIsReplacedWhileListenerIsStarted() {
+        AtomicInteger checks = new AtomicInteger();
+        // The scheduler is the current one when the first listener is about to start, and it is replaced while the listener starts.
+        ListenerManager replacedListenerManager = new ListenerManager(null, "test_job", Collections.emptyList(), () -> 1 == checks.incrementAndGet());
+        injectMocks(replacedListenerManager);
+        assertThrows(JobSystemException.class, replacedListenerManager::startAllListeners);
+        verify(electionListenerManager).start();
+        verifyNoInteractions(shardingListenerManager, failoverListenerManager, monitorExecutionListenerManager, shutdownListenerManager, triggerListenerManager, dependencyListenerManager,
+                rescheduleListenerManager, guaranteeListenerManager, jobNodeStorage);
+    }
+    
+    @Test
+    void assertHandleListenerRegisteredAfterSchedulerIsReplacedWhileListenerIsStarted() {
+        AtomicInteger checks = new AtomicInteger();
+        ListenerManager replacedListenerManager = new ListenerManager(null, "test_job", Collections.emptyList(), () -> 1 == checks.incrementAndGet());
+        injectMocks(replacedListenerManager);
+        Runnable staleListenerHandler = mock(Runnable.class);
+        replacedListenerManager.setStaleListenerHandler(staleListenerHandler);
+        assertThrows(JobSystemException.class, replacedListenerManager::startAllListeners);
+        // The listener which was registered after the other scheduler took the listeners over is handled once it has been started.
+        InOrder inOrder = inOrder(electionListenerManager, staleListenerHandler);
+        inOrder.verify(electionListenerManager).start();
+        inOrder.verify(staleListenerHandler).run();
+        verifyNoInteractions(shardingListenerManager);
     }
     
     @Test

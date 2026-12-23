@@ -82,7 +82,7 @@ public final class ShardingListenerManager extends AbstractListenerManager {
             return;
         }
         ListenServersChangedJobListener serversListener = new ListenServersChangedJobListener();
-        serversListener.onChange(new DataChangedEvent(Type.ADDED, instanceNode.getInstancePath(jobInstance.getJobInstanceId()), ""));
+        serversListener.onChange(new DataChangedEvent(Type.ADDED, jobNodePath.getFullPath(instanceNode.getInstancePath(jobInstance.getJobInstanceId())), ""));
         serversListener.onChange(new DataChangedEvent(Type.UPDATED, jobNodePath.getFullPath(serverNode.getServerNode(jobInstance.getServerIp())), ""));
         CoordinatorRegistryCenter regCenter = JobRegistry.getInstance().getRegCenter(jobName);
         String configPath = jobNodePath.getConfigNodePath();

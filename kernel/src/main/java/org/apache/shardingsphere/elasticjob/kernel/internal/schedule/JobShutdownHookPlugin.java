@@ -111,6 +111,7 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
             if (null == regCenter) {
                 return;
             }
+            // Each removal is tried on its own, so that a failing one does not keep the other from running.
             try {
                 LeaderService leaderService = new LeaderService(regCenter, jobName);
                 // The registry center call can notify a listener which creates a new scheduler of the job, so the ownership is checked again.
@@ -120,14 +121,20 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
                     }
                     leaderService.removeLeader();
                 }
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                // Quartz stops shutting the scheduler down if a plugin of it fails, and its listeners are not notified. The nodes are ephemeral.
+                log.error("Failed to remove the leader of job '{}' from the registry center.", jobName, ex);
+            }
+            try {
                 if (isCurrentScheduler()) {
                     new InstanceService(regCenter, jobName).removeInstance();
                 }
                 // CHECKSTYLE:OFF
             } catch (final RuntimeException ex) {
                 // CHECKSTYLE:ON
-                // Quartz stops shutting the scheduler down if a plugin of it fails, and its listeners are not notified. The nodes are ephemeral.
-                log.error("Failed to remove the leader and the instance of job '{}' from the registry center.", jobName, ex);
+                log.error("Failed to remove the instance of job '{}' from the registry center.", jobName, ex);
             }
         }
     }

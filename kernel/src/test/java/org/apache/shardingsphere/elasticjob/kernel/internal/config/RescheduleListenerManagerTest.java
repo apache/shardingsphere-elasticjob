@@ -37,6 +37,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -150,6 +151,18 @@ class RescheduleListenerManagerTest {
         rescheduleListenerManager.replayChanges();
         verify(jobScheduleController, never()).rescheduleJob(ArgumentMatchers.any());
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertNotReplayCronSettingWhenRegistryCenterOfJobIsReleased() {
+        JobRegistry.getInstance().shutdown("test_job");
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        try {
+            assertDoesNotThrow(rescheduleListenerManager::replayChanges);
+            verify(jobScheduleController, never()).rescheduleJob(ArgumentMatchers.any());
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
     }
     
     private JobConfiguration captureRescheduledJobConfiguration() {

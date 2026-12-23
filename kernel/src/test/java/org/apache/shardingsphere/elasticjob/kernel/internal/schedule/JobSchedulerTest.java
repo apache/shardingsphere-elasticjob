@@ -30,17 +30,23 @@ import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.TestDistribu
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.MockedConstruction;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.quartz.JobExecutionContext;
+import org.quartz.ListenerManager;
 import org.quartz.Scheduler;
+import org.quartz.SchedulerContext;
 import org.quartz.SchedulerException;
+import org.quartz.SchedulerListener;
 import org.quartz.impl.SchedulerRepository;
 import org.quartz.impl.StdSchedulerFactory;
 import org.quartz.listeners.JobListenerSupport;
+import org.quartz.simpl.SimpleThreadPool;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -50,17 +56,22 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalLong;
+import java.util.Properties;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -82,6 +93,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -1154,6 +1166,354 @@ class JobSchedulerTest {
             }
             verify(newer, atLeastOnce()).stop();
         }
+    }
+    
+    @Test
+    void assertShutDownReplacedSchedulerOfJobTypeWhenNewerSchedulerIsCreated() throws SchedulerException {
+        stubJobConfiguration("typed_replace_job");
+        JobScheduler oldScheduler = new JobScheduler(regCenter, "FOO", createJobConfiguration("typed_replace_job"));
+        Scheduler oldQuartzScheduler = quartzSchedulersOf("typed_replace_job").get(0);
+        JobScheduler newScheduler = new JobScheduler(regCenter, "FOO", createJobConfiguration("typed_replace_job"));
+        try {
+            // The replaced scheduler is shut down by the one which replaces it, the same as a scheduler of a job class is.
+            assertTrue(oldQuartzScheduler.isShutdown());
+            assertTrue(oldScheduler.getJobScheduleController().isShutdownStarted());
+            assertFalse(newScheduler.getJobScheduleController().isShutdownStarted());
+            assertFalse(newScheduler.getJobScheduleController().isSuperseded());
+            assertSame(newScheduler.getJobScheduleController(), JobRegistry.getInstance().getJobScheduleController("typed_replace_job"));
+        } finally {
+            newScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertReleaseListenersWhenSchedulerOfJobTypeFailsToStart() throws SchedulerException {
+        stubJobConfiguration("typed_leak_job");
+        TestDistributeOnceElasticJobListener listener = new TestDistributeOnceElasticJobListener();
+        // The construction fails after its Quartz scheduler is created and registered, when it adds the cache data of the job.
+        doThrow(new IllegalStateException("Registry center is unavailable.")).when(regCenter).addCacheData("/typed_leak_job");
+        assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, "FOO", createJobConfiguration("typed_leak_job"), Collections.singletonList(listener)));
+        assertTrue(quartzSchedulersOf("typed_leak_job").isEmpty(), "The Quartz scheduler of the failed construction stays registered.");
+        assertNull(JobRegistry.getInstance().getJobScheduleController("typed_leak_job"));
+        // Nothing uses the listener any more, so it is released, and another job can bind it.
+        assertThat(DistributeOnceListenerBinder.bind("other_typed_leak_job", Collections.<ElasticJobListener>singletonList(listener),
+                new GuaranteeService(regCenter, "other_typed_leak_job")).size(), is(1));
+        DistributeOnceListenerBinder.release("other_typed_leak_job", Collections.<ElasticJobListener>singletonList(listener));
+    }
+    
+    @Test
+    void assertKeepRestoredSchedulerWhenFailedSchedulerIsReplacedByAnotherFailedOne() throws SchedulerException {
+        stubJobConfiguration("double_failure_job");
+        AtomicBoolean creatingFailingNewer = new AtomicBoolean();
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            if (creatingFailingNewer.getAndSet(false)) {
+                // A newer scheduler starts while the new one starts, and it fails at its first listener, so the scheduler which the new one replaces is restored.
+                // The new one fails afterwards, and the scheduler which is registered then is not the one it replaced while it started.
+                failNextWatch.set(true);
+                assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("double_failure_job")));
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("double_failure_job"));
+        creatingFailingNewer.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("double_failure_job")));
+            // The old scheduler is the one which runs the job, so the failed ones do not shut it down.
+            assertSame(oldScheduler.getJobScheduleController(), JobRegistry.getInstance().getJobScheduleController("double_failure_job"));
+            assertFalse(oldScheduler.getJobScheduleController().isShutdownStarted());
+            assertFalse(oldScheduler.getJobScheduleController().isSuperseded());
+            assertThat(quartzSchedulersOf("double_failure_job").size(), is(1));
+            assertTrue(hasRunningQuartzScheduler("double_failure_job"));
+        } finally {
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertReportFailureToDiscardFailedSchedulerAsSuppressedOfStartFailure() {
+        stubJobConfiguration("suppressed_job");
+        AtomicBoolean failNextWatch = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        // The registry state of the failed scheduler is released as it is discarded, which fails.
+        doThrow(new IllegalStateException("The cache cannot be evicted.")).when(regCenter).evictCacheData("/suppressed_job");
+        IllegalStateException actual = assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("suppressed_job")));
+        // The failure which made the start fail is the one which is reported, and the failure to discard the failed scheduler is attached to it.
+        assertThat(actual.getMessage(), is("Registry center is unavailable."));
+        assertThat(actual.getSuppressed().length, is(1));
+        assertThat(actual.getSuppressed()[0].getMessage(), is("The cache cannot be evicted."));
+        assertNull(JobRegistry.getInstance().getJobScheduleController("suppressed_job"));
+    }
+    
+    @Test
+    void assertKeepRestoredSchedulerWhenDeliveringRegistryStateToItFails() throws SchedulerException {
+        stubJobConfiguration("replay_failure_job");
+        String leaderPath = "/replay_failure_job/leader/election/instance";
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        AtomicBoolean newSchedulerFailed = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                newSchedulerFailed.set(true);
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        // The registry state is delivered to the restored scheduler by reading the leader, which fails once the new scheduler has failed.
+        lenient().doAnswer(invocation -> {
+            if (newSchedulerFailed.get()) {
+                throw new RegException(new IllegalStateException("Registry center is unavailable."));
+            }
+            return null;
+        }).when(regCenter).get(leaderPath);
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("replay_failure_job"));
+        failNextWatch.set(true);
+        try {
+            IllegalStateException actual = assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("replay_failure_job")));
+            // The failure to deliver the state is only logged, so the failure which made the start fail is the one which is reported, and the scheduler is kept.
+            assertThat(actual.getMessage(), is("Registry center is unavailable."));
+            assertThat(actual.getSuppressed().length, is(0));
+            verify(regCenter, atLeastOnce()).get(leaderPath);
+            assertSame(oldScheduler.getJobScheduleController(), JobRegistry.getInstance().getJobScheduleController("replay_failure_job"));
+            assertFalse(oldScheduler.getJobScheduleController().isShutdownStarted());
+            assertTrue(hasRunningQuartzScheduler("replay_failure_job"));
+        } finally {
+            newSchedulerFailed.set(false);
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertKeepRestoredSchedulerWhenTriggeringVetoedExecutionAgainFails() throws SchedulerException {
+        stubJobConfiguration("trigger_again_job");
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("trigger_again_job"));
+        JobScheduleController oldController = oldScheduler.getJobScheduleController();
+        Scheduler quartzScheduler = (Scheduler) ReflectionUtils.getFieldValue(oldController, "scheduler");
+        // An execution of the replaced scheduler is vetoed while the new one starts, and the replaced scheduler cannot trigger it again.
+        oldController.markFireVetoed();
+        Scheduler unavailableQuartzScheduler = mock(Scheduler.class);
+        when(unavailableQuartzScheduler.isShutdown()).thenThrow(new SchedulerException("Quartz scheduler is unavailable."));
+        ReflectionUtils.setFieldValue(oldController, "scheduler", unavailableQuartzScheduler);
+        failNextWatch.set(true);
+        try {
+            IllegalStateException actual = assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("trigger_again_job")));
+            // The failure to trigger the execution again is only logged, so the failure which made the start fail is the one which is reported.
+            assertThat(actual.getMessage(), is("Registry center is unavailable."));
+            assertThat(actual.getSuppressed().length, is(0));
+            verify(unavailableQuartzScheduler, atLeastOnce()).isShutdown();
+            assertFalse(oldController.takeFireVetoed());
+            assertSame(oldController, JobRegistry.getInstance().getJobScheduleController("trigger_again_job"));
+        } finally {
+            ReflectionUtils.setFieldValue(oldController, "scheduler", quartzScheduler);
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertCreateNewSchedulerWhenReplacedSchedulerFailsToShutDown() {
+        stubJobConfiguration("replaced_failure_job");
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("replaced_failure_job"));
+        AtomicInteger shutdowns = new AtomicInteger();
+        oldScheduler.getJobScheduleController().setOwnerShutdown(() -> {
+            shutdowns.incrementAndGet();
+            throw new IllegalStateException("The scheduler cannot be shut down.");
+        });
+        JobScheduler newScheduler = assertDoesNotThrow(() -> new JobScheduler(regCenter, fooJob, createJobConfiguration("replaced_failure_job")));
+        try {
+            // The failure to shut the replaced scheduler down is only logged, as the new scheduler runs the job anyway.
+            assertThat(shutdowns.get(), is(1));
+            assertSame(newScheduler.getJobScheduleController(), JobRegistry.getInstance().getJobScheduleController("replaced_failure_job"));
+            assertFalse(newScheduler.getJobScheduleController().isSuperseded());
+        } finally {
+            newScheduler.shutdown();
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertShutDownSchedulerWhichIsReplacedWhileItsStartIsOver() throws SchedulerException {
+        stubJobConfiguration("late_replaced_job");
+        AtomicBoolean creatingNewer = new AtomicBoolean();
+        AtomicReference<JobScheduler> newer = new AtomicReference<>();
+        // A newer scheduler registers while the scheduler removes the offline servers, which is after the last time it checks that it is the current one.
+        lenient().doAnswer(invocation -> {
+            if ("/late_replaced_job/instances".equals(invocation.getArgument(0)) && creatingNewer.compareAndSet(false, true)) {
+                newer.set(new JobScheduler(regCenter, fooJob, createJobConfiguration("late_replaced_job")));
+            }
+            return Collections.emptyList();
+        }).when(regCenter).getChildrenKeys(anyString());
+        JobScheduler replaced = new JobScheduler(regCenter, fooJob, createJobConfiguration("late_replaced_job"));
+        try {
+            assertNotNull(newer.get());
+            // The newer scheduler could not shut the scheduler down while it started, so it shuts itself down once its start is over, and the newer one runs the job.
+            assertTrue(replaced.getJobScheduleController().isShutdownStarted());
+            assertFalse(newer.get().getJobScheduleController().isShutdownStarted());
+            assertSame(newer.get().getJobScheduleController(), JobRegistry.getInstance().getJobScheduleController("late_replaced_job"));
+            assertThat(quartzSchedulersOf("late_replaced_job").size(), is(1));
+            assertTrue(hasRunningQuartzScheduler("late_replaced_job"));
+        } finally {
+            if (null != newer.get()) {
+                newer.get().shutdown();
+            }
+            replaced.shutdown();
+        }
+    }
+    
+    @Test
+    void assertReportStartFailureWhenFailedSchedulerCannotBeShutDown() throws SchedulerException {
+        stubJobConfiguration("failed_shutdown_job");
+        doThrow(new IllegalStateException("Registry center is unavailable.")).when(regCenter).addCacheData("/failed_shutdown_job");
+        Scheduler quartzScheduler = mock(Scheduler.class);
+        when(quartzScheduler.getContext()).thenReturn(new SchedulerContext());
+        when(quartzScheduler.getListenerManager()).thenReturn(mock(ListenerManager.class));
+        doThrow(new SchedulerException("Quartz scheduler cannot be shut down.")).when(quartzScheduler).shutdown(false);
+        try (MockedConstruction<StdSchedulerFactory> ignored = mockConstruction(StdSchedulerFactory.class, (factory, context) -> when(factory.getScheduler()).thenReturn(quartzScheduler))) {
+            IllegalStateException actual = assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("failed_shutdown_job")));
+            // The failure to shut the failed scheduler down is only logged, so the failure which made the start fail is the one which is reported.
+            assertThat(actual.getMessage(), is("Registry center is unavailable."));
+            assertThat(actual.getSuppressed().length, is(0));
+        }
+        verify(quartzScheduler).shutdown(false);
+    }
+    
+    @Test
+    void assertReportConfigurationFailureWhenUnconfiguredQuartzSchedulerCannotBeShutDown() throws SchedulerException {
+        stubJobConfiguration("config_shutdown_fail_job");
+        Scheduler quartzScheduler = mock(Scheduler.class);
+        SchedulerException configurationFailure = new SchedulerException("Quartz scheduler is unavailable.");
+        when(quartzScheduler.getContext()).thenThrow(configurationFailure);
+        doThrow(new SchedulerException("Quartz scheduler cannot be shut down.")).when(quartzScheduler).shutdown();
+        try (MockedConstruction<StdSchedulerFactory> ignored = mockConstruction(StdSchedulerFactory.class, (factory, context) -> when(factory.getScheduler()).thenReturn(quartzScheduler))) {
+            JobSystemException actual = assertThrows(JobSystemException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("config_shutdown_fail_job")));
+            // The failure to shut the Quartz scheduler down is only logged, so the failure to configure it is the one which is reported.
+            assertSame(configurationFailure, actual.getCause());
+        }
+        verify(quartzScheduler).shutdown();
+    }
+    
+    @Test
+    void assertKeepInstanceAndLeaderWhenQuartzSchedulerWhichIsShutDownHasNoScheduleControllerYet() throws SchedulerException {
+        stubJobConfiguration("no_controller_job");
+        Properties quartzProps = new Properties();
+        quartzProps.put("org.quartz.threadPool.class", SimpleThreadPool.class.getName());
+        quartzProps.put("org.quartz.threadPool.threadCount", "1");
+        quartzProps.put("org.quartz.scheduler.instanceName", "no_controller_job_" + UUID.randomUUID());
+        quartzProps.put("org.quartz.plugin.shutdownhook.class", JobShutdownHookPlugin.class.getName());
+        quartzProps.put("org.quartz.plugin.shutdownhook.cleanShutdown", Boolean.TRUE.toString());
+        Scheduler quartzScheduler = spy(new StdSchedulerFactory(quartzProps).getScheduler());
+        List<Boolean> answersOfRegisteredCheck = new CopyOnWriteArrayList<>();
+        // The Quartz scheduler fails to be configured after the scheduler has put its context, so it is shut down before the scheduler has a schedule controller.
+        // The check which the shutdown plugin uses to tell whether the scheduler is registered for the job is recorded, to see what it answers.
+        doAnswer(invocation -> {
+            SchedulerContext context = quartzScheduler.getContext();
+            BooleanSupplier isRegistered = (BooleanSupplier) context.get(JobShutdownHookPlugin.CURRENT_SCHEDULER_CONTEXT_KEY);
+            context.put(JobShutdownHookPlugin.CURRENT_SCHEDULER_CONTEXT_KEY, (BooleanSupplier) () -> {
+                boolean result = isRegistered.getAsBoolean();
+                answersOfRegisteredCheck.add(result);
+                return result;
+            });
+            throw new SchedulerException("Quartz scheduler is unavailable.");
+        }).when(quartzScheduler).getListenerManager();
+        try (MockedConstruction<StdSchedulerFactory> ignored = mockConstruction(StdSchedulerFactory.class, (factory, context) -> when(factory.getScheduler()).thenReturn(quartzScheduler))) {
+            assertThrows(JobSystemException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("no_controller_job")));
+        } finally {
+            quartzScheduler.shutdown();
+        }
+        assertTrue(quartzScheduler.isShutdown());
+        // A scheduler without a schedule controller is not registered for the job, so the shutdown plugin keeps the instance and the leader, which another scheduler may own.
+        assertFalse(answersOfRegisteredCheck.isEmpty());
+        assertFalse(answersOfRegisteredCheck.contains(true));
+        verify(regCenter, never()).remove(anyString());
+        verify(regCenter, never()).get("/no_controller_job/leader/election/instance");
+    }
+    
+    @Test
+    void assertNotReleaseResourcesAgainWhenShutdownStartsWhileRemoteShutdownWaitsForJobLock() throws SchedulerException, InterruptedException {
+        stubJobConfiguration("remote_race_job");
+        JobScheduler scheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("remote_race_job"));
+        SchedulerListener remoteShutdownListener = findRemoteShutdownListener(quartzSchedulersOf("remote_race_job").get(0));
+        Thread remoteShutdown = new Thread(remoteShutdownListener::schedulerShutdown, "remote-shutdown");
+        try (JobRegistry.JobLock jobLock = JobRegistry.getInstance().acquireJobLock("remote_race_job")) {
+            ReentrantLock lock = (ReentrantLock) ReflectionUtils.getFieldValue(jobLock, "lock");
+            remoteShutdown.start();
+            // The Quartz scheduler is shut down by others, and the scheduler is not shut down yet, so the resources are released, which waits for the job lock.
+            Awaitility.await().atMost(10, TimeUnit.SECONDS).until(() -> lock.hasQueuedThread(remoteShutdown));
+            scheduler.shutdown();
+        }
+        remoteShutdown.join(10000L);
+        assertFalse(remoteShutdown.isAlive());
+        // The shutdown has released the resources while the remote shutdown waited, so the remote shutdown does not release them again.
+        verify(regCenter, times(1)).removeConnStateListener("/remote_race_job");
+    }
+    
+    @Test
+    void assertNotReleaseResourcesWhenShutdownAfterLastFireStartsWhileRemoteShutdownWaitsForJobLock() throws SchedulerException, InterruptedException {
+        stubJobConfiguration("remote_last_fire_job");
+        JobScheduler scheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("remote_last_fire_job"));
+        SchedulerListener remoteShutdownListener = findRemoteShutdownListener(quartzSchedulersOf("remote_last_fire_job").get(0));
+        Thread remoteShutdown = new Thread(remoteShutdownListener::schedulerShutdown, "remote-shutdown");
+        try (JobRegistry.JobLock jobLock = JobRegistry.getInstance().acquireJobLock("remote_last_fire_job")) {
+            ReentrantLock lock = (ReentrantLock) ReflectionUtils.getFieldValue(jobLock, "lock");
+            remoteShutdown.start();
+            // The Quartz scheduler is shut down by others, and the scheduler is not shutting down yet, so the resources are released, which waits for the job lock.
+            Awaitility.await().atMost(10, TimeUnit.SECONDS).until(() -> lock.hasQueuedThread(remoteShutdown));
+            // The scheduler starts to shut down after its last fire meanwhile, and the shutdown which follows releases the resources.
+            ReflectionUtils.setFieldValue(scheduler, "shuttingDownAfterLastFire", true);
+        }
+        remoteShutdown.join(10000L);
+        assertFalse(remoteShutdown.isAlive());
+        verify(regCenter, never()).removeConnStateListener("/remote_last_fire_job");
+        scheduler.shutdown();
+        verify(regCenter, times(1)).removeConnStateListener("/remote_last_fire_job");
+    }
+    
+    @Test
+    void assertNotShutDownStartingSchedulerWhenSchedulerCreatedMeanwhileFailsToStart() throws SchedulerException {
+        stubJobConfiguration("starting_job");
+        AtomicBoolean armed = new AtomicBoolean(true);
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        AtomicInteger shutdownsOfStarting = new AtomicInteger();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            if (armed.getAndSet(false)) {
+                // A newer scheduler is created from a callback of the registry center while the first one starts, and the newer one fails to start.
+                JobRegistry.getInstance().getJobScheduleController("starting_job").setOwnerShutdown(shutdownsOfStarting::incrementAndGet);
+                failNextWatch.set(true);
+                assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("starting_job")));
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        assertThrows(JobSystemException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("starting_job")));
+        // The scheduler which was starting cannot be shut down by the scheduler which replaced it, as its own start is not over, so it is not.
+        assertThat(shutdownsOfStarting.get(), is(0));
+        assertNull(JobRegistry.getInstance().getJobScheduleController("starting_job"));
+        assertFalse(hasRunningQuartzScheduler("starting_job"));
+    }
+    
+    private SchedulerListener findRemoteShutdownListener(final Scheduler quartzScheduler) throws SchedulerException {
+        for (SchedulerListener each : quartzScheduler.getListenerManager().getSchedulerListeners()) {
+            if (JobScheduler.class == each.getClass().getEnclosingClass()) {
+                return each;
+            }
+        }
+        throw new AssertionError("The scheduler listener of the job scheduler is not found.");
     }
     
     private JobConfiguration createJobConfiguration(final String jobName) {

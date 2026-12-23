@@ -33,6 +33,7 @@ import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent.Type;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -42,10 +43,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -89,6 +93,11 @@ class FailoverListenerManagerTest {
         ReflectionUtils.setFieldValue(failoverListenerManager, "instanceService", instanceService);
         ReflectionUtils.setFieldValue(failoverListenerManager, "executionService", executionService);
         ReflectionUtils.setFieldValue(failoverListenerManager, "instanceNode", instanceNode);
+    }
+    
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -223,5 +232,49 @@ class FailoverListenerManagerTest {
     void assertLegacyCrashedRunningItemListenerWhenJobInstanceAbsent() {
         failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "", ""));
         verifyNoInteractions(instanceNode);
+    }
+    
+    @Test
+    void assertReplayChangesWhenJobIsShutdown() {
+        JobRegistry.getInstance().shutdown("test_job");
+        failoverListenerManager.replayChanges();
+        verifyNoInteractions(configService, failoverService, instanceService, shardingService, executionService);
+    }
+    
+    @Test
+    void assertReplayChangesWhenFailoverIsDisabled() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(false).build());
+        failoverListenerManager.replayChanges();
+        verifyNoInteractions(failoverService, instanceService, shardingService, executionService);
+    }
+    
+    @Test
+    void assertReplayChangesWhenConfigurationIsRemoved() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenThrow(new JobConfigurationException("Job configuration not found"));
+        failoverListenerManager.replayChanges();
+        verifyNoInteractions(failoverService, instanceService, shardingService, executionService);
+    }
+    
+    @Test
+    void assertReplayChangesFailsOverOnlyInstanceWhichCrashedWhileListenerWasRemoved() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        // The local instance and a registered instance own sharding items too, but only the instance whose node is removed has crashed.
+        when(instanceService.getRegisteredJobInstanceIds()).thenReturn(new HashSet<>(Arrays.asList("127.0.0.1@-@0", "127.0.0.1@-@2")));
+        when(failoverService.getOwnerJobInstanceIds()).thenReturn(new LinkedHashSet<>(Arrays.asList("127.0.0.1@-@0", "127.0.0.1@-@1", "127.0.0.1@-@2")));
+        when(shardingService.getCrashedShardingItems("127.0.0.1@-@1")).thenReturn(Arrays.asList(0, 2));
+        failoverListenerManager.replayChanges();
+        verify(failoverService).setCrashedFailoverFlag(0);
+        verify(failoverService).setCrashedFailoverFlag(2);
+        verify(failoverService, times(2)).failoverIfNecessary();
+        verify(failoverService, never()).getFailoveringItems("127.0.0.1@-@0");
+        verify(failoverService, never()).getFailoveringItems("127.0.0.1@-@2");
+        verify(shardingService, never()).getCrashedShardingItems("127.0.0.1@-@0");
+        verify(shardingService, never()).getCrashedShardingItems("127.0.0.1@-@2");
     }
 }

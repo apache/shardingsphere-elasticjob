@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Arrays;
@@ -43,13 +44,19 @@ import java.util.OptionalLong;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -233,5 +240,45 @@ class RegistryCenterConnectionStateListenerTest {
         }
         verify(instanceService, never()).persistOnline();
         verify(jobScheduleController, never()).resumeJob();
+    }
+    
+    @Test
+    void assertNotDeliverConnectionStateWhenScheduleControllerIsNotRegisteredYetWhileJobIsRegistered() {
+        JobRegistry jobRegistry = mockJobRegistryWhichDeliversAtOnce();
+        try (MockedStatic<JobRegistry> mockedJobRegistry = mockStatic(JobRegistry.class)) {
+            mockedJobRegistry.when(JobRegistry::getInstance).thenReturn(jobRegistry);
+            // The schedule controller is read before the scheduler of the job is registered, and the job is registered when it is checked, so there is nothing to deliver to.
+            regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        }
+        verify(jobRegistry).markRegistryCenterReconnected("test_job");
+        verify(jobRegistry).getJobScheduleController("test_job");
+        verifyNoInteractions(instanceService, serverService, executionService, configService, shardingService);
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertNotPersistInstanceWhenJobIsShutDownAfterConnectionStateIsDelivered() {
+        JobRegistry jobRegistry = mockJobRegistryWhichDeliversAtOnce();
+        // The job is not shut down when the connection state arrives and is delivered, and it is shut down when the instance is persisted under the job lock.
+        when(jobRegistry.isShutdown("test_job")).thenReturn(false, false, true);
+        when(jobRegistry.getJobScheduleController("test_job")).thenReturn(jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        try (MockedStatic<JobRegistry> mockedJobRegistry = mockStatic(JobRegistry.class)) {
+            mockedJobRegistry.when(JobRegistry::getInstance).thenReturn(jobRegistry);
+            regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        }
+        verify(instanceService, never()).persistOnline();
+        verify(serverService).persistOnlineIfAbsent(true);
+        verify(jobScheduleController).resumeJob();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    private JobRegistry mockJobRegistryWhichDeliversAtOnce() {
+        JobRegistry result = mock(JobRegistry.class);
+        doAnswer(invocation -> {
+            invocation.<Runnable>getArgument(1).run();
+            return null;
+        }).when(result).deliverWhenJobLockReleased(eq("test_job"), any(Runnable.class));
+        return result;
     }
 }

@@ -45,6 +45,8 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -141,12 +143,12 @@ class ShutdownListenerManagerTest {
         removeLocalInstance();
         verify(schedulerFacade, times(0)).shutdownInstance();
         getShutdownConfirmation().run();
-        verify(schedulerFacade).shutdownInstance(ArgumentMatchers.any());
+        verify(schedulerFacade).shutdownInstance(jobScheduleController);
     }
     
     @Test
     void assertKeepLocalInstanceWhenAnotherSchedulerOfJobIsCurrent() {
-        final JobScheduleController otherJobScheduleController = org.mockito.Mockito.mock(JobScheduleController.class);
+        final JobScheduleController otherJobScheduleController = mock(JobScheduleController.class);
         AtomicReference<JobScheduleController> currentController = new AtomicReference<>(jobScheduleController);
         ReflectionUtils.setFieldValue(shutdownListenerManager, "currentController", (Supplier<JobScheduleController>) currentController::get);
         registerJob();
@@ -154,6 +156,39 @@ class ShutdownListenerManagerTest {
         currentController.set(otherJobScheduleController);
         getShutdownConfirmation().run();
         verify(schedulerFacade, times(0)).shutdownInstance(ArgumentMatchers.any());
+    }
+    
+    @Test
+    void assertKeepLocalInstanceWhenOwnerOfManagerIsReleasedBeforeConfirmation() {
+        AtomicReference<JobScheduleController> currentController = new AtomicReference<>(jobScheduleController);
+        ReflectionUtils.setFieldValue(shutdownListenerManager, "currentController", (Supplier<JobScheduleController>) currentController::get);
+        registerJob();
+        removeLocalInstance();
+        currentController.set(null);
+        getShutdownConfirmation().run();
+        // The removal of the instance is confirmed, but the scheduler which owns the manager is gone, so there is nothing to shut down.
+        verify(instanceService).isLocalJobInstanceExisted();
+        verify(schedulerFacade, never()).shutdownInstance(ArgumentMatchers.any());
+    }
+    
+    @Test
+    void assertNotConfirmRemovalOfLocalInstanceWhenManagerHasNoOwner() {
+        ReflectionUtils.setFieldValue(shutdownListenerManager, "currentController", (Supplier<JobScheduleController>) () -> null);
+        registerJob();
+        removeLocalInstance();
+        verifyNoInteractions(confirmationScheduler);
+        verify(schedulerFacade, never()).shutdownInstance(ArgumentMatchers.any());
+    }
+    
+    @Test
+    void assertNotConfirmRemovalOfLocalInstanceWhenAnotherSchedulerOfJobIsCurrent() {
+        JobScheduleController otherJobScheduleController = mock(JobScheduleController.class);
+        ReflectionUtils.setFieldValue(shutdownListenerManager, "currentController", (Supplier<JobScheduleController>) () -> otherJobScheduleController);
+        registerJob();
+        removeLocalInstance();
+        // The scheduler which owns the manager is not the one which is registered for the job, so it does not shut the job instance down.
+        verifyNoInteractions(confirmationScheduler);
+        verify(schedulerFacade, never()).shutdownInstance(ArgumentMatchers.any());
     }
     
     @Test

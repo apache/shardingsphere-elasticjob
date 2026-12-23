@@ -71,6 +71,7 @@ import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
@@ -83,6 +84,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -116,6 +118,17 @@ class JobScheduleControllerTest {
     @BeforeEach
     void setUp() {
         jobScheduleController = new JobScheduleController(scheduler, jobDetail, "test_job_Trigger");
+    }
+    
+    @Test
+    void assertDefaultCallbacksOfNewControllerDoNothing() {
+        // A controller which no scheduler has set up has nothing to start, replay or shut down, and it is not shut down by calling them.
+        assertDoesNotThrow(jobScheduleController::startListeners);
+        assertDoesNotThrow(jobScheduleController::replayListenersState);
+        assertDoesNotThrow(jobScheduleController::shutdownOwner);
+        assertFalse(jobScheduleController.isShutdownStarted());
+        assertFalse(jobScheduleController.isSuperseded());
+        verifyNoInteractions(scheduler, jobDetail);
     }
     
     @Test

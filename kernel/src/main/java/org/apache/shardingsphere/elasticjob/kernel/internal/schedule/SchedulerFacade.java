@@ -23,7 +23,6 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceSer
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
-import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 
 import java.util.function.BooleanSupplier;
 
@@ -129,14 +128,23 @@ public final class SchedulerFacade {
         JobRegistry.getInstance().shutdown(jobName, jobScheduleController, this::removeLeaderAndInstance, shutdownController);
     }
     
+    // Each removal is tried on its own, so that a failing one does not keep the other from running. A failure is only logged, as the job is released whatever happens.
     private void removeLeaderAndInstance() {
         try {
             if (leaderService.isLeader()) {
                 leaderService.removeLeader();
             }
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to remove the leader of job '{}' while shutting it down.", jobName, ex);
+        }
+        try {
             instanceService.removeInstance();
-        } catch (final RegException ex) {
-            log.warn("Failed to remove the leader and the instance of job '{}' while shutting it down.", jobName, ex);
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to remove the instance of job '{}' while shutting it down.", jobName, ex);
         }
     }
 }

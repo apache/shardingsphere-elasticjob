@@ -22,7 +22,12 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.OptionalLong;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -177,5 +182,116 @@ class JobRegistryTest {
         JobRegistry.getInstance().registerJob("test_job_for_job_not_shutdown", jobScheduleController);
         JobRegistry.getInstance().addJobInstance("test_job_for_job_not_shutdown", new JobInstance("127.0.0.1@-@0"));
         assertFalse(JobRegistry.getInstance().isShutdown("test_job_for_job_not_shutdown"));
+    }
+    
+    @Test
+    void assertRegisterSameJobScheduleControllerAgainDoesNotSupersedeIt() {
+        String jobName = "test_job_for_register_same_controller";
+        JobScheduleController firstController = mock(JobScheduleController.class);
+        JobScheduleController secondController = mock(JobScheduleController.class);
+        JobRegistry.getInstance().registerJob(jobName, firstController);
+        JobRegistry.getInstance().registerJob(jobName, firstController);
+        verify(firstController, never()).markSuperseded();
+        JobRegistry.getInstance().registerJob(jobName, secondController);
+        assertThat(JobRegistry.getInstance().getJobScheduleController(jobName), is(secondController));
+        verify(firstController).markSuperseded();
+        verify(secondController, never()).markSuperseded();
+        JobRegistry.getInstance().shutdown(jobName);
+    }
+    
+    @Test
+    void assertDeliverWhenJobLockIsReleased() {
+        String jobName = "test_job_for_deferred_delivery";
+        AtomicInteger delivered = new AtomicInteger();
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobName)) {
+            JobRegistry.getInstance().deliverWhenJobLockReleased(jobName, delivered::incrementAndGet);
+            assertThat(delivered.get(), is(0));
+        }
+        assertThat(delivered.get(), is(1));
+    }
+    
+    @Test
+    void assertDeliverAtOnceWhenJobLockIsFree() {
+        AtomicInteger delivered = new AtomicInteger();
+        JobRegistry.getInstance().deliverWhenJobLockReleased("test_job_for_free_job_lock", delivered::incrementAndGet);
+        assertThat(delivered.get(), is(1));
+    }
+    
+    @Test
+    void assertDeliverAtOnceWhenJobLockIsNotHeldWhileItIsStillRegistered() {
+        String jobName = "test_job_for_unheld_job_lock";
+        JobRegistry.JobLock jobLock = JobRegistry.getInstance().acquireJobLock(jobName);
+        ReentrantLock lock = (ReentrantLock) ReflectionUtils.getFieldValue(jobLock, "lock");
+        // The holder has released the lock, and has not removed it from the registry yet, so nobody is left to run a delivery which is deferred to it.
+        lock.unlock();
+        AtomicInteger delivered = new AtomicInteger();
+        try {
+            JobRegistry.getInstance().deliverWhenJobLockReleased(jobName, delivered::incrementAndGet);
+            assertThat(delivered.get(), is(1));
+        } finally {
+            lock.lock();
+            jobLock.close();
+        }
+        assertThat(delivered.get(), is(1));
+    }
+    
+    @Test
+    void assertDeliveryWhichFailsDoesNotKeepOthersFromBeingDelivered() {
+        String jobName = "test_job_for_failed_delivery";
+        List<String> deliveries = new ArrayList<>(3);
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobName)) {
+            JobRegistry.getInstance().deliverWhenJobLockReleased(jobName, () -> deliveries.add("first"));
+            JobRegistry.getInstance().deliverWhenJobLockReleased(jobName, () -> {
+                deliveries.add("second");
+                throw new IllegalStateException("The delivery failed.");
+            });
+            JobRegistry.getInstance().deliverWhenJobLockReleased(jobName, () -> deliveries.add("third"));
+        }
+        // The failure does not reach the thread which releases the job lock, and the deliveries are made in the order they were deferred.
+        assertThat(deliveries, is(Arrays.asList("first", "second", "third")));
+    }
+    
+    @Test
+    void assertKeepNewSchedulerRegisteredByTaskBeforeShutdown() {
+        String jobName = "test_job_for_task_registers_scheduler";
+        JobScheduleController oldController = mock(JobScheduleController.class);
+        JobScheduleController newController = mock(JobScheduleController.class);
+        CoordinatorRegistryCenter regCenter = mock(CoordinatorRegistryCenter.class);
+        JobRegistry.getInstance().registerRegistryCenter(jobName, regCenter);
+        JobRegistry.getInstance().registerJob(jobName, oldController);
+        JobRegistry.getInstance().shutdown(jobName, oldController, () -> JobRegistry.getInstance().registerJob(jobName, newController));
+        assertThat(JobRegistry.getInstance().getJobScheduleController(jobName), is(newController));
+        assertThat(JobRegistry.getInstance().getRegCenter(jobName), is(regCenter));
+        verify(oldController, never()).shutdown();
+        verify(newController, never()).shutdown();
+        verify(regCenter, never()).evictCacheData("/" + jobName);
+        JobRegistry.getInstance().shutdown(jobName);
+    }
+    
+    @Test
+    void assertKeepNewSchedulerStateRegisteredWhileControllerIsShutdown() {
+        String jobName = "test_job_for_controller_shutdown";
+        JobScheduleController oldController = mock(JobScheduleController.class);
+        JobScheduleController newController = mock(JobScheduleController.class);
+        CoordinatorRegistryCenter regCenter = mock(CoordinatorRegistryCenter.class);
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@0");
+        JobRegistry.getInstance().registerRegistryCenter(jobName, regCenter);
+        JobRegistry.getInstance().registerJob(jobName, oldController);
+        JobRegistry.getInstance().addJobInstance(jobName, jobInstance);
+        JobRegistry.getInstance().setCurrentShardingTotalCount(jobName, 4);
+        JobRegistry.getInstance().markConnectionStateListenerRegistered(jobName);
+        // The controller is shut down outside the job lock, so a new scheduler of the job can register while it is shut down.
+        doAnswer(invocation -> {
+            JobRegistry.getInstance().registerJob(jobName, newController);
+            return null;
+        }).when(oldController).shutdown();
+        JobRegistry.getInstance().shutdown(jobName, oldController);
+        assertThat(JobRegistry.getInstance().getJobScheduleController(jobName), is(newController));
+        assertThat(JobRegistry.getInstance().getJobInstance(jobName), is(jobInstance));
+        assertThat(JobRegistry.getInstance().getCurrentShardingTotalCount(jobName), is(4));
+        assertTrue(JobRegistry.getInstance().isConnectionStateListenerRegistered(jobName));
+        verify(regCenter, never()).evictCacheData("/" + jobName);
+        verify(newController, never()).shutdown();
+        JobRegistry.getInstance().shutdown(jobName);
     }
 }

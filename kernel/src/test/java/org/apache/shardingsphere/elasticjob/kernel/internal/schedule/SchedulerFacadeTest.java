@@ -23,12 +23,22 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderServi
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.quartz.JobExecutionContext;
+import org.quartz.Trigger;
 
+import static org.hamcrest.CoreMatchers.nullValue;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -62,6 +72,11 @@ class SchedulerFacadeTest {
         ReflectionUtils.setFieldValue(schedulerFacade, "leaderService", leaderService);
         ReflectionUtils.setFieldValue(schedulerFacade, "shardingService", shardingService);
         ReflectionUtils.setFieldValue(schedulerFacade, "instanceService", instanceService);
+    }
+    
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -108,5 +123,57 @@ class SchedulerFacadeTest {
         schedulerFacade.shutdownInstance();
         verify(leaderService).removeLeader();
         verify(jobScheduleController).shutdown();
+    }
+    
+    @Test
+    void assertVetoJobExecutionOfReplacedScheduler() {
+        JobTriggerListener actual = schedulerFacade.newJobTriggerListener(() -> false);
+        assertTrue(actual.vetoJobExecution(mock(Trigger.class), mock(JobExecutionContext.class)));
+    }
+    
+    @Test
+    void assertNotVetoJobExecutionOfCurrentScheduler() {
+        JobTriggerListener actual = schedulerFacade.newJobTriggerListener(() -> true);
+        assertFalse(actual.vetoJobExecution(mock(Trigger.class), mock(JobExecutionContext.class)));
+    }
+    
+    @Test
+    void assertShutdownInstanceWhenRegistryCenterFails() {
+        when(leaderService.isLeader()).thenThrow(new RegException(new IllegalStateException("Registry center is unavailable.")));
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        // The leader and the instance are ephemeral, so the job is released even though they cannot be removed.
+        assertDoesNotThrow(() -> schedulerFacade.shutdownInstance());
+        verify(jobScheduleController).shutdown();
+        assertThat(JobRegistry.getInstance().getJobScheduleController("test_job"), nullValue());
+        assertTrue(JobRegistry.getInstance().isShutdown("test_job"));
+        verify(regCenter).evictCacheData("/test_job");
+        // The instance is removed although it cannot be told whether the job instance is the leader.
+        verify(instanceService).removeInstance();
+    }
+    
+    @Test
+    void assertShutdownInstanceRemovesInstanceWhenLeaderCannotBeRemoved() {
+        when(leaderService.isLeader()).thenReturn(true);
+        doThrow(new IllegalStateException("Registry center is unavailable.")).when(leaderService).removeLeader();
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        assertDoesNotThrow(() -> schedulerFacade.shutdownInstance());
+        // The instance which is left behind stays registered while the JVM is alive, and the others assign sharding items to it, so it is removed although the leader is not.
+        verify(instanceService).removeInstance();
+        verify(jobScheduleController).shutdown();
+        assertTrue(JobRegistry.getInstance().isShutdown("test_job"));
+    }
+    
+    @Test
+    void assertShutdownInstanceReleasesJobWhenInstanceCannotBeRemoved() {
+        doThrow(new IllegalStateException("Registry center is unavailable.")).when(instanceService).removeInstance();
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        // An exception which is not a RegException must not keep the job registered either.
+        assertDoesNotThrow(() -> schedulerFacade.shutdownInstance());
+        verify(jobScheduleController).shutdown();
+        assertThat(JobRegistry.getInstance().getJobScheduleController("test_job"), nullValue());
+        assertTrue(JobRegistry.getInstance().isShutdown("test_job"));
     }
 }

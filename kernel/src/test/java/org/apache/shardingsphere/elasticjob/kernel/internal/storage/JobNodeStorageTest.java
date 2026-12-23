@@ -40,8 +40,10 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -179,6 +181,13 @@ class JobNodeStorageTest {
     }
     
     @Test
+    void assertRemoveConnStateListener() {
+        jobNodeStorage.removeConnStateListener();
+        verify(regCenter).removeConnStateListener("/test_job");
+        verify(regCenter, never()).removeDataListeners(anyString());
+    }
+    
+    @Test
     void assertAddDataListener() {
         DataChangedEventListener listener = mock(DataChangedEventListener.class);
         String jobName = "test_job";
@@ -186,6 +195,13 @@ class JobNodeStorageTest {
         Executor executor = ListenerNotifierManager.getInstance().getJobNotifyExecutor(jobName);
         jobNodeStorage.addDataListener(listener);
         verify(regCenter).watch("/test_job", listener, executor);
+    }
+    
+    @Test
+    void assertRemoveDataListeners() {
+        jobNodeStorage.removeDataListeners();
+        verify(regCenter).removeDataListeners("/test_job");
+        verify(regCenter, never()).removeConnStateListener(anyString());
     }
     
     @Test

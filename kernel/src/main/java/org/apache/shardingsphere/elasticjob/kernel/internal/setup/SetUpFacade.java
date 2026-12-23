@@ -173,20 +173,25 @@ public final class SetUpFacade {
     
     // The listener which was registered after a newer scheduler took the listeners over is removed. The listeners of the job are removed by the path, so the
     // listeners of the scheduler which is registered now are started again, as they are removed as well. Nothing is left when no scheduler is registered.
-    // This runs under the job lock of the caller, and a failure is only logged, as the caller reports the takeover.
+    // This runs under the job lock of the caller, and a failure is only logged, as the caller reports the takeover. Each step is tried on its own, so that a failing
+    // one does not keep the others from running.
     private void removeStaleListeners() {
+        JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobName);
+        if (null == registered) {
+            logStaleListenersFailure(this::removeConnectionStateListener, "remove the connection state listener");
+            logStaleListenersFailure(() -> regCenter.removeDataListeners("/" + jobName), "remove the data listeners");
+        } else {
+            logStaleListenersFailure(registered::startListeners, "start the listeners of the registered scheduler");
+        }
+    }
+    
+    private void logStaleListenersFailure(final Runnable step, final String description) {
         try {
-            JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobName);
-            if (null == registered) {
-                removeConnectionStateListener();
-                regCenter.removeDataListeners("/" + jobName);
-            } else {
-                registered.startListeners();
-            }
+            step.run();
             // CHECKSTYLE:OFF
         } catch (final RuntimeException ex) {
             // CHECKSTYLE:ON
-            log.warn("Failed to remove the listeners of job '{}' which were registered after another scheduler took them over.", jobName, ex);
+            log.warn("Failed to {} of job '{}' after another scheduler took the listeners over.", description, jobName, ex);
         }
     }
     
@@ -205,15 +210,14 @@ public final class SetUpFacade {
         if (null == JobRegistry.getInstance().getJobInstance(jobName)) {
             return;
         }
-        try {
+        // Each removal is tried on its own, so that a failing one does not keep the other from running. The instance which is left behind is still registered
+        // while the JVM is alive, and the others would assign sharding items to it.
+        rollbackStep(() -> {
             if (leaderService.isLeader()) {
                 leaderService.removeLeader();
             }
-            instanceService.removeInstance();
-        } catch (final RegException ex) {
-            // The original failure is the one to report, so this one is only logged.
-            log.warn("Failed to remove the leader and the instance of job '{}' which failed to start.", jobName, ex);
-        }
+        }, "remove the leader");
+        rollbackStep(instanceService::removeInstance, "remove the instance");
     }
     
     // A scheduler which fails to start must not leave its listeners and its server status behind. The listeners of the job are shared by the schedulers of the job
@@ -254,7 +258,9 @@ public final class SetUpFacade {
     private void rollbackStep(final Runnable step, final String description) {
         try {
             step.run();
-        } catch (final RegException ex) {
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
             // The original failure is the one to report, so this one is only logged.
             log.warn("Failed to {} of job '{}' which failed to start.", description, jobName, ex);
         }
