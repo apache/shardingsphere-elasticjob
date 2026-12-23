@@ -368,6 +368,30 @@ class NacosRegistryCenterTest {
     }
     
     @Test
+    void assertEphemeralNodeIsRemovedWhenSessionClosesAfterCompareAndRemoveFailed() {
+        NacosRegistryCenter owner = createRegistryCenter(server.createClient());
+        assertTrue(owner.compareAndSet("/job/running/1", null, "instance-a", true));
+        // The node which another client writes stays with the session which created it, as on ZooKeeper, so the owner has to remove it when its session closes.
+        assertTrue(registryCenter.compareAndSet("/job/running/1", "instance-a", "instance-b", false));
+        assertFalse(owner.compareAndRemove("/job/running/1", "instance-a"));
+        owner.close();
+        assertFalse(registryCenter.isExisted("/job/running/1"));
+    }
+    
+    @Test
+    void assertEphemeralNodeWhichAnotherClientRemovedAndCreatedAgainStaysWhenSessionOfCreatorCloses() {
+        NacosRegistryCenter owner = createRegistryCenter(server.createClient());
+        NacosRegistryCenter taker = createRegistryCenter(server.createClient());
+        assertTrue(owner.compareAndSet("/job/running/1", null, "instance-a", true));
+        assertTrue(taker.compareAndRemove("/job/running/1", "instance-a"));
+        assertTrue(taker.compareAndSet("/job/running/1", null, "instance-b", true));
+        owner.close();
+        assertThat(registryCenter.getDirectly("/job/running/1"), is("instance-b"));
+        taker.close();
+        assertFalse(registryCenter.isExisted("/job/running/1"));
+    }
+    
+    @Test
     void assertCompareAndSetAndRemoveChangeNothingWhenClosed() {
         registryCenter.persist("/job/token", "1");
         registryCenter.close();

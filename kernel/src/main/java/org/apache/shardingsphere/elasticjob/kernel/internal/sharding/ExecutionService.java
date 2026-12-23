@@ -89,7 +89,9 @@ public final class ExecutionService {
      *
      * <p>
      * The node is set only over the value which the registry center holds when it is written, so a node which another job instance has written since it was
-     * read is not overwritten. A node which has been left behind by an earlier execution is overwritten, as it is read before.
+     * read is not overwritten. A node which has been left behind by an earlier execution is replaced. An ephemeral one is removed and created again, so that it
+     * belongs to the session of this job instance: a node which is written over stays with the session which created it on some registry centers, and it would go
+     * away with that session while this job instance runs the sharding item.
      * </p>
      *
      * @param item sharding item
@@ -100,7 +102,14 @@ public final class ExecutionService {
         String runningNode = ShardingNode.getRunningNode(item);
         String current = jobNodeStorage.getJobNodeDataDirectly(runningNode);
         // A running node is persistent when failover is enabled, so that it survives the session of the job instance, and ephemeral otherwise.
-        return jobNodeStorage.compareAndSetJobNode(runningNode, current, jobInstanceId, !configService.load(true).isFailover());
+        boolean ephemeral = !configService.load(true).isFailover();
+        if (ephemeral && null != current) {
+            // The removal does not have to succeed. The node which another job instance has written since it was read is kept, and the node is created below only if it is
+            // absent, so it is not overwritten, and a node which is gone is created.
+            jobNodeStorage.compareAndRemoveJobNode(runningNode, current);
+            current = null;
+        }
+        return jobNodeStorage.compareAndSetJobNode(runningNode, current, jobInstanceId, ephemeral);
     }
     
     /**

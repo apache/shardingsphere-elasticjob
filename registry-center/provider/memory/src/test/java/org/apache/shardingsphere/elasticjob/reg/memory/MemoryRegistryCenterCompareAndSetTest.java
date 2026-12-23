@@ -87,6 +87,21 @@ class MemoryRegistryCenterCompareAndSetTest {
     }
     
     @Test
+    void assertCompareAndSetEphemeralDoesNotMakeKeyWhichExistsEphemeral() {
+        registryCenter.persist("/job/token", "1");
+        // The ephemeral flag applies to a key which the call creates, as on ZooKeeper and Nacos, so the key which exists stays when the registry center is closed.
+        assertTrue(registryCenter.compareAndSet("/job/token", "1", "2", true));
+        registryCenter.close();
+        MemoryRegistryCenter another = new MemoryRegistryCenter(new MemoryConfiguration(namespace));
+        try {
+            another.init();
+            assertThat(another.getDirectly("/job/token"), is("2"));
+        } finally {
+            another.close();
+        }
+    }
+    
+    @Test
     void assertCompareAndRemoveOnlyWhenExpectedValueMatches() {
         registryCenter.persist("/job/running", "instance-a");
         assertFalse(registryCenter.compareAndRemove("/job/running", "instance-b"));

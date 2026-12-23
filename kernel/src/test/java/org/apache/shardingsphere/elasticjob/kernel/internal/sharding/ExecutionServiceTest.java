@@ -27,6 +27,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -44,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -95,6 +97,42 @@ class ExecutionServiceTest {
         // The running node which an earlier execution left behind is overwritten, as it is read before the write.
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@0");
         when(jobNodeStorage.compareAndSetJobNode("sharding/0/running", "127.0.0.1@-@0", "127.0.0.1@-@1", false)).thenReturn(true);
+        assertTrue(executionService.registerRunningNode(0, "127.0.0.1@-@1"));
+        // A persistent node does not belong to a session, so it is not removed.
+        verify(jobNodeStorage, never()).compareAndRemoveJobNode(any(), any());
+    }
+    
+    @Test
+    void assertRegisterRunningNodeWithoutFailoverReplacesNodeWhichIsLeftBehindByCreatingItAgain() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@0");
+        when(jobNodeStorage.compareAndRemoveJobNode("sharding/0/running", "127.0.0.1@-@0")).thenReturn(true);
+        when(jobNodeStorage.compareAndSetJobNode("sharding/0/running", null, "127.0.0.1@-@1", true)).thenReturn(true);
+        assertTrue(executionService.registerRunningNode(0, "127.0.0.1@-@1"));
+        // The node is created by this job instance, so that it belongs to its session, and does not go away with the session of the job instance which left it behind.
+        InOrder inOrder = inOrder(jobNodeStorage);
+        inOrder.verify(jobNodeStorage).compareAndRemoveJobNode("sharding/0/running", "127.0.0.1@-@0");
+        inOrder.verify(jobNodeStorage).compareAndSetJobNode("sharding/0/running", null, "127.0.0.1@-@1", true);
+        verify(jobNodeStorage, never()).compareAndSetJobNode("sharding/0/running", "127.0.0.1@-@0", "127.0.0.1@-@1", true);
+    }
+    
+    @Test
+    void assertRegisterRunningNodeWithoutFailoverFailsWhenNodeWhichIsLeftBehindIsWrittenMeanwhile() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@0");
+        // Another job instance has taken the sharding item over since the node was read: the node is neither removed nor overwritten.
+        when(jobNodeStorage.compareAndRemoveJobNode("sharding/0/running", "127.0.0.1@-@0")).thenReturn(false);
+        when(jobNodeStorage.compareAndSetJobNode("sharding/0/running", null, "127.0.0.1@-@1", true)).thenReturn(false);
+        assertFalse(executionService.registerRunningNode(0, "127.0.0.1@-@1"));
+    }
+    
+    @Test
+    void assertRegisterRunningNodeWithoutFailoverCreatesNodeWhichIsLeftBehindWhenItIsGoneMeanwhile() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@0");
+        // The job instance which left the node behind has released it since it was read, so nothing is removed, and the node is created.
+        when(jobNodeStorage.compareAndRemoveJobNode("sharding/0/running", "127.0.0.1@-@0")).thenReturn(false);
+        when(jobNodeStorage.compareAndSetJobNode("sharding/0/running", null, "127.0.0.1@-@1", true)).thenReturn(true);
         assertTrue(executionService.registerRunningNode(0, "127.0.0.1@-@1"));
     }
     

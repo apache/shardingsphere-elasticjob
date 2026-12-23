@@ -402,7 +402,10 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         if (!findDocument(normalized).change(draft -> removed.set(draft.compareAndRemove(normalized, expectedValue)))) {
             throw cannotReach(normalized);
         }
-        ephemeralKeys.remove(normalized);
+        // A key which is not removed is still owned by this session if this client created it, and it is removed with the session.
+        if (removed.get()) {
+            ephemeralKeys.remove(normalized);
+        }
         return removed.get();
     }
     

@@ -186,7 +186,8 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
         }
         refreshCacheIfWatched(key, value);
         fireEvent(key, null == expectedValue ? Type.ADDED : Type.UPDATED, value);
-        if (ephemeral) {
+        // Only a key which this call has created is ephemeral, as a key which exists stays as it is.
+        if (ephemeral && null == expectedValue) {
             ephemeralKeys.add(key);
         }
         return true;

@@ -442,10 +442,11 @@ public final class ElasticJobExecutor {
         }
     }
     
-    // The running node of a sharding item which has not started is kept on shutdown only while the item is still assigned to the job instance which had it, as a
-    // sharding since then may have assigned it to another instance. A check which fails does not keep the node, as a fenced sharding item is not kept either.
+    // Called while the job is being shut down. The running node of a sharding item which has not started is kept only while the item is still assigned to the job
+    // instance which had it, as a sharding since then may have assigned it to another instance. A check which fails does not keep the node, as a fenced sharding
+    // item is not kept either.
     private boolean isKeptOnShutdown(final ShardingItemExecution execution) {
-        if (!isShuttingDown() || null == execution.getJobInstanceId()) {
+        if (null == execution.getJobInstanceId()) {
             return false;
         }
         try {

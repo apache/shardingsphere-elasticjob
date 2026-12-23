@@ -147,7 +147,9 @@ public interface CoordinatorRegistryCenter extends RegistryCenter {
      * @param key key
      * @param expectedValue expected current value, {@code null} if the key is expected to be absent
      * @param value value to set
-     * @param ephemeral whether a key created by this call is removed when the session of the registry center client ends
+     * @param ephemeral whether a key created by this call is removed when the session of the registry center client ends. Whether the session of a key which exists
+     *                  changes is up to the registry center: ZooKeeper leaves the key with the session which created it, also when another client writes it. A caller
+     *                  which needs the key to end with its own session removes it with {@link #compareAndRemove(String, String)} first
      * @return whether the value is set, {@code false} if the current value is not the expected one
      */
     boolean compareAndSet(String key, String expectedValue, String value, boolean ephemeral);
