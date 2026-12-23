@@ -18,12 +18,15 @@
 package org.apache.shardingsphere.elasticjob.test.e2e.raw.timeout;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.test.e2e.raw.BaseE2ETest;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
 import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ScheduleKeptShardingItemE2ETest extends BaseE2ETest {
     
@@ -33,27 +36,41 @@ class ScheduleKeptShardingItemE2ETest extends BaseE2ETest {
     
     @Override
     protected JobConfiguration getJobConfiguration(final String jobName) {
-        return JobConfiguration.newBuilder(jobName, 1).cron("0/1 * * * * ?").overwrite(true).executionTimeoutMillis(200L).build();
+        // The cron expression does not fire while the test runs, the test triggers the job itself, so that the executions do not depend on how fast the machine is.
+        // Only the first execution is meant to time out, so the timeout leaves room for a slow registry center.
+        return JobConfiguration.newBuilder(jobName, 1).cron("0 0 0 1 1 ? 2099").overwrite(true).executionTimeoutMillis(3000L).build();
     }
     
     @Test
     void assertTimedOutShardingItemIsNotRunAgainWhileItsThreadRuns() {
         IgnoreInterruptionOnceJob job = (IgnoreInterruptionOnceJob) getElasticJob();
-        Awaitility.await().atMost(15L, TimeUnit.SECONDS).until(() -> 1 == job.getExecutionCount());
-        // The execution times out, but its thread ignores the interruption, so the triggers which fire meanwhile are missed and nothing runs the sharding item again.
+        triggerJob();
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> 1 == job.getExecutionCount());
+        // The execution times out and interrupts its thread, which ignores the interruption and goes on executing the sharding item.
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(job::isInterrupted);
+        // The trigger runs when the execution which timed out has returned, as the scheduler has a single thread. It is missed, as the thread of the sharding item still executes it.
+        triggerJob();
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> getRegistryCenter().isExisted(getMisfireNode()));
         Awaitility.await().during(3L, TimeUnit.SECONDS).atMost(10L, TimeUnit.SECONDS).until(() -> 1 == job.getExecutionCount());
+        assertTrue(getRegistryCenter().isExisted(getRunningNode()), "the sharding item is still executing, so its running node is kept");
         job.release();
-        // The next execution after the thread has returned runs the regular round, and then the missed one right after it, as misfire is enabled.
-        Awaitility.await().atMost(15L, TimeUnit.SECONDS).until(() -> hasBackToBackExecutions(job.getStartMillis()));
+        // The running node is released once the thread has returned. The next trigger runs the regular round, and the missed one is replayed right after it, once.
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> !getRegistryCenter().isExisted(getRunningNode()));
+        triggerJob();
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> 3 == job.getExecutionCount());
+        Awaitility.await().during(3L, TimeUnit.SECONDS).atMost(10L, TimeUnit.SECONDS).until(() -> 3 == job.getExecutionCount());
+        assertFalse(getRegistryCenter().isExisted(getMisfireNode()), "the missed trigger has been replayed");
     }
     
-    // Regular rounds are a second apart, so two executions which start less than half a second apart are a regular round and the misfired execution after it.
-    private static boolean hasBackToBackExecutions(final List<Long> startMillis) {
-        for (int i = 1; i < startMillis.size(); i++) {
-            if (500L > startMillis.get(i) - startMillis.get(i - 1)) {
-                return true;
-            }
-        }
-        return false;
+    private void triggerJob() {
+        JobRegistry.getInstance().getJobScheduleController(getJobName()).triggerJob();
+    }
+    
+    private String getRunningNode() {
+        return "/" + getJobName() + "/sharding/0/running";
+    }
+    
+    private String getMisfireNode() {
+        return "/" + getJobName() + "/sharding/0/misfire";
     }
 }

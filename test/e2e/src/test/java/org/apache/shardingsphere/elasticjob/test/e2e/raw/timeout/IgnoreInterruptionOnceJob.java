@@ -20,35 +20,34 @@ package org.apache.shardingsphere.elasticjob.test.e2e.raw.timeout;
 import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
 
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class IgnoreInterruptionOnceJob implements SimpleJob {
     
     private final AtomicInteger executionCount = new AtomicInteger();
     
-    private final List<Long> startMillis = new CopyOnWriteArrayList<>();
+    private final AtomicBoolean interrupted = new AtomicBoolean();
     
     private final CountDownLatch released = new CountDownLatch(1);
     
     @Override
     public void execute(final ShardingContext shardingContext) {
-        startMillis.add(System.currentTimeMillis());
         if (1 != executionCount.incrementAndGet()) {
             return;
         }
         // Keeps running after being interrupted, until it is released, as a job which ignores the interruption does.
-        boolean interrupted = false;
+        boolean interruptedWhileWaiting = false;
         while (0 < released.getCount()) {
             try {
                 released.await();
             } catch (final InterruptedException ex) {
-                interrupted = true;
+                interrupted.set(true);
+                interruptedWhileWaiting = true;
             }
         }
-        if (interrupted) {
+        if (interruptedWhileWaiting) {
             Thread.currentThread().interrupt();
         }
     }
@@ -70,11 +69,11 @@ public final class IgnoreInterruptionOnceJob implements SimpleJob {
     }
     
     /**
-     * Get the times at which the executions started.
+     * Whether the first execution has been interrupted, which is what its timeout does.
      *
-     * @return start times in milliseconds
+     * @return whether the first execution has been interrupted
      */
-    public List<Long> getStartMillis() {
-        return startMillis;
+    public boolean isInterrupted() {
+        return interrupted.get();
     }
 }
