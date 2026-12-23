@@ -30,6 +30,7 @@
 1. Spring: Spring Boot Starter supports Spring Boot 2.7, 3.5 and 4.0, and Spring Namespace supports Spring Framework 5.3, 6.2 and 7.0 - [#2506](https://github.com/apache/shardingsphere-elasticjob/issues/2506)
 1. Doc: Fixes the outdated and broken parts of the user manual, the FAQ and the roadmap - [#2578](https://github.com/apache/shardingsphere-elasticjob/pull/2578)
 1. Annotation: Complete Annotation Job support - [#1445](https://github.com/apache/shardingsphere-elasticjob/issues/1445)
+1. Registry Center: `ZookeeperRegistryCenter` connects to a Zookeeper Server with DIGEST-MD5 SASL authentication enabled under GraalVM Native Image, with the JAAS configuration in code or in a JAAS file. Since Zookeeper client 3.9.4, DIGEST-MD5 needs the system property `zookeeper.fips-mode` set to `false`, on the JVM as well - [#2457](https://github.com/apache/shardingsphere-elasticjob/issues/2457)
 1. Doc: Fixes the Spring Boot Starter pages about the tracing job names, the dataflow job and `overwrite` - [#2577](https://github.com/apache/shardingsphere-elasticjob/pull/2577)
 
 ### Bug Fixes
