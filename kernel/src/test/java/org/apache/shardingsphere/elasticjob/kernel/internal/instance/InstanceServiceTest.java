@@ -69,6 +69,45 @@ class InstanceServiceTest {
     }
     
     @Test
+    void assertPersistOnlineRemovesGracefulShutdownNodeOfEarlierScheduler() {
+        instanceService.persistOnline();
+        verify(jobNodeStorage).removeJobNodeIfExisted("graceful-shutdown/127.0.0.1@-@0");
+    }
+    
+    @Test
+    void assertPersistGracefulShutdown() {
+        instanceService.persistGracefulShutdown(Arrays.asList(0, 2));
+        verify(jobNodeStorage).fillEphemeralJobNode("graceful-shutdown/127.0.0.1@-@0", "0,2");
+    }
+    
+    @Test
+    void assertPersistGracefulShutdownWithoutExecutingItems() {
+        instanceService.persistGracefulShutdown(Collections.emptyList());
+        verify(jobNodeStorage).fillEphemeralJobNode("graceful-shutdown/127.0.0.1@-@0", "");
+    }
+    
+    @Test
+    void assertGetGracefulShutdownItems() {
+        when(jobNodeStorage.isJobNodeExisted("graceful-shutdown/127.0.0.1@-@1")).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly("graceful-shutdown/127.0.0.1@-@1")).thenReturn("0,2");
+        assertThat(instanceService.getGracefulShutdownItems("127.0.0.1@-@1"), is(Arrays.asList(0, 2)));
+    }
+    
+    @Test
+    void assertGetGracefulShutdownItemsWhenInstanceDidNotShutDownGracefully() {
+        when(jobNodeStorage.isJobNodeExisted("graceful-shutdown/127.0.0.1@-@1")).thenReturn(false);
+        assertTrue(instanceService.getGracefulShutdownItems("127.0.0.1@-@1").isEmpty());
+    }
+    
+    @Test
+    void assertGetGracefulShutdownItemsWhenNoItemIsExecuting() {
+        when(jobNodeStorage.isJobNodeExisted("graceful-shutdown/127.0.0.1@-@1")).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly("graceful-shutdown/127.0.0.1@-@1")).thenReturn("", null);
+        assertTrue(instanceService.getGracefulShutdownItems("127.0.0.1@-@1").isEmpty());
+        assertTrue(instanceService.getGracefulShutdownItems("127.0.0.1@-@1").isEmpty());
+    }
+    
+    @Test
     void assertPersistOnlineWithLabels() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", "zone-a,gpu", "127.0.0.1"));
         instanceService.persistOnline();
