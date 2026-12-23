@@ -44,6 +44,9 @@ class ScheduleKeptShardingItemE2ETest extends BaseE2ETest {
     @Test
     void assertTimedOutShardingItemIsNotRunAgainWhileItsThreadRuns() {
         IgnoreInterruptionOnceJob job = (IgnoreInterruptionOnceJob) getElasticJob();
+        // The listeners mark the job as needing sharding once the registry center has notified them of the job instance. A trigger which runs before that finds no sharding
+        // item to run, and the schedule does not fire while the test runs, so the test waits for the mark before it triggers the job.
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> getRegistryCenter().isExisted(getShardingNecessaryNode()));
         triggerJob();
         Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> 1 == job.getExecutionCount());
         // The execution times out and interrupts its thread, which ignores the interruption and goes on executing the sharding item.
@@ -64,6 +67,10 @@ class ScheduleKeptShardingItemE2ETest extends BaseE2ETest {
     
     private void triggerJob() {
         JobRegistry.getInstance().getJobScheduleController(getJobName()).triggerJob();
+    }
+    
+    private String getShardingNecessaryNode() {
+        return "/" + getJobName() + "/leader/sharding/necessary";
     }
     
     private String getRunningNode() {
