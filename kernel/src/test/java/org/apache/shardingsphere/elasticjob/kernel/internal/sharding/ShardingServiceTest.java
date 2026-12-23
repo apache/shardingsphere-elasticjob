@@ -41,6 +41,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.Mock;
+import org.mockito.InOrder;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
@@ -52,14 +53,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -170,7 +175,7 @@ class ShardingServiceTest {
         verify(jobNodeStorage).fillEphemeralJobNode("leader/sharding/processing", "");
         verify(jobNodeStorage).executeInTransactionStrict(shardingResultCaptor.capture());
         assertThat(describe(shardingResultCaptor.getValue()), is(Arrays.asList("ADD /test_job/sharding/0/instance 127.0.0.1@-@0", "ADD /test_job/sharding/1/instance 127.0.0.1@-@0",
-                "ADD /test_job/sharding/2/instance 127.0.0.1@-@0", "DELETE /test_job/leader/sharding/necessary", "DELETE /test_job/leader/sharding/processing")));
+                "ADD /test_job/sharding/2/instance 127.0.0.1@-@0", "DELETE /test_job/leader/sharding/necessary")));
     }
     
     @Test
@@ -186,7 +191,7 @@ class ShardingServiceTest {
         shardingService.shardingIfNecessary();
         verify(jobNodeStorage).executeInTransactionStrict(shardingResultCaptor.capture());
         assertThat(describe(shardingResultCaptor.getValue()), is(Arrays.asList("ADD /test_job/sharding/0/instance 127.0.0.1@-@0", "ADD /test_job/sharding/1/instance 127.0.0.1@-@0",
-                "ADD /test_job/sharding/2/instance 127.0.0.1@-@0", "DELETE /test_job/leader/sharding/necessary", "DELETE /test_job/leader/sharding/processing")));
+                "ADD /test_job/sharding/2/instance 127.0.0.1@-@0", "DELETE /test_job/leader/sharding/necessary")));
     }
     
     @Test
@@ -338,6 +343,174 @@ class ShardingServiceTest {
         when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(false);
         shardingService.shardingIfNecessary();
         verify(jobNodeStorage).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+    }
+    
+    @Test
+    void assertShardingClearsProcessingNodeWhenShardingFails() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(false).build());
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenThrow(new IllegalStateException("The registry center is not available."));
+        assertThrows(IllegalStateException.class, shardingService::shardingIfNecessary);
+        verify(jobNodeStorage).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+    }
+    
+    @Test
+    void assertShardingClearsProcessingNodeWhenFillingItFails() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(false).build());
+        // The registry center may report a failure for a change which it has applied.
+        doThrow(new IllegalStateException("The registry center is not available.")).when(jobNodeStorage).fillEphemeralJobNode(ShardingNode.PROCESSING, "");
+        assertThrows(IllegalStateException.class, shardingService::shardingIfNecessary);
+        verify(jobNodeStorage).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+        verify(jobNodeStorage, never()).executeInTransactionStrict(any(List.class));
+    }
+    
+    @Test
+    void assertShardingRemovesProcessingNodeAfterShardingResultIsWritten() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(false).build());
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
+        shardingService.shardingIfNecessary();
+        InOrder inOrder = inOrder(jobNodeStorage);
+        inOrder.verify(jobNodeStorage).fillEphemeralJobNode(ShardingNode.PROCESSING, "");
+        inOrder.verify(jobNodeStorage).executeInTransactionStrict(any(List.class));
+        inOrder.verify(jobNodeStorage).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+        verify(jobNodeStorage, times(1)).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+    }
+    
+    @Test
+    void assertShardingAgainKeepsProcessingNodeUntilShardingResultIsUpToDate() {
+        JobInstance firstJobInstance = new JobInstance("127.0.0.1@-@0");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(firstJobInstance), Arrays.asList(firstJobInstance, new JobInstance("127.0.0.2@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").build());
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
+        shardingService.shardingIfNecessary();
+        // The processing flag is not removed between the two rounds, and the sharding flag is set again before the processing flag is filled again,
+        // so that a job instance which waits for the sharding to complete finds one of them at any time.
+        InOrder inOrder = inOrder(jobNodeStorage);
+        inOrder.verify(jobNodeStorage).fillEphemeralJobNode(ShardingNode.PROCESSING, "");
+        inOrder.verify(jobNodeStorage).executeInTransactionStrict(any(List.class));
+        inOrder.verify(jobNodeStorage).createJobNodeIfNeeded("leader/sharding/necessary");
+        inOrder.verify(jobNodeStorage).fillEphemeralJobNode(ShardingNode.PROCESSING, "");
+        inOrder.verify(jobNodeStorage).executeInTransactionStrict(any(List.class));
+        inOrder.verify(jobNodeStorage).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+        verify(jobNodeStorage, times(1)).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+    }
+    
+    @Test
+    void assertShardingStopsShardingAgainAfterMaximumRounds() {
+        AtomicInteger reads = new AtomicInteger();
+        // The job instances are read at the beginning of each round, and after its sharding result is written. One more job instance is online at each read,
+        // so that the sharding result is outdated whenever it has been written.
+        when(instanceService.getAvailableJobInstances()).thenAnswer(invocation -> createJobInstances(reads.incrementAndGet()));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").build());
+        List<List<TransactionOperation>> actual = captureTransactions();
+        List<String> warnings = collectWarnings(shardingService::shardingIfNecessary);
+        assertThat(warnings.size(), is(1));
+        assertThat(actual.size(), is(3));
+        assertTrue(warnings.get(0).contains("is not sharded again at once"));
+        assertThat(reads.get(), is(6));
+        // The sharding flag is set after each round, also after the last one, which leaves the sharding to the next fire.
+        verify(jobNodeStorage, times(3)).createJobNodeIfNeeded("leader/sharding/necessary");
+        verify(jobNodeStorage, times(3)).fillEphemeralJobNode(ShardingNode.PROCESSING, "");
+        verify(jobNodeStorage, times(1)).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+    }
+    
+    @Test
+    void assertShardingAgainStopsWhenLeaderIsLostWhileSharding() {
+        JobInstance firstJobInstance = new JobInstance("127.0.0.1@-@0");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(firstJobInstance), Arrays.asList(firstJobInstance, new JobInstance("127.0.0.2@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true, false);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").build());
+        List<List<TransactionOperation>> actual = captureTransactions();
+        shardingService.shardingIfNecessary();
+        // The sharding flag is left for the new leader.
+        assertThat(actual.size(), is(1));
+        verify(jobNodeStorage).createJobNodeIfNeeded("leader/sharding/necessary");
+        verify(jobNodeStorage, times(1)).fillEphemeralJobNode(ShardingNode.PROCESSING, "");
+        verify(jobNodeStorage, times(1)).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+    }
+    
+    @Test
+    void assertShardingAgainStopsWhenNoJobInstanceIsAvailableWhileSharding() {
+        JobInstance firstJobInstance = new JobInstance("127.0.0.1@-@0");
+        JobInstance secondJobInstance = new JobInstance("127.0.0.2@-@0");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(firstJobInstance), Arrays.asList(firstJobInstance, secondJobInstance), Collections.emptyList());
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").build());
+        List<List<TransactionOperation>> actual = captureTransactions();
+        shardingService.shardingIfNecessary();
+        assertThat(actual.size(), is(1));
+        verify(jobNodeStorage).createJobNodeIfNeeded("leader/sharding/necessary");
+        verify(jobNodeStorage, times(1)).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+    }
+    
+    @Test
+    void assertShardingAgainStopsWhenTransactionFailsWhileShardingAgain() {
+        // The job instances are read at the beginning of the first round, after its sharding result is written, and at the beginning of the second round.
+        // A fourth read, which the second round would make to find out whether its sharding result is outdated, would find one more job instance.
+        when(instanceService.getAvailableJobInstances()).thenReturn(createJobInstances(1), createJobInstances(2), createJobInstances(2), createJobInstances(3));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").build());
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true, false);
+        shardingService.shardingIfNecessary();
+        // The sharding flag which the first round has set again is not removed by the transaction which has failed, and is left for the next fire.
+        verify(instanceService, times(3)).getAvailableJobInstances();
+        verify(jobNodeStorage, times(2)).executeInTransactionStrict(any(List.class));
+        verify(jobNodeStorage, times(1)).createJobNodeIfNeeded("leader/sharding/necessary");
+        verify(jobNodeStorage, times(1)).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+    }
+    
+    @Test
+    void assertNotShardingWhenJobConfigurationIsRemovedBeforeSharding() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenThrow(new JobConfigurationException("JobConfiguration was not found."));
+        shardingService.shardingIfNecessary();
+        verify(jobNodeStorage, never()).fillEphemeralJobNode(ShardingNode.PROCESSING, "");
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+        verify(jobNodeStorage, never()).executeInTransactionStrict(any(List.class));
+    }
+    
+    @Test
+    void assertNotShardingWhenJobConfigurationIsRemovedAfterWaitingForRunningItems() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").build();
+        when(configService.load(false)).thenReturn(jobConfig).thenThrow(new JobConfigurationException("JobConfiguration was not found."));
+        shardingService.shardingIfNecessary();
+        verify(jobNodeStorage, never()).fillEphemeralJobNode(ShardingNode.PROCESSING, "");
+        verify(jobNodeStorage, never()).executeInTransactionStrict(any(List.class));
+    }
+    
+    @Test
+    void assertShardingAgainStopsWhenJobConfigurationIsRemovedWhileSharding() {
+        JobInstance firstJobInstance = new JobInstance("127.0.0.1@-@0");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(firstJobInstance), Arrays.asList(firstJobInstance, new JobInstance("127.0.0.2@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").build();
+        // The job configuration is read twice before the sharding result is written, and once after it, to find out whether the sharding result is outdated.
+        when(configService.load(false)).thenReturn(jobConfig, jobConfig, jobConfig).thenThrow(new JobConfigurationException("JobConfiguration was not found."));
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
+        shardingService.shardingIfNecessary();
+        verify(jobNodeStorage, times(1)).executeInTransactionStrict(any(List.class));
+        verify(jobNodeStorage, times(1)).removeJobNodeIfExisted(ShardingNode.PROCESSING);
     }
     
     @Test
@@ -527,8 +700,9 @@ class ShardingServiceTest {
     void assertShardingAfterJobInstanceWithJobLabelIsOnline() {
         JobInstance blueJobInstance = new JobInstance("127.0.0.2@-@0", "blue", "127.0.0.2");
         JobInstance grayJobInstance = new JobInstance("127.0.0.1@-@0", "gray", "127.0.0.1");
-        when(instanceService.getAvailableJobInstances())
-                .thenReturn(Collections.singletonList(blueJobInstance), Arrays.asList(blueJobInstance, grayJobInstance), Collections.singletonList(blueJobInstance));
+        List<JobInstance> withGrayJobInstance = Arrays.asList(blueJobInstance, grayJobInstance);
+        // The leader which shards reads the job instances twice: at the beginning, and after the sharding result is written.
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(blueJobInstance), withGrayJobInstance, withGrayJobInstance, Collections.singletonList(blueJobInstance));
         when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
         when(leaderService.isLeaderUntilBlock()).thenReturn(true);
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").label("gray").build());
@@ -546,7 +720,9 @@ class ShardingServiceTest {
         JobInstance blueJobInstance = new JobInstance("127.0.0.2@-@0", "blue", "127.0.0.2");
         JobInstance grayJobInstance = new JobInstance("127.0.0.1@-@0", "gray", "127.0.0.1");
         List<JobInstance> withoutGrayJobInstance = Collections.singletonList(blueJobInstance);
-        when(instanceService.getAvailableJobInstances()).thenReturn(withoutGrayJobInstance, withoutGrayJobInstance, Arrays.asList(blueJobInstance, grayJobInstance), withoutGrayJobInstance);
+        List<JobInstance> withGrayJobInstance = Arrays.asList(blueJobInstance, grayJobInstance);
+        // The job instances are read once by a call which does not shard, and twice by the one which does, which reads them again after the sharding result is written.
+        when(instanceService.getAvailableJobInstances()).thenReturn(withoutGrayJobInstance, withoutGrayJobInstance, withGrayJobInstance, withGrayJobInstance, withoutGrayJobInstance);
         when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
         when(leaderService.isLeaderUntilBlock()).thenReturn(true);
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").label("gray").build());
@@ -641,6 +817,219 @@ class ShardingServiceTest {
         when(configService.load(true)).thenThrow(new JobConfigurationException("JobConfiguration was not found."));
         shardingService.shardingIfNecessary();
         verify(leaderService, times(1)).isLeaderUntilBlock();
+    }
+    
+    @Test
+    void assertShardingAgainWhenJobInstanceIsOnlineWhileSharding() {
+        JobInstance shardedJobInstance = new JobInstance("127.0.0.1@-@0");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(shardedJobInstance), Arrays.asList(shardedJobInstance, new JobInstance("127.0.0.2@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").build());
+        List<List<TransactionOperation>> actual = captureTransactions();
+        shardingService.shardingIfNecessary();
+        assertThat(actual.size(), is(2));
+        assertThat(getAssignedJobInstanceIds(actual.get(0)), is(createExpectedAssignment("127.0.0.1@-@0", "127.0.0.1@-@0")));
+        assertThat(getAssignedJobInstanceIds(actual.get(1)), is(createExpectedAssignment("127.0.0.1@-@0", "127.0.0.2@-@0")));
+        verify(jobNodeStorage).createJobNodeIfNeeded("leader/sharding/necessary");
+    }
+    
+    @Test
+    void assertShardingAgainWhenJobInstanceIsOfflineWhileSharding() {
+        JobInstance remainingJobInstance = new JobInstance("127.0.0.1@-@0");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Arrays.asList(remainingJobInstance, new JobInstance("127.0.0.2@-@0")), Collections.singletonList(remainingJobInstance));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").build());
+        List<List<TransactionOperation>> actual = captureTransactions();
+        shardingService.shardingIfNecessary();
+        assertThat(actual.size(), is(2));
+        assertThat(getAssignedJobInstanceIds(actual.get(0)), is(createExpectedAssignment("127.0.0.1@-@0", "127.0.0.2@-@0")));
+        assertThat(getAssignedJobInstanceIds(actual.get(1)), is(createExpectedAssignment("127.0.0.1@-@0", "127.0.0.1@-@0")));
+        verify(jobNodeStorage).createJobNodeIfNeeded("leader/sharding/necessary");
+    }
+    
+    @Test
+    void assertShardingAgainWhenJobInstanceIsOnlineWhileShardingAgain() {
+        JobInstance firstJobInstance = new JobInstance("127.0.0.1@-@0");
+        JobInstance secondJobInstance = new JobInstance("127.0.0.2@-@0");
+        JobInstance thirdJobInstance = new JobInstance("127.0.0.3@-@0");
+        // The job instances are read at the beginning of each round, and after its sharding result is written.
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(firstJobInstance), Arrays.asList(firstJobInstance, secondJobInstance),
+                Arrays.asList(firstJobInstance, secondJobInstance), Arrays.asList(firstJobInstance, secondJobInstance, thirdJobInstance));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        List<List<TransactionOperation>> actual = captureTransactions();
+        shardingService.shardingIfNecessary();
+        assertThat(actual.size(), is(3));
+        assertThat(getAssignedJobInstanceIds(actual.get(2)), is(createExpectedAssignment("127.0.0.1@-@0", "127.0.0.2@-@0", "127.0.0.3@-@0")));
+        verify(jobNodeStorage, times(2)).createJobNodeIfNeeded("leader/sharding/necessary");
+    }
+    
+    @Test
+    void assertShardingAgainWhenShardingTotalCountIsChangedWhileSharding() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        JobConfiguration shardedJobConfig = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build();
+        // The job configuration is read twice before it is sharded, and once after the sharding result is written.
+        when(configService.load(false)).thenReturn(shardedJobConfig, shardedJobConfig, JobConfiguration.newBuilder("test_job", 5).cron("0/1 * * * * ?").build());
+        List<List<TransactionOperation>> actual = captureTransactions();
+        shardingService.shardingIfNecessary();
+        assertThat(actual.size(), is(2));
+        assertThat(getAssignedJobInstanceIds(actual.get(0)).size(), is(3));
+        assertThat(getAssignedJobInstanceIds(actual.get(1)).size(), is(5));
+        verify(jobNodeStorage).createJobNodeIfNeeded("leader/sharding/necessary");
+    }
+    
+    @Test
+    void assertShardingAgainWhenShardingTotalCountIsChangedWhileShardingAndJobIsShardedStatically() {
+        JobInstance shardedJobInstance = new JobInstance("127.0.0.1@-@0");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(shardedJobInstance));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        JobConfiguration shardedJobConfig = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").staticSharding(true).build();
+        when(configService.load(false)).thenReturn(shardedJobConfig, shardedJobConfig, JobConfiguration.newBuilder("test_job", 5).cron("0/1 * * * * ?").staticSharding(true).build());
+        List<List<TransactionOperation>> actual = captureTransactions();
+        shardingService.shardingIfNecessary();
+        assertThat(actual.size(), is(2));
+        verify(jobNodeStorage).createJobNodeIfNeeded("leader/sharding/necessary");
+    }
+    
+    @Test
+    void assertShardingAgainWhenJobLabelIsChangedWhileSharding() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0", "gray", "127.0.0.1")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        JobConfiguration shardedJobConfig = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").label("gray").build();
+        when(configService.load(false)).thenReturn(shardedJobConfig, shardedJobConfig, JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").label("green").build());
+        List<List<TransactionOperation>> actual = captureTransactions();
+        shardingService.shardingIfNecessary();
+        // The job instance does not have the new label, so the second round only clears the sharding info.
+        assertThat(actual.size(), is(1));
+        verify(jobNodeStorage, times(2)).removeJobNodeIfExisted("sharding/0/instance");
+        verify(jobNodeStorage).createJobNodeIfNeeded("leader/sharding/necessary");
+        verify(jobNodeStorage, times(1)).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+    }
+    
+    @Test
+    void assertShardingAgainWhenJobInstanceWithJobLabelIsOnlineWhileSharding() {
+        JobInstance shardedJobInstance = new JobInstance("127.0.0.1@-@0", "gray", "127.0.0.1");
+        JobInstance newJobInstance = new JobInstance("127.0.0.2@-@0", "gray", "127.0.0.2");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(shardedJobInstance), Arrays.asList(shardedJobInstance, newJobInstance));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").label("gray").build());
+        List<List<TransactionOperation>> actual = captureTransactions();
+        shardingService.shardingIfNecessary();
+        assertThat(actual.size(), is(2));
+        assertThat(getAssignedJobInstanceIds(actual.get(1)), is(createExpectedAssignment("127.0.0.1@-@0", "127.0.0.2@-@0")));
+        verify(jobNodeStorage).createJobNodeIfNeeded("leader/sharding/necessary");
+    }
+    
+    @Test
+    void assertNotShardingAgainWhenJobInstanceWithoutJobLabelIsOnlineWhileSharding() {
+        JobInstance shardedJobInstance = new JobInstance("127.0.0.1@-@0", "gray", "127.0.0.1");
+        JobInstance otherJobInstance = new JobInstance("127.0.0.2@-@0", "blue", "127.0.0.2");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(shardedJobInstance), Arrays.asList(shardedJobInstance, otherJobInstance));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").label("gray").build());
+        List<List<TransactionOperation>> actual = captureTransactions();
+        shardingService.shardingIfNecessary();
+        assertThat(actual.size(), is(1));
+        verify(jobNodeStorage, never()).createJobNodeIfNeeded("leader/sharding/necessary");
+    }
+    
+    @Test
+    void assertNotShardingAgainWhenJobInstanceIsOnlineWhileShardingAndJobIsShardedStatically() {
+        JobInstance shardedJobInstance = new JobInstance("127.0.0.1@-@0");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(shardedJobInstance), Arrays.asList(shardedJobInstance, new JobInstance("127.0.0.2@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").staticSharding(true).build());
+        List<List<TransactionOperation>> actual = captureTransactions();
+        shardingService.shardingIfNecessary();
+        assertThat(actual.size(), is(1));
+        verify(jobNodeStorage, never()).createJobNodeIfNeeded("leader/sharding/necessary");
+    }
+    
+    @Test
+    void assertShardingAgainWhenJobLabelIsChangedWhileShardingAndJobIsShardedStatically() {
+        JobInstance shardedJobInstance = new JobInstance("127.0.0.1@-@0", "gray, green", "127.0.0.1");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(shardedJobInstance));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        JobConfiguration shardedJobConfig = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").label("gray").staticSharding(true).build();
+        when(configService.load(false)).thenReturn(shardedJobConfig, shardedJobConfig, JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").label("green").staticSharding(true).build());
+        List<List<TransactionOperation>> actual = captureTransactions();
+        shardingService.shardingIfNecessary();
+        assertThat(actual.size(), is(2));
+        verify(jobNodeStorage).createJobNodeIfNeeded("leader/sharding/necessary");
+    }
+    
+    @Test
+    void assertNotShardingAgainWhenFinishedJobInstanceIsOfflineWhileSharding() {
+        JobInstance remainingJobInstance = new JobInstance("127.0.0.1@-@0");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Arrays.asList(remainingJobInstance, new JobInstance("127.0.0.2@-@0")), Collections.singletonList(remainingJobInstance));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").build();
+        when(configService.load(false)).thenReturn(jobConfig);
+        // The job instance has executed the last fire of the CRON expression, so it keeps its sharding items when it leaves, as the listeners do not reshard for it.
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/finished/127.0.0.2@-@0")).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly("leader/sharding/finished/127.0.0.2@-@0")).thenReturn("0/1 * * * * ?");
+        when(configService.load(true)).thenReturn(jobConfig);
+        List<List<TransactionOperation>> actual = captureTransactions();
+        shardingService.shardingIfNecessary();
+        assertThat(actual.size(), is(1));
+        verify(jobNodeStorage, never()).createJobNodeIfNeeded("leader/sharding/necessary");
+        verify(jobNodeStorage, times(1)).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+    }
+    
+    @Test
+    void assertShardingAgainWhenFinishedJobInstanceIsOfflineAndJobInstanceIsOnlineWhileSharding() {
+        JobInstance remainingJobInstance = new JobInstance("127.0.0.1@-@0");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Arrays.asList(remainingJobInstance, new JobInstance("127.0.0.2@-@0")),
+                Arrays.asList(remainingJobInstance, new JobInstance("127.0.0.3@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").build());
+        List<List<TransactionOperation>> actual = captureTransactions();
+        shardingService.shardingIfNecessary();
+        assertThat(actual.size(), is(2));
+        assertThat(getAssignedJobInstanceIds(actual.get(1)), is(createExpectedAssignment("127.0.0.1@-@0", "127.0.0.3@-@0")));
+        verify(jobNodeStorage).createJobNodeIfNeeded("leader/sharding/necessary");
+    }
+    
+    @Test
+    void assertShardingDoesNotSetFlagAgainWhenNothingIsChangedWhileSharding() {
+        JobInstance firstJobInstance = new JobInstance("127.0.0.1@-@0");
+        JobInstance secondJobInstance = new JobInstance("127.0.0.2@-@0");
+        // The job instances are the same in another order, and the label of the job only differs in whitespace.
+        when(instanceService.getAvailableJobInstances()).thenReturn(Arrays.asList(firstJobInstance, secondJobInstance), Arrays.asList(secondJobInstance, firstJobInstance));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        JobConfiguration shardedJobConfig = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build();
+        when(configService.load(false)).thenReturn(shardedJobConfig, shardedJobConfig, JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").label(" ").build());
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
+        shardingService.shardingIfNecessary();
+        verify(jobNodeStorage).executeInTransactionStrict(any(List.class));
+        verify(jobNodeStorage, never()).createJobNodeIfNeeded("leader/sharding/necessary");
+    }
+    
+    @Test
+    void assertShardingDoesNotSetFlagAgainWhenJobConfigurationIsRemovedWhileSharding() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        JobConfiguration shardedJobConfig = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build();
+        when(configService.load(false)).thenReturn(shardedJobConfig, shardedJobConfig).thenThrow(new JobConfigurationException("JobConfiguration was not found."));
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
+        shardingService.shardingIfNecessary();
+        verify(jobNodeStorage).executeInTransactionStrict(any(List.class));
+        verify(jobNodeStorage, never()).createJobNodeIfNeeded("leader/sharding/necessary");
     }
     
     @Test
@@ -883,6 +1272,14 @@ class ShardingServiceTest {
         JobRegistry.getInstance().shutdown("test_job");
     }
     
+    private List<JobInstance> createJobInstances(final int count) {
+        List<JobInstance> result = new ArrayList<>(count);
+        for (int i = 1; i <= count; i++) {
+            result.add(new JobInstance("127.0.0." + i + "@-@0", null, "127.0.0." + i));
+        }
+        return result;
+    }
+    
     private List<String> describe(final List<TransactionOperation> operations) {
         return operations.stream().map(each -> each.getType() + " " + each.getKey() + (null == each.getValue() ? "" : " " + each.getValue())).collect(Collectors.toList());
     }
@@ -904,6 +1301,15 @@ class ShardingServiceTest {
         List<TransactionOperation> result = new ArrayList<>();
         when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenAnswer(invocation -> {
             result.addAll(invocation.getArgument(0));
+            return true;
+        });
+        return result;
+    }
+    
+    private List<List<TransactionOperation>> captureTransactions() {
+        List<List<TransactionOperation>> result = new ArrayList<>();
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenAnswer(invocation -> {
+            result.add(new ArrayList<TransactionOperation>(invocation.getArgument(0)));
             return true;
         });
         return result;

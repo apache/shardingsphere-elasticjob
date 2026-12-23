@@ -46,6 +46,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -53,6 +54,9 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 public final class ShardingService {
+    
+    // How many times the leader server shards for one call, so that job servers or a job configuration which keep changing do not keep it sharding. The sharding flag is kept for the next fire then.
+    private static final int MAX_SHARDING_ROUNDS = 3;
     
     private final String jobName;
     
@@ -172,6 +176,7 @@ public final class ShardingService {
      * A job server which is not the leader server waits for the leader server to complete the sharding.
      * If it is elected as the leader server while it waits, for example because the previous one has gone, it does the sharding by itself.
      * It gives up without sharding if it waits longer than the max wait time of the job configuration, if it is interrupted, or if the job configuration has been removed.
+     * A leader server does not shard either if there is no job configuration, because it has been removed or because the registry center returned no data.
      * A job server which cannot run the job, or any job server while no available job server can run it, has no sharding to wait for.
      * </p>
      * 
@@ -179,6 +184,16 @@ public final class ShardingService {
      * A job with a label is only sharded to the available job servers which have the label.
      * If there is none, the leader server does not wait for the sharding items which are still running,
      * the sharding items are not assigned to any job server, and the sharding flag is kept for the next job server with the label.
+     * </p>
+     * 
+     * <p>
+     * The sharding result removes the sharding flag, also the one which a change has asked for while the leader server sharded.
+     * So the leader server shards again at once if the available job servers which can run the job, the sharding total count or the label of the job have changed since,
+     * as the job servers which wait for the sharding to complete would otherwise wait for the next fire of the job.
+     * The job servers which are waiting keep waiting until the leader server is done, so they do not run a sharding result which is outdated.
+     * A job with static sharding does not shard again because of the job servers, and neither does a job server which has finished the last fire of the CRON expression and leaves.
+     * The leader server shards at most three times in a row, and leaves the sharding flag for the next fire if the job still has not settled.
+     * The job servers which are waiting then keep waiting for the sharding of the next fire, as they do whenever the sharding flag exists, but at most for the max wait time of the job configuration.
      * </p>
      */
     public void shardingIfNecessary() {
@@ -195,31 +210,122 @@ public final class ShardingService {
                 return;
             }
         }
-        JobConfiguration jobConfig = configService.load(false);
-        if (!getEligibleJobInstances(availableJobInstances, jobConfig.getLabel()).isEmpty()) {
-            waitingOtherShardingItemCompleted();
-            // The job configuration, which includes the label, may have changed while waiting.
-            jobConfig = configService.load(false);
+        shardAsLeader(availableJobInstances);
+    }
+    
+    // The sharding result removes the sharding flag, also the one which a job instance has set by going online or offline,
+    // or which a change of the sharding total count or of the label has set, while the leader was sharding.
+    // So the leader checks whether what the sharding is based on has changed since, and shards again at once if so, otherwise the change would be lost until the next one.
+    // The job instances which wait for the sharding to complete wait for the sharding flag too, so setting it again and leaving the sharding to the next fire would make them wait for it.
+    // The processing flag is kept until the leader knows that the sharding result is up to date, or has sharded three times, so that they do not run a sharding result which is outdated in between.
+    // After the third time the sharding flag, which is set again, keeps them waiting.
+    private void shardAsLeader(final List<JobInstance> availableJobInstances) {
+        List<JobInstance> jobInstances = availableJobInstances;
+        boolean processingToRemove = false;
+        try {
+            for (int round = 1; round <= MAX_SHARDING_ROUNDS; round++) {
+                if (round > 1) {
+                    jobInstances = instanceService.getAvailableJobInstances();
+                    if (jobInstances.isEmpty() || !leaderService.isLeaderUntilBlock()) {
+                        return;
+                    }
+                }
+                JobConfiguration jobConfig = loadJobConfigurationIfExisted();
+                if (null == jobConfig) {
+                    return;
+                }
+                if (!getEligibleJobInstances(jobInstances, jobConfig.getLabel()).isEmpty()) {
+                    waitingOtherShardingItemCompleted();
+                    // The job configuration, which includes the label, may have changed while waiting.
+                    jobConfig = loadJobConfigurationIfExisted();
+                    if (null == jobConfig) {
+                        return;
+                    }
+                }
+                List<JobInstance> eligibleJobInstances = getEligibleJobInstances(jobInstances, jobConfig.getLabel());
+                if (eligibleJobInstances.isEmpty()) {
+                    clearShardingInfoWithoutEligibleJobInstance(jobConfig);
+                    return;
+                }
+                noEligibleJobInstanceLabel = null;
+                log.debug("Job '{}' sharding begin.", jobName);
+                // The processing flag is removed even if the registry center fails after it has applied the change which fills it.
+                processingToRemove = true;
+                jobNodeStorage.fillEphemeralJobNode(ShardingNode.PROCESSING, "");
+                if (!writeShardingResult(jobConfig, eligibleJobInstances)) {
+                    return;
+                }
+                removeObsoleteFinishedFlags(jobInstances);
+                log.debug("Job '{}' sharding complete.", jobName);
+                if (!isOutdated(jobInstances, jobConfig)) {
+                    return;
+                }
+                setReshardingFlagDirectly();
+                logShardingAgain(round);
+            }
+        } finally {
+            if (processingToRemove) {
+                jobNodeStorage.removeJobNodeIfExisted(ShardingNode.PROCESSING);
+            }
         }
-        List<JobInstance> eligibleJobInstances = getEligibleJobInstances(availableJobInstances, jobConfig.getLabel());
-        if (eligibleJobInstances.isEmpty()) {
-            clearShardingInfoWithoutEligibleJobInstance(jobConfig);
-            return;
+    }
+    
+    // Returns null if there is no job configuration, because it has been removed or because the registry center returned no data, as there is nothing to shard then.
+    private JobConfiguration loadJobConfigurationIfExisted() {
+        try {
+            return configService.load(false);
+        } catch (final JobConfigurationException ignored) {
+            return null;
         }
-        noEligibleJobInstanceLabel = null;
+    }
+    
+    private boolean writeShardingResult(final JobConfiguration jobConfig, final List<JobInstance> eligibleJobInstances) {
         int shardingTotalCount = jobConfig.getShardingTotalCount();
-        log.debug("Job '{}' sharding begin.", jobName);
-        jobNodeStorage.fillEphemeralJobNode(ShardingNode.PROCESSING, "");
         resetShardingInfo(shardingTotalCount);
         JobShardingStrategy jobShardingStrategy = TypedSPILoader.getService(JobShardingStrategy.class, jobConfig.getJobShardingStrategyType());
-        boolean success = jobNodeStorage.executeInTransactionStrict(getShardingResultTransactionOperations(jobShardingStrategy.sharding(eligibleJobInstances, jobName, shardingTotalCount)));
-        if (!success) {
+        boolean result = jobNodeStorage.executeInTransactionStrict(getShardingResultTransactionOperations(jobShardingStrategy.sharding(eligibleJobInstances, jobName, shardingTotalCount)));
+        if (!result) {
             log.error("Job '{}' sharding transaction failed due to a registry center exception; clearing PROCESSING flag to avoid indefinite blocking of other instances.", jobName);
-            jobNodeStorage.removeJobNodeIfExisted(ShardingNode.PROCESSING);
-            return;
         }
-        removeObsoleteFinishedFlags(availableJobInstances);
-        log.debug("Job '{}' sharding complete.", jobName);
+        return result;
+    }
+    
+    private void logShardingAgain(final int round) {
+        if (round < MAX_SHARDING_ROUNDS) {
+            log.info("Job '{}' is sharded again, as its job instances, its sharding total count or its label have changed while it was sharded.", jobName);
+        } else {
+            log.warn("Job '{}' is not sharded again at once, as it has been sharded {} times in a row and its job instances, its sharding total count or its label are still changing."
+                    + " It is sharded again at its next fire.", jobName, MAX_SHARDING_ROUNDS);
+        }
+    }
+    
+    private boolean isOutdated(final List<JobInstance> shardedJobInstances, final JobConfiguration shardedJobConfig) {
+        JobConfiguration currentJobConfig = loadJobConfigurationIfExisted();
+        // There is no job configuration, so there is nothing to reshard.
+        if (null == currentJobConfig) {
+            return false;
+        }
+        if (currentJobConfig.getShardingTotalCount() != shardedJobConfig.getShardingTotalCount()
+                || !JobInstance.normalizeLabel(currentJobConfig.getLabel()).equals(JobInstance.normalizeLabel(shardedJobConfig.getLabel()))) {
+            return true;
+        }
+        // The sharding result is kept if the job is sharded statically.
+        if (shardedJobConfig.isStaticSharding()) {
+            return false;
+        }
+        // A job instance which cannot run the job is not part of the sharding result. One which has finished the last fire of the CRON expression keeps its sharding items when it leaves.
+        String jobLabel = shardedJobConfig.getLabel();
+        Set<String> shardedJobInstanceIds = getEligibleJobInstanceIds(shardedJobInstances, jobLabel);
+        Set<String> currentJobInstanceIds = getEligibleJobInstanceIds(instanceService.getAvailableJobInstances(), jobLabel);
+        return !shardedJobInstanceIds.containsAll(currentJobInstanceIds) || shardedJobInstanceIds.stream().anyMatch(each -> !currentJobInstanceIds.contains(each) && !isFinished(each));
+    }
+    
+    private Set<String> getEligibleJobInstanceIds(final List<JobInstance> jobInstances, final String jobLabel) {
+        return getJobInstanceIds(getEligibleJobInstances(jobInstances, jobLabel));
+    }
+    
+    private Set<String> getJobInstanceIds(final List<JobInstance> jobInstances) {
+        return jobInstances.stream().map(JobInstance::getJobInstanceId).collect(Collectors.toSet());
     }
     
     private List<JobInstance> getEligibleJobInstances(final List<JobInstance> availableJobInstances, final String jobLabel) {
@@ -310,7 +416,7 @@ public final class ShardingService {
     
     // The sharding items of the instances which have left are assigned to others now.
     private void removeObsoleteFinishedFlags(final List<JobInstance> availableJobInstances) {
-        Collection<String> availableJobInstanceIds = availableJobInstances.stream().map(JobInstance::getJobInstanceId).collect(Collectors.toSet());
+        Collection<String> availableJobInstanceIds = getJobInstanceIds(availableJobInstances);
         for (String each : jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.FINISHED_ROOT)) {
             if (!availableJobInstanceIds.contains(each)) {
                 jobNodeStorage.removeJobNodeIfExisted(ShardingNode.getFinishedNode(each));
@@ -319,7 +425,7 @@ public final class ShardingService {
     }
     
     private List<TransactionOperation> getShardingResultTransactionOperations(final Map<JobInstance, List<Integer>> shardingResults) {
-        List<TransactionOperation> result = new ArrayList<>(shardingResults.size() + 2);
+        List<TransactionOperation> result = new ArrayList<>(shardingResults.size() + 1);
         for (Entry<JobInstance, List<Integer>> entry : shardingResults.entrySet()) {
             for (int shardingItem : entry.getValue()) {
                 String key = jobNodePath.getFullPath(ShardingNode.getInstanceNode(shardingItem));
@@ -328,7 +434,6 @@ public final class ShardingService {
             }
         }
         result.add(TransactionOperation.opDelete(jobNodePath.getFullPath(ShardingNode.NECESSARY)));
-        result.add(TransactionOperation.opDelete(jobNodePath.getFullPath(ShardingNode.PROCESSING)));
         return result;
     }
     
