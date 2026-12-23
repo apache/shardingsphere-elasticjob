@@ -78,6 +78,8 @@
 1. Registry Center: Fixes the issue that the ephemeral nodes of the etcd registry center expire after 30 seconds, they live as long as the session now, whose timeout is the new option `sessionTimeoutMilliseconds` - [#2601](https://github.com/apache/shardingsphere-elasticjob/pull/2601)
 1. Registry Center: Fixes the issue that a restarted job instance is not registered in the ZooKeeper registry center, so that the job stays offline, when the session of its previous instance expires, or another client writes the same node, while it registers - [#1913](https://github.com/apache/shardingsphere-elasticjob/issues/1913)
 1. Spring: Fixes the issue that `@ElasticJobScan` skips bootstrap registration when the job bean is already registered by component scanning - [#2559](https://github.com/apache/shardingsphere-elasticjob/pull/2559)
+1. Kernel: Fixes the issue that the completed round of a sharding item which returns after its job was shut down is not counted, so the jobs which depend on it may miss the round - [#2831](https://github.com/apache/shardingsphere-elasticjob/issues/2831)
+1. Kernel: Fixes the issue that the nodes of a job are removed from etcd when one of its sharding items returns after the job was shut down - [#2833](https://github.com/apache/shardingsphere-elasticjob/issues/2833)
 
 ## 3.0.5
 
