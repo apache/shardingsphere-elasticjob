@@ -8,6 +8,8 @@ chapter = true
 
 以下内容以 Spring Boot 3 作为演示，同样适用于 Spring Boot 2.7 和 4.0，
 参见 [Spring Boot 兼容性](/cn/user-manual/configuration/spring-boot-starter/)。
+Spring Boot 2.7 应用需要使用 SLF4J 1.7 和 SnakeYAML 2，参见 [SLF4J 与 Spring Boot 2](/cn/user-manual/configuration/spring-boot-starter/#slf4j-与-spring-boot-2)
+和 [SnakeYAML 与 Spring Boot 2](/cn/user-manual/configuration/spring-boot-starter/#snakeyaml-与-spring-boot-2)。
 
 ## 监听器 Bean
 

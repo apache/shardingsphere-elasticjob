@@ -71,6 +71,16 @@ ElasticJob 定位为轻量级无中心化解决方案，使用 jar 的形式提�
 
 请使用 Java 8 及其以上版本。
 
+### 日志
+
+ElasticJob 通过 SLF4J 2.0 输出日志，因此应用需要使用适配 SLF4J 2 的日志实现，例如 Logback 1.3 及其以上版本。
+Spring Boot 2.7 需要 SLF4J 1.7 和 Logback 1.2，处理方法参见 [SLF4J 与 Spring Boot 2](/cn/user-manual/configuration/spring-boot-starter/#slf4j-与-spring-boot-2)。
+
+### SnakeYAML
+
+ElasticJob 需要 SnakeYAML 2.0 及其以上版本来读取作业配置。
+Spring Boot 2.7 管理的是 SnakeYAML 1.30，处理方法参见 [SnakeYAML 与 Spring Boot 2](/cn/user-manual/configuration/spring-boot-starter/#snakeyaml-与-spring-boot-2)。
+
 ### Maven
 
 请使用 Maven 3.5.0 及其以上版本。

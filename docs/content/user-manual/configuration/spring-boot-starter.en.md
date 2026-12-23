@@ -19,8 +19,128 @@ To use the Spring boot, user need to add the dependency of the `elasticjob-sprin
 The starter is compiled against Spring Boot 2.7. The same artifacts are tested on Spring Boot 2.7, 3.5 and 4.0,
 so applications on any of these lines use the same dependency.
 
-- Spring Boot 2.7 requires JDK 8 or above.
+- Spring Boot 2.7 requires JDK 8 or above. The application has to use SnakeYAML 2, and Spring Boot 2.7.10 or above if it has an `application.yml`, see [SnakeYAML and Spring Boot 2](#snakeyaml-and-spring-boot-2).
 - Spring Boot 3.5 and 4.0 require JDK 17 or above, as Spring Boot itself does.
+
+## SLF4J and Spring Boot 2
+
+ElasticJob logs through SLF4J 2.0, and its artifacts declare it as a dependency.
+Spring Boot 3.5 and 4.0 use SLF4J 2.0 as well, so applications on these lines need nothing special.
+
+Spring Boot 2.7 needs SLF4J 1.7 together with Logback 1.2. Its `LogbackLoggingSystem` needs the class `org.slf4j.impl.StaticLoggerBinder`, which Logback 1.2 provides and Logback 1.3 and above do not,
+and SLF4J 2.0 does not use the binding of Logback 1.2: it finds no provider, so nothing is logged.
+ElasticJob only calls logging methods that SLF4J 1.7 has too, so it runs on SLF4J 1.7 without any change.
+What a Spring Boot 2.7 application has to do about SLF4J and Logback depends on its build:
+
+- The build uses the Spring Boot BOM, that is `spring-boot-starter-parent` as the parent in Maven, or `spring-boot-dependencies` imported in `dependencyManagement`.
+  Nothing needs to be done for SLF4J and Logback. The BOM sets SLF4J 1.7.36 and Logback 1.2 for the whole application, and that wins over the SLF4J 2.0 declared by ElasticJob.
+  SnakeYAML is a different matter, see [SnakeYAML and Spring Boot 2](#snakeyaml-and-spring-boot-2).
+- The build does not use the Spring Boot BOM. The application then gets the SLF4J 2.0 of ElasticJob together with the Logback 1.2 of Spring Boot, and nothing is logged.
+  Set the versions of SLF4J and Logback to the SLF4J 1.7 and Logback 1.2 line that Spring Boot 2.7 needs, as shown below.
+  Other build tools can force the same versions.
+
+In Maven, put the versions into the `dependencyManagement` of the application:
+
+```xml
+<dependencyManagement>
+    <dependencies>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+            <version>1.7.36</version>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>jcl-over-slf4j</artifactId>
+            <version>1.7.36</version>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>jul-to-slf4j</artifactId>
+            <version>1.7.36</version>
+        </dependency>
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-classic</artifactId>
+            <version>1.2.13</version>
+        </dependency>
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-core</artifactId>
+            <version>1.2.13</version>
+        </dependency>
+    </dependencies>
+</dependencyManagement>
+```
+
+If SLF4J and Logback do not fit together, the application does not log, or it does not start:
+
+- SLF4J 2.0 with Logback 1.2, which is what an application on Spring Boot 2.7 gets without the BOM: Spring Boot starts, nothing is logged and no error is reported.
+  SLF4J only prints warnings to the console, among them `SLF4J(W): No SLF4J providers were found.`, `SLF4J(W): Defaulting to no-operation (NOP) logger implementation`,
+  `SLF4J(W): Class path contains SLF4J bindings targeting slf4j-api versions 1.7.x or earlier.` and `SLF4J(W): Ignoring binding found at [jar:file:/.../logback-classic-1.2.12.jar!/org/slf4j/impl/StaticLoggerBinder.class]`.
+- Spring Boot 2.7 with Logback 1.3 or above, whether SLF4J is 1.7 or 2.0: the application fails to start with `java.lang.NoClassDefFoundError: org/slf4j/impl/StaticLoggerBinder`,
+  thrown in `org.springframework.boot.logging.logback.LogbackLoggingSystem`.
+
+The tests of the starter run on Spring Boot 2.7 with SLF4J 1.7 and Logback 1.2, on Spring Boot 3.5 with SLF4J 2.0 and Logback 1.5, and on Spring Boot 4.0 with SLF4J 2.0 and Logback 1.5.
+
+## SnakeYAML and Spring Boot 2
+
+ElasticJob needs SnakeYAML 2.0 or above to read the job configuration: it calls `LoaderOptions#setTagInspector`, which SnakeYAML 2.0 added.
+Spring Boot 3.5 and 4.0 manage SnakeYAML 2, so applications on these lines need nothing special.
+
+Spring Boot 2.7 manages SnakeYAML 1.30, so a Spring Boot 2.7 application has to raise it, with or without the Spring Boot BOM.
+Otherwise the application does not start. Spring Boot logs `Application run failed` with `java.lang.NoClassDefFoundError: org/yaml/snakeyaml/inspector/TagInspector`,
+thrown in `org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine` when ElasticJob creates the first job and reads its configuration.
+On JDK 8 the error is wrapped in a `java.lang.BootstrapMethodError`.
+
+Spring Boot 2.7.10 is the first release which reads an `application.yml` with SnakeYAML 2.
+With Spring Boot 2.7.9 or older, an application which has an `application.yml` does not start either: Spring Boot logs `Application run failed` with a `java.lang.NoSuchMethodError`
+for the constructor `org.yaml.snakeyaml.representer.Representer.<init>()`, thrown in `org.springframework.boot.env.OriginTrackedYamlLoader`.
+So such an application has to use Spring Boot 2.7.10 or above.
+
+In Maven, what to do depends on the build. The examples use SnakeYAML 2.2, the version ElasticJob is built and tested with:
+
+- The build uses `spring-boot-starter-parent` as the parent. Set the property `snakeyaml.version`:
+
+  ```xml
+  <properties>
+      <snakeyaml.version>2.2</snakeyaml.version>
+  </properties>
+  ```
+
+- The build imports `spring-boot-dependencies` in `dependencyManagement`. Add SnakeYAML to the same `dependencyManagement`. An entry of the application wins over the imported BOM:
+
+  ```xml
+  <dependencyManagement>
+      <dependencies>
+          <dependency>
+              <groupId>org.yaml</groupId>
+              <artifactId>snakeyaml</artifactId>
+              <version>2.2</version>
+          </dependency>
+          <dependency>
+              <groupId>org.springframework.boot</groupId>
+              <artifactId>spring-boot-dependencies</artifactId>
+              <version>2.7.18</version>
+              <type>pom</type>
+              <scope>import</scope>
+          </dependency>
+      </dependencies>
+  </dependencyManagement>
+  ```
+
+- The build does not use the Spring Boot BOM. Maven then resolves the SnakeYAML 1.30 of `spring-boot-starter`, because it prefers the declaration closest to the application over the one of ElasticJob.
+  Add this entry to the `dependencyManagement` of the application, together with the SLF4J and Logback versions above:
+
+  ```xml
+  <dependency>
+      <groupId>org.yaml</groupId>
+      <artifactId>snakeyaml</artifactId>
+      <version>2.2</version>
+  </dependency>
+  ```
+
+Other build tools can force the same version.
 
 ## Registry Center Configuration
 

@@ -10,6 +10,7 @@
 1. Kernel: Adds the `maxWaitMillis` option, which bounds how long the sharding and leader election wait loops block, to `JobConfiguration` and to the YAML, Spring Boot, Spring Namespace and annotation configurations - [#2546](https://github.com/apache/shardingsphere-elasticjob/pull/2546)
 1. Registry Center: Removes `getRawClient` and `getRawCache` from the registry center API, `elasticjob-kernel` depends on `elasticjob-registry-center-api` instead of the ZooKeeper registry center, and a project that uses the kernel, an executor or tracing without `elasticjob-bootstrap` has to add a registry center provider itself - [#2596](https://github.com/apache/shardingsphere-elasticjob/pull/2596)
 1. Bootstrap: `OneOffJobBootstrap(regCenter, elasticJob)`, which reads the job configuration from `@ElasticJobConfiguration`, throws `IllegalArgumentException` for a job with a `cron` or a `fixedRateMillis`, like the other constructors - [#2598](https://github.com/apache/shardingsphere-elasticjob/pull/2598)
+1. Build: Bumps SLF4J from 1.7.36 to 2.0.20 and Logback from 1.2.13 to 1.3.16, which still runs on Java 8. An application which combines Logback 1.2 with SLF4J 2.0 logs nothing, so upgrade Logback, for example to 1.3 or above. Spring Boot 2.7 stays supported with SLF4J 1.7 and Logback 1.2, see [SLF4J and Spring Boot 2](https://github.com/apache/shardingsphere-elasticjob/blob/master/docs/content/user-manual/configuration/spring-boot-starter.en.md#slf4j-and-spring-boot-2) - [#2425](https://github.com/apache/shardingsphere-elasticjob/issues/2425)
 
 ### Enhancements
 
@@ -32,6 +33,7 @@
 1. Annotation: Complete Annotation Job support - [#1445](https://github.com/apache/shardingsphere-elasticjob/issues/1445)
 1. Registry Center: `ZookeeperRegistryCenter` connects to a Zookeeper Server with DIGEST-MD5 SASL authentication enabled under GraalVM Native Image, with the JAAS configuration in code or in a JAAS file. Since Zookeeper client 3.9.4, DIGEST-MD5 needs the system property `zookeeper.fips-mode` set to `false`, on the JVM as well - [#2457](https://github.com/apache/shardingsphere-elasticjob/issues/2457)
 1. Doc: Fixes the Spring Boot Starter pages about the tracing job names, the dataflow job and `overwrite` - [#2577](https://github.com/apache/shardingsphere-elasticjob/pull/2577)
+1. Doc: Documents how a Spring Boot 2.7 application gets the SnakeYAML 2.0 or above that ElasticJob needs, as Spring Boot 2.7 manages SnakeYAML 1.30, see [SnakeYAML and Spring Boot 2](https://github.com/apache/shardingsphere-elasticjob/blob/master/docs/content/user-manual/configuration/spring-boot-starter.en.md#snakeyaml-and-spring-boot-2) - [#2425](https://github.com/apache/shardingsphere-elasticjob/issues/2425)
 
 ### Bug Fixes
 

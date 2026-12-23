@@ -75,6 +75,16 @@ ElasticJob is a lightweight, decentralized solution that provides distributed ta
 
 Java 8 or above required.
 
+### Logging
+
+ElasticJob logs through SLF4J 2.0, so the application needs a logging implementation for SLF4J 2, such as Logback 1.3 or above.
+Spring Boot 2.7 needs SLF4J 1.7 and Logback 1.2, see [SLF4J and Spring Boot 2](/en/user-manual/configuration/spring-boot-starter/#slf4j-and-spring-boot-2) for what to do.
+
+### SnakeYAML
+
+ElasticJob needs SnakeYAML 2.0 or above to read the job configuration.
+Spring Boot 2.7 manages SnakeYAML 1.30, see [SnakeYAML and Spring Boot 2](/en/user-manual/configuration/spring-boot-starter/#snakeyaml-and-spring-boot-2) for what to do.
+
 ### Maven
 
 Maven 3.5.0 or above required.
