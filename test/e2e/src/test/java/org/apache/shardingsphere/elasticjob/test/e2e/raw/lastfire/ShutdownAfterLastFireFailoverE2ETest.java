@@ -20,7 +20,6 @@ package org.apache.shardingsphere.elasticjob.test.e2e.raw.lastfire;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
-import org.apache.shardingsphere.elasticjob.test.e2e.raw.BaseE2ETest;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 
@@ -31,24 +30,25 @@ import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class ShutdownAfterLastFireFailoverE2ETest extends BaseE2ETest {
+class ShutdownAfterLastFireFailoverE2ETest extends BaseLastFireE2ETest {
     
     private static final String OTHER_SERVER_IP = "10.0.0.2";
     
     private static final String OTHER_INSTANCE_ID = OTHER_SERVER_IP + "@-@crashed";
     
     ShutdownAfterLastFireFailoverE2ETest() {
-        super(TestType.SCHEDULE, new BlockingFirstExecutionJob());
+        super(new BlockingFirstExecutionJob());
     }
     
     @Override
     protected JobConfiguration getJobConfiguration(final String jobName) {
-        return JobConfiguration.newBuilder(jobName, 2).cron(OneShotCron.createFiringAfterSeconds(5)).failover(true).shutdownAfterLastFire(true).overwrite(true).build();
+        return JobConfiguration.newBuilder(jobName, 2).cron(OneShotCron.NEVER_FIRING).failover(true).shutdownAfterLastFire(true).overwrite(true).build();
     }
     
     @Test
     void assertExecuteFailoverTakenOverInLastFireBeforeShutdown() throws InterruptedException {
         registerOtherInstance();
+        setOneShotFireTime(5);
         BlockingFirstExecutionJob job = (BlockingFirstExecutionJob) getElasticJob();
         assertTrue(job.awaitFirstExecutionStarted());
         int otherItem = 1 - job.getExecutedItems().get(0);

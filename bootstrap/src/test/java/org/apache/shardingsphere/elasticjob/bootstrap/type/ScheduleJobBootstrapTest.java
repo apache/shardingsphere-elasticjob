@@ -50,6 +50,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -363,7 +364,9 @@ class ScheduleJobBootstrapTest {
             interrupted.set(Thread.currentThread().isInterrupted());
         });
         removing.start();
-        Thread.sleep(1000L);
+        // Interrupt the thread only once it is in the loop which waits for the running nodes, a fixed sleep is not enough on a slow machine.
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.stream(removing.getStackTrace())
+                .anyMatch(each -> "waitForRunningItemsFinished".equals(each.getMethodName())));
         removing.interrupt();
         removing.join(15000L);
         assertFalse(removing.isAlive());

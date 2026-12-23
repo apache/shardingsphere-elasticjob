@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.bootstrap.type;
 import com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
@@ -33,6 +34,13 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.AdditionalAnswers;
 import org.mockito.stubbing.Answer;
+import org.quartz.JobExecutionContext;
+import org.quartz.JobExecutionException;
+import org.quartz.JobKey;
+import org.quartz.Scheduler;
+import org.quartz.SchedulerException;
+import org.quartz.impl.matchers.KeyMatcher;
+import org.quartz.listeners.JobListenerSupport;
 
 import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
@@ -94,7 +102,7 @@ class OneOffJobBootstrapShutdownTest {
     }
     
     @Test
-    void assertShutdownKeepsRunningNodesWhileShardingItemsAreStillExecuting() throws InterruptedException {
+    void assertShutdownKeepsRunningNodesWhileShardingItemsAreStillExecuting() throws InterruptedException, SchedulerException {
         String jobName = "test_one_off_job_shutdown_with_items_still_executing";
         CountDownLatch started = new CountDownLatch(2);
         CountDownLatch release = new CountDownLatch(1);
@@ -104,9 +112,11 @@ class OneOffJobBootstrapShutdownTest {
         }, JobConfiguration.newBuilder(jobName, 2).build());
         bootstrap.execute();
         assertTrue(started.await(30L, TimeUnit.SECONDS));
+        CountDownLatch executionReturned = listenToExecutionReturned(jobName);
         bootstrap.shutdown();
-        Uninterruptibles.sleepUninterruptibly(1L, TimeUnit.SECONDS);
         try {
+            // The shutdown interrupts the execution, which returns while the sharding items are still executing, so the running nodes are final once it has returned.
+            assertTrue(executionReturned.await(30L, TimeUnit.SECONDS));
             assertTrue(zkRegCenter.isExisted("/" + jobName + "/sharding/0/running"), "item 0 is still executing, its running node has to be kept");
         } finally {
             release.countDown();
@@ -114,7 +124,7 @@ class OneOffJobBootstrapShutdownTest {
     }
     
     @Test
-    void assertShutdownKeepsRunningNodesWhenConnectionIsReconnectedWhileShardingItemsAreStillExecuting() throws InterruptedException {
+    void assertShutdownKeepsRunningNodesWhenConnectionIsReconnectedWhileShardingItemsAreStillExecuting() throws InterruptedException, SchedulerException {
         String jobName = "test_one_off_job_reconnected_with_items_still_executing";
         CountDownLatch started = new CountDownLatch(2);
         CountDownLatch release = new CountDownLatch(1);
@@ -136,8 +146,10 @@ class OneOffJobBootstrapShutdownTest {
             assertNotNull(connectionStateListener.get());
             // The connection is restored while the sharding items are still executing, which must not clear their running nodes.
             connectionStateListener.get().onStateChanged(regCenter, ConnectionStateChangedEventListener.State.RECONNECTED);
+            CountDownLatch executionReturned = listenToExecutionReturned(jobName);
             bootstrap.shutdown();
-            Uninterruptibles.sleepUninterruptibly(1L, TimeUnit.SECONDS);
+            // The shutdown interrupts the execution, which returns while the sharding items are still executing, so the running nodes are final once it has returned.
+            assertTrue(executionReturned.await(30L, TimeUnit.SECONDS));
             assertTrue(zkRegCenter.isExisted("/" + jobName + "/sharding/0/running"), "item 0 is still executing, its running node has to be kept");
             assertTrue(zkRegCenter.isExisted("/" + jobName + "/sharding/1/running"), "item 1 is still executing, its running node has to be kept");
         } finally {
@@ -201,7 +213,7 @@ class OneOffJobBootstrapShutdownTest {
     }
     
     @Test
-    void assertShutdownKeepsRunningNodeOfQueuedShardingItemWhenFailoverIsEnabled() throws InterruptedException {
+    void assertShutdownKeepsRunningNodeOfQueuedShardingItemWhenFailoverIsEnabled() throws InterruptedException, SchedulerException {
         String jobName = "test_one_off_job_shutdown_with_queued_item_and_failover";
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -211,13 +223,14 @@ class OneOffJobBootstrapShutdownTest {
         }, JobConfiguration.newBuilder(jobName, 2).failover(true).jobExecutorThreadPoolSizeProviderType("SINGLE_THREAD").build());
         bootstrap.execute();
         assertTrue(started.await(30L, TimeUnit.SECONDS));
+        final CountDownLatch executionReturned = listenToExecutionReturned(jobName);
         // Sharding item 1 is queued behind sharding item 0, so the shutdown drops it without running it.
         bootstrap.shutdown();
         release.countDown();
-        // The running node of sharding item 0 is removed once the job has reported the completion of its sharding items, so the running node of sharding item 1 is final by then.
+        // The running node of sharding item 0 is removed once it returns, so the execution has finished with it by then.
         Awaitility.await().atMost(30L, TimeUnit.SECONDS).untilAsserted(() -> assertFalse(zkRegCenter.isExisted("/" + jobName + "/sharding/0/running")));
-        // The job thread removes the running node of sharding item 1 after it has been interrupted, so give it time to finish before checking the node.
-        Uninterruptibles.sleepUninterruptibly(2L, TimeUnit.SECONDS);
+        // The execution decides the running node of sharding item 1 when it returns after the interruption, so wait for it to return before checking the node.
+        assertTrue(executionReturned.await(30L, TimeUnit.SECONDS));
         assertTrue(zkRegCenter.isExisted("/" + jobName + "/sharding/1/running"), "ZooKeeper keeps the node of an item which has not started, so the failover of another instance can take it over");
     }
     
@@ -256,6 +269,25 @@ class OneOffJobBootstrapShutdownTest {
         } finally {
             bootstrap.shutdown();
         }
+    }
+    
+    // The latch counts down once the execution of the job has returned, which is the job thread finishing what it does after the shutdown.
+    private static CountDownLatch listenToExecutionReturned(final String jobName) throws SchedulerException {
+        CountDownLatch result = new CountDownLatch(1);
+        Scheduler scheduler = (Scheduler) ReflectionUtils.getFieldValue(JobRegistry.getInstance().getJobScheduleController(jobName), "scheduler");
+        scheduler.getListenerManager().addJobListener(new JobListenerSupport() {
+            
+            @Override
+            public String getName() {
+                return jobName + "_ExecutionReturnedListener";
+            }
+            
+            @Override
+            public void jobWasExecuted(final JobExecutionContext context, final JobExecutionException jobException) {
+                result.countDown();
+            }
+        }, KeyMatcher.keyEquals(JobKey.jobKey(jobName)));
+        return result;
     }
     
     private static ElasticJobExecutor getJobExecutor(final OneOffJobBootstrap bootstrap) {

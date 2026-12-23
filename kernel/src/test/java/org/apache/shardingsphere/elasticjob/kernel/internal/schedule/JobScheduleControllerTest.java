@@ -329,6 +329,10 @@ class JobScheduleControllerTest {
         try {
             realJobScheduleController.pauseJob();
             realJobScheduleController.triggerJob();
+            // The manual trigger is created after the pause, so it is paused only if the pause covers the trigger group, otherwise it may fire before the check.
+            List<? extends Trigger> manualTriggers = realScheduler.getTriggersOfJob(JobKey.jobKey("test_job"));
+            assertThat(manualTriggers.size(), is(1));
+            assertThat(realScheduler.getTriggerState(manualTriggers.get(0).getKey()), is(Trigger.TriggerState.PAUSED));
             assertFalse(realJobScheduleController.shutdownIfIdle(() -> {
             }));
             realJobScheduleController.resumeJob();
