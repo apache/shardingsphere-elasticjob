@@ -42,6 +42,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -307,6 +308,30 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     @Override
     public void update(final String key, final String value) {
         persist(key, value);
+    }
+    
+    @Override
+    public boolean compareAndSet(final String key, final String expectedValue, final String value) {
+        String normalized = normalizeKey(key);
+        if (closed || "/".equals(normalized)) {
+            return false;
+        }
+        String jobPath = getJobPath(normalized);
+        addJob(jobPath, false);
+        // The change is applied again to newer content when it is published again, so the outcome is kept for the content which is published.
+        boolean[] matched = {false};
+        if (!findDocument(normalized).change(draft -> {
+            matched[0] = Objects.equals(expectedValue, draft.findValue(normalized));
+            if (matched[0]) {
+                draft.put(normalized, null == value ? "" : value);
+            }
+        })) {
+            throw cannotReach(normalized);
+        }
+        if (matched[0]) {
+            addJob(jobPath, true);
+        }
+        return matched[0];
     }
     
     @Override

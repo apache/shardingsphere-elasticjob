@@ -208,6 +208,8 @@ elasticjob.reg-center.namespace=elasticjob-springboot
 | max-wait-millis                   | 否    |
 | shutdown-after-last-fire          | 否    |
 | execution-timeout-millis          | 否    |
+| depends-on                        | 否    |
+| dependency-mode                   | 否    |
 
 **elasticJobClass 与 elasticJobType 互斥，每项作业只能有一种类型**
 

@@ -27,6 +27,7 @@ import lombok.RequiredArgsConstructor;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.Properties;
 
@@ -89,6 +90,10 @@ public final class JobConfiguration {
     
     private final long executionTimeoutMillis;
     
+    private final Collection<String> dependsOn;
+    
+    private final JobDependencyMode dependencyMode;
+    
     /**
      * Create ElasticJob configuration builder.
      *
@@ -111,6 +116,15 @@ public final class JobConfiguration {
      */
     public boolean isSchedule() {
         return !Strings.isNullOrEmpty(cron) || fixedRateMillis > 0;
+    }
+    
+    /**
+     * Judge whether the job depends on other jobs, so that it runs for the completed rounds of its upstream jobs.
+     *
+     * @return true if the job depends on other jobs, false otherwise
+     */
+    public boolean isDependent() {
+        return !dependsOn.isEmpty();
     }
     
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
@@ -167,6 +181,10 @@ public final class JobConfiguration {
         private boolean shutdownAfterLastFire;
         
         private long executionTimeoutMillis;
+        
+        private final Collection<String> dependsOn = new LinkedHashSet<>();
+        
+        private JobDependencyMode dependencyMode = JobDependencyMode.JOB;
         
         /**
          * Cron expression.
@@ -520,6 +538,37 @@ public final class JobConfiguration {
         }
         
         /**
+         * Set the upstream jobs which this job depends on, the names are added to the ones already set.
+         *
+         * <p>
+         * A dependent job has no CRON expression and no fixed rate, it runs for each round of its upstream jobs which has not run yet, once they have completed it.
+         * A round is completed when a sharding item has completed successfully, and a failed sharding item is retried for the next completed round.
+         * Triggering a dependent job manually runs only the sharding items which are ready, and a job runs nothing while none of its sharding items is ready.
+         * The upstream jobs must be in the same namespace of the registry center, and a cycle of dependencies is rejected when the job starts.
+         * </p>
+         *
+         * @param dependsOn names of the upstream jobs
+         * @return job configuration builder
+         */
+        public Builder dependsOn(final String... dependsOn) {
+            this.dependsOn.addAll(Arrays.asList(dependsOn));
+            return this;
+        }
+        
+        /**
+         * Set dependency mode, which takes effect only for a job which depends on other jobs.
+         *
+         * @param dependencyMode dependency mode, {@link JobDependencyMode#JOB} if null
+         * @return job configuration builder
+         */
+        public Builder dependencyMode(final JobDependencyMode dependencyMode) {
+            if (null != dependencyMode) {
+                this.dependencyMode = dependencyMode;
+            }
+            return this;
+        }
+        
+        /**
          * Build ElasticJob configuration.
          * 
          * @return ElasticJob configuration
@@ -531,10 +580,16 @@ public final class JobConfiguration {
             Preconditions.checkArgument(fixedRateMillis >= 0, "fixedRateMillis should not be negative, but was %s.", fixedRateMillis);
             Preconditions.checkArgument(0 == fixedRateMillis || Strings.isNullOrEmpty(cron),
                     "cron and fixedRateMillis are mutually exclusive, but cron was '%s' and fixedRateMillis was %s.", cron, fixedRateMillis);
+            Preconditions.checkArgument(dependsOn.stream().noneMatch(Strings::isNullOrEmpty), "Names of upstream jobs can not be empty.");
+            Preconditions.checkArgument(!dependsOn.contains(jobName), "Job '%s' can not depend on itself.", jobName);
+            boolean scheduled = !Strings.isNullOrEmpty(cron) || 0 != fixedRateMillis;
+            Preconditions.checkArgument(dependsOn.isEmpty() || !scheduled,
+                    "Job '%s' depends on other jobs, so it can not set cron or fixedRateMillis, but cron was '%s' and fixedRateMillis was %s.", jobName, cron, fixedRateMillis);
             return new JobConfiguration(jobName, cron, timeZone, fixedRateMillis, shardingTotalCount, shardingItemParameters, jobParameter,
                     monitorExecution, failover, misfire, maxTimeDiffSeconds, reconcileIntervalMinutes,
                     jobShardingStrategyType, jobExecutorThreadPoolSizeProviderType, jobErrorHandlerType, jobListenerTypes,
-                    extraConfigurations, description, props, disabled, overwrite, label, staticSharding, maxWaitMillis, shutdownAfterLastFire, executionTimeoutMillis);
+                    extraConfigurations, description, props, disabled, overwrite, label, staticSharding, maxWaitMillis, shutdownAfterLastFire, executionTimeoutMillis,
+                    dependsOn, dependencyMode);
         }
     }
 }

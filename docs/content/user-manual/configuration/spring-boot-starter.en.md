@@ -210,6 +210,8 @@ Configuration:
 | max-wait-millis                   | No       |
 | shutdown-after-last-fire          | No       |
 | execution-timeout-millis          | No       |
+| depends-on                        | No       |
+| dependency-mode                   | No       |
 
 **"elasticJobClass" and "elasticJobType" are mutually exclusive.**
 

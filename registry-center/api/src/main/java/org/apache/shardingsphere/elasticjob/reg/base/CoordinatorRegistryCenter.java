@@ -125,6 +125,21 @@ public interface CoordinatorRegistryCenter extends RegistryCenter {
     void executeInTransaction(List<TransactionOperation> transactionOperations) throws Exception;
     
     /**
+     * Replace the value of a key only if the key still holds the expected value, as one operation of the registry center.
+     *
+     * <p>
+     * The write is conditional, so a concurrent writer which has changed the value makes the write fail rather than be overwritten.
+     * A registry center which is unavailable does not make the write, and the write fails the same way.
+     * </p>
+     *
+     * @param key key
+     * @param expectedValue expected current value, {@code null} if the key is expected to be absent
+     * @param value new value
+     * @return whether the value is replaced, {@code false} if the key does not hold the expected value
+     */
+    boolean compareAndSet(String key, String expectedValue, String value);
+    
+    /**
      * Remove all data listeners that have been bound to the current key.
      * @param key key to be watched
      */

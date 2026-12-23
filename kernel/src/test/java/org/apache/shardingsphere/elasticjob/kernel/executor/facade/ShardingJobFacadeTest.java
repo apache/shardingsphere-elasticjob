@@ -212,6 +212,20 @@ class ShardingJobFacadeTest {
     }
     
     @Test
+    void assertIsExecuteMisfiredForDependentJobWhenMisfireIsDisabled() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).dependsOn("upstream_job").misfire(false).build());
+        when(shardingService.isNeedSharding()).thenReturn(false);
+        when(executionService.getMisfiredJobItems(Arrays.asList(0, 1))).thenReturn(Collections.singletonList(0));
+        assertThat(shardingJobFacade.isExecuteMisfired(Arrays.asList(0, 1)), is(true));
+    }
+    
+    @Test
+    void assertIsNotExecuteMisfiredForJobWithoutDependencyWhenMisfireIsDisabled() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").misfire(false).build());
+        assertThat(shardingJobFacade.isExecuteMisfired(Arrays.asList(0, 1)), is(false));
+    }
+    
+    @Test
     void assertClearMisfire() {
         shardingJobFacade.clearMisfire(Arrays.asList(0, 1));
         verify(executionService).clearMisfire(Arrays.asList(0, 1));

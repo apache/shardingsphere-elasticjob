@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.config;
 import lombok.Getter;
 import lombok.Setter;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.api.JobDependencyMode;
 import org.apache.shardingsphere.elasticjob.api.JobExtraConfiguration;
 import org.apache.shardingsphere.elasticjob.spi.yaml.YamlConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
@@ -112,6 +113,17 @@ public final class JobConfigurationPOJO {
     private Long executionTimeoutMillis;
     
     /**
+     * Names of the upstream jobs, {@code null} when none is set, so that the field is left out of the YAML stored in the registry center,
+     * and the clients and consoles of earlier versions, which do not know the field, can still read the job configuration.
+     */
+    private Collection<String> dependsOn;
+    
+    /**
+     * Dependency mode name, {@code null} unless upstream jobs are set, so that the field is left out of the YAML too.
+     */
+    private String dependencyMode;
+    
+    /**
      * Get fixed rate in milliseconds.
      *
      * <p>
@@ -139,7 +151,9 @@ public final class JobConfigurationPOJO {
                 .jobErrorHandlerType(jobErrorHandlerType).jobListenerTypes(jobListenerTypes.toArray(new String[]{})).description(description)
                 .disabled(disabled).overwrite(overwrite).label(label).staticSharding(staticSharding).maxWaitMillis(maxWaitMillis)
                 .shutdownAfterLastFire(Boolean.TRUE.equals(shutdownAfterLastFire))
-                .executionTimeoutMillis(null == executionTimeoutMillis ? 0L : executionTimeoutMillis).build();
+                .executionTimeoutMillis(null == executionTimeoutMillis ? 0L : executionTimeoutMillis)
+                .dependsOn(null == dependsOn ? new String[]{} : dependsOn.toArray(new String[]{}))
+                .dependencyMode(null == dependencyMode ? JobDependencyMode.JOB : JobDependencyMode.valueOf(dependencyMode)).build();
         jobExtraConfigurations.stream().map(YamlConfiguration::toConfiguration).forEach(result.getExtraConfigurations()::add);
         for (Object each : props.keySet()) {
             result.getProps().setProperty(each.toString(), props.get(each.toString()).toString());
@@ -194,6 +208,8 @@ public final class JobConfigurationPOJO {
         result.setMaxWaitMillis(jobConfig.getMaxWaitMillis());
         result.setShutdownAfterLastFire(jobConfig.isShutdownAfterLastFire() ? Boolean.TRUE : null);
         result.setExecutionTimeoutMillis(0L == jobConfig.getExecutionTimeoutMillis() ? null : jobConfig.getExecutionTimeoutMillis());
+        result.setDependsOn(jobConfig.isDependent() ? new ArrayList<>(jobConfig.getDependsOn()) : null);
+        result.setDependencyMode(jobConfig.isDependent() ? jobConfig.getDependencyMode().name() : null);
         return result;
     }
 }

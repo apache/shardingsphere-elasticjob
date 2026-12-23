@@ -83,6 +83,23 @@ class ZookeeperRegistryCenterWatchTest {
     }
     
     @Test
+    @Timeout(value = 20000L, unit = TimeUnit.MILLISECONDS)
+    void assertWatchPathWhichDoesNotExistYet() throws InterruptedException {
+        String key = "/test-watch-uncached-absent";
+        CountDownLatch configCreated = new CountDownLatch(1);
+        // The path is not cached, and it does not exist yet, so the watch is started on a cache of its own, which sees the path when it is created.
+        zkRegCenter.watch(key, event -> {
+            if (DataChangedEvent.Type.ADDED == event.getType() && (key + "/config").equals(event.getKey())) {
+                configCreated.countDown();
+            }
+        }, null);
+        zkRegCenter.persist(key + "/config", "yaml");
+        assertTrue(configCreated.await(10000L, TimeUnit.MILLISECONDS));
+        zkRegCenter.removeDataListeners(key);
+        zkRegCenter.remove(key);
+    }
+    
+    @Test
     @Timeout(value = 10000L, unit = TimeUnit.MILLISECONDS)
     void assertWatchWithoutExecutor() throws InterruptedException {
         CountDownLatch waitingForCountDownValue = new CountDownLatch(1);

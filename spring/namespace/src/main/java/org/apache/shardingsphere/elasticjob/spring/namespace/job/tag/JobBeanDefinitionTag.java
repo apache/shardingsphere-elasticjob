@@ -81,4 +81,8 @@ public final class JobBeanDefinitionTag {
     public static final String SHUTDOWN_AFTER_LAST_FIRE_ATTRIBUTE = "shutdown-after-last-fire";
     
     public static final String EXECUTION_TIMEOUT_MILLIS_ATTRIBUTE = "execution-timeout-millis";
+    
+    public static final String DEPENDS_ON_ATTRIBUTE = "depends-on";
+    
+    public static final String DEPENDENCY_MODE_ATTRIBUTE = "dependency-mode";
 }

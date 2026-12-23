@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.listener;
 
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.RescheduleListenerManager;
+import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.ElectionListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeListenerManager;
@@ -50,6 +51,8 @@ public final class ListenerManager {
     
     private final TriggerListenerManager triggerListenerManager;
     
+    private final DependencyListenerManager dependencyListenerManager;
+    
     private final RescheduleListenerManager rescheduleListenerManager;
     
     private final GuaranteeListenerManager guaranteeListenerManager;
@@ -65,6 +68,7 @@ public final class ListenerManager {
         monitorExecutionListenerManager = new MonitorExecutionListenerManager(regCenter, jobName);
         shutdownListenerManager = new ShutdownListenerManager(regCenter, jobName);
         triggerListenerManager = new TriggerListenerManager(regCenter, jobName);
+        dependencyListenerManager = new DependencyListenerManager(regCenter, jobName);
         rescheduleListenerManager = new RescheduleListenerManager(regCenter, jobName);
         guaranteeListenerManager = new GuaranteeListenerManager(regCenter, jobName, elasticJobListeners);
         regCenterConnectionStateListener = new RegistryCenterConnectionStateListener(regCenter, jobName);
@@ -80,8 +84,23 @@ public final class ListenerManager {
         monitorExecutionListenerManager.start();
         shutdownListenerManager.start();
         triggerListenerManager.start();
+        dependencyListenerManager.start();
         rescheduleListenerManager.start();
         guaranteeListenerManager.start();
         jobNodeStorage.addConnectionStateListener(regCenterConnectionStateListener);
+    }
+    
+    /**
+     * Check the ready sharding items of the job, and trigger it if any is ready.
+     */
+    public void checkReadyShardingItems() {
+        dependencyListenerManager.checkReadyShardingItems();
+    }
+    
+    /**
+     * Stop the listeners which keep a schedule, when the job is torn down.
+     */
+    public void stopDependencyListeners() {
+        dependencyListenerManager.stop();
     }
 }

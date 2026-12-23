@@ -352,6 +352,37 @@ class ElasticJobExecutorTest {
     }
     
     @Test
+    void assertMisfiredExecutionOfDependentJobChecksReadyShardingItemsAgain() {
+        ShardingContexts shardingContexts = createSingleShardingContexts();
+        JobConfiguration dependentJobConfig = JobConfiguration.newBuilder("test_job", 1).dependsOn("upstream_job").build();
+        when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(dependentJobConfig);
+        ElasticJobExecutor executor = new ElasticJobExecutor(fooJob, dependentJobConfig, jobFacade);
+        ReflectionUtils.setFieldValue(executor, "jobItemExecutor", jobItemExecutor);
+        when(jobFacade.getShardingContexts()).thenReturn(shardingContexts);
+        when(jobFacade.misfireIfRunning(shardingContexts.getShardingItemParameters().keySet())).thenReturn(false);
+        when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true, false);
+        // The round of the item has been consumed by another instance meanwhile, so the misfired execution must not complete it again.
+        when(jobFacade.retainReadyShardingContexts(shardingContexts))
+                .thenReturn(new ShardingContexts("test_job@-@0@-@READY@-@127.0.0.1@-@1", "test_job", 1, "", Collections.emptyMap()));
+        executor.execute();
+        verify(jobFacade).retainReadyShardingContexts(shardingContexts);
+        verify(jobItemExecutor, times(1)).process(any(), any(), any(), any());
+    }
+    
+    @Test
+    void assertDependentJobWithoutReadyShardingItemStillChecksFailover() {
+        JobConfiguration dependentJobConfig = JobConfiguration.newBuilder("test_job", 1).dependsOn("upstream_job").build();
+        when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(dependentJobConfig);
+        ElasticJobExecutor executor = new ElasticJobExecutor(fooJob, dependentJobConfig, jobFacade);
+        ReflectionUtils.setFieldValue(executor, "jobItemExecutor", jobItemExecutor);
+        when(jobFacade.getShardingContexts())
+                .thenReturn(new ShardingContexts("test_job@-@0@-@READY@-@127.0.0.1@-@1", "test_job", 1, "", Collections.emptyMap()));
+        executor.execute();
+        verify(jobFacade).failoverIfNecessary();
+        verify(jobItemExecutor, never()).process(any(), any(), any(), any());
+    }
+    
+    @Test
     void assertExecuteWithNormalTriggerExecutionSource() {
         prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
         elasticJobExecutor.execute();

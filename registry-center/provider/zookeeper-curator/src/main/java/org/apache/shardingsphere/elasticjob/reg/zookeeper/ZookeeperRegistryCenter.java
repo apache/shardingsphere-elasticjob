@@ -82,6 +82,11 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     private final Map<String, CuratorCache> caches = new ConcurrentHashMap<>();
     
     /**
+     * Caches which only serve the watches of the paths which have no cache, so that such a watch is in effect even before its path exists.
+     */
+    private final Map<String, CuratorCache> watchCaches = new ConcurrentHashMap<>();
+    
+    /**
      * Data listener list.
      */
     private final Map<String, List<CuratorCacheListener>> dataListeners = new ConcurrentHashMap<>();
@@ -149,6 +154,8 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
             each.getValue().close();
         }
         caches.clear();
+        watchCaches.values().forEach(CuratorCache::close);
+        watchCaches.clear();
         waitForCacheClose();
         CloseableUtils.closeQuietly(client);
     }
@@ -466,6 +473,43 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     }
     
     @Override
+    public boolean compareAndSet(final String key, final String expectedValue, final String value) {
+        if (isClientClosed()) {
+            return false;
+        }
+        try {
+            Stat stat = new Stat();
+            byte[] current;
+            try {
+                current = client.getData().storingStatIn(stat).forPath(key);
+            } catch (final KeeperException.NoNodeException ignored) {
+                if (null != expectedValue) {
+                    return false;
+                }
+                client.create().creatingParentsIfNeeded().withMode(CreateMode.PERSISTENT).forPath(key, value.getBytes(StandardCharsets.UTF_8));
+                return true;
+            }
+            String currentValue = null == current ? null : new String(current, StandardCharsets.UTF_8);
+            if (!Objects.equals(currentValue, expectedValue)) {
+                return false;
+            }
+            // The version makes the write fail if the node has changed since it was read, so the comparison and the write are one operation.
+            client.setData().withVersion(stat.getVersion()).forPath(key, value.getBytes(StandardCharsets.UTF_8));
+            return true;
+        } catch (final KeeperException.BadVersionException | KeeperException.NodeExistsException ignored) {
+            return false;
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            if (isClientClosed()) {
+                return false;
+            }
+            RegExceptionHandler.handleException(ex);
+            return false;
+        }
+    }
+    
+    @Override
     public void executeInTransaction(final List<TransactionOperation> transactionOperations) throws Exception {
         client.transaction().forOperations(toCuratorOps(transactionOperations));
     }
@@ -536,11 +580,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     
     @Override
     public void watch(final String key, final DataChangedEventListener listener, final Executor executor) {
-        CuratorCache cache = caches.get(key + "/");
-        if (null == cache) {
-            log.warn("Elastic job: no cache for path {}, watch ignored.", key);
-            return;
-        }
+        CuratorCache cache = findOrStartWatchCache(key);
         CuratorCacheListener cacheListener = (curatorType, oldData, newData) -> {
             if (null == newData && null == oldData) {
                 return;
@@ -561,18 +601,30 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         dataListeners.computeIfAbsent(key, k -> new LinkedList<>()).add(cacheListener);
     }
     
+    private CuratorCache findOrStartWatchCache(final String key) {
+        CuratorCache result = caches.get(key + "/");
+        if (null != result) {
+            return result;
+        }
+        return watchCaches.computeIfAbsent(key + "/", ignored -> {
+            CuratorCache watchCache = CuratorCache.build(client, key);
+            watchCache.start();
+            return watchCache;
+        });
+    }
+    
     @Override
     public void removeDataListeners(final String key) {
         final CuratorCache cache = caches.get(key + "/");
-        if (Objects.isNull(cache)) {
-            dataListeners.remove(key);
-            return;
-        }
         List<CuratorCacheListener> cacheListenerList = dataListeners.remove(key);
-        if (Objects.isNull(cacheListenerList)) {
-            return;
+        if (null != cache && null != cacheListenerList) {
+            cacheListenerList.forEach(listener -> cache.listenable().removeListener(listener));
         }
-        cacheListenerList.forEach(listener -> cache.listenable().removeListener(listener));
+        // The cache of a watch which has no cache of its own is closed with its listeners, as it serves nothing else.
+        CuratorCache watchCache = watchCaches.remove(key + "/");
+        if (null != watchCache) {
+            watchCache.close();
+        }
     }
     
     @Override

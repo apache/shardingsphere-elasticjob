@@ -92,7 +92,7 @@ public final class ShardingJobFacade extends AbstractJobFacade {
      * @return sharding contexts
      */
     @Override
-    public ShardingContexts getShardingContexts() {
+    protected ShardingContexts createShardingContexts() {
         boolean isFailover = configService.load(true).isFailover();
         if (isFailover) {
             List<Integer> failoverShardingItems = failoverService.getLocalFailoverItems();

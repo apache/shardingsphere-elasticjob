@@ -71,6 +71,8 @@ Include IP and port, multiple addresses are separated by commas.
 | maxWaitMillis                     | long       | 60000          | Maximum time in milliseconds that the sharding and leader election wait loops block before giving up |
 | shutdownAfterLastFire             | boolean    | false          | Shut down the job on the local instance after its CRON expression has fired for the last time |
 | executionTimeoutMillis            | long       | 0 (no timeout) | Execution timeout in milliseconds of each sharding item, a sharding item still running after it is interrupted and reported as failed |
+| dependsOn                         | String[]   | empty          | Upstream jobs in the same registry center namespace. The job runs for their completed rounds instead of on a schedule |
+| dependencyMode                    | enum       | JOB            | `JOB` (default) waits for every sharding item of every upstream job to complete a round. `ITEM` waits only for the sharding item with the same index, and needs the same sharding total count |
 
 ### Core Configuration Description
 
@@ -232,6 +234,52 @@ Relationship with other features:
 - Registry center: the attribute is stored in the job configuration only if it is set. Older versions fail to read the configuration of a job with the timeout, so upgrade all the job servers and the console before configuring it.
 
 ## Job Listener Configuration
+
+**dependsOn and dependencyMode:**
+
+Use `dependsOn` to run a job after other jobs, instead of on a schedule.
+
+For example, `report` must run after `import`. Define both jobs in Java:
+
+```java
+JobConfiguration importConfig = JobConfiguration.newBuilder("import", 2).cron("0 0 1 * * ?").build();
+JobConfiguration reportConfig = JobConfiguration.newBuilder("report", 2).dependsOn("import").build();
+```
+
+`import` runs every day at 01:00 and has two sharding items. A sharding item completes a round when its run succeeds. When both items of `import` have completed a round, `report` runs for that round. `report` has no schedule of its own.
+
+Rules:
+
+- A job with `dependsOn` cannot set `cron` or `fixedRateMillis`.
+- The jobs in `dependsOn` must be in the same registry center namespace.
+- Each successful run of a sharding item counts as one completed round. This happens even when no job depends on it yet.
+- A round is used up when a dependent sharding item runs successfully for it. The item does not run for that round again, except as described under "Registry center connection lost" below.
+- ElasticJob rejects a job which breaks these rules when the job is set up or its configuration is updated.
+
+`dependencyMode` decides which upstream rounds a sharding item waits for.
+
+**JOB (default):** each sharding item waits until every sharding item of every upstream job has completed a round.
+
+For example, `import` has two sharding items. Item 0 has completed round 5. Item 1 has completed only round 4. `report` does not run for round 5 yet. When item 1 completes round 5, both items of `report` run for it.
+
+**ITEM:** each sharding item waits only for the sharding item with the same index in each upstream job. The job and its upstream jobs must have the same sharding total count.
+
+For example, `import` and `report` both have two sharding items. Item 0 of `report` runs when item 0 of `import` completes a round. It does not wait for item 1 of `import`.
+
+Edge cases:
+
+- **Manual trigger.** If you trigger the job by hand, only its ready sharding items run. If none is ready, nothing runs, and the job listeners are not called.
+- **Trigger while running.** An upstream job completes a round, which triggers the dependent job. If the job is still running, the trigger is kept. The job then runs once more after the current run completes, even when `misfire` is `false`. Several triggers during one run still lead to one more run.
+- **Failed run.** If a sharding item fails, its round is not used up. The item runs again at the next trigger. The next trigger comes when an upstream job completes a round, or when you trigger the job by hand. So `execute` must be safe to run again for the same data.
+- **Several rounds at once.** If the upstream jobs complete several rounds while the job waits, one run covers all of them.
+- **Cycles.** A job which depends on itself is rejected. A job whose dependencies form a loop is rejected too, for example `A` depends on `B` and `B` depends on `A`. ElasticJob rejects it when the job is set up, or when its configuration is updated.
+- **Registry center failure.** If the registry center cannot record a completed round, ElasticJob logs an error. The dependent jobs are not notified of that round. The next successful run of the same sharding item records it and notifies them.
+- **Registry center connection lost.** While the connection is lost, a round may run again. For example, a round which cannot be recorded as used up runs again at the next trigger. So a dependent job must be idempotent: running it twice for the same data must be safe.
+- **Upstream job set up again.** If you remove the data of an upstream job and set it up again, its round count starts from zero. The dependent job starts tracking it again as soon as it sees the job set up, or within one minute at the latest. It then runs for the new rounds.
+- **First start.** A dependent job which starts for the first time runs once for the rounds its upstream jobs have already completed. So it does not miss a round, whichever job starts first.
+- **Upstream job added.** The rounds that the new upstream job has already completed count too. The dependent job runs once for all of them, as soon as every upstream job has a round it has not used up yet.
+- **Upstream job removed and added again.** If you remove an upstream job from `dependsOn` and add it back, its earlier rounds count again, as for a new upstream job.
+- **Dependent job removed.** Its upstream jobs stop notifying a dependent job that you remove.
 
 ### Common Listener Configuration
 

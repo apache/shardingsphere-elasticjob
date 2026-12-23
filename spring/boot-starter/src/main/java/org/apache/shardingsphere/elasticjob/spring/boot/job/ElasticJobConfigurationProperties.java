@@ -21,6 +21,7 @@ import lombok.Getter;
 import lombok.Setter;
 import org.apache.shardingsphere.elasticjob.api.ElasticJob;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.api.JobDependencyMode;
 
 import java.util.Collection;
 import java.util.LinkedList;
@@ -87,6 +88,10 @@ public final class ElasticJobConfigurationProperties {
     
     private long executionTimeoutMillis;
     
+    private Collection<String> dependsOn = new LinkedList<>();
+    
+    private JobDependencyMode dependencyMode = JobDependencyMode.JOB;
+    
     /**
      * Convert to job configuration.
      *
@@ -100,7 +105,8 @@ public final class ElasticJobConfigurationProperties {
                 .maxTimeDiffSeconds(maxTimeDiffSeconds).reconcileIntervalMinutes(reconcileIntervalMinutes)
                 .jobShardingStrategyType(jobShardingStrategyType).jobExecutorThreadPoolSizeProviderType(jobExecutorThreadPoolSizeProviderType).jobErrorHandlerType(jobErrorHandlerType)
                 .jobListenerTypes(jobListenerTypes.toArray(new String[0])).description(description).disabled(disabled).overwrite(overwrite).label(label).staticSharding(staticSharding)
-                .maxWaitMillis(maxWaitMillis).shutdownAfterLastFire(shutdownAfterLastFire).executionTimeoutMillis(executionTimeoutMillis).build();
+                .maxWaitMillis(maxWaitMillis).shutdownAfterLastFire(shutdownAfterLastFire).executionTimeoutMillis(executionTimeoutMillis)
+                .dependsOn(dependsOn.toArray(new String[0])).dependencyMode(dependencyMode).build();
         props.stringPropertyNames().forEach(each -> result.getProps().setProperty(each, props.getProperty(each)));
         return result;
     }

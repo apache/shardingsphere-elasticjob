@@ -45,6 +45,7 @@ Method signature: `void removeJobConfiguration(String jobName)`
 
 Removes all the data of the job from the registry center, including its configuration. Every online instance of the job shuts down, because its instance is removed.
 The instances shut down after a delay, so an instance which is slow to shut down may write data of the job again after it has been removed. In this case call the method again to clear the data.
+Do not set up a job with the same name while you remove it. ElasticJob does not support this.
 
 ## Operation API
 
