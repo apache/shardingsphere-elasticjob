@@ -27,7 +27,9 @@ import io.etcd.jetcd.Watch.Watcher;
 import io.etcd.jetcd.kv.GetResponse;
 import io.etcd.jetcd.lease.LeaseGrantResponse;
 import io.etcd.jetcd.lease.LeaseRevokeResponse;
+import io.etcd.jetcd.lease.LeaseTimeToLiveResponse;
 import io.etcd.jetcd.options.GetOption;
+import io.etcd.jetcd.options.LeaseOption;
 import io.etcd.jetcd.options.WatchOption;
 import io.etcd.jetcd.support.CloseableClient;
 import io.grpc.Status;
@@ -52,6 +54,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -97,10 +100,12 @@ class EtcdRegistryCenterCloseTest {
     
     @Test
     void assertCloseToleratesExpiredLease() throws ReflectiveOperationException {
-        startSession();
+        // All the stubs are made before the session starts, as the session checks its lease on a background thread, whose calls to the mocks must not
+        // interleave with the stubbing of the test thread.
         CompletableFuture<LeaseRevokeResponse> revokeFuture = new CompletableFuture<>();
         revokeFuture.completeExceptionally(new StatusRuntimeException(Status.NOT_FOUND.withDescription("etcdserver: requested lease not found")));
         when(leaseClient.revoke(12345L)).thenReturn(revokeFuture);
+        startSession();
         assertDoesNotThrow(registryCenter::close);
         verify(leaseClient).revoke(12345L);
         verify(client).close();
@@ -108,7 +113,7 @@ class EtcdRegistryCenterCloseTest {
     
     @Test
     void assertCloseRevokesSessionLeaseAfterClosingWatchersAndBeforeClosingClient() throws ReflectiveOperationException {
-        startSession();
+        // All the stubs are made before the session starts, see assertCloseToleratesExpiredLease().
         GetResponse snapshot = mock(GetResponse.class);
         when(snapshot.getKvs()).thenReturn(Collections.emptyList());
         Response.Header header = mock(Response.Header.class);
@@ -118,6 +123,7 @@ class EtcdRegistryCenterCloseTest {
         when(client.getWatchClient()).thenReturn(watchClient);
         when(watchClient.watch(any(ByteSequence.class), any(WatchOption.class), any(Watch.Listener.class))).thenReturn(watcher);
         when(leaseClient.revoke(12345L)).thenReturn(CompletableFuture.completedFuture(mock(LeaseRevokeResponse.class)));
+        startSession();
         registryCenter.addCacheData(CACHE_PATH);
         registryCenter.close();
         InOrder inOrder = inOrder(watcher, leaseClient, client);
@@ -131,6 +137,11 @@ class EtcdRegistryCenterCloseTest {
         when(grantResponse.getID()).thenReturn(12345L);
         when(leaseClient.grant(30L, 5000L, TimeUnit.MILLISECONDS)).thenReturn(CompletableFuture.completedFuture(grantResponse));
         when(leaseClient.keepAlive(eq(12345L), any())).thenReturn(mock(CloseableClient.class));
+        // The session checks its lease once a second on a background thread. A healthy answer keeps the check from revoking the lease, and the stub is lenient,
+        // as the check may not run before the test closes the registry center.
+        LeaseTimeToLiveResponse timeToLiveResponse = mock(LeaseTimeToLiveResponse.class);
+        lenient().when(timeToLiveResponse.getTTL()).thenReturn(30L);
+        lenient().when(leaseClient.timeToLive(eq(12345L), any(LeaseOption.class))).thenReturn(CompletableFuture.completedFuture(timeToLiveResponse));
         Method method = EtcdRegistryCenter.class.getDeclaredMethod("startSession");
         Plugins.getMemberAccessor().invoke(method, registryCenter);
     }
