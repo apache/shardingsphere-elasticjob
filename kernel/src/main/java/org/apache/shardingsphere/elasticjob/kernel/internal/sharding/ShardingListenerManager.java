@@ -65,6 +65,7 @@ public final class ShardingListenerManager extends AbstractListenerManager {
     @Override
     public void start() {
         addDataListener(new ShardingTotalCountChangedJobListener());
+        addDataListener(new LabelChangedJobListener());
         addDataListener(new ListenServersChangedJobListener());
         addDataListener(new CronChangedAfterFinishedJobListener());
     }
@@ -103,6 +104,26 @@ public final class ShardingListenerManager extends AbstractListenerManager {
                 if (newShardingTotalCount != JobRegistry.getInstance().getCurrentShardingTotalCount(jobName)) {
                     shardingService.setReshardingFlag();
                     JobRegistry.getInstance().setCurrentShardingTotalCount(jobName, newShardingTotalCount);
+                }
+            }
+        }
+    }
+    
+    class LabelChangedJobListener implements DataChangedEventListener {
+        
+        @Override
+        public void onChange(final DataChangedEvent event) {
+            if (configNode.isConfigPath(event.getKey()) && !JobRegistry.getInstance().isShutdown(jobName)) {
+                JobConfigurationPOJO jobConfigPOJO = YamlEngine.unmarshal(event.getValue(), JobConfigurationPOJO.class);
+                // The event may carry no value once the configuration node is deleted while the job is shutting down.
+                if (null == jobConfigPOJO) {
+                    return;
+                }
+                String newLabel = JobInstance.normalizeLabel(jobConfigPOJO.getLabel());
+                // The job instances which can run the job change with its label, even if the job is sharded statically.
+                if (!newLabel.equals(JobInstance.normalizeLabel(JobRegistry.getInstance().getCurrentLabel(jobName)))) {
+                    shardingService.setReshardingFlag();
+                    JobRegistry.getInstance().setCurrentLabel(jobName, newLabel);
                 }
             }
         }

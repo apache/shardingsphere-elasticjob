@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.failover;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
@@ -49,6 +50,9 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class FailoverServiceTest {
+    
+    // The character is not written as an escape sequence, which the code style does not allow.
+    private static final String NON_BREAKING_SPACE = String.valueOf((char) 0x00A0);
     
     @Mock
     private CoordinatorRegistryCenter regCenter;
@@ -119,6 +123,7 @@ class FailoverServiceTest {
     void assertFailoverIfNecessary() {
         JobRegistry.getInstance().setJobRunning("test_job", false);
         when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
         failoverService.failoverIfNecessary();
         verify(jobNodeStorage).getJobNodeChildrenKeys("leader/failover/items");
         verify(jobNodeStorage).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<FailoverService.FailoverLeaderExecutionCallback>any());
@@ -140,6 +145,7 @@ class FailoverServiceTest {
     void assertFailoverLeaderExecutionCallbackIfNecessary() {
         JobRegistry.getInstance().setJobRunning("test_job", false);
         when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         doAnswer(invocation -> {
@@ -162,11 +168,95 @@ class FailoverServiceTest {
         // Lenient, as this test does not depend on whether the parent of the items is checked.
         lenient().when(jobNodeStorage.isJobNodeExisted("leader/failover/items")).thenReturn(true);
         when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         failoverService.new FailoverLeaderExecutionCallback().execute();
         verify(jobScheduleController).assignExecution(any(Runnable.class));
         verify(jobNodeStorage, times(0)).fillEphemeralJobNode("sharding/0/failover", "127.0.0.1@-@0");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted("leader/failover/items/0");
+        verify(jobScheduleController, times(0)).triggerJob();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertFailoverIfUnnecessaryWhenJobInstanceDoesNotHaveJobLabel() {
+        JobRegistry.getInstance().setJobRunning("test_job", false);
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).label("gray").build());
+        failoverService.failoverIfNecessary();
+        verify(jobNodeStorage, times(0)).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<FailoverService.FailoverLeaderExecutionCallback>any());
+        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted(any());
+    }
+    
+    @Test
+    void assertFailoverIfNecessaryWhenJobInstanceHasJobLabel() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", "zone-a,gray", "127.0.0.1"));
+        JobRegistry.getInstance().setJobRunning("test_job", false);
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).label("gray").build());
+        failoverService.failoverIfNecessary();
+        verify(jobNodeStorage).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<FailoverService.FailoverLeaderExecutionCallback>any());
+    }
+    
+    @Test
+    void assertFailoverIfNecessaryWhenJobConfigurationIsRemoved() {
+        JobRegistry.getInstance().setJobRunning("test_job", false);
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2"));
+        // Lenient, as a job without its configuration is failed over without looking at it, as before.
+        lenient().when(configService.load(true)).thenThrow(new JobConfigurationException("JobConfiguration was not found."));
+        failoverService.failoverIfNecessary();
+        verify(jobNodeStorage).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<FailoverService.FailoverLeaderExecutionCallback>any());
+    }
+    
+    @Test
+    void assertFailoverIfUnnecessaryWhenJobIsShutdownAndJobHasLabel() {
+        JobRegistry.getInstance().shutdown("test_job");
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).label("gray").build());
+        failoverService.failoverIfNecessary();
+        verify(jobNodeStorage, times(0)).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<FailoverService.FailoverLeaderExecutionCallback>any());
+    }
+    
+    @Test
+    void assertFailoverIfNecessaryWhenJobIsShutdownAndJobHasNoLabel() {
+        JobRegistry.getInstance().shutdown("test_job");
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2"));
+        // Lenient, as a job without a label is failed over without looking at its configuration.
+        lenient().when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        failoverService.failoverIfNecessary();
+        verify(jobNodeStorage).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<FailoverService.FailoverLeaderExecutionCallback>any());
+    }
+    
+    @Test
+    void assertFailoverIfNecessaryWhenJobIsShutdownAndJobLabelIsNonBreakingSpace() {
+        JobRegistry.getInstance().shutdown("test_job");
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).label(NON_BREAKING_SPACE).build());
+        failoverService.failoverIfNecessary();
+        verify(jobNodeStorage).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<FailoverService.FailoverLeaderExecutionCallback>any());
+    }
+    
+    @Test
+    void assertFailoverIfNecessaryWhenJobInstanceHasJobLabelWithNonBreakingSpace() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", "gray" + NON_BREAKING_SPACE, "127.0.0.1"));
+        JobRegistry.getInstance().setJobRunning("test_job", false);
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).label(NON_BREAKING_SPACE + "gray").build());
+        failoverService.failoverIfNecessary();
+        verify(jobNodeStorage).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<FailoverService.FailoverLeaderExecutionCallback>any());
+    }
+    
+    @Test
+    void assertFailoverLeaderExecutionCallbackWhenJobInstanceDoesNotHaveJobLabel() {
+        JobRegistry.getInstance().setJobRunning("test_job", false);
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).label("gray").build());
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        failoverService.new FailoverLeaderExecutionCallback().execute();
+        verify(jobScheduleController, times(0)).assignExecution(any(Runnable.class));
+        verify(jobNodeStorage, times(0)).fillEphemeralJobNode(any(), any());
         verify(jobNodeStorage, times(0)).removeJobNodeIfExisted("leader/failover/items/0");
         verify(jobScheduleController, times(0)).triggerJob();
         JobRegistry.getInstance().shutdown("test_job");

@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.failover;
 
 import com.google.common.base.Strings;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
@@ -84,6 +85,12 @@ public final class FailoverService {
     
     /**
      * Failover if necessary.
+     * 
+     * <p>
+     * A job with a label is only taken over by the job instances which have the label.
+     * The crashed items stay flagged until a job instance with the label calls this method.
+     * It does so when it comes online, after it has looked at the items of a crashed job instance, and when one of its executions ends.
+     * </p>
      */
     public void failoverIfNecessary() {
         if (needFailover()) {
@@ -92,7 +99,20 @@ public final class FailoverService {
     }
     
     private boolean needFailover() {
-        return !jobNodeStorage.getJobNodeChildrenKeys(FailoverNode.ITEMS_ROOT).isEmpty() && !JobRegistry.getInstance().isJobRunning(jobName);
+        return !jobNodeStorage.getJobNodeChildrenKeys(FailoverNode.ITEMS_ROOT).isEmpty() && !JobRegistry.getInstance().isJobRunning(jobName) && isLocalJobInstanceEligible();
+    }
+    
+    // The items which a job instance cannot take over stay flagged for the job instances which can, so it neither takes the latch nor consumes the flag.
+    private boolean isLocalJobInstanceEligible() {
+        try {
+            String jobLabel = configService.load(true).getLabel();
+            JobInstance localJobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+            // A job without a label does not depend on the local job instance, which is gone once the job is shut down.
+            return null == localJobInstance ? JobInstance.isBlankLabel(jobLabel) : localJobInstance.isEligibleFor(jobLabel);
+        } catch (final JobConfigurationException ignored) {
+            // Without its configuration the job is treated as a job without a label, as before.
+            return true;
+        }
     }
     
     /**

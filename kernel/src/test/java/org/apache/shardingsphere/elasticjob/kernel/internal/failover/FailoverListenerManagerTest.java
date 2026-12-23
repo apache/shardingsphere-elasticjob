@@ -49,10 +49,14 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class FailoverListenerManagerTest {
+    
+    // The character is not written as an escape sequence, which the code style does not allow.
+    private static final String NON_BREAKING_SPACE = String.valueOf((char) 0x00A0);
     
     @Mock
     private JobNodeStorage jobNodeStorage;
@@ -159,6 +163,45 @@ class FailoverListenerManagerTest {
     }
     
     @Test
+    void assertJobCrashedJobListenerWhenIsOtherInstanceCrashedAndItsItemsAreFlaggedByOthersAlreadyAndJobHasLabel() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", "gray", "127.0.0.1"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).label("gray").build());
+        when(shardingService.getCrashedShardingItems("127.0.0.1@-@1")).thenReturn(Collections.emptyList());
+        when(instanceNode.isInstancePath("/test_job/instances/127.0.0.1@-@1")).thenReturn(true);
+        when(instanceNode.getInstanceFullPath()).thenReturn("/test_job/instances");
+        failoverListenerManager.new JobCrashedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@1", ""));
+        verify(failoverService).failoverIfNecessary();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertJobCrashedJobListenerWhenIsOtherInstanceCrashedAndItsItemsAreFlaggedByOthersAlreadyAndJobHasNoLabel() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        when(shardingService.getCrashedShardingItems("127.0.0.1@-@1")).thenReturn(Collections.emptyList());
+        when(instanceNode.isInstancePath("/test_job/instances/127.0.0.1@-@1")).thenReturn(true);
+        when(instanceNode.getInstanceFullPath()).thenReturn("/test_job/instances");
+        failoverListenerManager.new JobCrashedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@1", ""));
+        verify(failoverService, times(0)).failoverIfNecessary();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertJobCrashedJobListenerWhenIsOtherInstanceCrashedAndItsItemsAreFlaggedByOthersAlreadyAndJobLabelIsNonBreakingSpace() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).label(NON_BREAKING_SPACE).build());
+        when(shardingService.getCrashedShardingItems("127.0.0.1@-@1")).thenReturn(Collections.emptyList());
+        when(instanceNode.isInstancePath("/test_job/instances/127.0.0.1@-@1")).thenReturn(true);
+        when(instanceNode.getInstanceFullPath()).thenReturn("/test_job/instances");
+        failoverListenerManager.new JobCrashedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@1", ""));
+        verify(failoverService, times(0)).failoverIfNecessary();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
     void assertJobCrashedJobListenerWhenIsOtherFailoverInstanceCrashed() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
@@ -217,6 +260,118 @@ class FailoverListenerManagerTest {
         verify(failoverService).setCrashedFailoverFlag(0);
         verify(executionService).clearRunningInfo(Collections.singletonList(0));
         verify(failoverService).failoverIfNecessary();
+    }
+    
+    @Test
+    void assertLegacyCrashedRunningItemListenerWhenOtherInstancesAreOnlineAndJobHasLabel() {
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@1");
+        JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+        JobRegistry.getInstance().addJobInstance("test_job", jobInstance);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).label("gray").build());
+        when(instanceNode.getLocalInstancePath()).thenReturn("instances/127.0.0.1@-@1");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Arrays.asList(jobInstance, new JobInstance("127.0.0.1@-@2")));
+        failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "/test_job/instances/127.0.0.1@-@1", ""));
+        verify(failoverService).failoverIfNecessary();
+        verifyNoInteractions(executionService);
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLegacyCrashedRunningItemListenerWhenOtherInstancesAreOnlineAndJobHasNoLabel() {
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@1");
+        JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+        JobRegistry.getInstance().addJobInstance("test_job", jobInstance);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).label(" ").build());
+        when(instanceNode.getLocalInstancePath()).thenReturn("instances/127.0.0.1@-@1");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Arrays.asList(jobInstance, new JobInstance("127.0.0.1@-@2")));
+        failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "/test_job/instances/127.0.0.1@-@1", ""));
+        verifyNoInteractions(failoverService, executionService);
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLegacyCrashedRunningItemListenerWhenOtherInstancesAreOnlineAndJobLabelIsNonBreakingSpace() {
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@1");
+        JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+        JobRegistry.getInstance().addJobInstance("test_job", jobInstance);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).label(NON_BREAKING_SPACE).build());
+        when(instanceNode.getLocalInstancePath()).thenReturn("instances/127.0.0.1@-@1");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Arrays.asList(jobInstance, new JobInstance("127.0.0.1@-@2")));
+        failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "/test_job/instances/127.0.0.1@-@1", ""));
+        verifyNoInteractions(failoverService, executionService);
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLegacyCrashedRunningItemListenerWhenOtherInstancesAreOnlineAndJobConfigurationIsRemoved() {
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@1");
+        JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+        JobRegistry.getInstance().addJobInstance("test_job", jobInstance);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).label("gray").build())
+                .thenThrow(new JobConfigurationException("Job configuration not found"));
+        when(instanceNode.getLocalInstancePath()).thenReturn("instances/127.0.0.1@-@1");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Arrays.asList(jobInstance, new JobInstance("127.0.0.1@-@2")));
+        failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "/test_job/instances/127.0.0.1@-@1", ""));
+        verifyNoInteractions(failoverService, executionService);
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLegacyCrashedRunningItemListenerWhenIsTheOnlyInstanceAndNoItemIsRunningOrFailoveringAndJobHasLabel() {
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@1", "gray", "127.0.0.1");
+        JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+        JobRegistry.getInstance().addJobInstance("test_job", jobInstance);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).label("gray").build());
+        when(instanceNode.getLocalInstancePath()).thenReturn("instances/127.0.0.1@-@1");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(jobInstance));
+        when(executionService.getAllRunningItems()).thenReturn(Collections.emptyMap());
+        when(failoverService.getAllFailoveringItems()).thenReturn(Collections.emptyMap());
+        failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "/test_job/instances/127.0.0.1@-@1", ""));
+        verify(failoverService).failoverIfNecessary();
+        verify(failoverService).getAllFailoveringItems();
+        verifyNoMoreInteractions(failoverService);
+        verify(executionService).getAllRunningItems();
+        verifyNoMoreInteractions(executionService);
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLegacyCrashedRunningItemListenerWhenIsTheOnlyInstanceAndNoItemIsRunningOrFailoveringAndJobHasNoLabel() {
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@1");
+        JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+        JobRegistry.getInstance().addJobInstance("test_job", jobInstance);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        when(instanceNode.getLocalInstancePath()).thenReturn("instances/127.0.0.1@-@1");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(jobInstance));
+        when(executionService.getAllRunningItems()).thenReturn(Collections.emptyMap());
+        when(failoverService.getAllFailoveringItems()).thenReturn(Collections.emptyMap());
+        failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "/test_job/instances/127.0.0.1@-@1", ""));
+        verify(failoverService, times(0)).failoverIfNecessary();
+        verify(failoverService).getAllFailoveringItems();
+        verifyNoMoreInteractions(failoverService);
+        verify(executionService).getAllRunningItems();
+        verifyNoMoreInteractions(executionService);
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLegacyCrashedRunningItemListenerWhenIsTheOnlyInstanceAndNoItemIsRunningOrFailoveringAndJobConfigurationIsRemoved() {
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@1", "gray", "127.0.0.1");
+        JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+        JobRegistry.getInstance().addJobInstance("test_job", jobInstance);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).label("gray").build())
+                .thenThrow(new JobConfigurationException("Job configuration not found"));
+        when(instanceNode.getLocalInstancePath()).thenReturn("instances/127.0.0.1@-@1");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(jobInstance));
+        when(executionService.getAllRunningItems()).thenReturn(Collections.emptyMap());
+        when(failoverService.getAllFailoveringItems()).thenReturn(Collections.emptyMap());
+        failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "/test_job/instances/127.0.0.1@-@1", ""));
+        verify(failoverService, times(0)).failoverIfNecessary();
+        verify(failoverService).getAllFailoveringItems();
+        verifyNoMoreInteractions(failoverService);
+        verify(executionService).getAllRunningItems();
+        verifyNoMoreInteractions(executionService);
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test

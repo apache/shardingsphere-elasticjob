@@ -20,7 +20,9 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 import com.google.common.collect.Lists;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.YamlConstants;
+import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
@@ -36,6 +38,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -43,6 +47,9 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class ShardingListenerManagerTest {
+    
+    // The character is not written as an escape sequence, which the code style does not allow.
+    private static final String NON_BREAKING_SPACE = String.valueOf((char) 0x00A0);
     
     @Mock
     private CoordinatorRegistryCenter regCenter;
@@ -73,7 +80,7 @@ class ShardingListenerManagerTest {
     @Test
     void assertStart() {
         shardingListenerManager.start();
-        verify(jobNodeStorage, times(3)).addDataListener(any(DataChangedEventListener.class));
+        verify(jobNodeStorage, times(4)).addDataListener(any(DataChangedEventListener.class));
     }
     
     @Test
@@ -110,6 +117,115 @@ class ShardingListenerManagerTest {
         shardingListenerManager.new ShardingTotalCountChangedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/config", ""));
         verify(shardingService, times(0)).setReshardingFlag();
         JobRegistry.getInstance().setCurrentShardingTotalCount("test_job", 0);
+    }
+    
+    @Test
+    void assertLabelChangedJobListenerWhenIsNotConfigPath() {
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        shardingListenerManager.new LabelChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/config/other", getJobYamlWithLabel("gray")));
+        verify(shardingService, times(0)).setReshardingFlag();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLabelChangedJobListenerWhenLabelIsNotChanged() {
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setCurrentLabel("test_job", "gray");
+        shardingListenerManager.new LabelChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/config", getJobYamlWithLabel("gray")));
+        verify(shardingService, times(0)).setReshardingFlag();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLabelChangedJobListenerWhenJobHasNoLabelBefore() {
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        shardingListenerManager.new LabelChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/config", getJobYamlWithLabel("gray")));
+        verify(shardingService).setReshardingFlag();
+        assertThat(JobRegistry.getInstance().getCurrentLabel("test_job"), is("gray"));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLabelChangedJobListenerWhenLabelIsChanged() {
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setCurrentLabel("test_job", "gray");
+        shardingListenerManager.new LabelChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/config", getJobYamlWithLabel("blue")));
+        verify(shardingService).setReshardingFlag();
+        assertThat(JobRegistry.getInstance().getCurrentLabel("test_job"), is("blue"));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLabelChangedJobListenerWhenLabelIsRemoved() {
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setCurrentLabel("test_job", "gray");
+        shardingListenerManager.new LabelChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/config", getJobYamlWithLabel(null)));
+        verify(shardingService).setReshardingFlag();
+        assertThat(JobRegistry.getInstance().getCurrentLabel("test_job"), is(""));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLabelChangedJobListenerWhenOnlyBlanksAroundLabelAreChanged() {
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setCurrentLabel("test_job", "gray");
+        shardingListenerManager.new LabelChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/config", getJobYamlWithLabel(" gray ")));
+        verify(shardingService, times(0)).setReshardingFlag();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLabelChangedJobListenerWhenOnlyNonBreakingSpacesAroundLabelAreChanged() {
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setCurrentLabel("test_job", "gray");
+        shardingListenerManager.new LabelChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/config", getJobYamlWithLabel(NON_BREAKING_SPACE + "gray" + NON_BREAKING_SPACE)));
+        verify(shardingService, times(0)).setReshardingFlag();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLabelChangedJobListenerWhenLabelIsReplacedByNonBreakingSpace() {
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setCurrentLabel("test_job", "gray");
+        shardingListenerManager.new LabelChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/config", getJobYamlWithLabel(NON_BREAKING_SPACE)));
+        verify(shardingService).setReshardingFlag();
+        assertThat(JobRegistry.getInstance().getCurrentLabel("test_job"), is(""));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLabelChangedJobListenerWhenCurrentLabelIsNonBreakingSpaceAndLabelIsRemoved() {
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setCurrentLabel("test_job", NON_BREAKING_SPACE);
+        shardingListenerManager.new LabelChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/config", getJobYamlWithLabel(null)));
+        verify(shardingService, times(0)).setReshardingFlag();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLabelChangedJobListenerWhenJobIsStaticSharding() {
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setCurrentLabel("test_job", "gray");
+        String yaml = YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").label("blue").staticSharding(true).build()));
+        shardingListenerManager.new LabelChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/config", yaml));
+        verify(shardingService).setReshardingFlag();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLabelChangedJobListenerWhenConfigurationIsRemoved() {
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setCurrentLabel("test_job", "gray");
+        shardingListenerManager.new LabelChangedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/config", ""));
+        verify(shardingService, times(0)).setReshardingFlag();
+        assertThat(JobRegistry.getInstance().getCurrentLabel("test_job"), is("gray"));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertLabelChangedJobListenerWhenJobIsShutdown() {
+        shardingListenerManager.new LabelChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/config", getJobYamlWithLabel("gray")));
+        verify(shardingService, times(0)).setReshardingFlag();
     }
     
     @Test
@@ -228,5 +344,9 @@ class ShardingListenerManagerTest {
         shardingListenerManager.new CronChangedAfterFinishedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/config", ""));
         verify(shardingService, times(0)).setReshardingFlag();
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    private String getJobYamlWithLabel(final String label) {
+        return YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").label(label).build()));
     }
 }
