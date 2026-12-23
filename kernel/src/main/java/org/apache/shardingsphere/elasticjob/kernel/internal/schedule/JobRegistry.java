@@ -98,10 +98,8 @@ public final class JobRegistry {
     
     private void releaseJobLock(final String jobName, final JobLock jobLock) {
         jobLock.lock.unlock();
+        // The lock which is held is the one in the map, as the entry is only removed when the last holder has released it.
         jobLocks.computeIfPresent(jobName, (key, existing) -> {
-            if (existing != jobLock) {
-                return existing;
-            }
             existing.references--;
             return 0 == existing.references ? null : existing;
         });

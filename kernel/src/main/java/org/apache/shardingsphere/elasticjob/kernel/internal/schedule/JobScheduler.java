@@ -344,11 +344,9 @@ public final class JobScheduler {
         result.setReplaced(previous, previousStartUpState);
         currentController.set(result);
         JobRegistry.getInstance().registerJob(jobName, result);
-        boolean started = false;
         Throwable startFailure = null;
         try {
             registerStartUpInfo();
-            started = true;
             // CHECKSTYLE:OFF
         } catch (final Throwable ex) {
             // CHECKSTYLE:ON
@@ -356,16 +354,13 @@ public final class JobScheduler {
             throw ex;
         } finally {
             result.setStarting(false);
-            if (!started) {
+            if (null != startFailure) {
                 try {
                     discardFailedJobScheduleController(jobName, result, previous, previousStartUpState);
                     // CHECKSTYLE:OFF
                 } catch (final RuntimeException ex) {
                     // CHECKSTYLE:ON
                     // A failure to discard the failed scheduler is attached to the failure which made its start fail, because that one is the one to report.
-                    if (null == startFailure) {
-                        throw ex;
-                    }
                     startFailure.addSuppressed(ex);
                 }
             }
@@ -497,7 +492,7 @@ public final class JobScheduler {
     // lock is released, as its shutdown takes its own monitor and the job lock. A replaced scheduler keeps the resources it shares with nobody, so they are released.
     // A replaced scheduler which is still starting is not shut down here, as its own start is not over, and it is shut down once it is over (see shutdownIfSuperseded).
     private void shutdownReplacedJobScheduleController(final JobScheduleController replaced) {
-        if (null == replaced || replaced == jobScheduleController || replaced.isStarting()) {
+        if (null == replaced || replaced.isStarting()) {
             return;
         }
         shutdownOf(jobConfig.getJobName(), replaced);
