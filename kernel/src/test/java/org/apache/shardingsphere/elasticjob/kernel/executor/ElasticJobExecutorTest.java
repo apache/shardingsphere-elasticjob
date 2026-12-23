@@ -24,6 +24,8 @@ import org.apache.shardingsphere.elasticjob.kernel.executor.facade.JobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.executor.threadpool.ExecutorServiceReloader;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.executor.ClassedFooJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
+import org.apache.shardingsphere.elasticjob.kernel.infra.env.HostException;
+import org.apache.shardingsphere.elasticjob.kernel.infra.env.IpUtils;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionEnvironmentException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionTimeoutException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
@@ -48,6 +50,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.invocation.InvocationOnMock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -62,6 +65,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -94,6 +98,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
@@ -1283,9 +1288,108 @@ class ElasticJobExecutorTest {
         verify(jobFacade, never()).registerJobCompleted(any(), any());
     }
     
+    @Test
+    @Timeout(10)
+    void assertExecuteRegistersJobCompletedWhenInterruptedAfterAllItemsReturned() {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        final String jobInstanceId = addJobInstanceToRegistry();
+        ElasticJobExecutor executor = createExecutorWithTimeout(0L, null);
+        replaceExecutorService(executor, createInterruptingCallerRunsExecutorService());
+        try {
+            executor.execute();
+            assertTrue(Thread.currentThread().isInterrupted(), "the interrupted status of the thread is restored");
+        } finally {
+            Thread.interrupted();
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+        verify(jobItemExecutor, times(2)).process(any(), any(), any(), any());
+        // Every sharding item has returned when the thread waiting for them is interrupted, so the job is completed as a whole, and not item by item.
+        verify(jobFacade).registerJobCompleted(shardingContexts, jobInstanceId);
+        verify(jobFacade, never()).registerShardingItemsCompleted(any(), any());
+        verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), anyString());
+        verify(jobFacade).postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, "");
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertExecuteRegistersJobCompletedWithoutJobInstanceWhenShardingItemCannotBeCreated() {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        try (MockedStatic<IpUtils> ipUtils = mockStatic(IpUtils.class)) {
+            ipUtils.when(IpUtils::getIp).thenThrow(new HostException("ip is null"));
+            assertThrows(HostException.class, elasticJobExecutor::execute);
+        }
+        verify(jobItemExecutor, never()).process(any(), any(), any(), any());
+        // No job instance has executed any sharding item, so no running node is removed, but the job is not left running.
+        verify(jobFacade).registerJobCompleted(shardingContexts, null);
+        verify(jobFacade, never()).registerShardingItemsCompleted(any(), any());
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertIsProcessingItemsExcludesGivenThreadsOnly() throws InterruptedException {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        StuckJob stuckJob = new StuckJob(false, 0, 1);
+        Collection<Thread> itemThreads = new CopyOnWriteArrayList<>();
+        doAnswer(invocation -> {
+            itemThreads.add(Thread.currentThread());
+            return stuckJob.answer(invocation);
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
+        Thread executeThread = new Thread(elasticJobExecutor::execute);
+        executeThread.start();
+        try {
+            assertTrue(stuckJob.awaitStarted());
+            assertThat(itemThreads.size(), is(2));
+            assertTrue(elasticJobExecutor.isProcessingItems(Collections.emptyList()));
+            assertTrue(elasticJobExecutor.isProcessingItems(Collections.singletonList(Thread.currentThread())));
+            // Both sharding items are executing, so excluding the thread of one of them does not mean that nothing is processed.
+            assertTrue(elasticJobExecutor.isProcessingItems(Collections.singletonList(itemThreads.iterator().next())));
+            assertFalse(elasticJobExecutor.isProcessingItems(itemThreads));
+        } finally {
+            stuckJob.release();
+        }
+        executeThread.join(TimeUnit.SECONDS.toMillis(5L));
+        assertFalse(executeThread.isAlive());
+        assertFalse(elasticJobExecutor.isProcessingItems(Collections.emptyList()));
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertGetProcessingItemsListsShardingItemsWhichAreExecuting() throws InterruptedException {
+        ShardingContexts shardingContexts = createMultipleShardingContexts();
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        StuckJob stuckJob = new StuckJob(false, 0, 1);
+        doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
+        Thread executeThread = new Thread(elasticJobExecutor::execute);
+        executeThread.start();
+        try {
+            assertTrue(stuckJob.awaitStarted());
+            assertThat(elasticJobExecutor.getProcessingItems(), containsInAnyOrder(0, 1));
+        } finally {
+            stuckJob.release();
+        }
+        executeThread.join(TimeUnit.SECONDS.toMillis(5L));
+        assertFalse(executeThread.isAlive());
+        // The sharding items have returned, so none of them is listed any more.
+        assertTrue(elasticJobExecutor.getProcessingItems().isEmpty());
+    }
+    
     private ExecutorService createRejectingExecutorService() {
         ExecutorService result = mock(ExecutorService.class);
         when(result.submit(any(Runnable.class))).thenThrow(new RejectedExecutionException("The pool has been shut down."));
+        return result;
+    }
+    
+    private ExecutorService createInterruptingCallerRunsExecutorService() {
+        ExecutorService result = mock(ExecutorService.class);
+        when(result.submit(any(Runnable.class))).thenAnswer(invocation -> {
+            invocation.<Runnable>getArgument(0).run();
+            // The calling thread is interrupted once a sharding item has returned, so it is interrupted when it starts to wait for the sharding items, which have all returned by then.
+            Thread.currentThread().interrupt();
+            return CompletableFuture.completedFuture(null);
+        });
         return result;
     }
     

@@ -23,6 +23,7 @@ import io.etcd.jetcd.Txn;
 import io.etcd.jetcd.kv.TxnResponse;
 import io.etcd.jetcd.op.Cmp;
 import io.etcd.jetcd.op.Op;
+import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -33,6 +34,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -76,12 +78,49 @@ class EtcdRegistryCenterRemoveIfEqualsTest {
         verify(txn).Then(any(Op.class));
     }
     
+    @Test
+    void assertRemoveIfEqualsKeepsDataWhenRegistryCenterIsUnavailable() {
+        CompletableFuture<TxnResponse> failed = new CompletableFuture<>();
+        failed.completeExceptionally(new IllegalStateException("The etcd cluster is unavailable."));
+        mockTransaction(failed);
+        assertFalse(registryCenter.removeIfEquals("/job/sharding/0/running", "instance-a"));
+        verify(txn).Then(any(Op.class));
+    }
+    
+    @Test
+    void assertRemoveIfEqualsThrowsExceptionWhenTransactionCannotBeCreated() {
+        when(kvClient.txn()).thenThrow(new IllegalStateException("The client is closed."));
+        assertThrows(RegException.class, () -> registryCenter.removeIfEquals("/job/sharding/0/running", "instance-a"));
+    }
+    
+    @Test
+    void assertRemoveIfEqualsKeepsInterruptedStatusWhenInterrupted() {
+        CompletableFuture<TxnResponse> interrupted = new CompletableFuture<TxnResponse>() {
+            
+            @Override
+            public TxnResponse get() throws InterruptedException {
+                throw new InterruptedException();
+            }
+        };
+        mockTransaction(interrupted);
+        try {
+            assertFalse(registryCenter.removeIfEquals("/job/sharding/0/running", "instance-a"));
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+    
     private void mockTransaction(final boolean succeeded) {
         TxnResponse response = mock(TxnResponse.class);
         when(response.isSucceeded()).thenReturn(succeeded);
+        mockTransaction(CompletableFuture.completedFuture(response));
+    }
+    
+    private void mockTransaction(final CompletableFuture<TxnResponse> commit) {
         when(kvClient.txn()).thenReturn(txn);
         when(txn.If(any(Cmp.class))).thenReturn(txn);
         when(txn.Then(any(Op.class))).thenReturn(txn);
-        when(txn.commit()).thenReturn(CompletableFuture.completedFuture(response));
+        when(txn.commit()).thenReturn(commit);
     }
 }

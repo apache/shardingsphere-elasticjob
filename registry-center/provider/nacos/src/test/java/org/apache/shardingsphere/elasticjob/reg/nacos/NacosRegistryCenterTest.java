@@ -213,6 +213,15 @@ class NacosRegistryCenterTest {
     }
     
     @Test
+    void assertRemoveIfEqualsKeepsNodeAfterClose() {
+        registryCenter.persist("/job/sharding/0/running", "instance-a");
+        registryCenter.close();
+        assertFalse(registryCenter.removeIfEquals("/job/sharding/0/running", "instance-a"));
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        assertThat(other.getDirectly("/job/sharding/0/running"), is("instance-a"));
+    }
+    
+    @Test
     void assertRemoveEphemeralNodesWhenClosed() {
         registryCenter.persist("/job/config", "yaml");
         registryCenter.persistEphemeral("/job/instances/1", "instance");

@@ -280,6 +280,20 @@ class ExecutionServiceTest {
         verify(jobNodeStorage).removeJobNodeIfEquals(FailoverNode.getExecutionFailoverNode(0), "127.0.0.1@-@1");
     }
     
+    @Test
+    void assertIsRunningOwnedByWhenRunningNodeBelongsToJobInstance() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@1");
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/running")).thenReturn("127.0.0.1@-@2");
+        assertTrue(executionService.isRunningOwnedBy(0, "127.0.0.1@-@1"));
+        assertFalse(executionService.isRunningOwnedBy(1, "127.0.0.1@-@1"));
+    }
+    
+    @Test
+    void assertIsNotRunningOwnedByWhenRunningNodeIsAbsent() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn(null);
+        assertFalse(executionService.isRunningOwnedBy(0, "127.0.0.1@-@1"));
+    }
+    
     private ShardingContexts getShardingContext() {
         Map<Integer, String> map = new HashMap<>(3, 1);
         map.put(0, "");

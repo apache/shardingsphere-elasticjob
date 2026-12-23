@@ -33,6 +33,7 @@ import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent.Type;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -47,6 +48,7 @@ import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -85,6 +87,8 @@ class FailoverListenerManagerTest {
     
     @BeforeEach
     void setUp() {
+        // Other tests leave "test_job" registered, and the tests of this class which expect the job to be absent would then fail.
+        JobRegistry.getInstance().shutdown("test_job");
         ReflectionUtils.setSuperclassFieldValue(failoverListenerManager, "jobNodeStorage", jobNodeStorage);
         ReflectionUtils.setFieldValue(failoverListenerManager, "configService", configService);
         ReflectionUtils.setFieldValue(failoverListenerManager, "shardingService", shardingService);
@@ -92,6 +96,11 @@ class FailoverListenerManagerTest {
         ReflectionUtils.setFieldValue(failoverListenerManager, "instanceService", instanceService);
         ReflectionUtils.setFieldValue(failoverListenerManager, "executionService", executionService);
         ReflectionUtils.setFieldValue(failoverListenerManager, "instanceNode", instanceNode);
+    }
+    
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -300,6 +309,61 @@ class FailoverListenerManagerTest {
     }
     
     @Test
+    void assertLegacyCrashedRunningItemListenerWhenFailoveringItemOwnerIsOnDisabledServer() {
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@1");
+        JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+        JobRegistry.getInstance().addJobInstance("test_job", jobInstance);
+        try {
+            when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+            when(instanceNode.getLocalInstancePath()).thenReturn("instances/127.0.0.1@-@1");
+            when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(jobInstance));
+            // The server of instance 127.0.0.1@-@2 is disabled, so the instance is not an available one, but its instance node still exists.
+            when(instanceService.isJobInstanceOnline("127.0.0.1@-@2")).thenReturn(true);
+            JobInstance owner = new JobInstance("127.0.0.1@-@2");
+            when(failoverService.getAllFailoveringItems()).thenReturn(Collections.singletonMap(1, owner));
+            when(executionService.getAllRunningItems()).thenReturn(new LinkedHashMap<>(Collections.singletonMap(1, owner)));
+            failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "/test_job/instances/127.0.0.1@-@1", ""));
+            verify(failoverService, never()).setCrashedFailoverFlagDirectly(anyInt());
+            verify(failoverService, never()).clearFailoveringItem(anyInt());
+            verify(failoverService, never()).setCrashedFailoverFlag(anyInt(), anyString());
+            verify(failoverService, never()).removeRunningNodeOwnedBy(anyInt(), anyString());
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+    }
+    
+    @Test
+    void assertLegacyCrashedRunningItemListenerWhenFailoveringItemIsExecutingOnGracefulShutdown() {
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@1");
+        JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+        JobRegistry.getInstance().addJobInstance("test_job", jobInstance);
+        try {
+            when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+            when(instanceNode.getLocalInstancePath()).thenReturn("instances/127.0.0.1@-@1");
+            when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(jobInstance));
+            // Instance 127.0.0.1@-@2 took over items 1 and 2, and shuts down gracefully while it still executes item 1, so item 1 is not taken over, while item 2 is.
+            when(instanceService.getGracefulShutdownItems("127.0.0.1@-@2")).thenReturn(Collections.singletonList(1));
+            Map<Integer, JobInstance> allFailoveringItems = new LinkedHashMap<>(2, 1);
+            allFailoveringItems.put(1, new JobInstance("127.0.0.1@-@2"));
+            allFailoveringItems.put(2, new JobInstance("127.0.0.1@-@2"));
+            when(failoverService.getAllFailoveringItems()).thenReturn(allFailoveringItems);
+            when(executionService.getAllRunningItems()).thenReturn(new LinkedHashMap<>(allFailoveringItems));
+            failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "/test_job/instances/127.0.0.1@-@1", ""));
+            verify(failoverService, never()).setCrashedFailoverFlagDirectly(1);
+            verify(failoverService, never()).clearFailoveringItem(1);
+            verify(failoverService, never()).removeRunningNodeOwnedBy(1, "127.0.0.1@-@2");
+            verify(failoverService).setCrashedFailoverFlagDirectly(2);
+            verify(failoverService).clearFailoveringItem(2);
+            verify(failoverService).removeRunningNodeOwnedBy(2, "127.0.0.1@-@2");
+            // The failover items taken over are not taken over a second time as running items, and the item which is still executed is not either.
+            verify(failoverService, never()).setCrashedFailoverFlag(anyInt(), anyString());
+            verify(failoverService).failoverIfNecessary();
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+    }
+    
+    @Test
     void assertLegacyCrashedRunningItemListenerWhenJobInstanceAbsent() {
         failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "", ""));
         verifyNoInteractions(instanceNode);
@@ -339,5 +403,66 @@ class FailoverListenerManagerTest {
         failoverListenerManager.new GracefulShutdownJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/graceful-shutdown/127.0.0.1@-@1", ""));
         verify(failoverService, never()).failoverIfNecessary();
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertGracefulShutdownJobListenerIgnoresDeletedNodeOfLocalInstance() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        try {
+            lenient().when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+            lenient().when(executionService.isRunningOwnedBy(anyInt(), anyString())).thenReturn(true);
+            // The node which an earlier scheduler of the same job in this JVM left is removed when the job is online again, but the local sharding items are not taken over.
+            failoverListenerManager.new GracefulShutdownJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/graceful-shutdown/127.0.0.1@-@0", ""));
+            verify(failoverService, never()).setCrashedFailoverFlag(anyInt(), anyString());
+            verify(failoverService, never()).failoverIfNecessary();
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+    }
+    
+    @Test
+    void assertGracefulShutdownJobListenerWhenJobConfigurationIsRemoved() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        try {
+            when(configService.load(true)).thenThrow(new JobConfigurationException("Job configuration not found"));
+            lenient().when(executionService.isRunningOwnedBy(anyInt(), anyString())).thenReturn(true);
+            failoverListenerManager.new GracefulShutdownJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/graceful-shutdown/127.0.0.1@-@1", ""));
+            verify(failoverService, never()).setCrashedFailoverFlag(anyInt(), anyString());
+            verify(failoverService, never()).failoverIfNecessary();
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+    }
+    
+    @Test
+    void assertGracefulShutdownJobListenerIgnoresOtherEvents() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        try {
+            lenient().when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+            lenient().when(executionService.isRunningOwnedBy(anyInt(), anyString())).thenReturn(true);
+            DataChangedEventListener listener = failoverListenerManager.new GracefulShutdownJobListener();
+            // The node is written and updated by the instance which shuts down, and only its removal means that the instance is gone.
+            listener.onChange(new DataChangedEvent(Type.ADDED, "/test_job/graceful-shutdown/127.0.0.1@-@1", "0,1"));
+            listener.onChange(new DataChangedEvent(Type.UPDATED, "/test_job/graceful-shutdown/127.0.0.1@-@1", "0,1"));
+            listener.onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@1", ""));
+            listener.onChange(new DataChangedEvent(Type.DELETED, "/other_job/graceful-shutdown/127.0.0.1@-@1", ""));
+            verify(failoverService, never()).setCrashedFailoverFlag(anyInt(), anyString());
+            verify(failoverService, never()).failoverIfNecessary();
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+    }
+    
+    @Test
+    void assertGracefulShutdownJobListenerWhenJobIsShutdown() {
+        JobRegistry.getInstance().shutdown("test_job");
+        lenient().when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        lenient().when(executionService.isRunningOwnedBy(anyInt(), anyString())).thenReturn(true);
+        failoverListenerManager.new GracefulShutdownJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/graceful-shutdown/127.0.0.1@-@1", ""));
+        verify(failoverService, never()).setCrashedFailoverFlag(anyInt(), anyString());
+        verify(failoverService, never()).failoverIfNecessary();
     }
 }

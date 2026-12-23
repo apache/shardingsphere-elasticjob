@@ -46,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -163,6 +164,26 @@ class RegistryCenterConnectionStateListenerTest {
         verify(executionService, never()).removeRunningNodesOwnedBy(any(), anyString());
         verify(jobScheduleController).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertConnectionLostListenerWhenConnectionStateIsReconnectedAndJobIsShutdownMeanwhile() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        try {
+            when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+            // The job is shut down while the instance node is written, so no job instance is left which could own running nodes.
+            doAnswer(invocation -> {
+                JobRegistry.getInstance().shutdown("test_job");
+                return null;
+            }).when(instanceService).persistOnline();
+            regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+            verify(instanceService).persistOnline();
+            verify(shardingService, never()).getLocalShardingItems();
+            verify(executionService, never()).removeRunningNodesOwnedBy(any(), anyString());
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
     }
     
     @Test

@@ -86,6 +86,11 @@ class ZookeeperRegistryCenterClosedTest {
     }
     
     @Test
+    void assertRemoveIfEqualsReturnsFalse() {
+        assertFalse(zkRegCenter.removeIfEquals("/test", "test"));
+    }
+    
+    @Test
     void assertWatchIgnoredWhenCacheIsAbsent() {
         assertDoesNotThrow(() -> zkRegCenter.watch("/no-cache", NOOP_LISTENER, null));
     }

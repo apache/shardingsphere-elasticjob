@@ -168,6 +168,26 @@ class ShardingJobFacadeTest {
     }
     
     @Test
+    void assertRegisterShardingItemsCompletedWhenFailoverDisabled() {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.singletonMap(1, ""));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(false).build());
+        shardingJobFacade.registerShardingItemsCompleted(shardingContexts, "127.0.0.1@-@1");
+        verify(executionService).registerShardingItemsCompleted(shardingContexts, "127.0.0.1@-@1");
+        verify(failoverService, never()).updateFailoverComplete(any(), any());
+    }
+    
+    @Test
+    void assertRegisterShardingItemsCompletedWhenFailoverEnabled() {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.singletonMap(1, ""));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).monitorExecution(true).build());
+        shardingJobFacade.registerShardingItemsCompleted(shardingContexts, "127.0.0.1@-@1");
+        // Only the failover nodes of the sharding items which have completed, and which still belong to the job instance, are removed, and the job is not completed as a whole.
+        verify(executionService).registerShardingItemsCompleted(shardingContexts, "127.0.0.1@-@1");
+        verify(failoverService).updateFailoverComplete(Collections.singleton(1), "127.0.0.1@-@1");
+        verify(executionService, never()).registerJobCompleted(any(), any());
+    }
+    
+    @Test
     void assertGetShardingContextWhenIsFailoverEnableAndFailover() {
         ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap());
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).monitorExecution(true).build());
