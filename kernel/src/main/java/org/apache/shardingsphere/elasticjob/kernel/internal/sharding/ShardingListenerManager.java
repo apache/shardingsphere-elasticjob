@@ -70,6 +70,32 @@ public final class ShardingListenerManager extends AbstractListenerManager {
         addDataListener(new CronChangedAfterFinishedJobListener());
     }
     
+    /**
+     * Deliver the changes which may have happened while the listeners of the job were removed.
+     *
+     * <p>The registry center delivers no event for a change which happens while no listener of the job is registered, so the changes which the sharding depends on
+     * are delivered again as if they had just happened: the instance and the server node of this JVM, and the configuration of the job. The current state is read
+     * from the registry center, and a change which happened in between is then handled as an ordinary one.</p>
+     */
+    public void replayChanges() {
+        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+        if (null == jobInstance) {
+            return;
+        }
+        ListenServersChangedJobListener serversListener = new ListenServersChangedJobListener();
+        serversListener.onChange(new DataChangedEvent(Type.ADDED, jobNodePath.getFullPath(instanceNode.getInstancePath(jobInstance.getJobInstanceId())), ""));
+        serversListener.onChange(new DataChangedEvent(Type.UPDATED, jobNodePath.getFullPath(serverNode.getServerNode(jobInstance.getServerIp())), ""));
+        CoordinatorRegistryCenter regCenter = JobRegistry.getInstance().getRegCenter(jobName);
+        String configPath = jobNodePath.getConfigNodePath();
+        String configValue = null == regCenter ? null : regCenter.get(configPath);
+        // The configuration node is removed when the job is removed, so there is nothing to replay then.
+        if (null != configValue) {
+            DataChangedEvent configEvent = new DataChangedEvent(Type.UPDATED, configPath, configValue);
+            new ShardingTotalCountChangedJobListener().onChange(configEvent);
+            new LabelChangedJobListener().onChange(configEvent);
+        }
+    }
+    
     private boolean isStaticallySharded() {
         try {
             if (!configService.load(true).isStaticSharding()) {

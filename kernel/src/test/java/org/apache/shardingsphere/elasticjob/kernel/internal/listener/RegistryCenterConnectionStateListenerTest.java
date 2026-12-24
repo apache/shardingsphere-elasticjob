@@ -48,6 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
@@ -56,6 +57,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -202,13 +204,19 @@ class RegistryCenterConnectionStateListenerTest {
         // The job is shut down between the check of the job and the read of its schedule controller, so the registry has no schedule controller for a job which it reports as running.
         JobRegistry jobRegistry = mock(JobRegistry.class);
         when(jobRegistry.isShutdown("test_job")).thenReturn(false);
+        // The job lock is not held, so the effects of the state are delivered at once.
+        doAnswer(invocation -> {
+            invocation.<Runnable>getArgument(1).run();
+            return null;
+        }).when(jobRegistry).deliverWhenJobLockReleased(eq("test_job"), any(Runnable.class));
         try (MockedStatic<JobRegistry> mocked = mockStatic(JobRegistry.class)) {
             mocked.when(JobRegistry::getInstance).thenReturn(jobRegistry);
             assertDoesNotThrow(() -> regCenterConnectionStateListener.onStateChanged(null, State.UNAVAILABLE));
             assertDoesNotThrow(() -> regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED));
         }
-        verify(jobRegistry, never()).markRegistryCenterUnavailable(anyString());
-        verify(jobRegistry, never()).markRegistryCenterReconnected(anyString());
+        // The state is recorded at once, as it is the state of the connection, and no effect is delivered to a job which has no schedule controller any more.
+        verify(jobRegistry).markRegistryCenterUnavailable("test_job");
+        verify(jobRegistry).markRegistryCenterReconnected("test_job");
         verify(instanceService, never()).persistOnline();
     }
     
@@ -220,5 +228,101 @@ class RegistryCenterConnectionStateListenerTest {
         verify(jobScheduleController, times(0)).pauseJob();
         verify(jobScheduleController, times(0)).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertPersistInstanceAfterJobLockIsReleasedWhenConnectionStateIsReconnected() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        Thread thread;
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock("test_job")) {
+            thread = new Thread(() -> regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED));
+            thread.start();
+            thread.join(5000L);
+            // A rollback of a failed scheduler holds the job lock while it removes the instance. The callback does not wait for the lock, the state is recorded at
+            // once, and the instance is persisted only after the lock is released.
+            assertFalse(thread.isAlive());
+            assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job"), is(OptionalLong.of(1L)));
+            verify(instanceService, never()).persistOnline();
+            verify(jobScheduleController, never()).resumeJob();
+        }
+        verify(instanceService).persistOnline();
+        verify(jobScheduleController).resumeJob();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertPauseJobAfterJobLockIsReleasedWhenConnectionStateIsLost() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        Thread thread;
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock("test_job")) {
+            thread = new Thread(() -> regCenterConnectionStateListener.onStateChanged(null, State.UNAVAILABLE));
+            thread.start();
+            thread.join(5000L);
+            assertFalse(thread.isAlive());
+            // The connection state is recorded at once, but the job is paused only after the lock is released.
+            assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
+            verify(jobScheduleController, never()).pauseJob();
+        }
+        verify(jobScheduleController).pauseJob();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertNotPersistInstanceWhenJobIsShutDownWhileConnectionStateIsDeferred() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock("test_job")) {
+            Thread thread = new Thread(() -> regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED));
+            thread.start();
+            thread.join(5000L);
+            assertFalse(thread.isAlive());
+            // The job is shut down while the connection state is deferred, so the instance of the shut down job is not persisted when the lock is released.
+            JobRegistry.getInstance().shutdown("test_job");
+        }
+        verify(instanceService, never()).persistOnline();
+        verify(jobScheduleController, never()).resumeJob();
+    }
+    
+    @Test
+    void assertNotDeliverConnectionStateWhenScheduleControllerIsNotRegisteredYetWhileJobIsRegistered() {
+        JobRegistry jobRegistry = mockJobRegistryWhichDeliversAtOnce();
+        try (MockedStatic<JobRegistry> mockedJobRegistry = mockStatic(JobRegistry.class)) {
+            mockedJobRegistry.when(JobRegistry::getInstance).thenReturn(jobRegistry);
+            // The schedule controller is read before the scheduler of the job is registered, and the job is registered when it is checked, so there is nothing to deliver to.
+            regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        }
+        verify(jobRegistry).markRegistryCenterReconnected("test_job");
+        verify(jobRegistry).getJobScheduleController("test_job");
+        verifyNoInteractions(instanceService, serverService, executionService, configService, shardingService);
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertNotPersistInstanceWhenJobIsShutDownAfterConnectionStateIsDelivered() {
+        JobRegistry jobRegistry = mockJobRegistryWhichDeliversAtOnce();
+        // The job is not shut down when the connection state arrives and is delivered, and it is shut down when the instance is persisted under the job lock.
+        when(jobRegistry.isShutdown("test_job")).thenReturn(false, false, true);
+        when(jobRegistry.getJobScheduleController("test_job")).thenReturn(jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        try (MockedStatic<JobRegistry> mockedJobRegistry = mockStatic(JobRegistry.class)) {
+            mockedJobRegistry.when(JobRegistry::getInstance).thenReturn(jobRegistry);
+            regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        }
+        verify(instanceService, never()).persistOnline();
+        verify(serverService).persistOnlineIfAbsent(true);
+        verify(jobScheduleController).resumeJob();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    private JobRegistry mockJobRegistryWhichDeliversAtOnce() {
+        JobRegistry result = mock(JobRegistry.class);
+        doAnswer(invocation -> {
+            invocation.<Runnable>getArgument(1).run();
+            return null;
+        }).when(result).deliverWhenJobLockReleased(eq("test_job"), any(Runnable.class));
+        return result;
     }
 }

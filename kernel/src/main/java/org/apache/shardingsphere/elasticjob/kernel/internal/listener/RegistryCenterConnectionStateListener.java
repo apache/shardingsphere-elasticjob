@@ -62,20 +62,39 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         if (JobRegistry.getInstance().isShutdown(jobName)) {
             return;
         }
-        // The job may be shut down after it is checked, and then it has no schedule controller any more.
+        if (State.UNAVAILABLE == newState) {
+            JobRegistry.getInstance().markRegistryCenterUnavailable(jobName);
+        } else if (State.RECONNECTED == newState) {
+            JobRegistry.getInstance().markRegistryCenterReconnected(jobName);
+        } else {
+            return;
+        }
+        // The state is recorded at once, even while the job lock is held, and the effects are delivered outside the job lock, so the callback does not wait for it.
+        JobRegistry.getInstance().deliverWhenJobLockReleased(jobName, () -> deliver(newState));
+    }
+    
+    private void deliver(final State newState) {
         JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
-        if (null == jobScheduleController) {
+        if (JobRegistry.getInstance().isShutdown(jobName) || null == jobScheduleController) {
             return;
         }
         if (State.UNAVAILABLE == newState) {
-            JobRegistry.getInstance().markRegistryCenterUnavailable(jobName);
             jobScheduleController.pauseJob();
-        } else if (State.RECONNECTED == newState) {
-            JobRegistry.getInstance().markRegistryCenterReconnected(jobName);
-            instanceService.persistOnline();
+        } else {
+            persistInstanceOnline();
             restoreServerNode();
             clearRunningInfoOfIdleJob();
             jobScheduleController.resumeJob();
+        }
+    }
+    
+    // The job is checked and the instance is persisted under the job lock, which a rollback of a failed scheduler holds while it removes the instance. So the instance
+    // is not persisted after such a rollback has removed it, and is not left behind for a job which has been shut down.
+    private void persistInstanceOnline() {
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobName)) {
+            if (!JobRegistry.getInstance().isShutdown(jobName)) {
+                instanceService.persistOnline();
+            }
         }
     }
     

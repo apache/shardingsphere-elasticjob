@@ -68,6 +68,9 @@ Each scheduler needs three parameters: registry configuration, job object (or jo
 
 Do not remove and set up a job with the same name at the same time. ElasticJob does not support this.
 
+Creating a scheduler (`ScheduleJobBootstrap` or `OneOffJobBootstrap`) for a job name which another scheduler of the same JVM uses replaces that scheduler.
+The new scheduler runs the job. The replaced one is shut down, so its `schedule()` does nothing, and its `shutdown()` leaves the new scheduler running.
+
 ### Timed scheduling
 
 ```java

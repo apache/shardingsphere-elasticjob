@@ -60,6 +60,15 @@ public final class TriggerNode {
     }
     
     /**
+     * Get the full path of the trigger request of the local instance.
+     *
+     * @return full path of the trigger request of the local instance
+     */
+    public String getLocalTriggerFullPath() {
+        return jobNodePath.getFullPath(getLocalTriggerPath());
+    }
+    
+    /**
      * Get trigger path.
      *
      * @param instanceId instance id

@@ -40,4 +40,13 @@ public final class TriggerService {
     public void removeTriggerFlag() {
         jobNodeStorage.removeJobNodeIfExisted(triggerNode.getLocalTriggerPath());
     }
+    
+    /**
+     * Judge whether a trigger request of the local instance is pending.
+     *
+     * @return whether a trigger request of the local instance is pending
+     */
+    public boolean hasTriggerFlag() {
+        return jobNodeStorage.isJobNodeExisted(triggerNode.getLocalTriggerPath());
+    }
 }

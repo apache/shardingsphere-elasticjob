@@ -32,6 +32,7 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent.Type;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,9 +41,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -75,6 +78,11 @@ class ShardingListenerManagerTest {
         ReflectionUtils.setSuperclassFieldValue(shardingListenerManager, "jobNodeStorage", jobNodeStorage);
         ReflectionUtils.setFieldValue(shardingListenerManager, "shardingService", shardingService);
         ReflectionUtils.setFieldValue(shardingListenerManager, "configService", configService);
+    }
+    
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -380,6 +388,66 @@ class ShardingListenerManagerTest {
         shardingListenerManager.new CronChangedAfterFinishedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/config", ""));
         verify(shardingService, times(0)).setReshardingFlag();
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertReplayChangesWithoutJobInstance() {
+        JobRegistry.getInstance().shutdown("test_job");
+        shardingListenerManager.replayChanges();
+        verifyNoInteractions(shardingService, configService);
+    }
+    
+    @Test
+    void assertReplayChangesAppliesShardingTotalCountOfConfigurationInRegistryCenter() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setCurrentShardingTotalCount("test_job", 5);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).build());
+        when(regCenter.get("/test_job/config")).thenReturn(YamlConstants.getJobYaml());
+        shardingListenerManager.replayChanges();
+        // The instance and the server of this JVM are delivered, and the configuration is delivered as changed, whose sharding total count differs from the current one, so
+        // the current one is replaced. Each of them marks the job for resharding.
+        verify(shardingService, times(3)).setReshardingFlag();
+        assertThat(JobRegistry.getInstance().getCurrentShardingTotalCount("test_job"), is(3));
+    }
+    
+    @Test
+    void assertReplayChangesAppliesLabelOfConfigurationInRegistryCenter() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setCurrentShardingTotalCount("test_job", 3);
+        JobRegistry.getInstance().setCurrentLabel("test_job", "gray");
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        when(regCenter.get("/test_job/config")).thenReturn(getJobYamlWithLabel("blue"));
+        shardingListenerManager.replayChanges();
+        // The instance and the server of this JVM are delivered, and the configuration is delivered as changed, whose label differs from the current one, so the current
+        // one is replaced. Each of them marks the job for resharding, while the sharding total count is the same.
+        verify(shardingService, times(3)).setReshardingFlag();
+        assertThat(JobRegistry.getInstance().getCurrentLabel("test_job"), is("blue"));
+    }
+    
+    @Test
+    void assertReplayChangesResetsShardingWithoutConfigurationInRegistryCenter() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setCurrentShardingTotalCount("test_job", 5);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).build());
+        shardingListenerManager.replayChanges();
+        // The configuration node is removed with the job, so nothing of it is delivered and the sharding total count is kept. The instance and the server of this JVM are
+        // delivered, and each of them marks the job for resharding.
+        verify(shardingService, times(2)).setReshardingFlag();
+        assertThat(JobRegistry.getInstance().getCurrentShardingTotalCount("test_job"), is(5));
+    }
+    
+    @Test
+    void assertReplayChangesWhenRegistryCenterOfJobIsReleased() {
+        JobRegistry.getInstance().shutdown("test_job");
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).build());
+        assertDoesNotThrow(shardingListenerManager::replayChanges);
+        // No configuration can be read, but the instance and the server of this JVM are delivered, and each of them marks the job for resharding.
+        verify(shardingService, times(2)).setReshardingFlag();
     }
     
     private String getJobYamlWithLabel(final String label) {

@@ -112,6 +112,63 @@ public final class FailoverListenerManager extends AbstractListenerManager {
         }
     }
     
+    /**
+     * Fail over the job instances which crashed while the listener was removed, as the listener is not notified of their removal. A job instance is crashed when
+     * it owns a sharding item, or the failover of one, and its instance node no longer exists. The sharding items which a job instance still executes while it
+     * shuts down gracefully are not taken over, the same as the listener does.
+     */
+    public void replayChanges() {
+        if (JobRegistry.getInstance().isShutdown(jobName) || !isFailoverEnabled()) {
+            return;
+        }
+        // The job may be shut down while its configuration is loaded, and then it has no job instance any more.
+        JobInstance localJobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+        if (null == localJobInstance) {
+            return;
+        }
+        Set<String> registeredJobInstanceIds = instanceService.getRegisteredJobInstanceIds();
+        for (String each : failoverService.getOwnerJobInstanceIds()) {
+            // A job instance may come online after the registered ones were read, while the others are looked at. So it is looked at again before it is failed over,
+            // as the listener does.
+            if (!each.equals(localJobInstance.getJobInstanceId()) && !registeredJobInstanceIds.contains(each) && !instanceService.isJobInstanceOnline(each)) {
+                failoverCrashedInstance(each);
+            }
+        }
+    }
+    
+    // The sharding items which the job instance still executes when it shuts down gracefully are not taken over by either branch below.
+    // The resharding which the removal of the instance triggers assigns them again, once the instance has released their running nodes, and
+    // GracefulShutdownJobListener takes them over if it never does.
+    private void failoverCrashedInstance(final String jobInstanceId) {
+        Collection<Integer> executingItems = instanceService.getGracefulShutdownItems(jobInstanceId);
+        List<Integer> failoverItems = failoverService.getFailoveringItems(jobInstanceId);
+        if (!failoverItems.isEmpty()) {
+            failoverFailoveringItems(failoverItems, executingItems, jobInstanceId);
+        } else {
+            failoverCrashedItems(jobInstanceId, executingItems);
+        }
+        // Every item of the job instance which is gone may be skipped because it is still executed, and then nothing above has taken the flagged items of others over.
+        failoverIfNecessaryForLabelledJob();
+    }
+    
+    private void failoverFailoveringItems(final List<Integer> failoverItems, final Collection<Integer> executingItems, final String jobInstanceId) {
+        for (int each : failoverItems) {
+            if (!executingItems.contains(each)) {
+                failoverService.setCrashedFailoverFlagOfFailoveringItem(each, jobInstanceId);
+                failoverService.failoverIfNecessary();
+            }
+        }
+    }
+    
+    private void failoverCrashedItems(final String jobInstanceId, final Collection<Integer> executingItems) {
+        for (int each : shardingService.getCrashedShardingItems(jobInstanceId)) {
+            if (!executingItems.contains(each)) {
+                failoverService.setCrashedFailoverFlag(each, jobInstanceId);
+                failoverService.failoverIfNecessary();
+            }
+        }
+    }
+    
     class JobCrashedJobListener implements DataChangedEventListener {
         
         @Override
@@ -128,36 +185,7 @@ public final class FailoverListenerManager extends AbstractListenerManager {
                 if (instanceService.isJobInstanceOnline(jobInstanceId)) {
                     return;
                 }
-                // The sharding items which the instance still executes when it shuts down gracefully are not taken over by either branch below.
-                // The resharding which the removal of the instance triggers assigns them again, once the instance has released their running nodes, and
-                // GracefulShutdownJobListener takes them over if it never does.
-                Collection<Integer> executingItems = instanceService.getGracefulShutdownItems(jobInstanceId);
-                List<Integer> failoverItems = failoverService.getFailoveringItems(jobInstanceId);
-                if (!failoverItems.isEmpty()) {
-                    failoverFailoveringItems(failoverItems, executingItems, jobInstanceId);
-                } else {
-                    failoverCrashedItems(jobInstanceId, executingItems);
-                }
-                // Every item of the job instance which is gone may be skipped because it is still executed, and then nothing above has taken the flagged items of others over.
-                failoverIfNecessaryForLabelledJob();
-            }
-        }
-        
-        private void failoverFailoveringItems(final List<Integer> failoverItems, final Collection<Integer> executingItems, final String jobInstanceId) {
-            for (int each : failoverItems) {
-                if (!executingItems.contains(each)) {
-                    failoverService.setCrashedFailoverFlagOfFailoveringItem(each, jobInstanceId);
-                    failoverService.failoverIfNecessary();
-                }
-            }
-        }
-        
-        private void failoverCrashedItems(final String jobInstanceId, final Collection<Integer> executingItems) {
-            for (int each : shardingService.getCrashedShardingItems(jobInstanceId)) {
-                if (!executingItems.contains(each)) {
-                    failoverService.setCrashedFailoverFlag(each, jobInstanceId);
-                    failoverService.failoverIfNecessary();
-                }
+                failoverCrashedInstance(jobInstanceId);
             }
         }
     }

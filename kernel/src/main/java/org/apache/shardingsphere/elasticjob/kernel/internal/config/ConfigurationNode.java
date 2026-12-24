@@ -41,4 +41,13 @@ public final class ConfigurationNode {
     public boolean isConfigPath(final String path) {
         return jobNodePath.getConfigNodePath().equals(path);
     }
+    
+    /**
+     * Get path of the configuration node.
+     *
+     * @return path of the configuration node
+     */
+    public String getConfigPath() {
+        return jobNodePath.getConfigNodePath();
+    }
 }

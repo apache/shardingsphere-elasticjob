@@ -24,6 +24,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStora
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -36,6 +37,8 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class TriggerListenerManagerTest {
@@ -60,6 +63,11 @@ class TriggerListenerManagerTest {
         triggerListenerManager = new TriggerListenerManager(null, "test_job");
         ReflectionUtils.setFieldValue(triggerListenerManager, "triggerService", triggerService);
         ReflectionUtils.setSuperclassFieldValue(triggerListenerManager, "jobNodeStorage", jobNodeStorage);
+    }
+    
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -134,5 +142,31 @@ class TriggerListenerManagerTest {
         verify(triggerService).removeTriggerFlag();
         verify(jobScheduleController).triggerJob();
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertReplayChangesRunsTriggerRequestWrittenWhileListenerWasRemoved() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(triggerService.hasTriggerFlag()).thenReturn(true);
+        triggerListenerManager.replayChanges();
+        verify(triggerService).removeTriggerFlag();
+        verify(jobScheduleController).triggerJob();
+    }
+    
+    @Test
+    void assertNotReplayChangesWhenNoTriggerRequestIsPending() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        triggerListenerManager.replayChanges();
+        verify(triggerService, never()).removeTriggerFlag();
+        verify(jobScheduleController, never()).triggerJob();
+    }
+    
+    @Test
+    void assertNotReplayChangesWithoutJobInstance() {
+        JobRegistry.getInstance().shutdown("test_job");
+        triggerListenerManager.replayChanges();
+        verifyNoInteractions(triggerService);
     }
 }

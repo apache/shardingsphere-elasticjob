@@ -39,6 +39,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -49,12 +50,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class DependencyListenerManagerTest {
@@ -237,6 +240,34 @@ class DependencyListenerManagerTest {
         assertNotNull(registry.get(UPSTREAM_MARKER));
     }
     
+    @Test
+    void assertShutdownJobIsNotSynchronizedPeriodically() {
+        // The job is not registered, so it is shut down, while its manager is not stopped.
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.synchronizeUpstreamJobsPeriodically();
+        verify(regCenter, never()).watch(anyString(), any(DataChangedEventListener.class), any());
+        assertNull(registry.get(UPSTREAM_MARKER));
+    }
+    
+    @Test
+    void assertNotRegisterWithNoLongerUpstreamJobAgain() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.synchronizeUpstreamJobs();
+        final DataChangedEventListener upstreamListener = getUpstreamListener();
+        assertNotNull(registry.get(UPSTREAM_MARKER));
+        // The job no longer depends on the upstream job, so it is unregistered from it, while its listener stays on the upstream job, which cannot be unwatched.
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).build());
+        downstream.synchronizeUpstreamJobs();
+        assertNull(registry.get(UPSTREAM_MARKER));
+        upstreamListener.onChange(new DataChangedEvent(DataChangedEvent.Type.UPDATED, new JobNodePath("upstream_job").getConfigNodePath(), "config"));
+        assertNull(registry.get(UPSTREAM_MARKER));
+    }
+    
     private ScheduledFuture<?> getUpstreamSynchronization(final DependencyListenerManager manager) throws ReflectiveOperationException {
         Field field = DependencyListenerManager.class.getDeclaredField("upstreamSynchronization");
         field.setAccessible(true);
@@ -386,5 +417,192 @@ class DependencyListenerManagerTest {
         } finally {
             ListenerNotifierManager.getInstance().removeJobNotifyExecutor(JOB_NAME);
         }
+    }
+    
+    @Test
+    void assertStoppedManagerDoesNotRegisterJobWithUpstreamJob() {
+        // Another scheduler of the job is registered, so the job is not shut down while the manager of the scheduler which it replaced is stopped.
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.synchronizeUpstreamJobs();
+        DataChangedEventListener upstreamListener = getUpstreamListener();
+        downstream.stop();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        // The watch of the upstream job cannot be removed, so the listener of the stopped manager stays, and it leaves the registration to the other scheduler.
+        upstreamListener.onChange(new DataChangedEvent(DataChangedEvent.Type.ADDED, new JobNodePath("upstream_job").getConfigNodePath(), "config"));
+        assertNull(registry.get(UPSTREAM_MARKER));
+    }
+    
+    @Test
+    void assertStoppedManagerDoesNotTriggerJobOnTriggerOfUpstreamJob() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        registry.put(UPSTREAM_MARKER, "generation");
+        registry.put(UPSTREAM_COMPLETED, "1");
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.stop();
+        downstream.new JobDataListener().onChange(new DataChangedEvent(DataChangedEvent.Type.UPDATED, "/downstream_job/dependency/trigger", "1"));
+        verify(JobRegistry.getInstance().getJobScheduleController(JOB_NAME), never()).triggerJob();
+    }
+    
+    @Test
+    void assertStoppedManagerDoesNotSynchronizeUpstreamJobsOnChangedConfiguration() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.stop();
+        String configPath = new JobNodePath(JOB_NAME).getConfigNodePath();
+        downstream.new JobDataListener().onChange(new DataChangedEvent(DataChangedEvent.Type.UPDATED, configPath, registry.get(configPath)));
+        // The upstream job is not watched, as the manager of a scheduler which is replaced does not take part in the job any more.
+        verify(regCenter, never()).watch(anyString(), any(DataChangedEventListener.class), any());
+    }
+    
+    @Test
+    void assertStoppedManagerDoesNotSynchronizeUpstreamJobsPeriodically() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.stop();
+        // A synchronization which was running when the manager was stopped is not repeated.
+        downstream.synchronizeUpstreamJobsPeriodically();
+        verify(regCenter, never()).watch(anyString(), any(DataChangedEventListener.class), any());
+    }
+    
+    @Test
+    void assertReplayChangesTriggersJobWhenShardingItemIsReady() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        registry.put(UPSTREAM_MARKER, "generation");
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.synchronizeUpstreamJobs();
+        JobScheduleController controller = JobRegistry.getInstance().getJobScheduleController(JOB_NAME);
+        downstream.replayChanges();
+        verify(controller, never()).triggerJob();
+        // The upstream job completes a round and writes the trigger while the listeners of the job are removed, so the listener is not notified of it.
+        registry.put(UPSTREAM_COMPLETED, "1");
+        downstream.replayChanges();
+        verify(controller).triggerJob();
+    }
+    
+    @Test
+    void assertReplayChangesReadsNothingForJobWithoutUpstreamJobs() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).build());
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.synchronizeUpstreamJobs();
+        clearInvocations(regCenter);
+        downstream.replayChanges();
+        verifyNoInteractions(regCenter);
+        verify(JobRegistry.getInstance().getJobScheduleController(JOB_NAME), never()).triggerJob();
+    }
+    
+    // The upstream job has completed a round before the job is registered with it, so registering the job makes its sharding item ready.
+    private DependencyListenerManager createDownstreamWithCompletedRoundOfUpstream() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        registry.put(UPSTREAM_COMPLETED, "1");
+        return new DependencyListenerManager(regCenter, JOB_NAME);
+    }
+    
+    @Test
+    void assertTriggerJobWithoutHoldingMonitorOfManager() {
+        DependencyListenerManager downstream = createDownstreamWithCompletedRoundOfUpstream();
+        JobScheduleController controller = JobRegistry.getInstance().getJobScheduleController(JOB_NAME);
+        AtomicBoolean monitorHeld = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            monitorHeld.set(Thread.holdsLock(downstream));
+            return null;
+        }).when(controller).triggerJob();
+        downstream.synchronizeUpstreamJobs();
+        verify(controller).triggerJob();
+        // The monitor is taken by stop() under the job lock, and the Quartz shutdown plugins take the job lock while they hold the lock of the controller, which
+        // triggering the job takes, so a trigger which waits for the controller while it holds the monitor could deadlock with a shutdown.
+        assertFalse(monitorHeld.get());
+    }
+    
+    @Test
+    void assertTriggerJobAfterJobLockIsReleasedWhenUpstreamJobsAreSynchronized() {
+        DependencyListenerManager downstream = createDownstreamWithCompletedRoundOfUpstream();
+        JobScheduleController controller = JobRegistry.getInstance().getJobScheduleController(JOB_NAME);
+        ListenerNotifierManager.getInstance().registerJobNotifyExecutor(JOB_NAME);
+        try {
+            try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(JOB_NAME)) {
+                // The listeners are started under the job lock, and the Quartz shutdown plugins take the job lock while they hold the lock of the controller.
+                downstream.start();
+                verify(controller, never()).triggerJob();
+            }
+            verify(controller).triggerJob();
+        } finally {
+            downstream.stop();
+            ListenerNotifierManager.getInstance().removeJobNotifyExecutor(JOB_NAME);
+        }
+    }
+    
+    @Test
+    void assertTriggerJobAfterJobLockIsReleasedWhenReadyShardingItemsAreChecked() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        registry.put(UPSTREAM_MARKER, "generation");
+        registry.put(UPSTREAM_COMPLETED, "1");
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        JobScheduleController controller = JobRegistry.getInstance().getJobScheduleController(JOB_NAME);
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(JOB_NAME)) {
+            // The scheduler checks the ready sharding items of its job under the job lock when it is created.
+            downstream.checkReadyShardingItems();
+            verify(controller, never()).triggerJob();
+        }
+        verify(controller).triggerJob();
+    }
+    
+    @Test
+    void assertNotTriggerJobWhenItIsShutDownBeforeJobLockIsReleased() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        registry.put(UPSTREAM_MARKER, "generation");
+        registry.put(UPSTREAM_COMPLETED, "1");
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        JobScheduleController controller = JobRegistry.getInstance().getJobScheduleController(JOB_NAME);
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(JOB_NAME)) {
+            downstream.checkReadyShardingItems();
+            JobRegistry.getInstance().shutdown(JOB_NAME);
+        }
+        verify(controller, never()).triggerJob();
+    }
+    
+    @Test
+    void assertNotTriggerJobWhenManagerIsStoppedBeforeJobLockIsReleased() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        registry.put(UPSTREAM_MARKER, "generation");
+        registry.put(UPSTREAM_COMPLETED, "1");
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        JobScheduleController controller = JobRegistry.getInstance().getJobScheduleController(JOB_NAME);
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(JOB_NAME)) {
+            downstream.checkReadyShardingItems();
+            // The scheduler which owns the manager is replaced while the check is deferred, and the scheduler which replaces it checks the sharding items itself.
+            downstream.stop();
+        }
+        verify(controller, never()).triggerJob();
+    }
+    
+    @Test
+    void assertReplayChangesDoesNotTriggerJobWhenStopped() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        registry.put(UPSTREAM_MARKER, "generation");
+        registry.put(UPSTREAM_COMPLETED, "1");
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.synchronizeUpstreamJobs();
+        downstream.stop();
+        downstream.replayChanges();
+        verify(JobRegistry.getInstance().getJobScheduleController(JOB_NAME), never()).triggerJob();
     }
 }

@@ -28,8 +28,10 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -147,6 +149,15 @@ public final class InstanceService {
             }
         }
         return result;
+    }
+    
+    /**
+     * Get the IDs of the registered job instances, whether or not their servers are enabled.
+     *
+     * @return IDs of the registered job instances
+     */
+    public Set<String> getRegisteredJobInstanceIds() {
+        return new HashSet<>(jobNodeStorage.getJobNodeChildrenKeys(InstanceNode.ROOT));
     }
     
     boolean isLocalJobInstanceExisted() {

@@ -68,6 +68,9 @@ ElasticJob 调度器分为定时调度和一次性调度两种类型。
 
 不要在删除作业的同时启动同名的作业，ElasticJob 不支持这种操作。
 
+为同一个 JVM 中另一个调度器已在使用的作业名创建调度器（`ScheduleJobBootstrap` 或 `OneOffJobBootstrap`）时，新调度器会取代原来的调度器。
+新调度器运行该作业。被取代的调度器随即关闭，它的 `schedule()` 不做任何事，它的 `shutdown()` 也不会影响新调度器。
+
 ### 定时调度
 
 ```java

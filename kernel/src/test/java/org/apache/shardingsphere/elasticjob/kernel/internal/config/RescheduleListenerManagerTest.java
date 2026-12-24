@@ -43,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -130,6 +131,39 @@ class RescheduleListenerManagerTest {
         assertThat(actual.getFixedRateMillis(), is(0L));
         assertFalse(actual.isSchedule());
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertReplayCronSettingOfRegistryCenterWhenItWasChangedWhileListenerWasRemoved() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(regCenter.get("/test_job/config")).thenReturn(YamlConstants.getJobYaml());
+        rescheduleListenerManager.replayChanges();
+        JobConfiguration actual = captureRescheduledJobConfiguration();
+        assertThat(actual.getCron(), is("0/1 * * * * ?"));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertNotReplayCronSettingWhenRegistryCenterHasNoConfiguration() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        rescheduleListenerManager.replayChanges();
+        verify(jobScheduleController, never()).rescheduleJob(ArgumentMatchers.any());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertNotReplayCronSettingWhenRegistryCenterOfJobIsReleased() {
+        JobRegistry.getInstance().shutdown("test_job");
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        try {
+            assertDoesNotThrow(rescheduleListenerManager::replayChanges);
+            verify(jobScheduleController, never()).rescheduleJob(ArgumentMatchers.any());
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
     }
     
     @Test

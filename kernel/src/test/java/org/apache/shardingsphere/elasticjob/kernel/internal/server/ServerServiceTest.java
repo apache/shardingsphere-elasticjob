@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.server;
 
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
@@ -35,9 +36,11 @@ import java.util.Collections;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -64,6 +67,7 @@ class ServerServiceTest {
         ServerNode serverNode = new ServerNode("test_job");
         ReflectionUtils.setFieldValue(serverService, "serverNode", serverNode);
         ReflectionUtils.setFieldValue(serverService, "jobNodeStorage", jobNodeStorage);
+        lenient().when(jobNodeStorage.compareAndSetJobNode(anyString(), any(), anyString())).thenReturn(true);
     }
     
     @Test
@@ -78,7 +82,7 @@ class ServerServiceTest {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         serverService.persistOnline(false);
-        verify(jobNodeStorage).fillJobNode("servers/127.0.0.1", ServerStatus.DISABLED.name());
+        verify(jobNodeStorage).compareAndSetJobNode("servers/127.0.0.1", null, ServerStatus.DISABLED.name());
         JobRegistry.getInstance().shutdown("test_job");
     }
     
@@ -87,7 +91,7 @@ class ServerServiceTest {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         serverService.persistOnline(true);
-        verify(jobNodeStorage).fillJobNode("servers/127.0.0.1", ServerStatus.ENABLED.name());
+        verify(jobNodeStorage).compareAndSetJobNode("servers/127.0.0.1", null, ServerStatus.ENABLED.name());
         JobRegistry.getInstance().shutdown("test_job");
     }
     
@@ -104,7 +108,7 @@ class ServerServiceTest {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         serverService.persistOnlineIfAbsent(true);
-        verify(jobNodeStorage).fillJobNode("servers/127.0.0.1", ServerStatus.ENABLED.name());
+        verify(jobNodeStorage).compareAndSetJobNode("servers/127.0.0.1", null, ServerStatus.ENABLED.name());
         JobRegistry.getInstance().shutdown("test_job");
     }
     
@@ -113,7 +117,7 @@ class ServerServiceTest {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         serverService.persistOnlineIfAbsent(false);
-        verify(jobNodeStorage).fillJobNode("servers/127.0.0.1", ServerStatus.DISABLED.name());
+        verify(jobNodeStorage).compareAndSetJobNode("servers/127.0.0.1", null, ServerStatus.DISABLED.name());
         JobRegistry.getInstance().shutdown("test_job");
     }
     
@@ -123,7 +127,7 @@ class ServerServiceTest {
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         when(jobNodeStorage.getJobNodeDataDirectly("servers/127.0.0.1")).thenReturn("");
         serverService.persistOnlineIfAbsent(true);
-        verify(jobNodeStorage).fillJobNode("servers/127.0.0.1", ServerStatus.ENABLED.name());
+        verify(jobNodeStorage).compareAndSetJobNode("servers/127.0.0.1", "", ServerStatus.ENABLED.name());
         JobRegistry.getInstance().shutdown("test_job");
     }
     
@@ -143,7 +147,105 @@ class ServerServiceTest {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         serverService.persistOnline(true);
-        verify(jobNodeStorage).fillJobNode("servers/2001:db8::1", ServerStatus.ENABLED.name());
+        verify(jobNodeStorage).compareAndSetJobNode("servers/2001:db8::1", null, ServerStatus.ENABLED.name());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertPersistOnlineReplacesStatusOfServerNodeByCompareAndSet() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(jobNodeStorage.getJobNodeDataDirectly("servers/127.0.0.1")).thenReturn(ServerStatus.ENABLED.name());
+        ServerService.ServerStatusReplacement actual = serverService.persistOnline(false);
+        assertThat(actual.getPrevious(), is(ServerStatus.ENABLED.name()));
+        assertThat(actual.getCurrent(), is(ServerStatus.DISABLED.name()));
+        verify(jobNodeStorage).compareAndSetJobNode("servers/127.0.0.1", ServerStatus.ENABLED.name(), ServerStatus.DISABLED.name());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertPersistOnlineReadsStatusAgainWhenItChangedMeanwhile() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        // Another instance creates the node between the read and the write, so the first write fails and the status is read again.
+        when(jobNodeStorage.getJobNodeDataDirectly("servers/127.0.0.1")).thenReturn(null, ServerStatus.DISABLED.name());
+        when(jobNodeStorage.compareAndSetJobNode("servers/127.0.0.1", null, ServerStatus.ENABLED.name())).thenReturn(false);
+        ServerService.ServerStatusReplacement actual = serverService.persistOnline(true);
+        assertThat(actual.getPrevious(), is(ServerStatus.DISABLED.name()));
+        verify(jobNodeStorage).compareAndSetJobNode("servers/127.0.0.1", ServerStatus.DISABLED.name(), ServerStatus.ENABLED.name());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertPersistOnlineFailsWhenStatusKeepsChanging() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(jobNodeStorage.compareAndSetJobNode(anyString(), any(), anyString())).thenReturn(false);
+        assertThrows(JobSystemException.class, () -> serverService.persistOnline(true));
+        verify(jobNodeStorage, times(3)).compareAndSetJobNode(anyString(), any(), anyString());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertRestoreServerStatusKeepsStatusWrittenByAnotherInstance() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(jobNodeStorage.getJobNodeDataDirectly("servers/127.0.0.1")).thenReturn(ServerStatus.ENABLED.name());
+        ServerService.ServerStatusReplacement replacement = serverService.persistOnline(false);
+        // Another instance writes the status after this one, so the status written by this one is not restored over it.
+        when(jobNodeStorage.compareAndSetJobNode("servers/127.0.0.1", ServerStatus.DISABLED.name(), ServerStatus.ENABLED.name())).thenReturn(false);
+        serverService.restoreServerStatus(replacement);
+        verify(jobNodeStorage).compareAndSetJobNode("servers/127.0.0.1", ServerStatus.DISABLED.name(), ServerStatus.ENABLED.name());
+        verify(jobNodeStorage, never()).fillJobNode(anyString(), any());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertRestoreServerStatusWhenItIsNotChangedMeanwhile() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(jobNodeStorage.getJobNodeDataDirectly("servers/127.0.0.1")).thenReturn(ServerStatus.ENABLED.name());
+        ServerService.ServerStatusReplacement replacement = serverService.persistOnline(false);
+        serverService.restoreServerStatus(replacement);
+        verify(jobNodeStorage).compareAndSetJobNode("servers/127.0.0.1", ServerStatus.DISABLED.name(), ServerStatus.ENABLED.name());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertNotRestoreServerStatusOfServerNodeWhichWasAbsentBeforeStart() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        ServerService.ServerStatusReplacement replacement = serverService.persistOnline(true);
+        serverService.restoreServerStatus(replacement);
+        // Only the write of the start is made, and the node is not removed unconditionally, as another instance may have written it.
+        verify(jobNodeStorage, times(1)).compareAndSetJobNode(anyString(), any(), anyString());
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted(anyString());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertNotRestoreServerStatusWhenAnotherInstanceOfServerIsRegistered() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(jobNodeStorage.getJobNodeDataDirectly("servers/127.0.0.1")).thenReturn(ServerStatus.ENABLED.name());
+        ServerService.ServerStatusReplacement replacement = serverService.persistOnline(false);
+        // Another instance of the server is registered, so it manages the status, and the one of this start is not restored.
+        when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Collections.singletonList("127.0.0.1@-@1"));
+        serverService.restoreServerStatus(replacement);
+        verify(jobNodeStorage, times(1)).compareAndSetJobNode(anyString(), any(), anyString());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertRestoreServerStatusWhenOnlyThisInstanceAndInstancesOfOtherServersAreRegistered() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(jobNodeStorage.getJobNodeDataDirectly("servers/127.0.0.1")).thenReturn(ServerStatus.ENABLED.name());
+        ServerService.ServerStatusReplacement replacement = serverService.persistOnline(false);
+        // The instance of this start and the instance of another server are registered, but no other instance of this server is, so nobody else manages the status and it is restored.
+        when(jobNodeStorage.getJobNodeChildrenKeys("instances")).thenReturn(Arrays.asList("127.0.0.1@-@0", "127.0.0.2@-@0"));
+        serverService.restoreServerStatus(replacement);
+        verify(jobNodeStorage).compareAndSetJobNode("servers/127.0.0.1", ServerStatus.DISABLED.name(), ServerStatus.ENABLED.name());
         JobRegistry.getInstance().shutdown("test_job");
     }
     
