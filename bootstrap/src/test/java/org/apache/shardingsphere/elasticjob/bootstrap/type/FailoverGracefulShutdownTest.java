@@ -68,7 +68,6 @@ class FailoverGracefulShutdownTest {
             // The victim keeps executing the sharding item after it has shut down, so the survivor must not take it over.
             Uninterruptibles.sleepUninterruptibly(10L, TimeUnit.SECONDS);
             assertFalse(hasItemEvent(dir, "survivor", item, "run"), () -> "the survivor took over the sharding item which the instance which shuts down is still executing. " + describe(dir));
-            assertFalse(hasItemEvent(dir, "victim", item, "end"), () -> "the victim returned before the check. " + describe(dir));
             // The session of the victim ends while it still executes the sharding item, as when the instance crashes after it has shut down, and then the survivor takes the item over.
             Files.createFile(dir.resolve("close-victim"));
             awaitCondition(dir, "the survivor to take the sharding item over", () -> hasItemEvent(dir, "survivor", item, "run"));

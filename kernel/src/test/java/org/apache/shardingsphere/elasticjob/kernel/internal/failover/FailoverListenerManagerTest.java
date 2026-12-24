@@ -177,6 +177,19 @@ class FailoverListenerManagerTest {
     }
     
     @Test
+    void assertJobCrashedJobListenerWhenJobInstanceIsOnlineAgainAndJobHasLabel() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", "gray", "127.0.0.1"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).label("gray").build());
+        when(instanceNode.isInstancePath("/test_job/instances/127.0.0.1@-@1")).thenReturn(true);
+        when(instanceNode.getInstanceFullPath()).thenReturn("/test_job/instances");
+        when(instanceService.isJobInstanceOnline("127.0.0.1@-@1")).thenReturn(true);
+        failoverListenerManager.new JobCrashedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@1", ""));
+        // The job instance is not gone, so a job with a label does not take over the sharding items which others have flagged on its account either.
+        verifyNoInteractions(shardingService, failoverService);
+    }
+    
+    @Test
     void assertJobCrashedJobListenerWhenJobIsShutdownWhileConfigurationIsLoaded() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
