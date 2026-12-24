@@ -151,12 +151,13 @@ abstract class AbstractJobFacade implements JobFacade {
      * Register job completed.
      *
      * @param shardingContexts sharding contexts
+     * @param jobInstanceId job instance which executed the sharding items
      */
     @Override
-    public void registerJobCompleted(final ShardingContexts shardingContexts) {
-        executionService.registerJobCompleted(shardingContexts);
+    public void registerJobCompleted(final ShardingContexts shardingContexts, final String jobInstanceId) {
+        executionService.registerJobCompleted(shardingContexts, jobInstanceId);
         if (configService.load(true).isFailover()) {
-            failoverService.updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
+            failoverService.updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet(), jobInstanceId);
         }
     }
     
@@ -164,12 +165,13 @@ abstract class AbstractJobFacade implements JobFacade {
      * Register sharding items completed, while the job is still running on other sharding items.
      *
      * @param shardingContexts sharding contexts of the sharding items which have completed
+     * @param jobInstanceId job instance which executed the sharding items
      */
     @Override
-    public void registerShardingItemsCompleted(final ShardingContexts shardingContexts) {
-        executionService.registerShardingItemsCompleted(shardingContexts);
+    public void registerShardingItemsCompleted(final ShardingContexts shardingContexts, final String jobInstanceId) {
+        executionService.registerShardingItemsCompleted(shardingContexts, jobInstanceId);
         if (configService.load(true).isFailover()) {
-            failoverService.updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet());
+            failoverService.updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet(), jobInstanceId);
         }
     }
     
@@ -202,7 +204,8 @@ abstract class AbstractJobFacade implements JobFacade {
     }
     
     // A failover item which is not ready has completed its round before its instance crashed, so its failover is complete. Releasing it here keeps it from
-    // taking the job over the other sharding items, which are then created as usual.
+    // taking the job over the other sharding items, which are then created as usual. The failover nodes are removed only if they still belong to this job
+    // instance, as they are when a sharding item completes.
     private void releaseFailoverItemsNotReady() {
         if (!configService.load(true).isFailover()) {
             return;
@@ -212,7 +215,11 @@ abstract class AbstractJobFacade implements JobFacade {
             return;
         }
         Collection<Integer> readyItems = dependencyService.retainReadyShardingItems(failoverItems);
-        failoverService.updateFailoverComplete(failoverItems.stream().filter(each -> !readyItems.contains(each)).collect(Collectors.toList()));
+        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+        // A job which is shut down meanwhile has no job instance to release the failover nodes for.
+        if (null != jobInstance) {
+            failoverService.updateFailoverComplete(failoverItems.stream().filter(each -> !readyItems.contains(each)).collect(Collectors.toList()), jobInstance.getJobInstanceId());
+        }
     }
     
     /**

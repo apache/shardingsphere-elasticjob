@@ -186,6 +186,42 @@ class NacosRegistryCenterTest {
     }
     
     @Test
+    void assertRemoveIfEqualsRemovesOnlyNodeWithExpectedValue() {
+        registryCenter.persistEphemeral("/job/sharding/0/running", "instance-a");
+        assertFalse(registryCenter.removeIfEquals("/job/sharding/0/running", "instance-b"));
+        assertThat(registryCenter.getDirectly("/job/sharding/0/running"), is("instance-a"));
+        assertTrue(registryCenter.removeIfEquals("/job/sharding/0/running", "instance-a"));
+        assertFalse(registryCenter.isExisted("/job/sharding/0/running"));
+        assertFalse(registryCenter.removeIfEquals("/job/sharding/0/running", "instance-a"));
+    }
+    
+    @Test
+    void assertRemoveIfEqualsKeepsOtherNodesOfJob() {
+        registryCenter.persist("/job/sharding/0/running", "instance-a");
+        registryCenter.persist("/job/sharding/1/running", "instance-a");
+        assertTrue(registryCenter.removeIfEquals("/job/sharding/0/running", "instance-a"));
+        assertThat(registryCenter.getDirectly("/job/sharding/1/running"), is("instance-a"));
+    }
+    
+    @Test
+    void assertRemoveIfEqualsWhenServerCannotBeReached() {
+        registryCenter.persist("/job/sharding/0/running", "instance-a");
+        server.setAvailable(false);
+        assertFalse(registryCenter.removeIfEquals("/job/sharding/0/running", "instance-a"));
+        server.setAvailable(true);
+        assertThat(registryCenter.getDirectly("/job/sharding/0/running"), is("instance-a"));
+    }
+    
+    @Test
+    void assertRemoveIfEqualsKeepsNodeAfterClose() {
+        registryCenter.persist("/job/sharding/0/running", "instance-a");
+        registryCenter.close();
+        assertFalse(registryCenter.removeIfEquals("/job/sharding/0/running", "instance-a"));
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        assertThat(other.getDirectly("/job/sharding/0/running"), is("instance-a"));
+    }
+    
+    @Test
     void assertRemoveEphemeralNodesWhenClosed() {
         registryCenter.persist("/job/config", "yaml");
         registryCenter.persistEphemeral("/job/instances/1", "instance");

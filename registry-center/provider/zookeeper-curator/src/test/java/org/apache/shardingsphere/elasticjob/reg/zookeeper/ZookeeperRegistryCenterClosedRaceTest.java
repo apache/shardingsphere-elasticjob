@@ -18,15 +18,19 @@
 package org.apache.shardingsphere.elasticjob.reg.zookeeper;
 
 import org.apache.curator.framework.CuratorFramework;
+import org.apache.curator.framework.api.BackgroundPathable;
 import org.apache.curator.framework.api.BackgroundVersionable;
 import org.apache.curator.framework.api.DeleteBuilder;
 import org.apache.curator.framework.api.ExistsBuilder;
 import org.apache.curator.framework.api.GetChildrenBuilder;
 import org.apache.curator.framework.api.GetDataBuilder;
+import org.apache.curator.framework.api.WatchPathable;
 import org.apache.curator.framework.imps.CuratorFrameworkState;
 import org.apache.curator.framework.recipes.cache.CuratorCache;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.apache.zookeeper.KeeperException;
+import org.apache.zookeeper.data.Stat;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
@@ -34,6 +38,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.stubbing.OngoingStubbing;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -45,8 +50,12 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -59,6 +68,9 @@ class ZookeeperRegistryCenterClosedRaceTest {
     private GetDataBuilder getDataBuilder;
     
     @Mock
+    private WatchPathable<byte[]> getDataStatBuilder;
+    
+    @Mock
     private GetChildrenBuilder getChildrenBuilder;
     
     @Mock
@@ -69,6 +81,9 @@ class ZookeeperRegistryCenterClosedRaceTest {
     
     @Mock
     private BackgroundVersionable deleteChildrenBuilder;
+    
+    @Mock
+    private BackgroundPathable<Void> deleteVersionBuilder;
     
     @Mock
     private CuratorCache cache;
@@ -161,6 +176,103 @@ class ZookeeperRegistryCenterClosedRaceTest {
         mockDelete().thenThrow(new RuntimeException("boom"));
         ZookeeperRegistryCenter regCenter = newRegCenter();
         assertThrows(RegException.class, () -> regCenter.remove("/test"));
+    }
+    
+    @Test
+    void assertRemoveIfEqualsReturnsFalseWithoutAccessingClientWhenClosed() {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STOPPED);
+        assertFalse(newRegCenter().removeIfEquals("/test", "instance-a"));
+        verify(client, never()).getData();
+        verify(client, never()).delete();
+    }
+    
+    @Test
+    void assertRemoveIfEqualsDeletesNodeWithVersionWhichWasRead() throws Exception {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STARTED);
+        mockGetData(7, "instance-a".getBytes(StandardCharsets.UTF_8));
+        mockDeleteWithVersion(7);
+        assertTrue(newRegCenter().removeIfEquals("/test", "instance-a"));
+        verify(deleteVersionBuilder).forPath("/test");
+    }
+    
+    @Test
+    void assertRemoveIfEqualsKeepsNodeWithOtherValue() throws Exception {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STARTED);
+        mockGetData(7, "instance-b".getBytes(StandardCharsets.UTF_8));
+        assertFalse(newRegCenter().removeIfEquals("/test", "instance-a"));
+        verify(client, never()).delete();
+    }
+    
+    @Test
+    void assertRemoveIfEqualsKeepsNodeWithoutData() throws Exception {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STARTED);
+        mockGetData(7, null);
+        assertFalse(newRegCenter().removeIfEquals("/test", "instance-a"));
+        verify(client, never()).delete();
+    }
+    
+    @Test
+    void assertRemoveIfEqualsKeepsNodeWrittenAfterRead() throws Exception {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STARTED);
+        mockGetData(7, "instance-a".getBytes(StandardCharsets.UTF_8));
+        mockDeleteWithVersion(7);
+        when(deleteVersionBuilder.forPath("/test")).thenThrow(new KeeperException.BadVersionException("/test"));
+        assertFalse(newRegCenter().removeIfEquals("/test", "instance-a"));
+        verify(deleteBuilder).withVersion(7);
+    }
+    
+    @Test
+    void assertRemoveIfEqualsReturnsFalseWhenNodeIsRemovedAfterRead() throws Exception {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STARTED);
+        mockGetData(7, "instance-a".getBytes(StandardCharsets.UTF_8));
+        mockDeleteWithVersion(7);
+        when(deleteVersionBuilder.forPath("/test")).thenThrow(new KeeperException.NoNodeException("/test"));
+        assertFalse(newRegCenter().removeIfEquals("/test", "instance-a"));
+    }
+    
+    @Test
+    void assertRemoveIfEqualsReturnsFalseWhenClosedAfterCheck() throws Exception {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STARTED, CuratorFrameworkState.STOPPED);
+        when(client.getData()).thenReturn(getDataBuilder);
+        when(getDataBuilder.storingStatIn(any(Stat.class))).thenReturn(getDataStatBuilder);
+        when(getDataStatBuilder.forPath("/test")).thenThrow(new IllegalStateException("Client is not started or has been closed"));
+        assertFalse(newRegCenter().removeIfEquals("/test", "instance-a"));
+        verify(client, never()).delete();
+    }
+    
+    @Test
+    void assertRemoveIfEqualsReturnsFalseWhenConnectionIsLost() throws Exception {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STARTED);
+        when(client.getData()).thenReturn(getDataBuilder);
+        when(getDataBuilder.storingStatIn(any(Stat.class))).thenReturn(getDataStatBuilder);
+        when(getDataStatBuilder.forPath("/test")).thenThrow(new KeeperException.ConnectionLossException());
+        assertFalse(newRegCenter().removeIfEquals("/test", "instance-a"));
+        verify(client, never()).delete();
+    }
+    
+    @Test
+    void assertRemoveIfEqualsStillThrowsWhenNotClosed() throws Exception {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STARTED);
+        when(client.getData()).thenReturn(getDataBuilder);
+        when(getDataBuilder.storingStatIn(any(Stat.class))).thenReturn(getDataStatBuilder);
+        when(getDataStatBuilder.forPath("/test")).thenThrow(new RuntimeException("boom"));
+        ZookeeperRegistryCenter regCenter = newRegCenter();
+        assertThrows(RegException.class, () -> regCenter.removeIfEquals("/test", "instance-a"));
+        verify(client, never()).delete();
+    }
+    
+    private void mockGetData(final int version, final byte[] data) throws Exception {
+        when(client.getData()).thenReturn(getDataBuilder);
+        when(getDataBuilder.storingStatIn(any(Stat.class))).thenAnswer(invocation -> {
+            invocation.<Stat>getArgument(0).setVersion(version);
+            return getDataStatBuilder;
+        });
+        when(getDataStatBuilder.forPath("/test")).thenReturn(data);
+    }
+    
+    private void mockDeleteWithVersion(final int version) {
+        when(client.delete()).thenReturn(deleteBuilder);
+        when(deleteBuilder.withVersion(version)).thenReturn(deleteVersionBuilder);
     }
     
     private OngoingStubbing<Void> mockDelete() throws Exception {

@@ -27,10 +27,12 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingSer
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.base.LeaderExecutionCallback;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentMatchers;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -41,8 +43,10 @@ import java.util.Map;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -80,20 +84,88 @@ class FailoverServiceTest {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
     }
     
-    @Test
-    void assertSetCrashedFailoverFlagWhenItemIsNotAssigned() {
-        when(jobNodeStorage.isJobNodeExisted("sharding/0/failover")).thenReturn(true);
-        failoverService.setCrashedFailoverFlag(0);
-        verify(jobNodeStorage).isJobNodeExisted("sharding/0/failover");
-        verify(jobNodeStorage, times(0)).createJobNodeIfNeeded("leader/failover/items/0");
+    private void runLeaderCallbacksInline() {
+        doAnswer(invocation -> {
+            invocation.<LeaderExecutionCallback>getArgument(1).execute();
+            return null;
+        }).when(jobNodeStorage).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<LeaderExecutionCallback>any());
     }
     
     @Test
     void assertSetCrashedFailoverFlagWhenItemIsAssigned() {
-        when(jobNodeStorage.isJobNodeExisted("sharding/0/failover")).thenReturn(false);
-        failoverService.setCrashedFailoverFlag(0);
+        runLeaderCallbacksInline();
+        when(jobNodeStorage.isJobNodeExisted("sharding/0/failover")).thenReturn(true);
+        failoverService.setCrashedFailoverFlag(0, "127.0.0.1@-@0");
         verify(jobNodeStorage).isJobNodeExisted("sharding/0/failover");
-        verify(jobNodeStorage).createJobNodeIfNeeded("leader/failover/items/0");
+        verify(jobNodeStorage, times(0)).createJobNodeIfNeeded("leader/failover/items/0");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfEquals(anyString(), anyString());
+    }
+    
+    @Test
+    void assertSetCrashedFailoverFlagWhenItemIsNotAssigned() {
+        runLeaderCallbacksInline();
+        when(jobNodeStorage.isJobNodeExisted("sharding/0/failover")).thenReturn(false);
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@0");
+        failoverService.setCrashedFailoverFlag(0, "127.0.0.1@-@0");
+        verify(jobNodeStorage).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<LeaderExecutionCallback>any());
+        InOrder inOrder = inOrder(jobNodeStorage);
+        inOrder.verify(jobNodeStorage).createJobNodeIfNeeded("leader/failover/items/0");
+        inOrder.verify(jobNodeStorage).removeJobNodeIfEquals("sharding/0/running", "127.0.0.1@-@0");
+    }
+    
+    @Test
+    void assertSetCrashedFailoverFlagWhenRunningNodeBelongsToOtherInstance() {
+        runLeaderCallbacksInline();
+        when(jobNodeStorage.isJobNodeExisted("sharding/0/failover")).thenReturn(false);
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/running")).thenReturn("127.0.0.1@-@2");
+        failoverService.setCrashedFailoverFlag(0, "127.0.0.1@-@0");
+        verify(jobNodeStorage, times(0)).createJobNodeIfNeeded("leader/failover/items/0");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfEquals(anyString(), anyString());
+    }
+    
+    @Test
+    void assertSetCrashedFailoverFlagWhenRunningNodeIsAbsent() {
+        runLeaderCallbacksInline();
+        when(jobNodeStorage.isJobNodeExisted("sharding/0/failover")).thenReturn(false);
+        failoverService.setCrashedFailoverFlag(0, "127.0.0.1@-@0");
+        verify(jobNodeStorage, times(0)).createJobNodeIfNeeded("leader/failover/items/0");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfEquals(anyString(), anyString());
+    }
+    
+    @Test
+    void assertSetCrashedFailoverFlagOfFailoveringItemWhenItemIsFailoveringByCrashedInstance() {
+        runLeaderCallbacksInline();
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failovering")).thenReturn("127.0.0.1@-@0");
+        failoverService.setCrashedFailoverFlagOfFailoveringItem(0, "127.0.0.1@-@0");
+        verify(jobNodeStorage).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<LeaderExecutionCallback>any());
+        InOrder inOrder = inOrder(jobNodeStorage);
+        inOrder.verify(jobNodeStorage).createJobNodeIfNeeded("leader/failover/items/0");
+        inOrder.verify(jobNodeStorage).removeJobNodeIfEquals("sharding/0/running", "127.0.0.1@-@0");
+    }
+    
+    @Test
+    void assertSetCrashedFailoverFlagOfFailoveringItemWhenItemIsTakenOverByOtherInstance() {
+        runLeaderCallbacksInline();
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failovering")).thenReturn("127.0.0.1@-@2");
+        failoverService.setCrashedFailoverFlagOfFailoveringItem(0, "127.0.0.1@-@0");
+        verify(jobNodeStorage, times(0)).createJobNodeIfNeeded("leader/failover/items/0");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfEquals(anyString(), anyString());
+    }
+    
+    @Test
+    void assertSetCrashedFailoverFlagOfFailoveringItemWhenItemIsNotFailovering() {
+        runLeaderCallbacksInline();
+        failoverService.setCrashedFailoverFlagOfFailoveringItem(0, "127.0.0.1@-@0");
+        verify(jobNodeStorage, times(0)).createJobNodeIfNeeded("leader/failover/items/0");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfEquals(anyString(), anyString());
+    }
+    
+    @Test
+    void assertRemoveRunningNodeOwnedBy() {
+        runLeaderCallbacksInline();
+        failoverService.removeRunningNodeOwnedBy(0, "127.0.0.1@-@0");
+        verify(jobNodeStorage).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<LeaderExecutionCallback>any());
+        verify(jobNodeStorage).removeJobNodeIfEquals("sharding/0/running", "127.0.0.1@-@0");
     }
     
     @Test
@@ -305,9 +377,11 @@ class FailoverServiceTest {
     
     @Test
     void assertUpdateFailoverComplete() {
-        failoverService.updateFailoverComplete(Arrays.asList(0, 1));
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failover");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/failover");
+        failoverService.updateFailoverComplete(Arrays.asList(0, 1), "127.0.0.1@-@0");
+        verify(jobNodeStorage).removeJobNodeIfEquals("sharding/0/failover", "127.0.0.1@-@0");
+        verify(jobNodeStorage).removeJobNodeIfEquals("sharding/0/failovering", "127.0.0.1@-@0");
+        verify(jobNodeStorage).removeJobNodeIfEquals("sharding/1/failover", "127.0.0.1@-@0");
+        verify(jobNodeStorage).removeJobNodeIfEquals("sharding/1/failovering", "127.0.0.1@-@0");
     }
     
     @Test

@@ -52,6 +52,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
@@ -410,6 +411,29 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
             log.warn("Elastic job: cannot reach nacos to remove job {}.", key);
         }
         ephemeralKeys.removeIf(each -> each.equals(key) || each.startsWith(key + "/"));
+    }
+    
+    @Override
+    public boolean removeIfEquals(final String key, final String expectedValue) {
+        if (closed) {
+            return false;
+        }
+        String normalized = normalizeKey(key);
+        AtomicBoolean matched = new AtomicBoolean();
+        // The change is applied to the newest content, and only published if that content is still the base of it, so the check and the removal are atomic.
+        if (!findDocument(normalized).change(draft -> {
+            matched.set(expectedValue.equals(draft.findValue(normalized)));
+            if (matched.get()) {
+                draft.remove(normalized);
+            }
+        })) {
+            log.warn("Elastic job: cannot reach nacos to remove key {}.", normalized);
+            return false;
+        }
+        if (matched.get()) {
+            ephemeralKeys.remove(normalized);
+        }
+        return matched.get();
     }
     
     @Override

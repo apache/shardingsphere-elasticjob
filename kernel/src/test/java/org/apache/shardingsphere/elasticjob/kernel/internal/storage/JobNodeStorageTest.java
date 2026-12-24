@@ -37,6 +37,7 @@ import java.util.concurrent.Executor;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -44,6 +45,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -131,6 +133,26 @@ class JobNodeStorageTest {
         jobNodeStorage.removeJobNodeIfExisted("config");
         verify(regCenter).isExisted("/test_job/config");
         verify(regCenter, times(0)).remove("/test_job/config");
+    }
+    
+    @Test
+    void assertRemoveJobNodeIfEquals() {
+        when(regCenter.removeIfEquals("/test_job/sharding/0/running", "127.0.0.1@-@1")).thenReturn(true);
+        assertTrue(jobNodeStorage.removeJobNodeIfEquals("sharding/0/running", "127.0.0.1@-@1"));
+        verify(regCenter).removeIfEquals("/test_job/sharding/0/running", "127.0.0.1@-@1");
+    }
+    
+    @Test
+    void assertRemoveJobNodeIfEqualsWhenDataIsDifferent() {
+        when(regCenter.removeIfEquals("/test_job/sharding/0/running", "127.0.0.1@-@1")).thenReturn(false);
+        assertFalse(jobNodeStorage.removeJobNodeIfEquals("sharding/0/running", "127.0.0.1@-@1"));
+        verify(regCenter).removeIfEquals("/test_job/sharding/0/running", "127.0.0.1@-@1");
+    }
+    
+    @Test
+    void assertRemoveJobNodeIfEqualsWithoutExpectedData() {
+        assertFalse(jobNodeStorage.removeJobNodeIfEquals("sharding/0/running", null));
+        verifyNoInteractions(regCenter);
     }
     
     @Test

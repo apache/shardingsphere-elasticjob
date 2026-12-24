@@ -51,11 +51,11 @@ import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -85,11 +85,17 @@ public final class ElasticJobExecutor {
     
     private final JobErrorHandlerReloader jobErrorHandlerReloader;
     
-    private final Set<Thread> itemProcessingThreads = ConcurrentHashMap.newKeySet();
+    private final Map<Thread, Integer> itemProcessingThreads = new ConcurrentHashMap<>();
     
     private final AtomicInteger rejectedTaskCount = new AtomicInteger();
     
     private volatile Thread shuttingDownThread;
+    
+    // Starting a sharding item and taking the shutdown into account are atomic, so that the graceful shutdown node lists every item which starts.
+    private final Object startLock = new Object();
+    
+    // Set once the processing items are snapshotted for a graceful shutdown, guarded by startLock. No item starts afterwards, so the snapshot is complete.
+    private boolean processingItemsSnapshotTaken;
     
     public ElasticJobExecutor(final ElasticJob elasticJob, final JobConfiguration jobConfig, final JobFacade jobFacade) {
         this(elasticJob, jobFacade, JobItemExecutorFactory.getExecutor(elasticJob.getClass()));
@@ -176,6 +182,9 @@ public final class ElasticJobExecutor {
             return;
         }
         rejectedTaskCount.set(0);
+        // The job instance which executes the sharding items is read before their running nodes are written, which belong to it. The completion removes the nodes only
+        // if they still belong to it, also if the job is shut down meanwhile, or the sharding items cannot be created.
+        String jobInstanceId = getJobInstanceId(jobConfig);
         jobFacade.registerJobBegin(shardingContexts);
         String taskId = shardingContexts.getTaskId();
         jobFacade.postJobStatusTraceEvent(taskId, State.TASK_RUNNING, "");
@@ -185,7 +194,7 @@ public final class ElasticJobExecutor {
         boolean itemsAwaited = true;
         try {
             for (int each : shardingContexts.getShardingItemParameters().keySet()) {
-                executions.add(createExecution(jobConfig, shardingContexts, executionSource, each));
+                executions.add(createExecution(jobConfig, shardingContexts, executionSource, jobInstanceId, each));
             }
             itemsAwaited = process(jobConfig, shardingContexts, executions, itemErrorMessages);
         } finally {
@@ -194,7 +203,7 @@ public final class ElasticJobExecutor {
             // The flag is restored afterwards, as it is for the job.
             boolean interrupted = Thread.interrupted();
             try {
-                reportCompletion(jobConfig, shardingContexts, executions, itemsAwaited, itemErrorMessages);
+                reportCompletion(jobConfig, shardingContexts, executions, jobInstanceId, itemsAwaited, itemErrorMessages);
                 if (itemErrorMessages.isEmpty()) {
                     jobFacade.postJobStatusTraceEvent(taskId, State.TASK_FINISHED, "");
                 } else {
@@ -213,9 +222,11 @@ public final class ElasticJobExecutor {
     // The sharding items which have returned report their completion. The ones still executing keep their running nodes, which are released when they
     // return. The ones which have not started are abandoned, so they never run on this job instance. Their running nodes are released without failover, and kept with it.
     private void reportCompletion(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,
-                                  final boolean itemsAwaited, final Map<Integer, String> itemErrorMessages) {
-        if (itemsAwaited) {
-            jobFacade.registerJobCompleted(shardingContexts);
+                                  final String jobInstanceId, final boolean itemsAwaited, final Map<Integer, String> itemErrorMessages) {
+        // A sharding item which has not started is refused, and it is not reported as completed with the others, as that would remove the running nodes of all
+        // the sharding items, including the ones which another instance has taken over meanwhile. It is handled below instead.
+        if (itemsAwaited && executions.stream().noneMatch(ShardingItemExecution::isNotStarted)) {
+            jobFacade.registerJobCompleted(shardingContexts, jobInstanceId);
             return;
         }
         Map<Integer, String> finishedItemParameters = new LinkedHashMap<>(executions.size(), 1);
@@ -236,10 +247,11 @@ public final class ElasticJobExecutor {
             }
         }
         if (finishedItemParameters.size() == executions.size()) {
-            jobFacade.registerJobCompleted(shardingContexts);
+            jobFacade.registerJobCompleted(shardingContexts, jobInstanceId);
         } else if (!finishedItemParameters.isEmpty()) {
             jobFacade.registerShardingItemsCompleted(new ShardingContexts(shardingContexts.getTaskId(), shardingContexts.getJobName(),
-                    shardingContexts.getShardingTotalCount(), shardingContexts.getJobParameter(), finishedItemParameters, shardingContexts.getJobEventSamplingCount()));
+                    shardingContexts.getShardingTotalCount(), shardingContexts.getJobParameter(), finishedItemParameters, shardingContexts.getJobEventSamplingCount()),
+                    jobInstanceId);
         }
         // A job which is not shut down is not running any more, even if no sharding item has finished, e.g. as the thread executing it was interrupted.
         // The job keeps running while a kept sharding item is still executing, as the running node of the item is kept for it.
@@ -299,12 +311,17 @@ public final class ElasticJobExecutor {
         }
     }
     
-    private ShardingItemExecution createExecution(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource, final int item) {
+    private String getJobInstanceId(final JobConfiguration jobConfig) {
+        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobConfig.getJobName());
+        return null == jobInstance ? null : jobInstance.getJobInstanceId();
+    }
+    
+    private ShardingItemExecution createExecution(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource,
+                                                  final String jobInstanceId, final int item) {
         JobExecutionEvent startEvent = new JobExecutionEvent(IpUtils.getHostName(), IpUtils.getIp(), shardingContexts.getTaskId(), jobConfig.getJobName(), executionSource, item);
         ShardingItemExecution result = new ShardingItemExecution(item, startEvent);
         // The job instance which runs the sharding item, as it is written to the running node, so that the node is released only if it is still this one.
-        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobConfig.getJobName());
-        result.setJobInstanceId(null == jobInstance ? null : jobInstance.getJobInstanceId());
+        result.setJobInstanceId(jobInstanceId);
         return result;
     }
     
@@ -459,11 +476,14 @@ public final class ElasticJobExecutor {
     }
     
     private void processItem(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ShardingItemExecution execution, final Map<Integer, String> itemErrorMessages) {
-        if (!execution.markStarted()) {
-            // The sharding item has been abandoned before it started, so it never runs.
-            return;
+        synchronized (startLock) {
+            // The sharding item has been abandoned before it started, so it never runs. Once the graceful shutdown snapshot is taken, it must not start either,
+            // as the snapshot does not list it. Its running node is released by its owner when the job completes, or kept on a job with failover.
+            if (processingItemsSnapshotTaken || !execution.markStarted()) {
+                return;
+            }
+            itemProcessingThreads.put(Thread.currentThread(), execution.getItem());
         }
-        itemProcessingThreads.add(Thread.currentThread());
         try {
             doProcessItem(jobConfig, shardingContexts, execution, itemErrorMessages);
         } finally {
@@ -476,8 +496,9 @@ public final class ElasticJobExecutor {
     
     // The running node of a sharding item which was kept while it was executing is released once it returns, as nobody runs the sharding item while the
     // node exists. The node is released only if it still belongs to this job instance, as another instance may have taken the item over in the meantime.
-    // The check and the removal are not atomic, as the registry center offers no conditional removal. The job instance ID is the same for a job which is
-    // shut down and created again in the same JVM, so the check cannot tell such a job apart, and it may release a node which that job has just written.
+    // The check and the removal are one operation of the registry center, so a node which another instance has written meanwhile is not removed. The job
+    // instance ID is the same for a job which is shut down and created again in the same JVM, so the check cannot tell such a job apart, and it may release a
+    // node which that job has just written.
     private void releaseRunningNode(final ShardingItemExecution execution) {
         if (null == execution.getJobInstanceId()) {
             return;
@@ -558,7 +579,23 @@ public final class ElasticJobExecutor {
      * @return whether sharding items are being processed
      */
     public boolean isProcessingItems(final Collection<Thread> excludedThreads) {
-        return itemProcessingThreads.stream().anyMatch(each -> !excludedThreads.contains(each));
+        return itemProcessingThreads.keySet().stream().anyMatch(each -> !excludedThreads.contains(each));
+    }
+    
+    /**
+     * Get the sharding items which are being processed, and stop any sharding item from starting afterwards.
+     *
+     * <p>
+     * It is atomic with starting a sharding item, so the returned items are complete. It is meant for the graceful shutdown of the job instance only.
+     * </p>
+     *
+     * @return sharding items which are being processed
+     */
+    public Collection<Integer> getProcessingItems() {
+        synchronized (startLock) {
+            processingItemsSnapshotTaken = true;
+            return new HashSet<>(itemProcessingThreads.values());
+        }
     }
     
     /**
@@ -569,7 +606,9 @@ public final class ElasticJobExecutor {
      * </p>
      */
     public void prepareShutdown() {
-        shuttingDownThread = Thread.currentThread();
+        synchronized (startLock) {
+            shuttingDownThread = Thread.currentThread();
+        }
     }
     
     private boolean isShuttingDown() {
