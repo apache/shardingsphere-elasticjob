@@ -90,13 +90,32 @@ public final class FailoverListenerManager extends AbstractListenerManager {
         }
     }
     
+    private boolean isLabelled() {
+        try {
+            return !JobInstance.isBlankLabel(configService.load(true).getLabel());
+        } catch (final JobConfigurationException ignored) {
+            // The job configuration has been removed, so there is nothing to fail over.
+            return false;
+        }
+    }
+    
+    // A job instance which cannot run the job flags the items of a crashed job instance but does not take them over, and it may do so before a job instance which can run the job has looked at them.
+    // So a job instance which can run the job takes flagged items over when it comes online, and after it has looked at the items of a crashed job instance.
+    private void failoverIfNecessaryForLabelledJob() {
+        if (isLabelled()) {
+            failoverService.failoverIfNecessary();
+        }
+    }
+    
     class JobCrashedJobListener implements DataChangedEventListener {
         
         @Override
         public void onChange(final DataChangedEvent event) {
             if (!JobRegistry.getInstance().isShutdown(jobName) && isFailoverEnabled() && Type.DELETED == event.getType() && instanceNode.isInstancePath(event.getKey())) {
                 String jobInstanceId = event.getKey().substring(instanceNode.getInstanceFullPath().length() + 1);
-                if (jobInstanceId.equals(JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId())) {
+                // The job may be shut down while its configuration is loaded, and then it has no job instance any more.
+                JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+                if (null == jobInstance || jobInstanceId.equals(jobInstance.getJobInstanceId())) {
                     return;
                 }
                 List<Integer> failoverItems = failoverService.getFailoveringItems(jobInstanceId);
@@ -111,6 +130,7 @@ public final class FailoverListenerManager extends AbstractListenerManager {
                         failoverService.setCrashedFailoverFlag(each);
                         failoverService.failoverIfNecessary();
                     }
+                    failoverIfNecessaryForLabelledJob();
                 }
             }
         }
@@ -135,11 +155,15 @@ public final class FailoverListenerManager extends AbstractListenerManager {
             }
             Set<JobInstance> availableJobInstances = new HashSet<>(instanceService.getAvailableJobInstances());
             if (!isTheOnlyInstance(availableJobInstances)) {
+                // The other job instances may not have the label of the job, so the flagged items are waiting for this one.
+                failoverIfNecessaryForLabelledJob();
                 return;
             }
             Map<Integer, JobInstance> allRunningItems = executionService.getAllRunningItems();
             Map<Integer, JobInstance> allFailoveringItems = failoverService.getAllFailoveringItems();
             if (allRunningItems.isEmpty() && allFailoveringItems.isEmpty()) {
+                // Nothing is left to flag, but job instances which cannot run the job and are offline now may have flagged items.
+                failoverIfNecessaryForLabelledJob();
                 return;
             }
             for (Entry<Integer, JobInstance> entry : allFailoveringItems.entrySet()) {

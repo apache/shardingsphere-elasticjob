@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.failover;
 
 import com.google.common.base.Strings;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ItemFence;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
@@ -86,6 +87,12 @@ public final class FailoverService {
     
     /**
      * Failover if necessary.
+     * 
+     * <p>
+     * A job with a label is only taken over by the job instances which have the label.
+     * The crashed items stay flagged until a job instance with the label calls this method.
+     * It does so when it comes online, after it has looked at the items of a crashed job instance, and when one of its executions ends.
+     * </p>
      */
     public void failoverIfNecessary() {
         if (needFailover()) {
@@ -94,7 +101,20 @@ public final class FailoverService {
     }
     
     private boolean needFailover() {
-        return !jobNodeStorage.getJobNodeChildrenKeys(FailoverNode.ITEMS_ROOT).isEmpty() && !JobRegistry.getInstance().isJobRunning(jobName);
+        return !jobNodeStorage.getJobNodeChildrenKeys(FailoverNode.ITEMS_ROOT).isEmpty() && !JobRegistry.getInstance().isJobRunning(jobName) && isLocalJobInstanceEligible();
+    }
+    
+    // The items which a job instance cannot take over stay flagged for the job instances which can, so it neither takes the latch nor consumes the flag.
+    private boolean isLocalJobInstanceEligible() {
+        try {
+            String jobLabel = configService.load(true).getLabel();
+            JobInstance localJobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+            // A job without a label does not depend on the local job instance, which is gone once the job is shut down.
+            return null == localJobInstance ? JobInstance.isBlankLabel(jobLabel) : localJobInstance.isEligibleFor(jobLabel);
+        } catch (final JobConfigurationException ignored) {
+            // Without its configuration the job is treated as a job without a label, as before.
+            return true;
+        }
     }
     
     /**
@@ -281,8 +301,13 @@ public final class FailoverService {
         
         private void failover(final JobScheduleController jobScheduleController) {
             int crashedItem = Integer.parseInt(jobNodeStorage.getJobNodeChildrenKeys(FailoverNode.ITEMS_ROOT).get(0));
+            // The job may be shut down while the crashed item is read, and then it has no job instance any more, so it leaves the item to other job instances.
+            JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+            if (null == jobInstance) {
+                return;
+            }
             log.debug("Failover job '{}' begin, crashed item '{}'", jobName, crashedItem);
-            String jobInstanceId = JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId();
+            String jobInstanceId = jobInstance.getJobInstanceId();
             // The crashed item is assigned to another instance, so the executions started from now on carry a larger fencing token.
             long fencingToken = shardingService.increaseFencingToken();
             // The item stays in the failover items if its fence has been changed by a sharding which is newer, as that sharding has assigned the item already.

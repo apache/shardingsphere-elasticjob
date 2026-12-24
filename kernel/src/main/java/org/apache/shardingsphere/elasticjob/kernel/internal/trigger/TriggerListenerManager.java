@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.trigger;
 
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.AbstractListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent.Type;
@@ -63,7 +64,11 @@ public final class TriggerListenerManager extends AbstractListenerManager {
                 return;
             }
             triggerService.removeTriggerFlag();
-            jobRegistry.getJobScheduleController(jobName).triggerJob();
+            // The job may be shut down while the trigger flag is removed, and then it has no schedule controller any more.
+            JobScheduleController jobScheduleController = jobRegistry.getJobScheduleController(jobName);
+            if (null != jobScheduleController) {
+                jobScheduleController.triggerJob();
+            }
         }
     }
 }

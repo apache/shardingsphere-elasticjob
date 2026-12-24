@@ -75,6 +75,30 @@ class JobSchedulerTest {
     }
     
     @Test
+    void assertNewInstanceRegistersLabelOfJobConfiguration() {
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("label_job", 1).label("gray").build();
+        lenient().when(regCenter.get("/label_job/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, jobConfig);
+        try {
+            assertThat(JobRegistry.getInstance().getCurrentLabel("label_job"), is("gray"));
+        } finally {
+            jobScheduler.shutdown();
+        }
+        assertThat(JobRegistry.getInstance().getCurrentLabel("label_job"), is(""));
+    }
+    
+    @Test
+    void assertNewInstanceRegistersLabelOfJobConfigurationInRegistryCenter() {
+        stubStoredJobConfiguration(JobConfiguration.newBuilder("stored_label_job", 1).label("gray").build());
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, JobConfiguration.newBuilder("stored_label_job", 1).label("blue").build());
+        try {
+            assertThat(JobRegistry.getInstance().getCurrentLabel("stored_label_job"), is("gray"));
+        } finally {
+            jobScheduler.shutdown();
+        }
+    }
+    
+    @Test
     void assertKeepListenersBoundByNewSchedulerWhenOldSchedulerIsShutDown() {
         stubJobConfiguration("shutdown_job");
         stubJobConfiguration("other_shutdown_job");
@@ -130,5 +154,14 @@ class JobSchedulerTest {
     // A job scheduler loads the job configuration from the registry center, which the mock does not keep.
     private void stubJobConfiguration(final String jobName) {
         lenient().when(regCenter.get("/" + jobName + "/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(createJobConfiguration(jobName))));
+    }
+    
+    // A job configuration which is saved in the registry center is kept by the job scheduler instead of the one it is created with, unless that one overwrites it.
+    private void stubStoredJobConfiguration(final JobConfiguration storedJobConfig) {
+        String configPath = "/" + storedJobConfig.getJobName() + "/config";
+        String yaml = YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(storedJobConfig));
+        lenient().when(regCenter.isExisted(configPath)).thenReturn(true);
+        lenient().when(regCenter.getDirectly(configPath)).thenReturn(yaml);
+        lenient().when(regCenter.get(configPath)).thenReturn(yaml);
     }
 }

@@ -22,11 +22,33 @@ ElasticJob determines the IP address of the job server and the labels of the job
 | `elasticjob.preferred.network.ip`        | None                         | The IP address to use when the job server is configured with multiple network cards, supports an IP prefix or a regular expression. An IPv6 address is matched in its canonical form, such as `2001:db8::1`                                      |
 | `elasticjob.preferred.network.ipv6`      | None                         | Whether to use an IPv6 address first. The default value is `false`, which means an IPv4 address is used first and an IPv6 address is used only if there is no available IPv4 address. See "IPv6" below                                           |
 | `elasticjob.instance.ip`                 | `ELASTICJOB_INSTANCE_IP`     | Specify the IP address of the job server directly. It must be an IPv4 or IPv6 address, and does not need to belong to a local network card. An IPv6 address is converted to the canonical form. It takes precedence over the three system properties above. The job fails to start if the value is invalid |
-| `elasticjob.instance.labels`             | `ELASTICJOB_INSTANCE_LABELS` | The labels of the job instance, separated by comma. Blanks around labels and empty labels are ignored. A custom [job sharding strategy](/en/dev-manual/sharding) can get them via `JobInstance#getLabels()`                                       |
+| `elasticjob.instance.labels`             | `ELASTICJOB_INSTANCE_LABELS` | The labels of the job instance, separated by comma. Blanks around labels and empty labels are ignored. A job with a `label` only runs on the job instances which have it, see "Run a job on specific job instances" below. A custom [job sharding strategy](/en/dev-manual/sharding) can get them via `JobInstance#getLabels()` |
 
 If both the system property and the environment variable of `elasticjob.instance.ip` or `elasticjob.instance.labels` are set, the system property takes precedence. A blank value is regarded as not set.
 The IP address of the job server is used for the primary key of the job running instance, the `servers` node and the job tracing records.
 The labels are read when the job instance starts, so the job instance needs to be restarted after the labels are changed.
+
+## Run a job on specific job instances
+
+A job with a `label` only runs on the job instances which have the same label in `elasticjob.instance.labels`. It is useful for a gray release, where a new version of a job runs on a few job instances first.
+The `label` is a [job configuration](/en/user-manual/configuration), and the labels of the job instance are described above. The rules are:
+
+1. A job without a label runs on every job instance.
+1. A job with a label, such as `gray`, only runs on the job instances which have the label `gray`. The label of the job is a single label, and it has to be equal to one of the labels of the job instance. Upper and lower case are different.
+1. The other job instances stay online, but the job does not run on them. They get no sharding item, and they do not take over the sharding items of crashed job instances (failover). Any job instance can still be the leader.
+1. If `failover` and `monitorExecution` are enabled, a sharding item which was running on a crashed job instance is flagged, and only a job instance with the label takes it over. It does so in the first of these cases: it finds out that the job instance has crashed, it comes online and finds the item flagged, or one of its own executions ends. A job instance without the label may flag the item at any time. If it does so right after a job instance with the label has come online, the item waits until the next execution of that job instance has ended.
+1. If no job instance has the label of the job, the job does not run anywhere, and the leader logs a warning with the job name and the label. This also happens to a label with a comma, such as `gray,blue`, which is one label and not a list. The job runs again at its next fire after a job instance with the label is online.
+1. The label of the job can be changed while the job is running. The job is sharded again at its next fire, even if `staticSharding` is enabled.
+
+For example, to run a job with a single sharding item on the gray nodes only:
+
+1. Start the gray nodes with `-Delasticjob.instance.labels=gray`, and start the other nodes without it.
+1. Set the `label` of the job to `gray`, in the job configuration or, for a job which is running, by `JobConfigurationAPI`. The job configuration which is saved in the registry center is only replaced by the local one of a job instance with `overwrite` set to `true`, so make sure that such a job instance does not replace the label again.
+1. The job runs on one of the gray nodes only. If there are several gray nodes and the one which runs the job stops, the sharding item moves to another gray node. If `failover` and `monitorExecution` are enabled, a sharding item which was running on a crashed gray node runs again on another gray node.
+1. If the last gray node stops, the job does not run on the other nodes. It waits for a gray node to start again. If `failover` and `monitorExecution` are enabled, a sharding item which was running on the crashed gray node stays flagged until a gray node takes it over, as described above.
+1. To finish the gray release, remove the `label` of the job, and the job runs on all nodes again.
+
+The `label` of a job can be changed without a restart, while the labels of a job instance are read when it starts, so a job instance needs to be restarted after its labels are changed.
 
 ## IPv6
 

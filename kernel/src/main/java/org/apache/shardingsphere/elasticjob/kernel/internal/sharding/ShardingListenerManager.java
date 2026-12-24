@@ -65,13 +65,19 @@ public final class ShardingListenerManager extends AbstractListenerManager {
     @Override
     public void start() {
         addDataListener(new ShardingTotalCountChangedJobListener());
+        addDataListener(new LabelChangedJobListener());
         addDataListener(new ListenServersChangedJobListener());
         addDataListener(new CronChangedAfterFinishedJobListener());
     }
     
     private boolean isStaticallySharded() {
         try {
-            return configService.load(true).isStaticSharding() && !JobRegistry.getInstance().getRegCenter(jobName).getChildrenKeys(jobNodePath.getShardingNodePath()).isEmpty();
+            if (!configService.load(true).isStaticSharding()) {
+                return false;
+            }
+            CoordinatorRegistryCenter regCenter = JobRegistry.getInstance().getRegCenter(jobName);
+            // The job is shut down if it has no registry center any more, which may happen while its configuration is loaded, and then there is nothing to reshard.
+            return null == regCenter || !regCenter.getChildrenKeys(jobNodePath.getShardingNodePath()).isEmpty();
         } catch (final JobConfigurationException ignored) {
             // The job configuration has been removed, so there is nothing to reshard.
             return false;
@@ -103,6 +109,26 @@ public final class ShardingListenerManager extends AbstractListenerManager {
                 if (newShardingTotalCount != JobRegistry.getInstance().getCurrentShardingTotalCount(jobName)) {
                     shardingService.setReshardingFlag();
                     JobRegistry.getInstance().setCurrentShardingTotalCount(jobName, newShardingTotalCount);
+                }
+            }
+        }
+    }
+    
+    class LabelChangedJobListener implements DataChangedEventListener {
+        
+        @Override
+        public void onChange(final DataChangedEvent event) {
+            if (configNode.isConfigPath(event.getKey()) && !JobRegistry.getInstance().isShutdown(jobName)) {
+                JobConfigurationPOJO jobConfigPOJO = YamlEngine.unmarshal(event.getValue(), JobConfigurationPOJO.class);
+                // The event may carry no value once the configuration node is deleted while the job is shutting down.
+                if (null == jobConfigPOJO) {
+                    return;
+                }
+                String newLabel = JobInstance.normalizeLabel(jobConfigPOJO.getLabel());
+                // The job instances which can run the job change with its label, even if the job is sharded statically.
+                if (!newLabel.equals(JobInstance.normalizeLabel(JobRegistry.getInstance().getCurrentLabel(jobName)))) {
+                    shardingService.setReshardingFlag();
+                    JobRegistry.getInstance().setCurrentLabel(jobName, newLabel);
                 }
             }
         }

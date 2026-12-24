@@ -122,16 +122,20 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
     
     // The rotation moves on from the local instance, which is the one the run was started on. The local instance is skipped even if it is still listed as
     // available, as it may be shutting down and no longer in the registry. When it is not listed, the rotation starts from the first available instance.
-    // The rotation is left as it is when no other instance is available.
+    // The rotation is left as it is when no other instance is available, and when the local instance cannot run the job, as it is not part of the rotation then.
     // The fence of the sharding item is moved from the value the run started with, by a compare-and-set. A resharding in between has changed the fence, so the
     // rotation does not overwrite the assignment which the resharding has made.
     private void rotateNextJobInstanceIp(final String localServerIp) {
         JobConfiguration jobConfig = configService.load(true);
+        JobInstance localJobInstance = JobRegistry.getInstance().getJobInstance(jobConfig.getJobName());
+        if (null != localJobInstance && !localJobInstance.isEligibleFor(jobConfig.getLabel())) {
+            return;
+        }
         if (null == localServerIp) {
             log.warn("Error! Can't find the job instance with name:{}, the rotation moves on to an available instance other than the local one, if any.",
                     jobConfig.getJobName());
         }
-        List<JobInstance> availJobInst = instanceService.getAvailableJobInstances();
+        List<JobInstance> availJobInst = getEligibleJobInstances(jobConfig.getLabel());
         int size = availJobInst.size();
         int start = 0;
         for (int i = 0; null != localServerIp && i < size; i++) {
@@ -170,6 +174,15 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
         return instanceService.getAvailableJobInstances().stream().noneMatch(each -> Objects.equals(holder, each.getJobInstanceId()));
     }
     
+    private List<JobInstance> getEligibleJobInstances(final String jobLabel) {
+        return instanceService.getAvailableJobInstances().stream().filter(each -> each.isEligibleFor(jobLabel)).collect(Collectors.toList());
+    }
+    
+    // The job instance which is next in turn may not run the job any more, so nobody would run it if its server IP was waited for.
+    private boolean isNotEligibleServerIp(final String serverIp, final String jobLabel) {
+        return !JobInstance.isBlankLabel(jobLabel) && getEligibleJobInstances(jobLabel).stream().noneMatch(each -> serverIp.equals(each.getServerIp()));
+    }
+    
     /**
      * Get sharding contexts.
      *
@@ -203,12 +216,12 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
             shardingItems = shardingService.getLocalShardingItems();
         } else {
             nextJobInstIP = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.NEXT_JOB_INSTANCE_IP);
-            if (StringUtils.isBlank(nextJobInstIP)) {
+            if (StringUtils.isBlank(nextJobInstIP) || isNotEligibleServerIp(nextJobInstIP, jobConfig.getLabel())) {
                 shardingService.shardingIfNecessary();
                 shardingItems = shardingService.getLocalShardingItems();
             } else {
                 JobInstance jobInst = JobRegistry.getInstance().getJobInstance(jobConfig.getJobName());
-                shardingItems = nextJobInstIP.equals(jobInst.getServerIp()) ? Collections.singletonList(0) : new ArrayList<>();
+                shardingItems = nextJobInstIP.equals(jobInst.getServerIp()) && jobInst.isEligibleFor(jobConfig.getLabel()) ? Collections.singletonList(0) : new ArrayList<>();
             }
         }
         if (log.isDebugEnabled()) {

@@ -26,17 +26,22 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurat
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import static org.hamcrest.CoreMatchers.is;
@@ -51,12 +56,23 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class DependencyServiceTest {
     
+    private static final String UPSTREAM_CONFIG = "/upstream_job/config";
+    
+    private static final String UPSTREAM_SHARDING = "/upstream_job/sharding/0/instance";
+    
     private static final String UPSTREAM_COMPLETED = "/upstream_job/dependency/completed/0";
+    
+    private static final String UPSTREAM_DOWNSTREAMS = "/upstream_job/dependency/downstreams";
+    
+    private static final String UPSTREAM_MARKER = "/upstream_job/dependency/downstreams/downstream_job";
+    
+    private static final String DOWNSTREAM_CONFIG = "/downstream_job/config";
     
     private static final String DOWNSTREAM_TRIGGER = "/downstream_job/dependency/trigger";
     
@@ -64,10 +80,27 @@ class DependencyServiceTest {
     
     private final Map<String, String> registry = new ConcurrentHashMap<>();
     
+    private final Map<String, int[]> interruptions = new ConcurrentHashMap<>();
+    
+    private final Map<String, AtomicInteger> calls = new ConcurrentHashMap<>();
+    
+    // The calls to the registry center which are counted by the registry center which does not complete the calls of an interrupted thread, whichever the method is.
+    private final AtomicInteger totalCalls = new AtomicInteger();
+    
+    private final Set<Thread> callingThreads = ConcurrentHashMap.newKeySet();
+    
+    private final AtomicInteger interruptedCalls = new AtomicInteger();
+    
+    // The thread which calls the service is the one which the shutdown of a job interrupts, as it is the thread of a sharding item.
+    private Thread callerThread;
+    
+    private volatile int interruptBeforeCall;
+    
     private CoordinatorRegistryCenter regCenter;
     
     @BeforeEach
     void setUp() {
+        callerThread = Thread.currentThread();
         regCenter = mock(CoordinatorRegistryCenter.class);
         when(regCenter.get(anyString())).thenAnswer(invocation -> registry.get(invocation.getArgument(0)));
         when(regCenter.getDirectly(anyString())).thenAnswer(invocation -> registry.get(invocation.getArgument(0)));
@@ -113,6 +146,51 @@ class DependencyServiceTest {
         AtomicInteger refusals = new AtomicInteger(count);
         doAnswer(invocation -> refusals.getAndDecrement() <= 0 && compareAndSet(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2)))
                 .when(regCenter).compareAndSet(eq(path), any(), anyString());
+    }
+    
+    // The registry center does not complete a call from an interrupted thread. It reads a node which is missing, and refuses a write, and the flag stays set after the call. A node is
+    // removed whichever the thread is, as etcd does, which has sent the request before it sees the interruption. The calls are counted from the point it is installed.
+    private void doNotCompleteCallsOfInterruptedThread() {
+        doAnswer(invocation -> isCompleted("get", invocation.getArgument(0)) ? registry.get(invocation.getArgument(0)) : null).when(regCenter).get(anyString());
+        doAnswer(invocation -> isCompleted("getDirectly", invocation.getArgument(0)) ? registry.get(invocation.getArgument(0)) : null).when(regCenter).getDirectly(anyString());
+        doAnswer(invocation -> isCompleted("isExisted", invocation.getArgument(0)) && isExisted(invocation.getArgument(0))).when(regCenter).isExisted(anyString());
+        doAnswer(invocation -> isCompleted("getChildrenKeys", invocation.getArgument(0)) ? getChildrenKeys(invocation.getArgument(0)) : Collections.emptyList())
+                .when(regCenter).getChildrenKeys(anyString());
+        doAnswer(invocation -> isCompleted("compareAndSet", invocation.getArgument(0)) && compareAndSet(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2)))
+                .when(regCenter).compareAndSet(anyString(), any(), anyString());
+        doAnswer(invocation -> {
+            if (isCompleted("persist", invocation.getArgument(0))) {
+                registry.put(invocation.getArgument(0), invocation.getArgument(1));
+            }
+            return null;
+        }).when(regCenter).persist(anyString(), anyString());
+        doAnswer(invocation -> {
+            isCompleted("remove", invocation.getArgument(0));
+            String path = invocation.getArgument(0);
+            registry.keySet().removeIf(each -> each.equals(path) || each.startsWith(path + "/"));
+            return null;
+        }).when(regCenter).remove(anyString());
+    }
+    
+    // The thread which calls the service is interrupted during the calls of the method to the path, from the first to the last of them counted from one, as an interruption which arrives
+    // during a call.
+    private void interruptCalls(final String method, final String path, final int first, final int last) {
+        interruptions.put(method + " " + path, new int[]{first, last});
+    }
+    
+    private boolean isCompleted(final String method, final String path) {
+        callingThreads.add(Thread.currentThread());
+        String key = method + " " + path;
+        int call = calls.computeIfAbsent(key, each -> new AtomicInteger()).incrementAndGet();
+        int[] interruption = interruptions.get(key);
+        if (totalCalls.incrementAndGet() == interruptBeforeCall || null != interruption && call >= interruption[0] && call <= interruption[1]) {
+            callerThread.interrupt();
+        }
+        if (Thread.currentThread().isInterrupted()) {
+            interruptedCalls.incrementAndGet();
+            return false;
+        }
+        return true;
     }
     
     private void persistConfig(final JobConfiguration jobConfig) {
@@ -221,6 +299,280 @@ class DependencyServiceTest {
         upstream.registerItemSucceeded(0);
         assertThat(registry.get(UPSTREAM_COMPLETED), is("2"));
         assertThat(registry.get(DOWNSTREAM_TRIGGER), is("2"));
+    }
+    
+    @Test
+    void assertCompletedRoundIsCountedWhileThreadIsInterrupted() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        registry.put(UPSTREAM_SHARDING, "instance");
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        doNotCompleteCallsOfInterruptedThread();
+        // The shutdown of a job interrupts the threads of its sharding items, which return afterwards and count their rounds.
+        Thread.currentThread().interrupt();
+        try {
+            upstream.registerItemSucceeded(0);
+            assertThat(registry.get(UPSTREAM_COMPLETED), is("1"));
+            assertTrue(registry.containsKey(UPSTREAM_CONFIG) && registry.containsKey(UPSTREAM_SHARDING), "the job is kept");
+            assertTrue(Thread.currentThread().isInterrupted(), "the interruption is not lost");
+        } finally {
+            Thread.interrupted();
+        }
+    }
+    
+    @Test
+    void assertJobIsKeptWhenWriteOfCompletedRoundIsInterrupted() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        registry.put(UPSTREAM_SHARDING, "instance");
+        addDownstream(new DependencyService(regCenter, "downstream_job"), "upstream_job");
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        doNotCompleteCallsOfInterruptedThread();
+        interruptCalls("compareAndSet", UPSTREAM_COMPLETED, 1, 1);
+        try {
+            upstream.registerItemSucceeded(0);
+            // The check after the write must not take the job for a job which is not set up, as it reads a missing node while the thread is interrupted, which would remove the
+            // root node of the job, with its configuration.
+            assertThat(registry.get(UPSTREAM_COMPLETED), is("1"));
+            assertThat(registry.get(DOWNSTREAM_TRIGGER), is("1"));
+            assertTrue(registry.containsKey(UPSTREAM_CONFIG) && registry.containsKey(UPSTREAM_SHARDING), "the job is kept");
+            assertTrue(Thread.currentThread().isInterrupted(), "the interruption is not lost");
+        } finally {
+            Thread.interrupted();
+        }
+    }
+    
+    @Test
+    void assertJobIsKeptWhenCheckAfterWriteIsInterrupted() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        registry.put(UPSTREAM_SHARDING, "instance");
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        doNotCompleteCallsOfInterruptedThread();
+        // The second check whether the job is set up is the one after the write of the count.
+        interruptCalls("isExisted", UPSTREAM_CONFIG, 2, 2);
+        try {
+            upstream.registerItemSucceeded(0);
+            assertThat(registry.get(UPSTREAM_COMPLETED), is("1"));
+            assertTrue(registry.containsKey(UPSTREAM_CONFIG) && registry.containsKey(UPSTREAM_SHARDING), "the job is kept");
+            assertTrue(Thread.currentThread().isInterrupted(), "the interruption is not lost");
+        } finally {
+            Thread.interrupted();
+        }
+    }
+    
+    @Test
+    void assertDownstreamJobIsNotifiedWhenReadOfItsMarkersIsInterrupted() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        addDownstream(new DependencyService(regCenter, "downstream_job"), "upstream_job");
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        doNotCompleteCallsOfInterruptedThread();
+        interruptCalls("getChildrenKeys", UPSTREAM_DOWNSTREAMS, 1, 1);
+        try {
+            upstream.registerItemSucceeded(0);
+            // The read finds the downstream job although the thread is interrupted, whereas an interrupted call finds none, which would leave it not notified.
+            assertThat(registry.get(DOWNSTREAM_TRIGGER), is("1"));
+            assertTrue(Thread.currentThread().isInterrupted(), "the interruption is not lost");
+        } finally {
+            Thread.interrupted();
+        }
+    }
+    
+    @Test
+    void assertDownstreamJobIsNotifiedWhenReadOfItsConfigurationIsInterrupted() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        addDownstream(new DependencyService(regCenter, "downstream_job"), "upstream_job");
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        doNotCompleteCallsOfInterruptedThread();
+        interruptCalls("getDirectly", DOWNSTREAM_CONFIG, 1, 1);
+        try {
+            upstream.registerItemSucceeded(0);
+            // The configuration which is read as missing while the thread is interrupted is taken for the one of a job which no longer depends on the job, which is not notified.
+            assertTrue(registry.containsKey(UPSTREAM_MARKER));
+            assertThat(registry.get(DOWNSTREAM_TRIGGER), is("1"));
+            assertTrue(Thread.currentThread().isInterrupted(), "the interruption is not lost");
+        } finally {
+            Thread.interrupted();
+        }
+    }
+    
+    @Test
+    void assertInterruptionIsNotLostWhenRoundCannotBeCounted() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        refuseNextWrites(UPSTREAM_COMPLETED, 3);
+        Thread.currentThread().interrupt();
+        try {
+            assertThrows(JobSystemException.class, () -> upstream.registerItemSucceeded(0));
+            assertFalse(registry.containsKey(UPSTREAM_COMPLETED));
+            assertTrue(Thread.currentThread().isInterrupted(), "the interruption is not lost when the round is not counted");
+        } finally {
+            Thread.interrupted();
+        }
+    }
+    
+    @Test
+    void assertRegistryCenterIsCalledByThreadWhichIsNotInterrupted() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        registry.put(UPSTREAM_SHARDING, "instance");
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        doNotCompleteCallsOfInterruptedThread();
+        Thread.currentThread().interrupt();
+        try {
+            // Whichever the method is, the registry center is called by a thread of its own, which the shutdown of the job has not interrupted.
+            assertThat(new ArrayList<>(downstream.loadUpstreamJobNames().get()), is(Collections.singletonList("upstream_job")));
+            assertTrue(downstream.registerAsDownstream(Collections.singletonList("upstream_job")));
+            upstream.registerItemSucceeded(0);
+            assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+            assertTrue(downstream.hasReadyShardingItem());
+            downstream.unregisterFromUpstreamJobs(Collections.singletonList("upstream_job"));
+            assertFalse(registry.containsKey(UPSTREAM_MARKER));
+            assertThat(interruptedCalls.get(), is(0));
+            assertFalse(callingThreads.isEmpty());
+            assertFalse(callingThreads.contains(Thread.currentThread()));
+            assertTrue(Thread.currentThread().isInterrupted(), "the interruption is not lost");
+        } finally {
+            Thread.interrupted();
+        }
+    }
+    
+    @Test
+    void assertCompletionOfUpstreamJobIsNotAffectedByInterruptionAtAnyCall() {
+        doNotCompleteCallsOfInterruptedThread();
+        Map<String, String> expected = completeUpstreamJob(0);
+        int callCount = totalCalls.get();
+        assertTrue(callCount > 0);
+        assertThat(expected.get(UPSTREAM_COMPLETED), is("1"));
+        assertThat(expected.get(DOWNSTREAM_TRIGGER), is("1"));
+        for (int each = 1; each <= callCount; each++) {
+            try {
+                // The thread is interrupted right before the call, as the shutdown of the job may interrupt it at any time.
+                assertThat("interrupted before call " + each, completeUpstreamJob(each), is(expected));
+                assertTrue(Thread.currentThread().isInterrupted(), "the interruption is not lost, interrupted before call " + each);
+            } finally {
+                Thread.interrupted();
+            }
+        }
+    }
+    
+    @Test
+    void assertCompletionOfDownstreamJobIsNotAffectedByInterruptionAtAnyCall() {
+        doNotCompleteCallsOfInterruptedThread();
+        Map<String, String> expected = completeDownstreamJob(0);
+        int callCount = totalCalls.get();
+        assertTrue(callCount > 0);
+        assertTrue(expected.get(DOWNSTREAM_CONSUMED).endsWith(":1"));
+        assertThat(expected.get("/downstream_job/dependency/completed/0"), is("1"));
+        for (int each = 1; each <= callCount; each++) {
+            try {
+                assertThat("interrupted before call " + each, completeDownstreamJob(each), is(expected));
+                assertTrue(Thread.currentThread().isInterrupted(), "the interruption is not lost, interrupted before call " + each);
+            } finally {
+                Thread.interrupted();
+            }
+        }
+    }
+    
+    // The sharding item of an upstream job with a downstream job completes. The thread is interrupted before the call of the given number to the registry center from then on, none if it is zero.
+    // The registry center is returned as it is left, without the generations of the registrations, which differ per run.
+    private Map<String, String> completeUpstreamJob(final int interruptBeforeCall) {
+        registry.clear();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        registry.put(UPSTREAM_SHARDING, "instance");
+        addDownstream(new DependencyService(regCenter, "downstream_job"), "upstream_job");
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        totalCalls.set(0);
+        this.interruptBeforeCall = interruptBeforeCall;
+        upstream.registerItemSucceeded(0);
+        return leftRegistry();
+    }
+    
+    // The sharding item of a downstream job completes, after the round of its upstream job which it is ready for.
+    private Map<String, String> completeDownstreamJob(final int interruptBeforeCall) {
+        registry.clear();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        registry.put(UPSTREAM_SHARDING, "instance");
+        registry.put("/downstream_job/sharding/0/instance", "instance");
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        addDownstream(downstream, "upstream_job");
+        upstream.registerItemSucceeded(0);
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+        totalCalls.set(0);
+        this.interruptBeforeCall = interruptBeforeCall;
+        downstream.registerItemSucceeded(0);
+        return leftRegistry();
+    }
+    
+    private Map<String, String> leftRegistry() {
+        interruptBeforeCall = 0;
+        Map<String, String> result = new TreeMap<>();
+        registry.forEach((key, value) -> result.put(key, value.replaceAll("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "<generation>")));
+        return result;
+    }
+    
+    @Test
+    void assertFailureOfRegistryCenterIsThrownToCaller() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        doAnswer(invocation -> {
+            throw new RegException(new IllegalStateException("Cannot reach the registry center."));
+        }).when(regCenter).compareAndSet(eq(UPSTREAM_COMPLETED), any(), anyString());
+        RegException actual = assertThrows(RegException.class, () -> upstream.registerItemSucceeded(0));
+        assertThat(actual.getCause().getMessage(), is("Cannot reach the registry center."));
+        // The stack trace of the failure ends at the thread which called the registry center, so the stack trace of the calling thread is added to it.
+        assertThat(actual.getSuppressed().length, is(1));
+        assertTrue(Arrays.stream(actual.getSuppressed()[0].getStackTrace()).anyMatch(each -> "assertFailureOfRegistryCenterIsThrownToCaller".equals(each.getMethodName())));
+        assertFalse(Thread.currentThread().isInterrupted());
+    }
+    
+    @Test
+    void assertCheckedExceptionIsThrownToCallerAsJobSystemException() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        // A registry center may throw a checked exception without declaring it.
+        doAnswer(invocation -> {
+            throw new IOException("Cannot reach the registry center.");
+        }).when(regCenter).compareAndSet(eq(UPSTREAM_COMPLETED), any(), anyString());
+        JobSystemException actual = assertThrows(JobSystemException.class, () -> upstream.registerItemSucceeded(0));
+        assertTrue(actual.getCause() instanceof IOException);
+        assertThat(actual.getCause().getMessage(), is("Cannot reach the registry center."));
+        // The wrapping exception is created by the calling thread, so its stack trace is the one of the caller already.
+        assertThat(actual.getCause().getSuppressed().length, is(0));
+    }
+    
+    @Test
+    void assertErrorIsThrownToCaller() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        doThrow(new StackOverflowError("no stack left")).when(regCenter).compareAndSet(eq(UPSTREAM_COMPLETED), any(), anyString());
+        assertThat(assertThrows(StackOverflowError.class, () -> upstream.registerItemSucceeded(0)).getMessage(), is("no stack left"));
+    }
+    
+    @Test
+    void assertThreadWhichCallsRegistryCenterIsDaemonLikeItsCaller() throws InterruptedException {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        AtomicReference<Boolean> daemon = new AtomicReference<>();
+        doAnswer(invocation -> {
+            daemon.set(Thread.currentThread().isDaemon());
+            return isExisted(invocation.getArgument(0));
+        }).when(regCenter).isExisted(anyString());
+        callFromThread(upstream, false);
+        assertFalse(daemon.get());
+        callFromThread(upstream, true);
+        assertTrue(daemon.get());
+    }
+    
+    private void callFromThread(final DependencyService dependencyService, final boolean daemon) throws InterruptedException {
+        Thread caller = new Thread(() -> dependencyService.registerItemSucceeded(0));
+        caller.setDaemon(daemon);
+        caller.start();
+        caller.join();
     }
     
     @Test
@@ -373,6 +725,52 @@ class DependencyServiceTest {
         downstream.registerItemSucceeded(0);
         assertTrue(registry.get(DOWNSTREAM_CONSUMED).endsWith(":1"));
         assertFalse(downstream.hasReadyShardingItem());
+    }
+    
+    @Test
+    void assertConsumedRoundIsWrittenWhenWriteIsInterrupted() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        addDownstream(downstream, "upstream_job");
+        upstream.registerItemSucceeded(0);
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+        doNotCompleteCallsOfInterruptedThread();
+        interruptCalls("compareAndSet", DOWNSTREAM_CONSUMED, 1, 1);
+        try {
+            downstream.registerItemSucceeded(0);
+            // The round is consumed, as the write is not interrupted.
+            assertTrue(registry.get(DOWNSTREAM_CONSUMED).endsWith(":1"));
+            assertTrue(registry.containsKey(DOWNSTREAM_CONFIG), "the job is kept");
+            assertTrue(Thread.interrupted(), "the interruption is not lost");
+            assertFalse(downstream.hasReadyShardingItem());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+    
+    @Test
+    void assertConsumedRoundIsWrittenWhenCheckBeforeItIsInterrupted() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        addDownstream(downstream, "upstream_job");
+        upstream.registerItemSucceeded(0);
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+        doNotCompleteCallsOfInterruptedThread();
+        // The first check whether the job is set up is the one which decides whether the consumed rounds are written.
+        interruptCalls("isExisted", DOWNSTREAM_CONFIG, 1, 1);
+        try {
+            downstream.registerItemSucceeded(0);
+            // The check finds the job although the thread is interrupted, whereas an interrupted call finds it missing, which would leave the rounds not consumed.
+            assertTrue(registry.get(DOWNSTREAM_CONSUMED).endsWith(":1"));
+            assertTrue(Thread.interrupted(), "the interruption is not lost");
+            assertFalse(downstream.hasReadyShardingItem());
+        } finally {
+            Thread.interrupted();
+        }
     }
     
     @Test
@@ -567,6 +965,29 @@ class DependencyServiceTest {
         upstream.registerItemSucceeded(0);
         assertNull(registry.get("/upstream_job/dependency/downstreams/downstream_job"));
         assertFalse(registry.keySet().stream().anyMatch(each -> each.startsWith("/downstream_job/")));
+    }
+    
+    @Test
+    void assertConsumedRoundIsNotWrittenForJobWhichIsNotSetUp() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder("downstream_job", 1).dependsOn("upstream_job").build());
+        DependencyService upstream = new DependencyService(regCenter, "upstream_job");
+        DependencyService downstream = new DependencyService(regCenter, "downstream_job");
+        addDownstream(downstream, "upstream_job");
+        upstream.registerItemSucceeded(0);
+        assertThat(new ArrayList<>(downstream.retainReadyShardingItems(Collections.singletonList(0))), is(Collections.singletonList(0)));
+        // The downstream job is removed while its sharding item runs, so writing the consumed round would create its root node again.
+        registry.remove(DOWNSTREAM_CONFIG);
+        downstream.registerItemSucceeded(0);
+        assertFalse(registry.containsKey(DOWNSTREAM_CONSUMED));
+        assertTrue(registry.keySet().stream().noneMatch(each -> each.startsWith("/downstream_job")));
+    }
+    
+    @Test
+    void assertJobWhichIsNotSetUpIsNotRegisteredAsDownstream() {
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        assertFalse(new DependencyService(regCenter, "downstream_job").registerAsDownstream(Collections.singletonList("upstream_job")));
+        assertFalse(registry.containsKey(UPSTREAM_MARKER));
     }
     
     @Test

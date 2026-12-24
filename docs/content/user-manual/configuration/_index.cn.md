@@ -67,7 +67,7 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 | props                             | Properties |                | 作业属性配置信息             |
 | disabled                          | boolean    | false          | 作业是否禁止启动             |
 | overwrite                         | boolean    | false          | 本地配置是否可覆盖注册中心配置      |
-| label                             | String     |                | 作业标签，目前不影响调度          |
+| label                             | String     |                | 作业标签，作业只在带有该标签的作业实例上运行 |
 | staticSharding                    | boolean    | false          | 首次分片后是否固定分片结果         |
 | maxWaitMillis                     | long       | 60000          | 分片、主节点选举等协调等待循环放弃等待前的最长阻塞时间（毫秒） |
 | shutdownAfterLastFire             | boolean    | false          | CRON 表达式最后一次触发后，是否关闭本实例上的作业 |
@@ -184,7 +184,16 @@ reconcile 是周期性检查，每 `reconcileIntervalMinutes` 分钟运行一次
 
 **label:**
 
-作业标签，随作业配置保存到注册中心，目前不影响作业的调度和分片。
+配置了标签的作业，只在 `elasticjob.instance.labels` 中包含该标签的作业实例上运行；没有配置标签的作业在所有作业实例上运行。
+作业标签只能是一个标签，因此不能包含逗号：`gray,blue` 这样的标签不是两个标签的列表，没有任何作业实例带有它，主节点会输出一条警告日志，提示没有作业实例带有该标签。
+与作业实例的标签完全相同才算匹配，区分大小写，标签两端的空白会被忽略。
+不带该标签的作业实例不会分到分片项，也不会接管失败的分片项，但它们仍然在线，并且仍可以成为主节点。
+如果没有任何作业实例带有该标签，作业不会运行，同时会输出一条警告日志。带有该标签的作业实例上线后，作业会在下一次触发时恢复运行。
+
+标签随作业配置保存到注册中心。作业运行期间修改标签会触发重新分片，即使启用了 `staticSharding` 也一样。只有 `overwrite` 为 `true` 的作业实例，其本地作业配置才会替换注册中心中保存的标签。
+它可以用于灰度发布，示例请参见[部署指南](/cn/user-manual/operation/deploy-guide)。
+
+升级说明：已经配置了标签的作业，在之前的版本中会忽略该标签。现在它只会在带有该标签的作业实例上运行，请在升级前让作业实例带上该标签，或者去掉作业的标签。
 
 **staticSharding:**
 
@@ -193,7 +202,7 @@ reconcile 是周期性检查，每 `reconcileIntervalMinutes` 分钟运行一次
 因此之后启动的实例不会分到分片项，已下线实例的分片项也不会转给其他实例。
 如果实例下线时正在执行自己的分片项，失效转移可以在其他实例上把这些分片项再执行一次，前提是同时开启 `failover` 和 `monitorExecution`。
 之后这些分片项不再执行，直到作业实例 ID（由 IP 地址和进程号组成）相同的实例重新上线，或者作业重新分片。
-修改 `shardingTotalCount` 仍会触发重新分片。
+修改 `shardingTotalCount` 或 `label` 仍会触发重新分片。
 
 **maxWaitMillis:**
 

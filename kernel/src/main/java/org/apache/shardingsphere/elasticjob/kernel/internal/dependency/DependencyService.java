@@ -17,6 +17,8 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.dependency;
 
+import com.google.common.base.Throwables;
+import com.google.common.util.concurrent.Uninterruptibles;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.api.JobDependencyMode;
@@ -41,6 +43,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -60,6 +63,14 @@ import java.util.stream.IntStream;
  * The counters are changed with a conditional write, whose result tells whether it is applied, so a refused write is retried, and a round which still cannot be counted
  * is added to the next completion. The notifications of the downstream jobs are written and read back, so a write which is dropped is retried, and a write which still
  * fails is reported. The reads fail while the registry center connection of the job is unavailable, so a round is not counted from a count which is read as missing.
+ * </p>
+ *
+ * <p>
+ * The registry center does not complete a call from an interrupted thread: it reads a node which is missing, refuses a write, or throws an exception, and a write may have taken effect all the
+ * same. The shutdown of a job interrupts the threads of its sharding items, which complete after it, and an interruption may arrive while they do. So the instance methods which call the registry
+ * center run on a thread of their own, which is never interrupted, while the thread which calls them waits for it without being interrupted, and keeps its interrupt flag. The interruption takes
+ * effect when the call returns, so a call which does not return keeps the calling thread until the registry center gives up. The static method {@code validate} calls the registry center on the
+ * calling thread.
  * </p>
  */
 @Slf4j
@@ -168,6 +179,10 @@ public final class DependencyService {
      * @return ready sharding items, empty if the job does not depend on other jobs
      */
     public Collection<Integer> retainReadyShardingItems(final Collection<Integer> shardingItems) {
+        return runUninterrupted(() -> retainReadyShardingItemsInRegistryCenter(shardingItems));
+    }
+    
+    private Collection<Integer> retainReadyShardingItemsInRegistryCenter(final Collection<Integer> shardingItems) {
         Map<Integer, Map<String, UpstreamRound>> ready = computeReadyRounds(shardingItems);
         // The sharding items which are not checked keep the rounds they are ready for, as they may be executing.
         for (int each : shardingItems) {
@@ -180,12 +195,8 @@ public final class DependencyService {
         return ready.keySet();
     }
     
-    /**
-     * Judge whether the job has been set up, that is, its configuration is stored in the registry center.
-     *
-     * @return whether the job has been set up
-     */
-    public boolean isSetUp() {
+    // Judges whether the job has been set up, that is, its configuration is stored in the registry center.
+    private boolean isSetUp() {
         return jobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT);
     }
     
@@ -200,7 +211,7 @@ public final class DependencyService {
      * @return names of the upstream jobs, absent if the registry center has no configuration for the job, which a disconnected one reports too
      */
     public Optional<Collection<String>> loadUpstreamJobNames() {
-        return configService.findDirectly().map(JobConfiguration::getDependsOn);
+        return runUninterrupted(() -> configService.findDirectly().map(JobConfiguration::getDependsOn));
     }
     
     /**
@@ -209,8 +220,10 @@ public final class DependencyService {
      * @return whether any sharding item is ready to run
      */
     public boolean hasReadyShardingItem() {
-        List<Integer> shardingItems = IntStream.range(0, configService.load(true).getShardingTotalCount()).boxed().collect(Collectors.toList());
-        return !computeReadyRounds(shardingItems).isEmpty();
+        return runUninterrupted(() -> {
+            List<Integer> shardingItems = IntStream.range(0, configService.load(true).getShardingTotalCount()).boxed().collect(Collectors.toList());
+            return !computeReadyRounds(shardingItems).isEmpty();
+        });
     }
     
     private Map<Integer, Map<String, UpstreamRound>> computeReadyRounds(final Collection<Integer> shardingItems) {
@@ -276,6 +289,13 @@ public final class DependencyService {
      * @param item sharding item which has completed successfully
      */
     public void registerItemSucceeded(final int item) {
+        runUninterrupted(() -> {
+            registerItemSucceededInRegistryCenter(item);
+            return null;
+        });
+    }
+    
+    private void registerItemSucceededInRegistryCenter(final int item) {
         Map<String, UpstreamRound> consumedRounds = readyRounds.remove(item);
         RuntimeException failure = null;
         if (null != consumedRounds) {
@@ -409,6 +429,10 @@ public final class DependencyService {
      * @return whether the job has been newly registered with any of the upstream jobs
      */
     public boolean registerAsDownstream(final Collection<String> upstreamJobNames) {
+        return runUninterrupted(() -> registerAsDownstreamInRegistryCenter(upstreamJobNames));
+    }
+    
+    private boolean registerAsDownstreamInRegistryCenter(final Collection<String> upstreamJobNames) {
         if (upstreamJobNames.isEmpty() || !readRegistryCenter(this::isSetUp)) {
             return false;
         }
@@ -434,9 +458,12 @@ public final class DependencyService {
      * @param upstreamJobNames names of the upstream jobs
      */
     public void unregisterFromUpstreamJobs(final Collection<String> upstreamJobNames) {
-        for (String each : upstreamJobNames) {
-            new JobNodeStorage(regCenter, each).removeJobNodeIfExisted(DependencyNode.getDownstreamNode(jobName));
-        }
+        runUninterrupted(() -> {
+            for (String each : upstreamJobNames) {
+                new JobNodeStorage(regCenter, each).removeJobNodeIfExisted(DependencyNode.getDownstreamNode(jobName));
+            }
+            return null;
+        });
     }
     
     // Writes into the nodes of a job, and then removes the root node which the write has created, which is the case when the job is not set up. The job is checked before
@@ -522,6 +549,37 @@ public final class DependencyService {
             throw new JobSystemException("Cannot read the dependencies of job '%s', its registry center connection was lost while reading.", jobName);
         }
         return result;
+    }
+    
+    // Runs the task on a thread of its own, which is never interrupted, as the registry center does not complete a call from an interrupted thread, and an interruption may arrive while a call
+    // is made as well. The calling thread waits for it without being interrupted, and keeps its interrupt flag. The thread has the daemon status of the calling one, so that the JVM exits as it would
+    // have done.
+    private <T> T runUninterrupted(final Supplier<T> task) {
+        AtomicReference<T> result = new AtomicReference<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try {
+                result.set(task.get());
+                // CHECKSTYLE:OFF
+            } catch (final Throwable ex) {
+                // CHECKSTYLE:ON
+                failure.set(ex);
+            }
+        }, "elasticjob-" + jobName + "-dependency");
+        worker.setDaemon(Thread.currentThread().isDaemon());
+        worker.start();
+        Uninterruptibles.joinUninterruptibly(worker);
+        Throwable thrown = failure.get();
+        if (null == thrown) {
+            return result.get();
+        }
+        if (thrown instanceof RuntimeException || thrown instanceof Error) {
+            // The stack trace of the failure ends at the thread which ran the task, so the stack trace of the calling thread is added to it.
+            thrown.addSuppressed(new Throwable("The failure is thrown to the calling thread"));
+        }
+        Throwables.throwIfUnchecked(thrown);
+        // A checked exception which a registry center throws although it does not declare it, which is wrapped by the calling thread.
+        throw new JobSystemException(thrown);
     }
     
     private static RuntimeException combine(final RuntimeException failure, final RuntimeException ex) {

@@ -46,6 +46,8 @@ public final class JobRegistry {
     
     private final Map<String, Integer> currentShardingTotalCountMap = new ConcurrentHashMap<>();
     
+    private final Map<String, String> currentLabelMap = new ConcurrentHashMap<>();
+    
     private final Map<String, RegistryCenterConnectionState> regCenterConnectionStateMap = new ConcurrentHashMap<>();
     
     /**
@@ -166,6 +168,26 @@ public final class JobRegistry {
     }
     
     /**
+     * Get label of the job which running on current job server.
+     *
+     * @param jobName job name
+     * @return label of the job, which is empty if the job has no label
+     */
+    public String getCurrentLabel(final String jobName) {
+        return currentLabelMap.getOrDefault(jobName, "");
+    }
+    
+    /**
+     * Set label of the job which running on current job server.
+     *
+     * @param jobName job name
+     * @param currentLabel label of the job, which is empty or null if the job has no label
+     */
+    public void setCurrentLabel(final String jobName, final String currentLabel) {
+        currentLabelMap.put(jobName, null == currentLabel ? "" : currentLabel);
+    }
+    
+    /**
      * Mark registry center connection of the job as unavailable.
      *
      * @param jobName job name
@@ -209,6 +231,7 @@ public final class JobRegistry {
         jobInstanceMap.remove(jobName);
         jobRunningMap.remove(jobName);
         currentShardingTotalCountMap.remove(jobName);
+        currentLabelMap.remove(jobName);
         regCenterConnectionStateMap.remove(jobName);
     }
     
