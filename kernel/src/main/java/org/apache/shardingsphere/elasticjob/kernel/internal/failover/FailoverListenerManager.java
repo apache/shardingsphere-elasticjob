@@ -123,6 +123,11 @@ public final class FailoverListenerManager extends AbstractListenerManager {
                 if (null == jobInstance || jobInstanceId.equals(jobInstance.getJobInstanceId())) {
                     return;
                 }
+                // The event may be handled late, after the same job has been started again in the same JVM, and then the job instance is online again. It is not gone,
+                // so its sharding items which are still running are not taken over.
+                if (instanceService.isJobInstanceOnline(jobInstanceId)) {
+                    return;
+                }
                 // The sharding items which the instance still executes when it shuts down gracefully are not taken over by either branch below.
                 // The resharding which the removal of the instance triggers assigns them again, once the instance has released their running nodes, and
                 // GracefulShutdownJobListener takes them over if it never does.
@@ -132,16 +137,16 @@ public final class FailoverListenerManager extends AbstractListenerManager {
                     failoverFailoveringItems(failoverItems, executingItems, jobInstanceId);
                 } else {
                     failoverCrashedItems(jobInstanceId, executingItems);
-                    failoverIfNecessaryForLabelledJob();
                 }
+                // Every item of the job instance which is gone may be skipped because it is still executed, and then nothing above has taken the flagged items of others over.
+                failoverIfNecessaryForLabelledJob();
             }
         }
         
         private void failoverFailoveringItems(final List<Integer> failoverItems, final Collection<Integer> executingItems, final String jobInstanceId) {
             for (int each : failoverItems) {
                 if (!executingItems.contains(each)) {
-                    failoverService.setCrashedFailoverFlagDirectly(each);
-                    failoverService.removeRunningNodeOwnedBy(each, jobInstanceId);
+                    failoverService.setCrashedFailoverFlagOfFailoveringItem(each, jobInstanceId);
                     failoverService.failoverIfNecessary();
                 }
             }
@@ -168,7 +173,14 @@ public final class FailoverListenerManager extends AbstractListenerManager {
                 return;
             }
             String jobInstanceId = event.getKey().substring(gracefulShutdownPath.length());
-            if (jobInstanceId.equals(JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId())) {
+            // The job may be shut down meanwhile, and then it has no job instance any more.
+            JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+            if (null == jobInstance || jobInstanceId.equals(jobInstance.getJobInstanceId())) {
+                return;
+            }
+            // The node is also removed when the same job is started again in the same JVM, while the job instance is online again. The job instance is not gone,
+            // so its sharding items which are still running are not taken over.
+            if (instanceService.isJobInstanceOnline(jobInstanceId)) {
                 return;
             }
             JobConfiguration jobConfig;

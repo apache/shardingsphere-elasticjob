@@ -126,6 +126,18 @@ class JobShutdownHookPluginTest {
     }
     
     @Test
+    void assertShutdownDoesNotPersistGracefulShutdownWhenDataOfJobIsRemoved() throws SchedulerException {
+        registerJob(true);
+        // The job is removed from the registry center, and writing the node would leave a job without configuration behind.
+        lenient().when(regCenter.isExisted("/" + JOB_NAME)).thenReturn(false);
+        when(executor.getProcessingItems()).thenReturn(Arrays.asList(0, 2));
+        when(scheduler.getContext()).thenReturn(createSchedulerContext());
+        createPlugin().shutdown();
+        verify(regCenter, never()).persistEphemeral(anyString(), anyString());
+        verify(regCenter).remove(INSTANCE_PATH);
+    }
+    
+    @Test
     void assertShutdownDoesNotPersistGracefulShutdownWithoutExecutor() throws SchedulerException {
         registerJob(true);
         when(scheduler.getContext()).thenReturn(new SchedulerContext());
@@ -167,6 +179,7 @@ class JobShutdownHookPluginTest {
         if (withJobInstance) {
             JobRegistry.getInstance().addJobInstance(JOB_NAME, new JobInstance("127.0.0.1@-@0", null, "127.0.0.1"));
             when(regCenter.isExisted(INSTANCE_PATH)).thenReturn(true);
+            lenient().when(regCenter.isExisted("/" + JOB_NAME)).thenReturn(true);
         }
     }
     

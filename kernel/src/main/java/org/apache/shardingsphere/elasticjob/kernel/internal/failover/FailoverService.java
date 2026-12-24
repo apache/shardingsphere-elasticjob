@@ -81,6 +81,27 @@ public final class FailoverService {
     }
     
     /**
+     * Set crashed failover flag of a sharding item which the crashed job instance was failing over.
+     *
+     * <p>
+     * The flag is set only if the sharding item is still failed over by the crashed job instance, so that a sharding item which another instance has taken over
+     * meanwhile, as it has reacted to the same removal sooner, is not failed over again. The flag is created before the running node is removed, the same as
+     * {@link #setCrashedFailoverFlag(int, String)} does. The check and the writes run under the leader latch, the same as the takeover.
+     * </p>
+     *
+     * @param item sharding item
+     * @param crashedJobInstanceId job instance which was failing over the sharding item
+     */
+    public void setCrashedFailoverFlagOfFailoveringItem(final int item, final String crashedJobInstanceId) {
+        jobNodeStorage.executeInLeader(FailoverNode.LATCH, () -> {
+            if (crashedJobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(FailoverNode.getExecutingFailoverNode(item)))) {
+                jobNodeStorage.createJobNodeIfNeeded(FailoverNode.getItemsNode(item));
+                jobNodeStorage.removeJobNodeIfEquals(ShardingNode.getRunningNode(item), crashedJobInstanceId);
+            }
+        });
+    }
+    
+    /**
      * Remove the running node of a sharding item, if it still belongs to a job instance which is gone.
      *
      * <p>

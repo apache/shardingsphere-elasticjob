@@ -133,6 +133,34 @@ class FailoverServiceTest {
     }
     
     @Test
+    void assertSetCrashedFailoverFlagOfFailoveringItemWhenItemIsFailoveringByCrashedInstance() {
+        runLeaderCallbacksInline();
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failovering")).thenReturn("127.0.0.1@-@0");
+        failoverService.setCrashedFailoverFlagOfFailoveringItem(0, "127.0.0.1@-@0");
+        verify(jobNodeStorage).executeInLeader(eq("leader/failover/latch"), ArgumentMatchers.<LeaderExecutionCallback>any());
+        InOrder inOrder = inOrder(jobNodeStorage);
+        inOrder.verify(jobNodeStorage).createJobNodeIfNeeded("leader/failover/items/0");
+        inOrder.verify(jobNodeStorage).removeJobNodeIfEquals("sharding/0/running", "127.0.0.1@-@0");
+    }
+    
+    @Test
+    void assertSetCrashedFailoverFlagOfFailoveringItemWhenItemIsTakenOverByOtherInstance() {
+        runLeaderCallbacksInline();
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failovering")).thenReturn("127.0.0.1@-@2");
+        failoverService.setCrashedFailoverFlagOfFailoveringItem(0, "127.0.0.1@-@0");
+        verify(jobNodeStorage, times(0)).createJobNodeIfNeeded("leader/failover/items/0");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfEquals(anyString(), anyString());
+    }
+    
+    @Test
+    void assertSetCrashedFailoverFlagOfFailoveringItemWhenItemIsNotFailovering() {
+        runLeaderCallbacksInline();
+        failoverService.setCrashedFailoverFlagOfFailoveringItem(0, "127.0.0.1@-@0");
+        verify(jobNodeStorage, times(0)).createJobNodeIfNeeded("leader/failover/items/0");
+        verify(jobNodeStorage, times(0)).removeJobNodeIfEquals(anyString(), anyString());
+    }
+    
+    @Test
     void assertRemoveRunningNodeOwnedBy() {
         runLeaderCallbacksInline();
         failoverService.removeRunningNodeOwnedBy(0, "127.0.0.1@-@0");

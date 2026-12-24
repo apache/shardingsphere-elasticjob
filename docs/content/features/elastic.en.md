@@ -73,7 +73,7 @@ The registration center is only used for job registration and monitoring informa
 ### Registry Data Structure
 
 The registration center creates a job name node under the defined namespace to distinguish different jobs, so once a job is created, the job name cannot be modified. If the name is modified, it will be regarded as a new job. 
-There are 5 data sub-nodes under the job name node, namely config, instances, sharding, servers and leader.
+There are 6 data sub-nodes under the job name node, namely config, instances, graceful-shutdown, sharding, servers and leader.
 
 ### config node
 
@@ -87,6 +87,13 @@ The instance suffix is composed of the PID and an 8-digit hexadecimal random num
 Therefore, even if Docker containers on different hosts have the same IP address and PID, their primary keys of the job running instance are still different.
 The primary keys of the job running instance are all ephemeral nodes, which are registered when the job instance is online and automatically cleaned up when the job instance is offline. The registry monitors the changes of these nodes to coordinate the sharding and high availability of distributed jobs.
 You can write TRIGGER in the job running instance node to indicate that the instance will be executed once immediately.
+
+### graceful-shutdown node
+
+A job running instance which shuts down gracefully writes a child node named after its primary key here, before it removes its node under instances.
+The node value lists the sharding items which the job running instance is still executing, separated by commas, and is empty if there are none.
+The other job running instances do not take over the sharding items which the node lists, as long as the node exists.
+The node is an ephemeral node, so it is removed with the session of the job running instance, and failover takes over the sharding items which are still running on it then.
 
 ### sharding node
 

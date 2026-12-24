@@ -24,6 +24,7 @@ import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCente
 import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
 import org.apache.shardingsphere.elasticjob.test.util.EmbedTestingServer;
 import org.awaitility.Awaitility;
+import org.awaitility.core.ConditionTimeoutException;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -33,13 +34,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.fail;
 
 class FailoverGracefulShutdownTest {
     
@@ -55,16 +59,19 @@ class FailoverGracefulShutdownTest {
         try {
             survivor = spawn("survivor", server.getConnectionString(), dir);
             victim = spawn("victim", server.getConnectionString(), dir);
-            Awaitility.await().atMost(120L, TimeUnit.SECONDS).until(() -> hasEvent(dir, "victim", "pass") && hasEvent(dir, "survivor", "pass"));
+            awaitCondition(dir, "both instances to execute the job", () -> hasEvent(dir, "victim", "pass") && hasEvent(dir, "survivor", "pass"));
             Files.createFile(dir.resolve("block"));
-            Awaitility.await().atMost(120L, TimeUnit.SECONDS).until(() -> hasEvent(dir, "victim", "start"));
-            String item = readEvents(dir).stream().filter(each -> each.startsWith("victim ") && phaseOf(each).equals("start")).findFirst().map(each -> each.split(" ")[1]).get();
+            awaitCondition(dir, "the victim to start a sharding item", () -> hasEvent(dir, "victim", "start"));
+            final String item = readEvents(dir).stream().filter(each -> each.startsWith("victim ") && phaseOf(each).equals("start")).findFirst().map(each -> each.split(" ")[1]).get();
             Files.createFile(dir.resolve("shutdown-victim"));
-            // The victim keeps executing the sharding item after it shuts down, so the survivor must not take it over.
+            awaitCondition(dir, "the victim to shut down", () -> hasEvent(dir, "victim", "shutdown"));
+            // The victim keeps executing the sharding item after it has shut down, so the survivor must not take it over.
             Uninterruptibles.sleepUninterruptibly(10L, TimeUnit.SECONDS);
-            assertFalse(readEvents(dir).stream().anyMatch(each -> each.startsWith("survivor " + item + " run")),
-                    "the survivor took over the sharding item which the instance which shuts down is still executing");
-            assertFalse(readEvents(dir).stream().anyMatch(each -> each.startsWith("victim " + item + " end")), "the victim returned before the check");
+            assertFalse(hasItemEvent(dir, "survivor", item, "run"), () -> "the survivor took over the sharding item which the instance which shuts down is still executing. " + describe(dir));
+            assertFalse(hasItemEvent(dir, "victim", item, "end"), () -> "the victim returned before the check. " + describe(dir));
+            // The session of the victim ends while it still executes the sharding item, as when the instance crashes after it has shut down, and then the survivor takes the item over.
+            Files.createFile(dir.resolve("close-victim"));
+            awaitCondition(dir, "the survivor to take the sharding item over", () -> hasItemEvent(dir, "survivor", item, "run"));
         } finally {
             Files.createFile(dir.resolve("release"));
             stop(survivor);
@@ -100,6 +107,36 @@ class FailoverGracefulShutdownTest {
         return readEvents(dir).stream().anyMatch(each -> each.startsWith(role + " ") && phaseOf(each).equals(phase));
     }
     
+    private static boolean hasItemEvent(final Path dir, final String role, final String item, final String phase) {
+        return readEvents(dir).contains(role + " " + item + " " + phase);
+    }
+    
+    private static void awaitCondition(final Path dir, final String description, final Callable<Boolean> condition) {
+        try {
+            Awaitility.await().atMost(120L, TimeUnit.SECONDS).until(condition);
+        } catch (final ConditionTimeoutException ex) {
+            fail("Timed out waiting for " + description + ". " + describe(dir), ex);
+        }
+    }
+    
+    // The directory is deleted at the end of the test, so what happened is part of the message of a failure.
+    private static String describe(final Path dir) {
+        StringBuilder result = new StringBuilder("Events: ").append(readEvents(dir));
+        for (String each : Arrays.asList("survivor", "victim")) {
+            result.append(System.lineSeparator()).append("Last lines of the output of the ").append(each).append(": ").append(tail(dir.resolve(each + ".out"), 30));
+        }
+        return result.toString();
+    }
+    
+    private static String tail(final Path file, final int count) {
+        try {
+            List<String> lines = Files.exists(file) ? Files.readAllLines(file, StandardCharsets.UTF_8) : Collections.emptyList();
+            return System.lineSeparator() + String.join(System.lineSeparator(), lines.subList(Math.max(0, lines.size() - count), lines.size()));
+        } catch (final IOException ex) {
+            return "not readable, " + ex;
+        }
+    }
+    
     private static List<String> readEvents(final Path dir) {
         Path file = dir.resolve("events.log");
         try {
@@ -129,10 +166,16 @@ class FailoverGracefulShutdownTest {
             ScheduleJobBootstrap bootstrap = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> runItem(role, shardingContext.getShardingItem(), dir), jobConfig);
             bootstrap.schedule();
             boolean shutDown = false;
+            boolean closed = false;
             while (!Files.exists(dir.resolve("release"))) {
                 if (!shutDown && Files.exists(dir.resolve("shutdown-" + role))) {
                     bootstrap.shutdown();
+                    log(dir, role + " - shutdown");
                     shutDown = true;
+                }
+                if (shutDown && !closed && Files.exists(dir.resolve("close-" + role))) {
+                    regCenter.close();
+                    closed = true;
                 }
                 Uninterruptibles.sleepUninterruptibly(50L, TimeUnit.MILLISECONDS);
             }

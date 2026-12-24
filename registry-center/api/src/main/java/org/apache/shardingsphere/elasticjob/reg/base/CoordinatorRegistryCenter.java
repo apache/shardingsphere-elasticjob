@@ -121,11 +121,17 @@ public interface CoordinatorRegistryCenter extends RegistryCenter {
      *
      * <p>
      * The value is checked and the data is removed in one operation, so data which another client has written after it was read is not removed.
+     * A registry center which compares a version of the data instead of its value, such as ZooKeeper, cannot tell data which another client has removed and written again
+     * after it was read from the data which was read, if both have the same version. So a caller which removes data written by another client does it under a lock.
+     * </p>
+     *
+     * <p>
+     * The key must not have children, and the expected value must not be {@code null}.
      * </p>
      *
      * @param key key
      * @param expectedValue value the data must have to be removed
-     * @return whether the data has been removed
+     * @return whether the data has been removed, which is {@code false} if the key does not exist or holds another value
      */
     boolean removeIfEquals(String key, String expectedValue);
     

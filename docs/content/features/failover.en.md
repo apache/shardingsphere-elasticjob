@@ -50,5 +50,14 @@ In a job scenario that takes a long time to run and has a long interval, failove
 For short-interval jobs, a large number of network communications with the registry will be generated, which will affect the performance of the cluster;
 Moreover, short-interval jobs do not necessarily pay attention to the real-time performance of a single job. You can use the re-shard of the next job execution to make all the items execute correctly. Therefore, it is not recommended to enable failover for short-interval jobs.
 
-Another thing to note is that the idempotence of the job itself is a prerequisite to ensure the correctness of failover.
+Another thing to note is that failover is at-least-once: when a job instance goes away while one of its executions is still running, the sharding items of that execution can be executed once more on another job instance, and the two runs can overlap.
+So the idempotence of the job itself is a prerequisite to ensure the correctness of failover.
+
+## Graceful shutdown
+
+When a job instance shuts down gracefully while it is still executing sharding items, the other job instances do not take those items over for as long as the job instance is alive.
+The resharding, which waits for running sharding items as it does for any other job instance (see `maxWaitMillis` in the [configuration](/en/user-manual/configuration/)), assigns them again once they have returned.
+While they are running, a job instance which is assigned one of them skips its execution of the job as a whole, not only that sharding item, as it does for any running sharding item when `monitorExecution` is enabled.
+If the job instance ends before they return, failover takes them over.
+The sharding items which the job instance has not started yet are taken over as usual.
 
