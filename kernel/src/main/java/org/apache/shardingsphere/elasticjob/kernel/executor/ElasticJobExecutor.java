@@ -490,7 +490,7 @@ public final class ElasticJobExecutor {
                     // CHECKSTYLE:OFF
                 } catch (final RuntimeException | Error ex) {
                     // CHECKSTYLE:ON
-                    // The future of the task is not read, so the failure would be lost. As with an execution timeout, only the only sharding item of the job reaches the caller.
+                    // The future of the task is not read, so the failure would be lost. As with an execution timeout, only the failure of the only sharding item of the job reaches the caller.
                     log.warn("Job '{}' sharding item {} threw an exception, ignore it.", jobConfig.getJobName(), each.getItem(), ex);
                 } finally {
                     latch.countDown();
@@ -804,7 +804,7 @@ public final class ElasticJobExecutor {
         try {
             return jobFacade.registerRunningNode(execution.getItem(), execution.getJobInstanceId());
             // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
+        } catch (final RuntimeException | Error ex) {
             // CHECKSTYLE:ON
             releaseRunningNode(execution);
             itemErrorMessages.putIfAbsent(execution.getItem(), ExceptionUtils.transform(ex));

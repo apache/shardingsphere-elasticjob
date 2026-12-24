@@ -512,10 +512,11 @@ public final class ShardingService {
      * Increase the fencing token of the job, so that the executions started from now on carry a larger one than the executions started before.
      *
      * <p>
-     * It is increased whenever the sharding items are assigned again, by resharding or by failover. Sharding and failover may run on different instances
-     * at the same time, so the token is increased by a compare-and-set, which the registry center serializes across all job instances, and which fails
-     * for the increase which another instance has made first. The increase is retried from the value it has now, and is given up after a bounded number of
-     * attempts, so that a compare-and-set which never succeeds fails the sharding instead of blocking it.
+     * It is increased whenever the sharding items are assigned again, by resharding, by failover or by the rotation of a job with a single sharding item and
+     * the {@code SINGLE_SHARDING_BALANCE} sharding strategy. Sharding, failover and the rotation may run on different instances at the same time, so the token
+     * is increased by a compare-and-set, which the registry center serializes across all job instances, and which fails for the increase which another
+     * instance has made first. The increase is retried from the value it has now, and is given up after a bounded number of attempts, so that a
+     * compare-and-set which never succeeds fails the sharding instead of blocking it.
      * </p>
      *
      * @return the new fencing token

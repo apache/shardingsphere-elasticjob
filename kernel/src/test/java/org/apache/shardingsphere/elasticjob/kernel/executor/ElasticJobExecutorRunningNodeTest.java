@@ -309,6 +309,7 @@ class ElasticJobExecutorRunningNodeTest {
     }
     
     @Test
+    @Timeout(30)
     void assertExecuteLogsAndReportsFailureToRegisterRunningNodeOfOneOfSeveralShardingItems() {
         final ShardingContexts shardingContexts = prepareShardingContexts(ExecutionType.READY, 0, 1);
         registerJobInstance();
@@ -323,12 +324,30 @@ class ElasticJobExecutorRunningNodeTest {
     }
     
     @Test
-    void assertExecuteWithTimeoutReportsFailureToRegisterRunningNodeOfOneOfSeveralShardingItems() {
+    @Timeout(30)
+    void assertExecuteLogsErrorWhichOneOfSeveralShardingItemsThrows() {
+        final ShardingContexts shardingContexts = prepareShardingContexts(ExecutionType.READY, 0, 1);
+        registerJobInstance();
+        ElasticJobExecutor executor = createExecutor(createJobConfiguration(true, true, 0L));
+        when(jobFacade.registerRunningNode(1, JOB_INSTANCE_ID)).thenThrow(new NoClassDefFoundError("org.example.RegistryCenterClient"));
+        List<String> warnings = collectWarnings(() -> assertDoesNotThrow(executor::execute));
+        // The task of the sharding item has no reader, so an error is logged and does not reach the caller, like an exception.
+        assertTrue(warnings.contains("Job '" + JOB_NAME + "' sharding item 1 threw an exception, ignore it."));
+        verify(jobItemExecutor, times(1)).process(any(), any(), any(), any());
+        // The running node may have been written before the error, so it is released, and the error is reported for the sharding item, like an exception.
+        verify(jobFacade).releaseRunningNodeIfOwned(1, JOB_INSTANCE_ID);
+        verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), contains("org.example.RegistryCenterClient"));
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertExecuteWithTimeoutLogsAndReportsFailureToRegisterRunningNodeOfOneOfSeveralShardingItems() {
         final ShardingContexts shardingContexts = prepareShardingContexts(ExecutionType.READY, 0, 1);
         registerJobInstance();
         ElasticJobExecutor executor = createExecutor(createJobConfiguration(true, true, 60_000L));
         when(jobFacade.registerRunningNode(1, JOB_INSTANCE_ID)).thenThrow(new IllegalStateException("The registry center is unavailable."));
-        assertDoesNotThrow(executor::execute);
+        List<String> warnings = collectWarnings(() -> assertDoesNotThrow(executor::execute));
+        assertTrue(warnings.contains("Job '" + JOB_NAME + "' sharding item 1 threw an exception, ignore it."));
         verify(jobItemExecutor, times(1)).process(any(), any(), any(), any());
         verify(jobFacade).releaseRunningNodeIfOwned(1, JOB_INSTANCE_ID);
         verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), contains("The registry center is unavailable."));

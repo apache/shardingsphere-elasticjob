@@ -42,3 +42,5 @@ Sharding for round robin by name job.
 Type: SINGLE_SHARDING_BALANCE
 
 Before applying average allocation, this strategy rotates the job-instance order using the job-name hash and current time. For a single-shard job, the selected instance can therefore change across sharding calculations.
+
+A job with a single sharding item and this strategy also moves on to the next job instance each time a run completes, if another job instance is available. This increases the [fencing token](/en/user-manual/usage/job-api/job-interface/#fencing-token) of the job.

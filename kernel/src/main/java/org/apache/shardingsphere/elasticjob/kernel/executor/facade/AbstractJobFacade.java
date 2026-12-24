@@ -413,8 +413,9 @@ abstract class AbstractJobFacade implements JobFacade {
      * Judge whether an execution of a sharding item is fenced, so that the sharding item must not run.
      *
      * <p>
-     * The sharding item is fenced if the registry center connection has changed since the execution began, if its latest assignment, by sharding or by failover,
-     * is not to the local job instance, or if it has been assigned again since the execution's fencing token was read.
+     * The sharding item is fenced if the registry center connection has changed since the execution began, if its latest assignment, by sharding, by failover
+     * or by the rotation of a job with a single sharding item and the {@code SINGLE_SHARDING_BALANCE} sharding strategy, is not to the local job instance, or
+     * if it has been assigned again since the execution's fencing token was read.
      * </p>
      *
      * @param connectionVersion version of the registry center connection when the execution began

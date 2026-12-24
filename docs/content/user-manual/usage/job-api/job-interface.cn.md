@@ -173,7 +173,7 @@ public class MyElasticJob implements SimpleJob {
 
 ## 防护令牌（Fencing Token）
 
-`ShardingContext#getFencingToken()` 返回分片项的防护令牌。防护令牌是一个数字，作业的分片项每次因重新分片或故障转移而被重新分配时，它都会增加。因此，之后启动的执行携带的令牌比之前的执行更大。
+`ShardingContext#getFencingToken()` 返回分片项的防护令牌。防护令牌是一个数字，作业的分片项每次因重新分片或失效转移而被重新分配时，以及只有一个分片项且使用 `SINGLE_SHARDING_BALANCE` 分片策略的作业在一次运行结束后轮到下一个作业实例时，它都会增加。因此，之后启动的执行携带的令牌比之前的执行更大。
 
 ElasticJob 会在启动执行前检查令牌，但无法停止已经在运行的执行。这样的执行可能在其他实例接管分片项之后仍然写入下游系统。
 

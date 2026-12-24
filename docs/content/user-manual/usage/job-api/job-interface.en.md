@@ -173,7 +173,7 @@ If a sharding item fails, its round is not used up. The same round runs again at
 
 ## Fencing Token
 
-`ShardingContext#getFencingToken()` returns the fencing token of a sharding item. The token is a number which grows each time the sharding items of the job are assigned again, by resharding or by failover. So an execution started later has a larger token than the executions started before it.
+`ShardingContext#getFencingToken()` returns the fencing token of a sharding item. The token is a number which grows each time the sharding items of the job are assigned again, by resharding, by failover, or, for a job with a single sharding item and the `SINGLE_SHARDING_BALANCE` sharding strategy, when the item moves on to the next job instance after a run. So an execution started later has a larger token than the executions started before it.
 
 ElasticJob checks the token before it starts an execution. It cannot stop an execution which is already running. Such an execution can still write after another instance has taken over its sharding item.
 
