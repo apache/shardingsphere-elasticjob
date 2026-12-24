@@ -21,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.AbstractListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerNotifierManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
@@ -194,7 +195,7 @@ public final class DependencyListenerManager extends AbstractListenerManager {
         }
         try {
             if (dependencyService.hasReadyShardingItem()) {
-                jobRegistry.getJobScheduleController(jobName).triggerJob();
+                triggerJob();
             }
             readyShardingItemsPending = false;
             // CHECKSTYLE:OFF
@@ -202,6 +203,14 @@ public final class DependencyListenerManager extends AbstractListenerManager {
             // CHECKSTYLE:ON
             readyShardingItemsPending = true;
             log.error("Elastic job: failed to check the ready sharding items of job {}, it is tried again within {} minute(s).", jobName, UPSTREAM_SYNCHRONIZATION_MINUTES, ex);
+        }
+    }
+    
+    // The job may be shut down while its ready sharding items are checked, and then it has no schedule controller any more, so there is nothing to trigger.
+    private void triggerJob() {
+        JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
+        if (null != jobScheduleController) {
+            jobScheduleController.triggerJob();
         }
     }
     
@@ -227,7 +236,7 @@ public final class DependencyListenerManager extends AbstractListenerManager {
             }
             // A trigger which arrives while the job is running is recorded as misfired, and runs once the running execution completes, even when misfire is disabled
             // for a dependent job. Its sharding items are then checked for readiness again, so the rounds which the running execution has consumed are not run twice.
-            jobRegistry.getJobScheduleController(jobName).triggerJob();
+            triggerJob();
         }
     }
     

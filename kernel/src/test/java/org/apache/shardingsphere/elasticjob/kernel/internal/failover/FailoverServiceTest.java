@@ -157,6 +157,29 @@ class FailoverServiceTest {
     }
     
     @Test
+    void assertFailoverLeaderExecutionCallbackIfJobIsShutdownWhileCrashedItemIsRead() {
+        JobRegistry.getInstance().setJobRunning("test_job", false);
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        // Lenient, as this test does not depend on whether the job configuration is read to find out whether the job instance takes over the item.
+        lenient().when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2")).thenAnswer(invocation -> {
+            JobRegistry.getInstance().shutdown("test_job");
+            return Arrays.asList("0", "1", "2");
+        });
+        doAnswer(invocation -> {
+            invocation.<Runnable>getArgument(0).run();
+            return null;
+        }).when(jobScheduleController).assignExecution(any(Runnable.class));
+        failoverService.new FailoverLeaderExecutionCallback().execute();
+        verify(jobNodeStorage, times(2)).getJobNodeChildrenKeys("leader/failover/items");
+        verify(jobNodeStorage, times(0)).fillEphemeralJobNode(eq("sharding/0/failover"), any());
+        verify(jobNodeStorage, times(0)).fillJobNode(eq("sharding/0/failovering"), any());
+        verify(jobNodeStorage, times(0)).removeJobNodeIfExisted("leader/failover/items/0");
+        verify(jobScheduleController, times(0)).triggerJob();
+    }
+    
+    @Test
     void assertFailoverLeaderExecutionCallbackIfExecutionCannotBeAssigned() {
         JobRegistry.getInstance().setJobRunning("test_job", false);
         // Lenient, as this test does not depend on whether the parent of the items is checked.

@@ -96,7 +96,9 @@ public final class FailoverListenerManager extends AbstractListenerManager {
         public void onChange(final DataChangedEvent event) {
             if (!JobRegistry.getInstance().isShutdown(jobName) && isFailoverEnabled() && Type.DELETED == event.getType() && instanceNode.isInstancePath(event.getKey())) {
                 String jobInstanceId = event.getKey().substring(instanceNode.getInstanceFullPath().length() + 1);
-                if (jobInstanceId.equals(JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId())) {
+                // The job may be shut down while its configuration is loaded, and then it has no job instance any more.
+                JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+                if (null == jobInstance || jobInstanceId.equals(jobInstance.getJobInstanceId())) {
                     return;
                 }
                 List<Integer> failoverItems = failoverService.getFailoveringItems(jobInstanceId);

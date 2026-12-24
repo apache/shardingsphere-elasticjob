@@ -31,6 +31,9 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -104,6 +107,20 @@ class TriggerListenerManagerTest {
         verify(triggerService).removeTriggerFlag();
         verify(jobScheduleController).triggerJob();
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertNotTriggerWhenJobIsShutdownWhileTriggerFlagIsRemoved() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        doAnswer(invocation -> {
+            JobRegistry.getInstance().shutdown("test_job");
+            return null;
+        }).when(triggerService).removeTriggerFlag();
+        DataChangedEvent event = new DataChangedEvent(DataChangedEvent.Type.ADDED, "/test_job/trigger/127.0.0.1@-@0", "");
+        assertDoesNotThrow(() -> triggerListenerManager.new JobTriggerStatusJobListener().onChange(event));
+        verify(triggerService).removeTriggerFlag();
+        verify(jobScheduleController, never()).triggerJob();
     }
     
     @Test

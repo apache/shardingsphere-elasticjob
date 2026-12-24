@@ -289,8 +289,10 @@ public final class ShardingService {
      * @return sharding items
      */
     public List<Integer> getShardingItems(final String jobInstanceId) {
-        JobInstance jobInstance = YamlEngine.unmarshal(jobNodeStorage.getJobNodeData(instanceNode.getInstancePath(jobInstanceId)), JobInstance.class);
-        if (!serverService.isAvailableServer(jobInstance.getServerIp())) {
+        String jobInstanceData = jobNodeStorage.getJobNodeData(instanceNode.getInstancePath(jobInstanceId));
+        // The job instance is removed from the registry center when its job is shut down, so it has no sharding items then.
+        JobInstance jobInstance = null == jobInstanceData ? null : YamlEngine.unmarshal(jobInstanceData, JobInstance.class);
+        if (null == jobInstance || !serverService.isAvailableServer(jobInstance.getServerIp())) {
             return Collections.emptyList();
         }
         List<Integer> result = new LinkedList<>();
@@ -334,10 +336,15 @@ public final class ShardingService {
      * @return sharding items from localhost job server
      */
     public List<Integer> getLocalShardingItems() {
-        if (JobRegistry.getInstance().isShutdown(jobName) || !serverService.isAvailableServer(JobRegistry.getInstance().getJobInstance(jobName).getServerIp())) {
+        if (JobRegistry.getInstance().isShutdown(jobName)) {
             return Collections.emptyList();
         }
-        return getShardingItems(JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId());
+        // The job may be shut down while its server is checked, and then it has no job instance any more.
+        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+        if (null == jobInstance || !serverService.isAvailableServer(jobInstance.getServerIp())) {
+            return Collections.emptyList();
+        }
+        return getShardingItems(jobInstance.getJobInstanceId());
     }
     
     /**
