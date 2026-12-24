@@ -99,7 +99,7 @@ echo sharding execution context is $*
 作业运行时将输出：
 
 ```
-sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCount":10,"jobParameter":"","shardingItem":0,"shardingParameter":"A"}
+sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCount":10,"jobParameter":"","shardingItem":0,"shardingParameter":"A","fencingToken":1}
 ```
 
 ## HTTP作业（3.0.0-beta 提供）
@@ -135,7 +135,7 @@ public class HttpJobController {
 
 execute接口将输出：
 ```
-execute from source : ejob, shardingContext : {"jobName":"scriptElasticDemoJob","shardingTotalCount":3,"jobParameter":"","shardingItem":0,"shardingParameter":"Beijing"}
+execute from source : ejob, shardingContext : {"jobName":"scriptElasticDemoJob","shardingTotalCount":3,"jobParameter":"","shardingItem":0,"shardingParameter":"Beijing","fencingToken":1}
 ```
 
 ## 执行超时
@@ -173,9 +173,11 @@ public class MyElasticJob implements SimpleJob {
 
 ## 防护令牌（Fencing Token）
 
-`ShardingContext#getFencingToken()` 返回分片项的防护令牌。防护令牌是一个数字，作业的分片项每次因重新分片或失效转移而被重新分配时，以及只有一个分片项且使用 `SINGLE_SHARDING_BALANCE` 分片策略的作业在一次运行结束后轮到下一个作业实例时，它都会增加。因此，之后启动的执行携带的令牌比之前的执行更大。
+`ShardingContext#getFencingToken()` 返回分片项的防护令牌。防护令牌是一个数字，作业的分片项每次因重新分片或失效转移而被重新分配时，以及只有一个分片项且使用 `SINGLE_SHARDING_BALANCE` 分片策略的作业在一次运行结束后轮到下一个作业实例时，它都会增加。因此，之后启动的执行携带的令牌比之前的执行更大。脚本作业在最后一个参数的 JSON 中、HTTP 作业在 `shardingContext` 请求头的 JSON 中，通过 `fencingToken` 字段获取该令牌。
 
 ElasticJob 会在启动执行前检查令牌，但无法停止已经在运行的执行。这样的执行可能在其他实例接管分片项之后仍然写入下游系统。
+
+当实例与注册中心的连接丢失时，ElasticJob 会暂停该作业，并中断该实例上正在运行的分片项，因为实例的会话过期后，其他实例可能接管这些分片项。忽略中断的作业会继续运行，见[执行超时](#执行超时)。
 
 因此，下游系统必须自行检查，ElasticJob 无法代为完成。
 
