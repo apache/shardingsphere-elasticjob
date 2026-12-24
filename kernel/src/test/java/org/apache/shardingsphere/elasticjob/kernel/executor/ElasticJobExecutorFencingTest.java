@@ -28,6 +28,7 @@ import org.apache.shardingsphere.elasticjob.spi.executor.item.param.JobRuntimeSe
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -80,6 +81,12 @@ class ElasticJobExecutorFencingTest {
         lenient().when(jobFacade.registerRunningNode(anyInt(), any())).thenReturn(true);
         elasticJobExecutor = new ElasticJobExecutor(fooJob, jobConfig, jobFacade);
         ReflectionUtils.setFieldValue(elasticJobExecutor, "jobItemExecutor", jobItemExecutor);
+    }
+    
+    @AfterEach
+    void tearDown() {
+        // The registry of the jobs is static, so the job instance which a test has registered is removed.
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     private JobConfiguration createJobConfiguration() {

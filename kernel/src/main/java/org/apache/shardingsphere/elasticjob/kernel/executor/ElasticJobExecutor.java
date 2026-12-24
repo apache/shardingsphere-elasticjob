@@ -354,22 +354,15 @@ public final class ElasticJobExecutor {
                     // The thread of the sharding item still runs it, so the sharding item is kept as one which timed out, see findKeptItems().
                     getKeptExecutions().add(each);
                 }
-                if (each.isFenced()) {
+                final boolean fenced = each.isFenced();
+                if (fenced) {
                     // A fenced sharding item may have been taken over by another instance, so its running node is released only if this instance still owns it.
                     releaseRunningNode(each);
                     handBackFencedFailover(each, shardingContexts, jobInstanceId);
                 } else if (ShardingItemExecution.Outcome.NOT_RUN == outcome) {
                     releaseRunningNodeOfNotStartedItem(jobConfig, each);
                 }
-                if (each.isFenced()) {
-                    itemErrorMessages.putIfAbsent(each.getItem(), ExceptionUtils.transform(new JobSystemException(
-                            "Sharding item %d of job '%s' is not run, as it is not confirmed to be assigned to this instance under the current registry center connection.",
-                            each.getItem(), shardingContexts.getJobName())));
-                } else {
-                    itemErrorMessages.putIfAbsent(each.getItem(), ExceptionUtils.transform(new InterruptedException(String.format(
-                            "Sharding item %d of job '%s' has not finished when the job was shut down or its thread was interrupted.",
-                            each.getItem(), shardingContexts.getJobName()))));
-                }
+                itemErrorMessages.putIfAbsent(each.getItem(), getUnfinishedMessage(shardingContexts, each, fenced));
             }
         }
         try {
@@ -437,6 +430,16 @@ public final class ElasticJobExecutor {
         }
     }
     
+    private String getUnfinishedMessage(final ShardingContexts shardingContexts, final ShardingItemExecution execution, final boolean fenced) {
+        if (fenced) {
+            return ExceptionUtils.transform(new JobSystemException(
+                    "Sharding item %d of job '%s' is not run, as it is not confirmed to be assigned to this instance under the current registry center connection.",
+                    execution.getItem(), shardingContexts.getJobName()));
+        }
+        return ExceptionUtils.transform(new InterruptedException(String.format(
+                "Sharding item %d of job '%s' has not finished when the job was shut down or its thread was interrupted.", execution.getItem(), shardingContexts.getJobName())));
+    }
+    
     // A sharding item which has not started when its run completes never runs on this job instance. Without failover its running node is released. With failover
     // the node is kept, so that the failover of another instance takes the item over once this job instance has left, and nothing is removed for it, not even
     // its failover nodes: the failover node of an item which this job instance took over by failover is what lets another instance take the item over once this
@@ -484,6 +487,11 @@ public final class ElasticJobExecutor {
             Future<?> future = executorService.isShutdown() ? null : trySubmit(executorService, () -> {
                 try {
                     processItem(jobConfig, shardingContexts, each, itemErrorMessages);
+                    // CHECKSTYLE:OFF
+                } catch (final RuntimeException | Error ex) {
+                    // CHECKSTYLE:ON
+                    // The future of the task is not read, so the failure would be lost. As with an execution timeout, only the only sharding item of the job reaches the caller.
+                    log.warn("Job '{}' sharding item {} threw an exception, ignore it.", jobConfig.getJobName(), each.getItem(), ex);
                 } finally {
                     latch.countDown();
                 }
@@ -761,7 +769,7 @@ public final class ElasticJobExecutor {
         // Without a job instance there is no running node to write, as the job was not registered when the sharding item began.
         boolean monitored = jobConfig.isMonitorExecution() && null != execution.getJobInstanceId();
         if (monitored) {
-            if (!registerRunningNode(execution)) {
+            if (!registerRunningNode(execution, itemErrorMessages)) {
                 return abandonAsFenced(shardingContexts, execution, itemErrorMessages);
             }
             if (isFenced(execution)) {
@@ -790,15 +798,16 @@ public final class ElasticJobExecutor {
         return false;
     }
     
-    // The running node of the sharding item is written by the job instance which the execution belongs to. A failure is reported as one to the execution, as the
-    // node may have been written.
-    private boolean registerRunningNode(final ShardingItemExecution execution) {
+    // The running node of the sharding item is written by the job instance which the execution belongs to. When the write fails, the node may have been written, so it is
+    // released, and the failure is recorded as the error of the sharding item, so that it is reported instead of the sharding item being reported as not finished.
+    private boolean registerRunningNode(final ShardingItemExecution execution, final Map<Integer, String> itemErrorMessages) {
         try {
             return jobFacade.registerRunningNode(execution.getItem(), execution.getJobInstanceId());
             // CHECKSTYLE:OFF
         } catch (final RuntimeException ex) {
             // CHECKSTYLE:ON
             releaseRunningNode(execution);
+            itemErrorMessages.putIfAbsent(execution.getItem(), ExceptionUtils.transform(ex));
             throw ex;
         }
     }

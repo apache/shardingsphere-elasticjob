@@ -548,18 +548,13 @@ public final class ShardingService {
      * @return fencing token, which is zero if it has never been increased
      */
     public long getFencingToken() {
-        String result = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN);
-        return null == result || result.isEmpty() ? 0L : Long.parseLong(result);
+        return readFencingToken(jobNodeStorage);
     }
     
-    /**
-     * Get the job instance ID which the sharding item is assigned to by sharding.
-     *
-     * @param item sharding item
-     * @return job instance ID, or null if the sharding item is not assigned
-     */
-    public String getShardingItemInstance(final int item) {
-        return jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getInstanceNode(item));
+    // Also read for the sharding contexts of the job, see ExecutionContextService.
+    static long readFencingToken(final JobNodeStorage jobNodeStorage) {
+        String result = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN);
+        return null == result || result.isEmpty() ? 0L : Long.parseLong(result);
     }
     
     /**

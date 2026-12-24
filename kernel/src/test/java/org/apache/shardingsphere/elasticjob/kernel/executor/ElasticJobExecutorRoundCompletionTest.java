@@ -21,11 +21,13 @@ import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.JobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.executor.ClassedFooJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.JobRuntimeService;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -79,12 +81,19 @@ class ElasticJobExecutorRoundCompletionTest {
     
     @BeforeEach
     void setUp() {
+        // The registry of the jobs is static, and a job instance which another test has left in it would make the job write running nodes, so none is registered.
+        JobRegistry.getInstance().shutdown("test_job");
         jobConfig = createJobConfiguration();
         when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(jobConfig);
         when(jobFacade.getJobRuntimeService()).thenReturn(jobRuntimeService);
         lenient().when(jobFacade.registerRunningNode(anyInt(), any())).thenReturn(true);
         elasticJobExecutor = new ElasticJobExecutor(fooJob, jobConfig, jobFacade);
         ReflectionUtils.setFieldValue(elasticJobExecutor, "jobItemExecutor", jobItemExecutor);
+    }
+    
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     private JobConfiguration createJobConfiguration() {
@@ -132,9 +141,8 @@ class ElasticJobExecutorRoundCompletionTest {
     void assertMisfiredExecutionOfDependentJobCarriesFencingTokenOfTheTimeItRuns() {
         ShardingContexts shardingContexts = createSingleShardingContexts();
         shardingContexts.setFencingToken(3L);
-        // The running node is written only if a job instance is registered for the job in the JobRegistry, which other tests leave behind, and the fence is checked once more
-        // then. The running node is not monitored here, so that the fence is checked once for each token, whichever tests have run before.
-        JobConfiguration dependentJobConfig = JobConfiguration.newBuilder("test_job", 1).dependsOn("upstream_job").monitorExecution(false).build();
+        // No job instance is registered for the job, so no running node is written, and the fence is checked once for each token.
+        JobConfiguration dependentJobConfig = JobConfiguration.newBuilder("test_job", 1).dependsOn("upstream_job").build();
         when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(dependentJobConfig);
         ElasticJobExecutor executor = new ElasticJobExecutor(fooJob, dependentJobConfig, jobFacade);
         ReflectionUtils.setFieldValue(executor, "jobItemExecutor", jobItemExecutor);

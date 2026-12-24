@@ -78,13 +78,8 @@ public final class ExecutionContextService {
             result = new ShardingContexts(buildTaskId(jobConfig, shardingItems, executionType), jobConfig.getJobName(), jobConfig.getShardingTotalCount(),
                     jobConfig.getJobParameter(), getAssignedShardingItemParameterMap(shardingItems, shardingItemParameterMap));
         }
-        result.setFencingToken(getFencingToken());
+        result.setFencingToken(ShardingService.readFencingToken(jobNodeStorage));
         return result;
-    }
-    
-    private long getFencingToken() {
-        String result = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN);
-        return null == result || result.isEmpty() ? 0L : Long.parseLong(result);
     }
     
     private String buildTaskId(final JobConfiguration jobConfig, final List<Integer> shardingItems, final ExecutionType executionType) {

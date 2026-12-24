@@ -17,6 +17,10 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.executor;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.JobFacade;
@@ -42,12 +46,14 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -288,7 +294,7 @@ class ElasticJobExecutorRunningNodeTest {
     
     @Test
     void assertExecuteReleasesRunningNodeAndThrowsWhenRegisteringRunningNodeFails() {
-        prepareShardingContexts(ExecutionType.READY, 0);
+        final ShardingContexts shardingContexts = prepareShardingContexts(ExecutionType.READY, 0);
         registerJobInstance();
         ElasticJobExecutor executor = createExecutor(createJobConfiguration(true, true, 0L));
         IllegalStateException expected = new IllegalStateException("The registry center is unavailable.");
@@ -298,6 +304,34 @@ class ElasticJobExecutorRunningNodeTest {
         verify(jobFacade).releaseRunningNodeIfOwned(0, JOB_INSTANCE_ID);
         verify(jobItemExecutor, never()).process(any(), any(), any(), any());
         verify(jobFacade, never()).registerJobCompleted(any(), any());
+        // The failure is reported for the sharding item, not that the sharding item has not finished.
+        verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), contains("The registry center is unavailable."));
+    }
+    
+    @Test
+    void assertExecuteLogsAndReportsFailureToRegisterRunningNodeOfOneOfSeveralShardingItems() {
+        final ShardingContexts shardingContexts = prepareShardingContexts(ExecutionType.READY, 0, 1);
+        registerJobInstance();
+        ElasticJobExecutor executor = createExecutor(createJobConfiguration(true, true, 0L));
+        when(jobFacade.registerRunningNode(1, JOB_INSTANCE_ID)).thenThrow(new IllegalStateException("The registry center is unavailable."));
+        List<String> warnings = collectWarnings(() -> assertDoesNotThrow(executor::execute));
+        // Only the failure of the only sharding item of a job reaches the caller, so the failure of one of several is logged, as the task of the sharding item has no reader.
+        assertTrue(warnings.contains("Job '" + JOB_NAME + "' sharding item 1 threw an exception, ignore it."));
+        verify(jobItemExecutor, times(1)).process(any(), any(), any(), any());
+        verify(jobFacade).releaseRunningNodeIfOwned(1, JOB_INSTANCE_ID);
+        verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), contains("The registry center is unavailable."));
+    }
+    
+    @Test
+    void assertExecuteWithTimeoutReportsFailureToRegisterRunningNodeOfOneOfSeveralShardingItems() {
+        final ShardingContexts shardingContexts = prepareShardingContexts(ExecutionType.READY, 0, 1);
+        registerJobInstance();
+        ElasticJobExecutor executor = createExecutor(createJobConfiguration(true, true, 60_000L));
+        when(jobFacade.registerRunningNode(1, JOB_INSTANCE_ID)).thenThrow(new IllegalStateException("The registry center is unavailable."));
+        assertDoesNotThrow(executor::execute);
+        verify(jobItemExecutor, times(1)).process(any(), any(), any(), any());
+        verify(jobFacade).releaseRunningNodeIfOwned(1, JOB_INSTANCE_ID);
+        verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), contains("The registry center is unavailable."));
     }
     
     @Test
@@ -521,6 +555,19 @@ class ElasticJobExecutorRunningNodeTest {
         } finally {
             caller.shutdownNow();
         }
+    }
+    
+    private List<String> collectWarnings(final Runnable action) {
+        Logger logger = (Logger) LoggerFactory.getLogger(ElasticJobExecutor.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            action.run();
+        } finally {
+            logger.detachAppender(appender);
+        }
+        return appender.list.stream().filter(each -> Level.WARN == each.getLevel()).map(ILoggingEvent::getFormattedMessage).collect(Collectors.toList());
     }
     
     private JobConfiguration createJobConfiguration(final boolean failover, final boolean monitorExecution, final long executionTimeoutMillis) {

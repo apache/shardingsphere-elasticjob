@@ -146,7 +146,6 @@ class ExecutionServiceTest {
     
     @Test
     void assertRegisterJobCompletedWithoutMonitorExecution() {
-        JobRegistry.getInstance().setJobRunning("test_job", true);
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(false).build());
         executionService.registerJobCompleted(new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap()), "127.0.0.1@-@1");
         verify(jobNodeStorage, times(0)).removeJobNodeIfExisted(any());
@@ -169,7 +168,6 @@ class ExecutionServiceTest {
     @Test
     void assertRegisterJobCompletedRemovesRunningNodesOwnedByJobInstance() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@1"));
-        JobRegistry.getInstance().setJobRunning("test_job", true);
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
         // Item 1 has been taken over by another instance, so the registry center keeps its running node, which is removed only over the job instance.
         when(jobNodeStorage.removeJobNodeIfEquals("sharding/0/running", "127.0.0.1@-@1")).thenReturn(true);

@@ -60,7 +60,6 @@ import java.util.stream.Collectors;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
@@ -195,18 +194,6 @@ class ShardingServiceTest {
         ItemFence actual = shardingService.getItemFence(1);
         assertThat(actual.getFencingToken(), is(0L));
         assertThat(actual.getJobInstanceId(), is("127.0.0.1@-@3"));
-    }
-    
-    @Test
-    void assertGetShardingItemInstance() {
-        when(jobNodeStorage.getJobNodeDataDirectly("sharding/2/instance")).thenReturn("127.0.0.1@-@1");
-        assertThat(shardingService.getShardingItemInstance(2), is("127.0.0.1@-@1"));
-    }
-    
-    @Test
-    void assertGetShardingItemInstanceWhenItemIsNotAssigned() {
-        assertNull(shardingService.getShardingItemInstance(2));
-        verify(jobNodeStorage).getJobNodeDataDirectly("sharding/2/instance");
     }
     
     @Test
