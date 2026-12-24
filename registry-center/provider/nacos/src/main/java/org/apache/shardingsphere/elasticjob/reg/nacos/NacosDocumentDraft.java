@@ -80,15 +80,6 @@ final class NacosDocumentDraft {
         return true;
     }
     
-    // Removes the node only if its current value is the expected one.
-    boolean compareAndRemove(final String key, final String expectedValue) {
-        if (null == expectedValue || !expectedValue.equals(findValue(key))) {
-            return false;
-        }
-        remove(key);
-        return true;
-    }
-    
     String putSequential(final String keyPrefix, final String value, final String owner) {
         String result = keyPrefix + String.format("%010d", ++sequence);
         put(result, value, owner);

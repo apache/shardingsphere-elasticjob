@@ -126,7 +126,7 @@ class ZookeeperRegistryCenterCompareAndSetRaceTest {
     }
     
     @Test
-    void assertCompareAndRemoveFailsWhenOtherClientRemovesNodeAfterItIsChecked() throws Exception {
+    void assertRemoveIfEqualsFailsWhenOtherClientRemovesNodeAfterItIsChecked() throws Exception {
         createNode(racingSession, "owner");
         AtomicBoolean racing = new AtomicBoolean();
         interposeOnRegistryCenterClient(call -> {
@@ -134,13 +134,13 @@ class ZookeeperRegistryCenterCompareAndSetRaceTest {
                 removeNode(racingSession);
             }
         });
-        assertFalse(regCenter.compareAndRemove(KEY, "owner"));
+        assertFalse(regCenter.removeIfEquals(KEY, "owner"));
         assertTrue(racing.get());
         assertNull(racingSession.checkExists().forPath(KEY));
     }
     
     @Test
-    void assertCompareAndRemoveFailsWhenOtherClientChangesNodeAfterItIsChecked() throws Exception {
+    void assertRemoveIfEqualsFailsWhenOtherClientChangesNodeAfterItIsChecked() throws Exception {
         createNode(racingSession, "owner");
         AtomicBoolean racing = new AtomicBoolean();
         interposeOnRegistryCenterClient(call -> {
@@ -148,7 +148,7 @@ class ZookeeperRegistryCenterCompareAndSetRaceTest {
                 changeNode(racingSession, "other-owner");
             }
         });
-        assertFalse(regCenter.compareAndRemove(KEY, "owner"));
+        assertFalse(regCenter.removeIfEquals(KEY, "owner"));
         assertTrue(racing.get());
         assertThat(getNodeData(), is("other-owner"));
     }

@@ -92,7 +92,8 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         }
     }
     
-    // While the job is running on this instance, its running nodes belong to the sharding items it is executing, so they are kept.
+    // While the job is running on this instance, its running nodes belong to the sharding items it is executing, so they are kept. Otherwise the running nodes
+    // of the local sharding items are cleared, but only those which still belong to this instance, as another instance may have taken an item over.
     private void clearRunningInfoOfIdleJob() {
         JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
         // The job instance is removed when the job is shut down concurrently, in which case there is nothing to clear.
@@ -101,7 +102,7 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
             List<Integer> items = new ArrayList<>(shardingService.getLocalShardingItems());
             // A sharding item which is failing over to this instance is not assigned to it by sharding, but its running node may belong to this instance.
             items.addAll(failoverService.getFailoveringItems(jobInstanceId));
-            executionService.clearRunningInfoIfOwned(items, jobInstanceId);
+            executionService.removeRunningNodesOwnedBy(items, jobInstanceId);
         }
     }
     

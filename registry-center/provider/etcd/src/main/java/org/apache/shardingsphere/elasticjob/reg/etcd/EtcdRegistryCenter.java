@@ -382,19 +382,6 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
         }
     }
     
-    @Override
-    public boolean compareAndRemove(final String key, final String expectedValue) {
-        try {
-            ByteSequence byteKey = toByteSequence(key);
-            return kvClient.txn().If(toComparison(byteKey, expectedValue)).Then(Op.delete(byteKey, DeleteOption.DEFAULT)).commit().get().isSucceeded();
-            // CHECKSTYLE:OFF
-        } catch (final Exception ex) {
-            // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
-            return false;
-        }
-    }
-    
     // The key is compared with the expected value, or with version zero, which means the key does not exist, if no value is expected.
     private Cmp toComparison(final ByteSequence byteKey, final String expectedValue) {
         return null == expectedValue ? new Cmp(byteKey, Cmp.Op.EQUAL, CmpTarget.version(0L)) : new Cmp(byteKey, Cmp.Op.EQUAL, CmpTarget.value(toByteSequence(expectedValue)));
@@ -410,6 +397,23 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
             RegExceptionHandler.handleException(ex);
+        }
+    }
+    
+    @Override
+    public boolean removeIfEquals(final String key, final String expectedValue) {
+        try {
+            ByteSequence keyBytes = toByteSequence(key);
+            // The comparison and the deletion are one transaction, which fails if the value has been changed since it was read.
+            return kvClient.txn()
+                    .If(new Cmp(keyBytes, Cmp.Op.EQUAL, CmpTarget.value(toByteSequence(expectedValue))))
+                    .Then(Op.delete(keyBytes, DeleteOption.DEFAULT))
+                    .commit().get().isSucceeded();
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            RegExceptionHandler.handleException(ex);
+            return false;
         }
     }
     

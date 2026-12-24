@@ -129,6 +129,17 @@ public final class JobNodeStorage {
     }
     
     /**
+     * Remove job node only if its data equals the expected data.
+     *
+     * @param node node
+     * @param expectedData data which the job node must have
+     * @return whether the job node has been removed
+     */
+    public boolean removeJobNodeIfEquals(final String node, final String expectedData) {
+        return null != expectedData && regCenter.removeIfEquals(jobNodePath.getFullPath(node), expectedData);
+    }
+    
+    /**
      * Remove the job root node, with all the nodes of the job under it.
      */
     public void removeJobRootNode() {
@@ -212,17 +223,6 @@ public final class JobNodeStorage {
      */
     public boolean compareAndSetJobNode(final String node, final String expectedValue, final Object value, final boolean ephemeral) {
         return regCenter.compareAndSet(jobNodePath.getFullPath(node), expectedValue, value.toString(), ephemeral);
-    }
-    
-    /**
-     * Remove job node only if its current value is the expected one, as one atomic step of the registry center.
-     * 
-     * @param node node
-     * @param expectedValue expected current value
-     * @return whether the node is removed, {@code false} if the current value is not the expected one
-     */
-    public boolean compareAndRemoveJobNode(final String node, final String expectedValue) {
-        return regCenter.compareAndRemove(jobNodePath.getFullPath(node), expectedValue);
     }
     
     /**

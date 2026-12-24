@@ -273,7 +273,8 @@ abstract class AbstractJobFacade implements JobFacade {
     }
     
     // A failover item which is not ready has completed its round before its instance crashed, so its failover is complete. Releasing it here keeps it from
-    // taking the job over the other sharding items, which are then created as usual.
+    // taking the job over the other sharding items, which are then created as usual. The failover nodes are removed only if they still belong to this job
+    // instance, as they are when a sharding item completes.
     private void releaseFailoverItemsNotReady() {
         if (!configService.load(true).isFailover()) {
             return;

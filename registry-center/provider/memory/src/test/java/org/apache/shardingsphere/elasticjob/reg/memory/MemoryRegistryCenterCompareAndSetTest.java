@@ -101,13 +101,4 @@ class MemoryRegistryCenterCompareAndSetTest {
         }
     }
     
-    @Test
-    void assertCompareAndRemoveOnlyWhenExpectedValueMatches() {
-        registryCenter.persist("/job/running", "instance-a");
-        assertFalse(registryCenter.compareAndRemove("/job/running", "instance-b"));
-        assertThat(registryCenter.getDirectly("/job/running"), is("instance-a"));
-        assertTrue(registryCenter.compareAndRemove("/job/running", "instance-a"));
-        assertFalse(registryCenter.isExisted("/job/running"));
-        assertFalse(registryCenter.compareAndRemove("/job/running", "instance-a"));
-    }
 }

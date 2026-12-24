@@ -344,6 +344,38 @@ class ElasticJobExecutorRunningNodeTest {
     }
     
     @Test
+    @Timeout(30)
+    void assertReturnedKeptShardingItemWithoutJobInstanceCompletesNothing() throws InterruptedException, ExecutionException, TimeoutException {
+        prepareShardingContexts(ExecutionType.READY, 0);
+        // No job instance is registered as the run begins, so neither a running node nor a failover node was written for the sharding item.
+        ElasticJobExecutor executor = createExecutor(createJobConfiguration(true, true, 60_000L));
+        CountDownLatch taskReturned = new CountDownLatch(1);
+        replaceExecutorService(executor, new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>()) {
+            
+            @Override
+            protected void afterExecute(final Runnable task, final Throwable cause) {
+                taskReturned.countDown();
+            }
+        });
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            started.countDown();
+            Uninterruptibles.awaitUninterruptibly(released);
+            return null;
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
+        try {
+            executeInterruptingThreadWhichWaitsForShardingItem(executor, started);
+        } finally {
+            released.countDown();
+        }
+        assertTrue(taskReturned.await(30L, TimeUnit.SECONDS));
+        verify(jobFacade, never()).releaseRunningNodeIfOwned(anyInt(), any());
+        verify(jobFacade, never()).updateFailoverCompleteIfOwned(anyInt(), any());
+        assertTrue(findKeptExecutions().isEmpty());
+    }
+    
+    @Test
     void assertInterruptRunningItemsDoesNotInterruptThreadWhichCallsIt() {
         prepareShardingContexts(ExecutionType.READY, 0);
         ElasticJobExecutor executor = createExecutor(createJobConfiguration(false, true, 0L));

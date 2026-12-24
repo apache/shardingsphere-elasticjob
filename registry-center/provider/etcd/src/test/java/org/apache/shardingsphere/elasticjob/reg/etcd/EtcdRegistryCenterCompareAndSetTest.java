@@ -23,7 +23,6 @@ import io.etcd.jetcd.Txn;
 import io.etcd.jetcd.kv.TxnResponse;
 import io.etcd.jetcd.op.Cmp;
 import io.etcd.jetcd.op.Op;
-import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -34,7 +33,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
@@ -97,34 +95,6 @@ class EtcdRegistryCenterCompareAndSetTest {
         assertFalse(registryCenter.compareAndSet("/job/token", "1", "2", false));
         verify(txn).If(any(Cmp.class));
         verify(txn).Then(any(Op.class));
-    }
-    
-    @Test
-    void assertCompareAndRemoveInOneTransaction() {
-        prepareTransaction(true);
-        assertTrue(registryCenter.compareAndRemove("/job/running/0", "instance-a"));
-        verify(txn).If(any(Cmp.class));
-        verify(txn).Then(any(Op.class));
-    }
-    
-    @Test
-    void assertCompareAndRemoveFailsWhenTransactionIsNotSucceeded() {
-        prepareTransaction(false);
-        assertFalse(registryCenter.compareAndRemove("/job/running/0", "instance-b"));
-    }
-    
-    @Test
-    void assertCompareAndRemoveFailsWhenRegistryCenterIsUnavailable() {
-        CompletableFuture<TxnResponse> failed = new CompletableFuture<>();
-        failed.completeExceptionally(new IllegalStateException("The etcd cluster is unavailable."));
-        prepareTransaction(failed);
-        assertFalse(registryCenter.compareAndRemove("/job/running/0", "instance-a"));
-    }
-    
-    @Test
-    void assertCompareAndRemoveThrowsExceptionWhichIsNotIgnored() {
-        when(kvClient.txn()).thenThrow(new IllegalStateException("The etcd client is broken."));
-        assertThrows(RegException.class, () -> registryCenter.compareAndRemove("/job/running/0", "instance-a"));
     }
     
     private void prepareTransaction(final boolean succeeded) {

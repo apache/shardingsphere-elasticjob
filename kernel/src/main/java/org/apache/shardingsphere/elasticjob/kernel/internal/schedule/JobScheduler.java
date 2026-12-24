@@ -281,6 +281,8 @@ public final class JobScheduler {
             StdSchedulerFactory factory = new StdSchedulerFactory();
             factory.initialize(getQuartzProps());
             result = factory.getScheduler();
+            // The executor of this scheduler, which the shutdown hook plugin reads to write the graceful shutdown node of the job instance.
+            result.getContext().put(JobShutdownHookPlugin.EXECUTOR_CONTEXT_KEY, jobExecutor);
             result.getListenerManager().addTriggerListener(schedulerFacade.newJobTriggerListener());
             result.getListenerManager().addSchedulerListener(new LastFireShutdownListener(getJobConfig().getJobName(), this::isShutdownAfterLastFire, this::shutdownAfterLastFire));
             result.getListenerManager().addSchedulerListener(new SchedulerListenerSupport() {
@@ -394,6 +396,7 @@ public final class JobScheduler {
         try {
             jobExecutor.prepareShutdown();
             // Stop the schedule controller before tearing down the registry center.
+            // The scheduler plugin writes the graceful shutdown node before the instance node is removed, see JobShutdownHookPlugin.
             jobScheduleController.shutdown(false);
             setUpFacade.tearDown();
             schedulerFacade.shutdownInstance();

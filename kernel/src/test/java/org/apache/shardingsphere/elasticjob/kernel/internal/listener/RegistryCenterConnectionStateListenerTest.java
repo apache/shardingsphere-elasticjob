@@ -133,6 +133,7 @@ class RegistryCenterConnectionStateListenerTest {
     void assertConnectionLostListenerWhenConnectionStateIsReconnected() {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@1"));
         when(shardingService.getLocalShardingItems()).thenReturn(Arrays.asList(0, 1));
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
         regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
@@ -140,7 +141,7 @@ class RegistryCenterConnectionStateListenerTest {
         inOrder.verify(instanceService).persistOnline();
         inOrder.verify(serverService).persistOnlineIfAbsent(true);
         verify(serverService, never()).isEnableServer(anyString());
-        verify(executionService).clearRunningInfoIfOwned(Arrays.asList(0, 1), "127.0.0.1@-@0");
+        verify(executionService).removeRunningNodesOwnedBy(Arrays.asList(0, 1), "127.0.0.1@-@1");
         verify(executionService, never()).clearRunningInfo(anyList());
         verify(jobScheduleController).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
@@ -161,12 +162,13 @@ class RegistryCenterConnectionStateListenerTest {
     void assertConnectionLostListenerWhenConnectionStateIsReconnectedButJobConfigurationIsRemoved() {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@1"));
         when(shardingService.getLocalShardingItems()).thenReturn(Arrays.asList(0, 1));
         when(configService.load(true)).thenThrow(new JobConfigurationException("JobConfiguration was not found."));
         regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
         verify(instanceService).persistOnline();
         verify(serverService, never()).persistOnlineIfAbsent(anyBoolean());
-        verify(executionService).clearRunningInfoIfOwned(Arrays.asList(0, 1), "127.0.0.1@-@0");
+        verify(executionService).removeRunningNodesOwnedBy(Arrays.asList(0, 1), "127.0.0.1@-@1");
         verify(executionService, never()).clearRunningInfo(anyList());
         verify(jobScheduleController).resumeJob();
         assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job"), is(OptionalLong.of(1L)));
@@ -179,7 +181,7 @@ class RegistryCenterConnectionStateListenerTest {
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         when(shardingService.getLocalShardingItems()).thenReturn(Arrays.asList(0, 1));
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
-        doThrow(new IllegalStateException("The registry center is unavailable.")).when(executionService).clearRunningInfoIfOwned(anyList(), anyString());
+        doThrow(new IllegalStateException("The registry center is unavailable.")).when(executionService).removeRunningNodesOwnedBy(anyList(), anyString());
         assertThrows(IllegalStateException.class, () -> regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED));
         // The job is resumed all the same, or it would stay paused.
         verify(jobScheduleController).resumeJob();
@@ -195,9 +197,29 @@ class RegistryCenterConnectionStateListenerTest {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
         regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
         verify(executionService, never()).clearRunningInfo(Arrays.asList(0, 1));
-        verify(executionService, never()).clearRunningInfoIfOwned(Arrays.asList(0, 1), "127.0.0.1@-@0");
+        verify(executionService, never()).removeRunningNodesOwnedBy(any(), anyString());
         verify(jobScheduleController).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertConnectionLostListenerWhenConnectionStateIsReconnectedAndJobIsShutdownMeanwhile() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        try {
+            when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+            // The job is shut down while the instance node is written, so no job instance is left which could own running nodes.
+            doAnswer(invocation -> {
+                JobRegistry.getInstance().shutdown("test_job");
+                return null;
+            }).when(instanceService).persistOnline();
+            regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+            verify(instanceService).persistOnline();
+            verify(shardingService, never()).getLocalShardingItems();
+            verify(executionService, never()).removeRunningNodesOwnedBy(any(), anyString());
+        } finally {
+            JobRegistry.getInstance().shutdown("test_job");
+        }
     }
     
     @Test
@@ -243,6 +265,6 @@ class RegistryCenterConnectionStateListenerTest {
             return null;
         }).when(instanceService).persistOnline();
         regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
-        verify(executionService, never()).clearRunningInfoIfOwned(anyList(), any());
+        verify(executionService, never()).removeRunningNodesOwnedBy(anyList(), any());
     }
 }

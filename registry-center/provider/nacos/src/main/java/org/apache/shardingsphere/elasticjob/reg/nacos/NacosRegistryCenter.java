@@ -390,26 +390,6 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     }
     
     @Override
-    public boolean compareAndRemove(final String key, final String expectedValue) {
-        if (closed) {
-            return false;
-        }
-        String normalized = normalizeKey(key);
-        if ("/".equals(normalized)) {
-            return false;
-        }
-        AtomicBoolean removed = new AtomicBoolean();
-        if (!findDocument(normalized).change(draft -> removed.set(draft.compareAndRemove(normalized, expectedValue)))) {
-            throw cannotReach(normalized);
-        }
-        // A key which is not removed is still owned by this session if this client created it, and it is removed with the session.
-        if (removed.get()) {
-            ephemeralKeys.remove(normalized);
-        }
-        return removed.get();
-    }
-    
-    @Override
     public void remove(final String key) {
         if (closed) {
             return;
@@ -432,6 +412,29 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
             log.warn("Elastic job: cannot reach nacos to remove job {}.", key);
         }
         ephemeralKeys.removeIf(each -> each.equals(key) || each.startsWith(key + "/"));
+    }
+    
+    @Override
+    public boolean removeIfEquals(final String key, final String expectedValue) {
+        if (closed) {
+            return false;
+        }
+        String normalized = normalizeKey(key);
+        AtomicBoolean matched = new AtomicBoolean();
+        // The change is applied to the newest content, and only published if that content is still the base of it, so the check and the removal are atomic.
+        if (!findDocument(normalized).change(draft -> {
+            matched.set(expectedValue.equals(draft.findValue(normalized)));
+            if (matched.get()) {
+                draft.remove(normalized);
+            }
+        })) {
+            log.warn("Elastic job: cannot reach nacos to remove key {}.", normalized);
+            return false;
+        }
+        if (matched.get()) {
+            ephemeralKeys.remove(normalized);
+        }
+        return matched.get();
     }
     
     @Override

@@ -85,16 +85,6 @@ class ZookeeperRegistryCenterCompareAndSetTest {
         }
     }
     
-    @Test
-    void assertCompareAndRemoveOnlyWhenExpectedValueMatches() {
-        zkRegCenter.persist("/cas/running", "instance-a");
-        assertFalse(zkRegCenter.compareAndRemove("/cas/running", "instance-b"));
-        assertThat(zkRegCenter.getDirectly("/cas/running"), is("instance-a"));
-        assertTrue(zkRegCenter.compareAndRemove("/cas/running", "instance-a"));
-        assertFalse(zkRegCenter.isExisted("/cas/running"));
-        assertFalse(zkRegCenter.compareAndRemove("/cas/running", "instance-a"));
-    }
-    
     private String namespacedPath(final String path) {
         return "/" + ZookeeperRegistryCenterCompareAndSetTest.class.getName() + path;
     }

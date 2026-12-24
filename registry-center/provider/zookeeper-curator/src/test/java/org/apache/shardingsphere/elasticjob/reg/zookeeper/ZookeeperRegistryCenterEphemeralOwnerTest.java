@@ -83,7 +83,7 @@ class ZookeeperRegistryCenterEphemeralOwnerTest {
         ZookeeperRegistryCenter creator = createRegistryCenter();
         ZookeeperRegistryCenter taker = createRegistryCenter();
         assertTrue(creator.compareAndSet(KEY, null, "instance-a", true));
-        assertTrue(taker.compareAndRemove(KEY, "instance-a"));
+        assertTrue(taker.removeIfEquals(KEY, "instance-a"));
         assertTrue(taker.compareAndSet(KEY, null, "instance-b", true));
         creator.close();
         assertThat(taker.getDirectly(KEY), is("instance-b"));

@@ -106,7 +106,7 @@ public final class ExecutionService {
         if (ephemeral && null != current) {
             // The removal does not have to succeed. The node which another job instance has written since it was read is kept, and the node is created below only if it is
             // absent, so it is not overwritten, and a node which is gone is created.
-            jobNodeStorage.compareAndRemoveJobNode(runningNode, current);
+            jobNodeStorage.removeJobNodeIfEquals(runningNode, current);
             current = null;
         }
         return jobNodeStorage.compareAndSetJobNode(runningNode, current, jobInstanceId, ephemeral);
@@ -123,16 +123,29 @@ public final class ExecutionService {
      * @param jobInstanceId job instance which had the sharding item running
      */
     public void releaseRunningNodeIfOwned(final int item, final String jobInstanceId) {
-        jobNodeStorage.compareAndRemoveJobNode(ShardingNode.getRunningNode(item), jobInstanceId);
+        jobNodeStorage.removeJobNodeIfEquals(ShardingNode.getRunningNode(item), jobInstanceId);
     }
     
-    // Without a job instance, the job was not registered when its sharding items began, so no running node of them was written by it.
-    private void removeRunningNodes(final ShardingContexts shardingContexts, final String jobInstanceId) {
-        if (!configService.load(true).isMonitorExecution() || null == jobInstanceId) {
-            return;
-        }
+    /**
+     * Judge whether the running node of a sharding item belongs to the job instance.
+     * 
+     * @param item sharding item
+     * @param jobInstanceId job instance ID
+     * @return whether the running node belongs to the job instance
+     */
+    public boolean isRunningOwnedBy(final int item, final String jobInstanceId) {
+        return jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getRunningNode(item)));
+    }
+    
+    /**
+     * Remove the running nodes of sharding items which still belong to the job instance.
+     * 
+     * @param items sharding items
+     * @param jobInstanceId job instance ID
+     */
+    public void removeRunningNodesOwnedBy(final Collection<Integer> items, final String jobInstanceId) {
         RuntimeException failure = null;
-        for (int each : shardingContexts.getShardingItemParameters().keySet()) {
+        for (int each : items) {
             try {
                 releaseRunningNodeIfOwned(each, jobInstanceId);
                 // CHECKSTYLE:OFF
@@ -151,6 +164,13 @@ public final class ExecutionService {
         }
     }
     
+    // Without a job instance, the job was not registered when its sharding items began, so no running node of them was written by it.
+    private void removeRunningNodes(final ShardingContexts shardingContexts, final String jobInstanceId) {
+        if (configService.load(true).isMonitorExecution() && null != jobInstanceId) {
+            removeRunningNodesOwnedBy(shardingContexts.getShardingItemParameters().keySet(), jobInstanceId);
+        }
+    }
+    
     /**
      * Clear all running info.
      */
@@ -166,18 +186,6 @@ public final class ExecutionService {
     public void clearRunningInfo(final List<Integer> items) {
         for (int each : items) {
             jobNodeStorage.removeJobNodeIfExisted(ShardingNode.getRunningNode(each));
-        }
-    }
-    
-    /**
-     * Clear running info only for items owned by the given job instance.
-     * 
-     * @param items sharding items which need to be cleared
-     * @param jobInstanceId job instance ID
-     */
-    public void clearRunningInfoIfOwned(final List<Integer> items, final String jobInstanceId) {
-        for (int each : items) {
-            releaseRunningNodeIfOwned(each, jobInstanceId);
         }
     }
     

@@ -170,18 +170,18 @@ class SingleShardingJobFacadeTest {
     void assertRegisterJobCompletedWhenFailoverDisabled() {
         ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap());
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").failover(false).build());
-        singleShardingJobFacade.registerJobCompleted(shardingContexts, "127.0.0.1@-@0");
-        verify(executionService).registerJobCompleted(eq(shardingContexts), any());
-        verify(failoverService, times(0)).updateFailoverComplete(eq(shardingContexts.getShardingItemParameters().keySet()), any());
+        singleShardingJobFacade.registerJobCompleted(shardingContexts, "127.0.0.1@-@1");
+        verify(executionService).registerJobCompleted(shardingContexts, "127.0.0.1@-@1");
+        verify(failoverService, times(0)).updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet(), "127.0.0.1@-@1");
     }
     
     @Test
     void assertRegisterJobCompletedWhenFailoverEnabled() {
         ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap());
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").failover(true).monitorExecution(true).build());
-        singleShardingJobFacade.registerJobCompleted(shardingContexts, "127.0.0.1@-@0");
-        verify(executionService).registerJobCompleted(eq(shardingContexts), any());
-        verify(failoverService).updateFailoverComplete(eq(shardingContexts.getShardingItemParameters().keySet()), any());
+        singleShardingJobFacade.registerJobCompleted(shardingContexts, "127.0.0.1@-@1");
+        verify(executionService).registerJobCompleted(shardingContexts, "127.0.0.1@-@1");
+        verify(failoverService).updateFailoverComplete(shardingContexts.getShardingItemParameters().keySet(), "127.0.0.1@-@1");
     }
     
     @Test

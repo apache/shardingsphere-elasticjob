@@ -143,6 +143,12 @@ When `monitorExecution` is `false`, the job does not write the `running` node of
 Misfire on a single job instance does not depend on the `running` node.
 If a trigger is missed because the previous execution on the same instance is still running, the sharding items are still marked as misfired and, when `misfire` is enabled, executed again after the current execution.
 
+**failover:**
+
+When a job instance goes away while one of its executions is still running, for example because it crashed, the other job instances take over the sharding items of that execution.
+Failover is at-least-once: the sharding items can be executed once more on another job instance, and the two runs can overlap, so the job has to be idempotent.
+Failover finds the sharding items to take over through their `running` nodes, so it needs `monitorExecution`, which is enabled by default. See [Failover](/en/features/failover/) for how the graceful shutdown of a job instance is handled.
+
 **maxTimeDiffSeconds:**
 
 If the time error exceeds the configured seconds, an exception will be thrown when the job starts.

@@ -194,17 +194,6 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     }
     
     @Override
-    public boolean compareAndRemove(final String key, final String expectedValue) {
-        if (!getDataMap().remove(key, expectedValue)) {
-            return false;
-        }
-        cache.remove(key);
-        ephemeralKeys.remove(key);
-        fireEvent(key, Type.DELETED, expectedValue);
-        return true;
-    }
-    
-    @Override
     public void remove(final String key) {
         if ("/".equals(key) || "".equals(key)) {
             for (String each : new ArrayList<>(getDataMap().keySet())) {
@@ -223,6 +212,18 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
         for (String each : toRemove) {
             removeSingle(each);
         }
+    }
+    
+    @Override
+    public boolean removeIfEquals(final String key, final String expectedValue) {
+        // The map removes the entry only if it still has the expected value, in one atomic operation.
+        if (!getDataMap().remove(key, expectedValue)) {
+            return false;
+        }
+        cache.remove(key);
+        ephemeralKeys.remove(key);
+        fireEvent(key, Type.DELETED, expectedValue);
+        return true;
     }
     
     private void removeSingle(final String key) {

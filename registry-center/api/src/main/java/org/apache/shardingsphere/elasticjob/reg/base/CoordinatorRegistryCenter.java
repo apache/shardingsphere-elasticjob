@@ -117,6 +117,25 @@ public interface CoordinatorRegistryCenter extends RegistryCenter {
     void addConnectionStateChangedEventListener(String key, ConnectionStateChangedEventListener listener);
     
     /**
+     * Remove data only if its value equals the expected value.
+     *
+     * <p>
+     * The value is checked and the data is removed in one operation, so data which another client has written after it was read is not removed.
+     * A registry center which compares a version of the data instead of its value, such as ZooKeeper, cannot tell data which another client has removed and written again
+     * after it was read from the data which was read, if both have the same version. So a caller which removes data written by another client does it under a lock.
+     * </p>
+     *
+     * <p>
+     * The key must not have children, and the expected value must not be {@code null}.
+     * </p>
+     *
+     * @param key key
+     * @param expectedValue value the data must have to be removed
+     * @return whether the data has been removed, which is {@code false} if the key does not exist or holds another value
+     */
+    boolean removeIfEquals(String key, String expectedValue);
+    
+    /**
      * Execute operations in transaction.
      *
      * @param transactionOperations operations
@@ -149,19 +168,10 @@ public interface CoordinatorRegistryCenter extends RegistryCenter {
      * @param value value to set
      * @param ephemeral whether a key created by this call is removed when the session of the registry center client ends. Whether the session of a key which exists
      *                  changes is up to the registry center: ZooKeeper leaves the key with the session which created it, also when another client writes it. A caller
-     *                  which needs the key to end with its own session removes it with {@link #compareAndRemove(String, String)} first
+     *                  which needs the key to end with its own session removes it with {@link #removeIfEquals(String, String)} first
      * @return whether the value is set, {@code false} if the current value is not the expected one
      */
     boolean compareAndSet(String key, String expectedValue, String value, boolean ephemeral);
-    
-    /**
-     * Remove a key only if its current value is the expected one, as one atomic step of the registry center.
-     *
-     * @param key key
-     * @param expectedValue expected current value
-     * @return whether the key is removed, {@code false} if the current value is not the expected one or the key does not exist
-     */
-    boolean compareAndRemove(String key, String expectedValue);
     
     /**
      * Remove all data listeners that have been bound to the current key.
