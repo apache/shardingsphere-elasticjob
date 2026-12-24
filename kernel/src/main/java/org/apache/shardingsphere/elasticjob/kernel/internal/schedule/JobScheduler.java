@@ -377,6 +377,7 @@ public final class JobScheduler {
         JobRegistry.getInstance().registerRegistryCenter(jobConfig.getJobName(), regCenter);
         JobRegistry.getInstance().addJobInstance(jobConfig.getJobName(), JobInstance.createLocalInstance());
         JobRegistry.getInstance().setCurrentShardingTotalCount(jobConfig.getJobName(), jobConfig.getShardingTotalCount());
+        JobRegistry.getInstance().setCurrentLabel(jobConfig.getJobName(), jobConfig.getLabel());
         setUpFacade.registerStartUpInfo(!jobConfig.isDisabled());
     }
     

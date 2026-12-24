@@ -41,6 +41,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledFuture;
 import java.util.stream.Collectors;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -67,6 +68,8 @@ class DependencyListenerManagerTest {
     private final Map<String, String> registry = new ConcurrentHashMap<>();
     
     private CoordinatorRegistryCenter regCenter;
+    
+    private JobScheduleController controller;
     
     @BeforeEach
     void setUp() {
@@ -121,7 +124,8 @@ class DependencyListenerManagerTest {
     
     // The job is registered as running, so that it is not shut down, with a mocked schedule controller.
     private void registerRunningJob() {
-        JobRegistry.getInstance().registerJob(JOB_NAME, mock(JobScheduleController.class));
+        controller = mock(JobScheduleController.class);
+        JobRegistry.getInstance().registerJob(JOB_NAME, controller);
         JobRegistry.getInstance().addJobInstance(JOB_NAME, JobInstance.createLocalInstance());
     }
     
@@ -183,6 +187,37 @@ class DependencyListenerManagerTest {
         persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
         upstreamListener.onChange(new DataChangedEvent(DataChangedEvent.Type.ADDED, new JobNodePath("upstream_job").getConfigNodePath(), "config"));
         assertNull(registry.get(UPSTREAM_MARKER));
+    }
+    
+    @Test
+    void assertChangeOfConfigurationRegistersDownstreamJobWithUpstreamJobWhileJobIsRunning() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        new DependencyListenerManager(regCenter, JOB_NAME).new JobDataListener()
+                .onChange(new DataChangedEvent(DataChangedEvent.Type.UPDATED, new JobNodePath(JOB_NAME).getConfigNodePath(), "config"));
+        assertNotNull(registry.get(UPSTREAM_MARKER));
+    }
+    
+    @Test
+    void assertRemovalOfConfigurationIsIgnored() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        new DependencyListenerManager(regCenter, JOB_NAME).new JobDataListener()
+                .onChange(new DataChangedEvent(DataChangedEvent.Type.DELETED, new JobNodePath(JOB_NAME).getConfigNodePath(), null));
+        assertNull(registry.get(UPSTREAM_MARKER));
+    }
+    
+    @Test
+    void assertChangeOfConfigurationIsIgnoredAfterJobIsShutdown() {
+        // The job is not registered, so it is shut down, while the notification of a change of its configuration may still run.
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        new DependencyListenerManager(regCenter, JOB_NAME).new JobDataListener()
+                .onChange(new DataChangedEvent(DataChangedEvent.Type.UPDATED, new JobNodePath(JOB_NAME).getConfigNodePath(), "config"));
+        assertNull(registry.get(UPSTREAM_MARKER));
+        verify(regCenter, never()).watch(anyString(), any(), any());
     }
     
     @Test
@@ -271,7 +306,6 @@ class DependencyListenerManagerTest {
         doThrow(new IllegalStateException("The registry center failed.")).when(regCenter).getDirectly(UPSTREAM_COMPLETED);
         // The check fails, so the job is not triggered by the setup, and the check is made again by the periodic synchronization.
         downstream.checkReadyShardingItems();
-        JobScheduleController controller = JobRegistry.getInstance().getJobScheduleController(JOB_NAME);
         verify(controller, never()).triggerJob();
         doAnswer(invocation -> registry.get(invocation.getArgument(0))).when(regCenter).getDirectly(UPSTREAM_COMPLETED);
         downstream.synchronizeUpstreamJobsPeriodically();
@@ -286,12 +320,55 @@ class DependencyListenerManagerTest {
         registry.put(UPSTREAM_MARKER, "generation");
         new DependencyListenerManager(regCenter, JOB_NAME).new JobDataListener()
                 .onChange(new DataChangedEvent(DataChangedEvent.Type.UPDATED, "/downstream_job/dependency/trigger", "0"));
-        JobScheduleController controller = JobRegistry.getInstance().getJobScheduleController(JOB_NAME);
         verify(controller, never()).triggerJob();
         registry.put(UPSTREAM_COMPLETED, "1");
         new DependencyListenerManager(regCenter, JOB_NAME).new JobDataListener()
                 .onChange(new DataChangedEvent(DataChangedEvent.Type.UPDATED, "/downstream_job/dependency/trigger", "1"));
         verify(controller).triggerJob();
+    }
+    
+    @Test
+    void assertTriggerIsIgnoredWhenJobIsShutdownWhileReadyShardingItemsAreChecked() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        registry.put(UPSTREAM_MARKER, "generation");
+        registry.put(UPSTREAM_COMPLETED, "1");
+        shutDownJobWhenCompletedRoundIsRead();
+        DataChangedEvent event = new DataChangedEvent(DataChangedEvent.Type.UPDATED, "/downstream_job/dependency/trigger", "1");
+        assertDoesNotThrow(() -> new DependencyListenerManager(regCenter, JOB_NAME).new JobDataListener().onChange(event));
+        assertTrue(JobRegistry.getInstance().isShutdown(JOB_NAME));
+        verify(controller, never()).triggerJob();
+    }
+    
+    @Test
+    void assertReadyShardingItemsAreNotCheckedAgainWhenJobIsShutdownWhileTheyAreChecked() throws ReflectiveOperationException {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        registry.put(UPSTREAM_MARKER, "generation");
+        registry.put(UPSTREAM_COMPLETED, "1");
+        shutDownJobWhenCompletedRoundIsRead();
+        DependencyListenerManager downstream = new DependencyListenerManager(regCenter, JOB_NAME);
+        downstream.checkReadyShardingItems();
+        assertTrue(JobRegistry.getInstance().isShutdown(JOB_NAME));
+        verify(controller, never()).triggerJob();
+        // Nothing failed, so the check is not recorded as pending, and the periodic synchronization has nothing to check again for the job which is shut down.
+        assertFalse(isReadyShardingItemsPending(downstream));
+    }
+    
+    // The job is shut down while the completed rounds of its upstream job are read, after it has been checked.
+    private void shutDownJobWhenCompletedRoundIsRead() {
+        doAnswer(invocation -> {
+            JobRegistry.getInstance().shutdown(JOB_NAME);
+            return registry.get(UPSTREAM_COMPLETED);
+        }).when(regCenter).getDirectly(UPSTREAM_COMPLETED);
+    }
+    
+    private boolean isReadyShardingItemsPending(final DependencyListenerManager manager) throws ReflectiveOperationException {
+        Field field = DependencyListenerManager.class.getDeclaredField("readyShardingItemsPending");
+        field.setAccessible(true);
+        return (boolean) field.get(manager);
     }
     
     @Test

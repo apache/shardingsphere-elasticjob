@@ -33,8 +33,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.OptionalLong;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -43,6 +45,8 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -202,6 +206,21 @@ class ShutdownListenerManagerTest {
         JobRegistry.getInstance().shutdown("test_job");
         getShutdownConfirmation().run();
         verify(instanceService, times(0)).isLocalJobInstanceExisted();
+        verify(schedulerFacade, times(0)).shutdownInstance();
+    }
+    
+    @Test
+    void assertRemoveLocalInstancePathWhenJobIsShutdownAfterItWasChecked() {
+        // The job is shut down between the check of the job and the read of its schedule controller, so the registry has no schedule controller for a job which it reports as running.
+        JobRegistry jobRegistry = mock(JobRegistry.class);
+        when(jobRegistry.isShutdown("test_job")).thenReturn(false);
+        when(jobRegistry.getJobInstance("test_job")).thenReturn(new JobInstance("127.0.0.1@-@0"));
+        when(jobRegistry.findAvailableRegistryCenterConnectionVersion("test_job")).thenReturn(OptionalLong.of(1L));
+        try (MockedStatic<JobRegistry> mocked = mockStatic(JobRegistry.class)) {
+            mocked.when(JobRegistry::getInstance).thenReturn(jobRegistry);
+            assertDoesNotThrow(this::removeLocalInstance);
+        }
+        verifyNoInteractions(confirmationScheduler);
         verify(schedulerFacade, times(0)).shutdownInstance();
     }
     

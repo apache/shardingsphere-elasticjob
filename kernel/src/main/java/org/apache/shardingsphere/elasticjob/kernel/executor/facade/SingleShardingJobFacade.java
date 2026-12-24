@@ -122,7 +122,7 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
             return;
         }
         Integer nextIndex = null;
-        List<JobInstance> availJobInst = instanceService.getAvailableJobInstances();
+        List<JobInstance> availJobInst = getEligibleJobInstances(jobConfig.getLabel());
         for (int i = 0; i < availJobInst.size(); i++) {
             JobInstance temp = availJobInst.get(i);
             if (temp.getServerIp().equals(jobInst.getServerIp())) {
@@ -139,6 +139,15 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
             log.debug("job name: {}, next index: {}, sharding total count: {}",
                     jobConfig.getJobName(), nextIndex, jobConfig.getShardingTotalCount());
         }
+    }
+    
+    private List<JobInstance> getEligibleJobInstances(final String jobLabel) {
+        return instanceService.getAvailableJobInstances().stream().filter(each -> each.isEligibleFor(jobLabel)).collect(Collectors.toList());
+    }
+    
+    // The job instance which is next in turn may not run the job any more, so nobody would run it if its server IP was waited for.
+    private boolean isNotEligibleServerIp(final String serverIp, final String jobLabel) {
+        return !JobInstance.isBlankLabel(jobLabel) && getEligibleJobInstances(jobLabel).stream().noneMatch(each -> serverIp.equals(each.getServerIp()));
     }
     
     /**
@@ -167,12 +176,12 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
             shardingItems = shardingService.getLocalShardingItems();
         } else {
             nextJobInstIP = jobNodeStorage.getJobNodeDataDirectly("next-job-instance-ip");
-            if (StringUtils.isBlank(nextJobInstIP)) {
+            if (StringUtils.isBlank(nextJobInstIP) || isNotEligibleServerIp(nextJobInstIP, jobConfig.getLabel())) {
                 shardingService.shardingIfNecessary();
                 shardingItems = shardingService.getLocalShardingItems();
             } else {
                 JobInstance jobInst = JobRegistry.getInstance().getJobInstance(jobConfig.getJobName());
-                shardingItems = nextJobInstIP.equals(jobInst.getServerIp()) ? Collections.singletonList(0) : new ArrayList<>();
+                shardingItems = nextJobInstIP.equals(jobInst.getServerIp()) && jobInst.isEligibleFor(jobConfig.getLabel()) ? Collections.singletonList(0) : new ArrayList<>();
             }
         }
         if (log.isDebugEnabled()) {
