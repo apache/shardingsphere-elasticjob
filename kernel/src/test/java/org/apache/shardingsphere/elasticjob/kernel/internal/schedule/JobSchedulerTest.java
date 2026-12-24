@@ -162,6 +162,32 @@ class JobSchedulerTest {
     }
     
     @Test
+    void assertNewInstanceRegistersLabelOfJobConfiguration() {
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("label_job", 1).label("gray").build();
+        lenient().when(regCenter.get("/label_job/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
+        // The server status is written by compare-and-set, which succeeds unless a test stubs a conflict.
+        lenient().when(regCenter.compareAndSet(anyString(), any(), any())).thenReturn(true);
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, jobConfig);
+        try {
+            assertThat(JobRegistry.getInstance().getCurrentLabel("label_job"), is("gray"));
+        } finally {
+            jobScheduler.shutdown();
+        }
+        assertThat(JobRegistry.getInstance().getCurrentLabel("label_job"), is(""));
+    }
+    
+    @Test
+    void assertNewInstanceRegistersLabelOfJobConfigurationInRegistryCenter() {
+        stubStoredJobConfiguration(JobConfiguration.newBuilder("stored_label_job", 1).label("gray").build());
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, JobConfiguration.newBuilder("stored_label_job", 1).label("blue").build());
+        try {
+            assertThat(JobRegistry.getInstance().getCurrentLabel("stored_label_job"), is("gray"));
+        } finally {
+            jobScheduler.shutdown();
+        }
+    }
+    
+    @Test
     void assertKeepListenersBoundByNewSchedulerWhenOldSchedulerIsShutDown() {
         stubJobConfiguration("shutdown_job");
         stubJobConfiguration("other_shutdown_job");
@@ -234,6 +260,50 @@ class JobSchedulerTest {
         } finally {
             oldScheduler.shutdown();
         }
+    }
+    
+    @Test
+    void assertRestoreLabelOfOldSchedulerWhenNewSchedulerFailsToStart() {
+        JobConfiguration grayJobConfig = JobConfiguration.newBuilder("restore_label_job", 1).label("gray").build();
+        stubStoredJobConfiguration(grayJobConfig);
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        // The new scheduler fails when it starts its first listener, which is after it has registered the label of its job configuration. The stub is set up before
+        // the old scheduler is created, as the scheduler calls the registry center from its own threads.
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, grayJobConfig);
+        failNextWatch.set(true);
+        try {
+            JobConfiguration blueJobConfig = JobConfiguration.newBuilder("restore_label_job", 1).label("blue").overwrite(true).build();
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, blueJobConfig));
+            // The label of the scheduler which failed is not kept, so the old scheduler, which is the current one of the job again, still has its own label.
+            assertThat(JobRegistry.getInstance().getJobScheduleController("restore_label_job"), is(oldScheduler.getJobScheduleController()));
+            assertThat(JobRegistry.getInstance().getCurrentLabel("restore_label_job"), is("gray"));
+        } finally {
+            oldScheduler.shutdown();
+        }
+        assertThat(JobRegistry.getInstance().getCurrentLabel("restore_label_job"), is(""));
+    }
+    
+    @Test
+    void assertReleaseLabelWhenSchedulerWithoutOldSchedulerFailsToStart() {
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("release_label_job", 1).label("gray").build();
+        stubStoredJobConfiguration(jobConfig);
+        AtomicBoolean failNextWatch = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, jobConfig));
+        // No scheduler of the job is left, so nothing of the failed one stays registered.
+        assertNull(JobRegistry.getInstance().getJobScheduleController("release_label_job"));
+        assertThat(JobRegistry.getInstance().getCurrentLabel("release_label_job"), is(""));
     }
     
     @Test
@@ -1562,5 +1632,16 @@ class JobSchedulerTest {
             }
         }
         return result;
+    }
+    
+    // A job configuration which is saved in the registry center is kept by the job scheduler instead of the one it is created with, unless that one overwrites it.
+    private void stubStoredJobConfiguration(final JobConfiguration storedJobConfig) {
+        String configPath = "/" + storedJobConfig.getJobName() + "/config";
+        String yaml = YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(storedJobConfig));
+        lenient().when(regCenter.isExisted(configPath)).thenReturn(true);
+        lenient().when(regCenter.getDirectly(configPath)).thenReturn(yaml);
+        lenient().when(regCenter.get(configPath)).thenReturn(yaml);
+        // The server status is written by compare-and-set, which succeeds unless a test stubs a conflict.
+        lenient().when(regCenter.compareAndSet(anyString(), any(), any())).thenReturn(true);
     }
 }

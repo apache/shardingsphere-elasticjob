@@ -55,6 +55,8 @@ public final class JobRegistry {
     
     private final Map<String, Integer> currentShardingTotalCountMap = new ConcurrentHashMap<>();
     
+    private final Map<String, String> currentLabelMap = new ConcurrentHashMap<>();
+    
     private final Map<String, RegistryCenterConnectionState> regCenterConnectionStateMap = new ConcurrentHashMap<>();
     
     private final Set<String> connectionStateListenerJobs = ConcurrentHashMap.newKeySet();
@@ -167,7 +169,7 @@ public final class JobRegistry {
      */
     StartUpState snapshotStartUpState(final String jobName) {
         try (JobLock ignored = acquireJobLock(jobName)) {
-            return new StartUpState(regCenterMap.get(jobName), jobInstanceMap.get(jobName), currentShardingTotalCountMap.get(jobName));
+            return new StartUpState(regCenterMap.get(jobName), jobInstanceMap.get(jobName), currentShardingTotalCountMap.get(jobName), currentLabelMap.get(jobName));
         }
     }
     
@@ -176,7 +178,7 @@ public final class JobRegistry {
      *
      * <p>The failed scheduler is not returned, so it is marked as superseded and must not stay registered, otherwise the scheduler it replaces would no longer be
      * the current one of the job. If the job had no scheduler before, it has none again. The registry state written by the failed scheduler is restored as well,
-     * so the scheduler it replaces keeps the sharding total count and the instance of the job, or the registry state is released as a shutdown releases it when
+     * so the scheduler it replaces keeps the sharding total count, the label and the instance of the job, or the registry state is released as a shutdown releases it when
      * there is no such scheduler. Nothing is restored when a newer scheduler of the job has registered meanwhile, as it keeps the registry state of the job. When
      * the job has been shut down meanwhile, nothing is registered, and the registry state written by the failed scheduler is released.</p>
      *
@@ -219,6 +221,7 @@ public final class JobRegistry {
         }
         restoreValue(jobInstanceMap, jobName, previousStartUpState.jobInstance);
         restoreValue(currentShardingTotalCountMap, jobName, previousStartUpState.currentShardingTotalCount);
+        restoreValue(currentLabelMap, jobName, previousStartUpState.currentLabel);
         // Evicting the cache can notify listeners, and a listener can create a new scheduler of the job, so the eviction is the last step.
         if (null != releasedRegCenter) {
             releasedRegCenter.evictCacheData("/" + jobName);
@@ -311,6 +314,26 @@ public final class JobRegistry {
      */
     public void setCurrentShardingTotalCount(final String jobName, final int currentShardingTotalCount) {
         currentShardingTotalCountMap.put(jobName, currentShardingTotalCount);
+    }
+    
+    /**
+     * Get label of the job which running on current job server.
+     *
+     * @param jobName job name
+     * @return label of the job, which is empty if the job has no label
+     */
+    public String getCurrentLabel(final String jobName) {
+        return currentLabelMap.getOrDefault(jobName, "");
+    }
+    
+    /**
+     * Set label of the job which running on current job server.
+     *
+     * @param jobName job name
+     * @param currentLabel label of the job, which is empty or null if the job has no label
+     */
+    public void setCurrentLabel(final String jobName, final String currentLabel) {
+        currentLabelMap.put(jobName, null == currentLabel ? "" : currentLabel);
     }
     
     /**
@@ -453,6 +476,7 @@ public final class JobRegistry {
             jobInstanceMap.remove(jobName);
             jobRunningMap.remove(jobName);
             currentShardingTotalCountMap.remove(jobName);
+            currentLabelMap.remove(jobName);
             regCenterConnectionStateMap.remove(jobName);
             connectionStateListenerJobs.remove(jobName);
         }
@@ -480,8 +504,10 @@ public final class JobRegistry {
         
         private final Integer currentShardingTotalCount;
         
+        private final String currentLabel;
+        
         static StartUpState empty() {
-            return new StartUpState(null, null, null);
+            return new StartUpState(null, null, null, null);
         }
     }
     

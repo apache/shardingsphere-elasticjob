@@ -200,8 +200,14 @@ public @interface ElasticJobConfiguration {
     
     /**
      * Job label.
+     * 
+     * <p>
+     * A job with a label only runs on the job instances which have the label in their instance labels,
+     * which are set by the system property {@code elasticjob.instance.labels} or the environment variable {@code ELASTICJOB_INSTANCE_LABELS}.
+     * A job without a label runs on every job instance.
+     * </p>
      *
-     * @return label
+     * @return label, which is a single label
      */
     String label() default "";
     

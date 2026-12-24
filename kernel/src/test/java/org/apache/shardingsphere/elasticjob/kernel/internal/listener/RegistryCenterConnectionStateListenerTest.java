@@ -43,6 +43,7 @@ import java.util.OptionalLong;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -174,6 +175,27 @@ class RegistryCenterConnectionStateListenerTest {
         regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
         verify(jobScheduleController, times(0)).pauseJob();
         verify(jobScheduleController, times(0)).resumeJob();
+    }
+    
+    @Test
+    void assertConnectionStateIsIgnoredWhenJobIsShutdownAfterItWasChecked() {
+        // The job is shut down between the check of the job and the read of its schedule controller, so the registry has no schedule controller for a job which it reports as running.
+        JobRegistry jobRegistry = mock(JobRegistry.class);
+        when(jobRegistry.isShutdown("test_job")).thenReturn(false);
+        // The job lock is not held, so the effects of the state are delivered at once.
+        doAnswer(invocation -> {
+            invocation.<Runnable>getArgument(1).run();
+            return null;
+        }).when(jobRegistry).deliverWhenJobLockReleased(eq("test_job"), any(Runnable.class));
+        try (MockedStatic<JobRegistry> mocked = mockStatic(JobRegistry.class)) {
+            mocked.when(JobRegistry::getInstance).thenReturn(jobRegistry);
+            assertDoesNotThrow(() -> regCenterConnectionStateListener.onStateChanged(null, State.UNAVAILABLE));
+            assertDoesNotThrow(() -> regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED));
+        }
+        // The state is recorded at once, as it is the state of the connection, and no effect is delivered to a job which has no schedule controller any more.
+        verify(jobRegistry).markRegistryCenterUnavailable("test_job");
+        verify(jobRegistry).markRegistryCenterReconnected("test_job");
+        verify(instanceService, never()).persistOnline();
     }
     
     @Test

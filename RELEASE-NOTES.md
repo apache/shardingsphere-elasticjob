@@ -7,6 +7,7 @@
 1. Kernel: `AbstractDistributeOnceElasticJobListener` throws an `IllegalArgumentException` for a timeout of 0 or less, which meant no time limit before, pass `Long.MAX_VALUE` instead. A listener registered through SPI which still passes such a value fails the loading of every job listener type, the built-in ones included - [#2580](https://github.com/apache/shardingsphere-elasticjob/pull/2580)
 1. Spring Boot Starter: Rename `ZookeeperProperties` to `RegistryCenterProperties`, the registry center type is selected by the new `elasticjob.reg-center.type` property - [#2554](https://github.com/apache/shardingsphere-elasticjob/pull/2554)
 1. Bootstrap: Adds the abstract method `JobBootstrap#remove`, which shuts a job down and removes its data from the registry center - [#2600](https://github.com/apache/shardingsphere-elasticjob/pull/2600)
+1. Kernel: A job with a `label` only runs on the job instances which have the label in `elasticjob.instance.labels`, so a job which already has a `label` now runs only on the job instances carrying it - [#2388](https://github.com/apache/shardingsphere-elasticjob/issues/2388)
 1. Kernel: Adds the `maxWaitMillis` option, which bounds how long the sharding and leader election wait loops block, to `JobConfiguration` and to the YAML, Spring Boot, Spring Namespace and annotation configurations - [#2546](https://github.com/apache/shardingsphere-elasticjob/pull/2546)
 1. Registry Center: Removes `getRawClient` and `getRawCache` from the registry center API, `elasticjob-kernel` depends on `elasticjob-registry-center-api` instead of the ZooKeeper registry center, and a project that uses the kernel, an executor or tracing without `elasticjob-bootstrap` has to add a registry center provider itself - [#2596](https://github.com/apache/shardingsphere-elasticjob/pull/2596)
 1. Bootstrap: `OneOffJobBootstrap(regCenter, elasticJob)`, which reads the job configuration from `@ElasticJobConfiguration`, throws `IllegalArgumentException` for a job with a `cron` or a `fixedRateMillis`, like the other constructors - [#2598](https://github.com/apache/shardingsphere-elasticjob/pull/2598)
@@ -38,6 +39,7 @@
 
 ### Bug Fixes
 
+1. Kernel: Fixes the issue that a job instance which goes online while the leader is sharding is not assigned sharding items until the next change, because the sharding result removes the sharding flag which the change would have set. The same holds for a job instance which goes offline, and for a change of the sharding total count or of the label. The leader now shards again at once if they changed while it sharded - [#2830](https://github.com/apache/shardingsphere-elasticjob/issues/2830)
 1. Kernel: Fixes the issue that shutting down a job scheduler also shuts down a new scheduler of the same job which is created while the old one is shutting down - [#2639](https://github.com/apache/shardingsphere-elasticjob/issues/2639)
 1. Tracing: Fixes the issue that the status events of a job with many sharding items cannot be written, the sharding items in the task ID are written as ranges - [#2579](https://github.com/apache/shardingsphere-elasticjob/pull/2579)
 1. Kernel: Fixes the issue that the distributed once listener loops forever when the registration is not confirmed by the registry center - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
@@ -78,7 +80,11 @@
 1. Spring: Fixes the issue that the job listener types separated by a comma and a space, such as `job-listener-types="A, B"`, are not matched - [#2603](https://github.com/apache/shardingsphere-elasticjob/pull/2603)
 1. Registry Center: Fixes the issue that the ephemeral nodes of the etcd registry center expire after 30 seconds, they live as long as the session now, whose timeout is the new option `sessionTimeoutMilliseconds` - [#2601](https://github.com/apache/shardingsphere-elasticjob/pull/2601)
 1. Registry Center: Fixes the issue that a restarted job instance is not registered in the ZooKeeper registry center, so that the job stays offline, when the session of its previous instance expires, or another client writes the same node, while it registers - [#1913](https://github.com/apache/shardingsphere-elasticjob/issues/1913)
+1. Kernel: Fixes the issue that the trigger, reschedule, sharding, dependency, shutdown, failover and connection state listeners of a job throw a `NullPointerException` when the job is shut down while they handle an event, for example the trigger of a one-off job which is shut down right after it - [#2834](https://github.com/apache/shardingsphere-elasticjob/issues/2834)
+1. Kernel: Fixes the issue that a change of the configuration of a job which is shut down registers it as a downstream job again - [#2835](https://github.com/apache/shardingsphere-elasticjob/issues/2835)
 1. Spring: Fixes the issue that `@ElasticJobScan` skips bootstrap registration when the job bean is already registered by component scanning - [#2559](https://github.com/apache/shardingsphere-elasticjob/pull/2559)
+1. Kernel: Fixes the issue that the completed round of a sharding item which returns after its job was shut down is not counted, so the jobs which depend on it may miss the round - [#2831](https://github.com/apache/shardingsphere-elasticjob/issues/2831)
+1. Kernel: Fixes the issue that the nodes of a job are removed from etcd when one of its sharding items returns after the job was shut down - [#2833](https://github.com/apache/shardingsphere-elasticjob/issues/2833)
 
 ## 3.0.5
 

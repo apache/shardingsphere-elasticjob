@@ -84,6 +84,33 @@ class JobRegistryTest {
     }
     
     @Test
+    void assertGetCurrentLabelIfNull() {
+        assertThat(JobRegistry.getInstance().getCurrentLabel("job_without_current_label"), is(""));
+    }
+    
+    @Test
+    void assertGetCurrentLabelIfNotNull() {
+        JobRegistry.getInstance().setCurrentLabel("job_with_current_label", "gray");
+        assertThat(JobRegistry.getInstance().getCurrentLabel("job_with_current_label"), is("gray"));
+        JobRegistry.getInstance().shutdown("job_with_current_label");
+    }
+    
+    @Test
+    void assertSetCurrentLabelWithNull() {
+        JobRegistry.getInstance().setCurrentLabel("job_with_null_current_label", "gray");
+        JobRegistry.getInstance().setCurrentLabel("job_with_null_current_label", null);
+        assertThat(JobRegistry.getInstance().getCurrentLabel("job_with_null_current_label"), is(""));
+        JobRegistry.getInstance().shutdown("job_with_null_current_label");
+    }
+    
+    @Test
+    void assertShutdownWithCurrentLabel() {
+        JobRegistry.getInstance().setCurrentLabel("job_for_shutdown_current_label", "gray");
+        JobRegistry.getInstance().shutdown("job_for_shutdown_current_label");
+        assertThat(JobRegistry.getInstance().getCurrentLabel("job_for_shutdown_current_label"), is(""));
+    }
+    
+    @Test
     void assertFindAvailableRegistryCenterConnectionVersionIfNull() {
         assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job_for_reg_center_connection_null"), is(OptionalLong.of(0L)));
     }
