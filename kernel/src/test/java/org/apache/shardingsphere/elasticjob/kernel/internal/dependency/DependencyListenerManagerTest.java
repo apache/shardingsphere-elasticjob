@@ -190,6 +190,37 @@ class DependencyListenerManagerTest {
     }
     
     @Test
+    void assertChangeOfConfigurationRegistersDownstreamJobWithUpstreamJobWhileJobIsRunning() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        new DependencyListenerManager(regCenter, JOB_NAME).new JobDataListener()
+                .onChange(new DataChangedEvent(DataChangedEvent.Type.UPDATED, new JobNodePath(JOB_NAME).getConfigNodePath(), "config"));
+        assertNotNull(registry.get(UPSTREAM_MARKER));
+    }
+    
+    @Test
+    void assertRemovalOfConfigurationIsIgnored() {
+        registerRunningJob();
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        new DependencyListenerManager(regCenter, JOB_NAME).new JobDataListener()
+                .onChange(new DataChangedEvent(DataChangedEvent.Type.DELETED, new JobNodePath(JOB_NAME).getConfigNodePath(), null));
+        assertNull(registry.get(UPSTREAM_MARKER));
+    }
+    
+    @Test
+    void assertChangeOfConfigurationIsIgnoredAfterJobIsShutdown() {
+        // The job is not registered, so it is shut down, while the notification of a change of its configuration may still run.
+        persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
+        persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());
+        new DependencyListenerManager(regCenter, JOB_NAME).new JobDataListener()
+                .onChange(new DataChangedEvent(DataChangedEvent.Type.UPDATED, new JobNodePath(JOB_NAME).getConfigNodePath(), "config"));
+        assertNull(registry.get(UPSTREAM_MARKER));
+        verify(regCenter, never()).watch(anyString(), any(), any());
+    }
+    
+    @Test
     void assertUpstreamJobsAreKeptWhileConfigurationCannotBeRead() {
         persistConfig(JobConfiguration.newBuilder("upstream_job", 1).build());
         persistConfig(JobConfiguration.newBuilder(JOB_NAME, 1).dependsOn("upstream_job").build());

@@ -221,7 +221,7 @@ public final class DependencyListenerManager extends AbstractListenerManager {
             String path = event.getKey();
             if (dependencyNode.isTriggerPath(path)) {
                 onTrigger(event);
-            } else if (configPath.equals(path) && Type.DELETED != event.getType()) {
+            } else if (configPath.equals(path) && Type.DELETED != event.getType() && !JobRegistry.getInstance().isShutdown(jobName)) {
                 synchronizeUpstreamJobs();
             }
         }
