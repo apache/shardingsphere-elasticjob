@@ -95,4 +95,29 @@ class ShardingServiceLeaderChangeTest {
         assertFalse(shardingService.isNeedSharding());
         assertThat(shardingService.getShardingItems(LOCAL_JOB_INSTANCE.getJobInstanceId()), is(Arrays.asList(0, 1, 2)));
     }
+    
+    @Test
+    void assertShardingOnlyToJobInstancesWithJobLabelByInstanceElectedWhileWaitingForLeaderWhichHasGone() throws InterruptedException {
+        JobInstance grayJobInstance = new JobInstance(LOCAL_JOB_INSTANCE.getJobInstanceId(), "gray", "127.0.0.1");
+        JobRegistry.getInstance().addJobInstance(JOB_NAME, grayJobInstance);
+        new ConfigurationService(regCenter, JOB_NAME).setUpJobConfiguration("TestJob", JobConfiguration.newBuilder(JOB_NAME, 3).label("gray").overwrite(true).build());
+        regCenter.persist(jobNodePath.getFullPath("servers/127.0.0.3"), ServerStatus.ENABLED.name());
+        regCenter.persistEphemeral(jobNodePath.getFullPath("instances/" + grayJobInstance.getJobInstanceId()), YamlEngine.marshal(grayJobInstance));
+        JobInstance blueJobInstance = new JobInstance("127.0.0.3@-@3", "blue", "127.0.0.3");
+        regCenter.persistEphemeral(jobNodePath.getFullPath("instances/" + blueJobInstance.getJobInstanceId()), YamlEngine.marshal(blueJobInstance));
+        Thread worker = new Thread(shardingService::shardingIfNecessary);
+        worker.setDaemon(true);
+        worker.start();
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> Thread.State.TIMED_WAITING == worker.getState());
+        regCenter.remove(jobNodePath.getFullPath("instances/" + LEADER_JOB_INSTANCE.getJobInstanceId()));
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        regCenter.remove(jobNodePath.getFullPath("leader/election"));
+        worker.join(TimeUnit.SECONDS.toMillis(10L));
+        assertFalse(worker.isAlive());
+        assertFalse(shardingService.isNeedSharding());
+        // The sharding nodes are read directly, because getShardingItems returns nothing for a job instance which cannot run the job, whether it is assigned an item or not.
+        for (int i = 0; i < 3; i++) {
+            assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i))), is(grayJobInstance.getJobInstanceId()));
+        }
+    }
 }

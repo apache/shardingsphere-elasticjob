@@ -23,6 +23,7 @@ import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.management.ManagementFactory;
@@ -35,9 +36,21 @@ import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.CoreMatchers.startsWith;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.matchesPattern;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JobInstanceTest {
+    
+    // The characters are not written as escape sequences, which the code style does not allow.
+    // Guava, which splits the labels of a job instance, and Java disagree about some of them, see the tests of the whitespace around the labels.
+    private static final String NO_BREAK_SPACE = "" + (char) 0x00A0;
+    
+    private static final String FIGURE_SPACE = "" + (char) 0x2007;
+    
+    private static final String NARROW_NO_BREAK_SPACE = "" + (char) 0x202F;
+    
+    private static final String ZERO_WIDTH_SPACE = "" + (char) 0x200B;
     
     @AfterEach
     void tearDown() {
@@ -103,6 +116,117 @@ class JobInstanceTest {
     void assertNewJobInstanceWithoutLoadingLabels() {
         System.setProperty(JobInstance.INSTANCE_LABELS, "zone-a");
         assertNull(new JobInstance().getLabels());
+    }
+    
+    @Test
+    void assertHasLabel() {
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@0", "zone-a,gpu", "127.0.0.1");
+        assertTrue(jobInstance.hasLabel("zone-a"));
+        assertTrue(jobInstance.hasLabel("gpu"));
+        assertFalse(jobInstance.hasLabel("zone"));
+        assertFalse(jobInstance.hasLabel("zone-a,gpu"));
+        assertFalse(jobInstance.hasLabel("ZONE-A"));
+    }
+    
+    @Test
+    void assertHasLabelIgnoresBlanksAroundLabels() {
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@0", " zone-a , ,gpu ", "127.0.0.1");
+        assertTrue(jobInstance.hasLabel(" zone-a "));
+        assertTrue(jobInstance.hasLabel("gpu"));
+        assertFalse(jobInstance.hasLabel("zone-a gpu"));
+    }
+    
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "\t", " , "})
+    void assertHasLabelWithBlankLabel(final String label) {
+        assertFalse(new JobInstance("127.0.0.1@-@0", " ,zone-a, ", "127.0.0.1").hasLabel(label));
+    }
+    
+    @Test
+    void assertHasLabelWithoutLabels() {
+        assertFalse(new JobInstance("127.0.0.1@-@0").hasLabel("zone-a"));
+        assertFalse(new JobInstance("127.0.0.1@-@0", "", "127.0.0.1").hasLabel("zone-a"));
+    }
+    
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "\t"})
+    void assertIsEligibleForJobWithoutLabel(final String jobLabel) {
+        assertTrue(new JobInstance("127.0.0.1@-@0").isEligibleFor(jobLabel));
+        assertTrue(new JobInstance("127.0.0.1@-@0", "zone-a", "127.0.0.1").isEligibleFor(jobLabel));
+    }
+    
+    @Test
+    void assertIsEligibleForJobWithLabel() {
+        JobInstance jobInstance = new JobInstance("127.0.0.1@-@0", "zone-a,gpu", "127.0.0.1");
+        assertTrue(jobInstance.isEligibleFor("gpu"));
+        assertTrue(jobInstance.isEligibleFor(" zone-a "));
+        assertFalse(jobInstance.isEligibleFor("zone-b"));
+        assertFalse(jobInstance.isEligibleFor("Gpu"));
+        assertFalse(new JobInstance("127.0.0.1@-@0").isEligibleFor("zone-a"));
+    }
+    
+    @ParameterizedTest(name = "U+{0}")
+    @ValueSource(strings = {"00A0", "2007", "202F", "0085", "3000"})
+    void assertLabelsWithWhitespaceAroundThemMatchTheSameOnBothSides(final String codePoint) {
+        assertLabelsWithWhitespaceAroundThemMatch(toCharacter(codePoint));
+        assertLabelsWithWhitespaceAroundThemMatch(" " + toCharacter(codePoint) + " ");
+    }
+    
+    private void assertLabelsWithWhitespaceAroundThemMatch(final String whitespace) {
+        assertTrue(new JobInstance("127.0.0.1@-@0", "gray" + whitespace + ",blue", "127.0.0.1").isEligibleFor("gray"));
+        assertTrue(new JobInstance("127.0.0.1@-@0", "gray,blue", "127.0.0.1").isEligibleFor("gray" + whitespace));
+        assertTrue(new JobInstance("127.0.0.1@-@0", whitespace + "gray", "127.0.0.1").isEligibleFor(whitespace + "gray" + whitespace));
+        assertFalse(new JobInstance("127.0.0.1@-@0", "gray", "127.0.0.1").isEligibleFor("blue" + whitespace));
+        assertFalse(new JobInstance("127.0.0.1@-@0", "gray" + whitespace + "blue", "127.0.0.1").isEligibleFor("gray"));
+    }
+    
+    @ParameterizedTest(name = "U+{0}")
+    @ValueSource(strings = {"00A0", "2007", "202F", "0085", "3000"})
+    void assertJobLabelOfWhitespaceIsBlank(final String codePoint) {
+        assertJobLabelIsBlank(toCharacter(codePoint));
+        assertJobLabelIsBlank(" " + toCharacter(codePoint) + " ");
+    }
+    
+    private void assertJobLabelIsBlank(final String jobLabel) {
+        assertTrue(JobInstance.isBlankLabel(jobLabel));
+        assertTrue(new JobInstance("127.0.0.1@-@0").isEligibleFor(jobLabel));
+        assertTrue(new JobInstance("127.0.0.1@-@0", "gray", "127.0.0.1").isEligibleFor(jobLabel));
+        assertFalse(new JobInstance("127.0.0.1@-@0", "gray", "127.0.0.1").hasLabel(jobLabel));
+    }
+    
+    private String toCharacter(final String codePoint) {
+        return String.valueOf((char) Integer.parseInt(codePoint, 16));
+    }
+    
+    @Test
+    void assertNormalizeLabel() {
+        assertThat(JobInstance.normalizeLabel("gray"), is("gray"));
+        assertThat(JobInstance.normalizeLabel(" \t" + NO_BREAK_SPACE + "gray" + FIGURE_SPACE + " " + NARROW_NO_BREAK_SPACE), is("gray"));
+        assertThat(JobInstance.normalizeLabel("zone a"), is("zone a"));
+        assertThat(JobInstance.normalizeLabel(null), is(""));
+        assertThat(JobInstance.normalizeLabel(""), is(""));
+        assertThat(JobInstance.normalizeLabel(" " + NO_BREAK_SPACE + " "), is(""));
+    }
+    
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "\t", NO_BREAK_SPACE})
+    void assertIsBlankLabel(final String label) {
+        assertTrue(JobInstance.isBlankLabel(label));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"gray", " gray ", "a", ",", ZERO_WIDTH_SPACE})
+    void assertIsNotBlankLabel(final String label) {
+        assertFalse(JobInstance.isBlankLabel(label));
+    }
+    
+    @Test
+    void assertCreateLocalInstanceNormalizesLabelsWithNonBreakingSpace() {
+        System.setProperty(JobInstance.INSTANCE_LABELS, NO_BREAK_SPACE + "gray" + NO_BREAK_SPACE + ", " + FIGURE_SPACE + "blue," + NARROW_NO_BREAK_SPACE);
+        assertThat(JobInstance.createLocalInstance().getLabels(), is("gray,blue"));
     }
     
     @Test

@@ -66,7 +66,7 @@ Include IP and port, multiple addresses are separated by commas.
 | props                             | Properties |                | Job properties                                                                      |
 | disabled                          | boolean    | false          | Enable or disable start the job                                                     |
 | overwrite                         | boolean    | false          | Enable or disable local configuration override registry center configuration        |
-| label                             | String     |                | Job label, not used for scheduling at present                                       |
+| label                             | String     |                | Job label, the job only runs on the job instances which have the label              |
 | staticSharding                    | boolean    | false          | Keep the sharding result once the job has been sharded                              |
 | maxWaitMillis                     | long       | 60000          | Maximum time in milliseconds that the sharding and leader election wait loops block before giving up |
 | shutdownAfterLastFire             | boolean    | false          | Shut down the job on the local instance after its CRON expression has fired for the last time |
@@ -166,7 +166,16 @@ If the value is `true`, local configuration override registry center configurati
 
 **label:**
 
-The label is saved with the job configuration in the registry center. It is not used for scheduling or sharding at present.
+A job with a label only runs on the job instances which have this label in their `elasticjob.instance.labels`, and a job without a label runs on every job instance.
+The label is a single label, so it must not contain a comma: a label such as `gray,blue` is not a list of two labels, no job instance has it, and the leader logs a warning that no job instance has the label.
+It is compared with the labels of the job instance exactly and case-sensitively, and the blanks around it are ignored.
+The job instances which do not have the label get no sharding item and do not take over failed sharding items, but they stay online and can still be the leader.
+If no job instance has the label, the job does not run, and a warning is logged. The job runs again at its next fire after a job instance with the label is online.
+
+The label is saved with the job configuration in the registry center. Changing it while the job is running triggers resharding, even if `staticSharding` is enabled. Only the job configuration of a job instance with `overwrite` set to `true` replaces the label which is saved in the registry center.
+It is useful for a gray release, see [Deploy Guide](/en/user-manual/operation/deploy-guide) for an example.
+
+Upgrade note: a job which already has a label ignored it in earlier versions. Now it only runs on the job instances which have the label, so start the job instances with the label or remove the label of the job before upgrading.
 
 **staticSharding:**
 
@@ -175,7 +184,7 @@ From then on, job instances going online or offline and the reconcile task no lo
 so instances that start later get no sharding items, and the sharding items of an instance that goes offline are not given to other instances.
 If that instance goes offline while running its sharding items, failover can run those items once more on another instance, which requires both `failover` and `monitorExecution`.
 After that, the items are not executed until an instance with the same job instance ID, made of the IP address and the process ID, is online again, or until the job is resharded.
-A change of `shardingTotalCount` still triggers resharding.
+A change of `shardingTotalCount` or `label` still triggers resharding.
 
 **maxWaitMillis:**
 
