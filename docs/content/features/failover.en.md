@@ -57,7 +57,7 @@ So the idempotence of the job itself is a prerequisite to ensure the correctness
 
 When a job instance shuts down gracefully while it is still executing sharding items, the other job instances do not take those items over for as long as the job instance is alive.
 The resharding, which waits for running sharding items as it does for any other job instance (see `maxWaitMillis` in the [configuration](/en/user-manual/configuration/)), assigns them again once they have returned, or once the wait is over.
-If a job instance is assigned one of them while it is still running, the job instance skips its execution of the job as a whole, not only that sharding item, as it does for any running sharding item when `monitorExecution` is enabled.
+If a job instance is assigned a sharding item which is still running, it skips its execution of the job as a whole, not only that sharding item, as it does for any running sharding item when `monitorExecution` is enabled.
 If the job instance ends before they return, failover takes them over.
 The sharding items which the job instance has not started yet are taken over as usual.
 
