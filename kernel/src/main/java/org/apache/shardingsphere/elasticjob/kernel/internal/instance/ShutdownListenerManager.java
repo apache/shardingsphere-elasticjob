@@ -21,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.AbstractListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerNotifierManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.SchedulerFacade;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
@@ -120,7 +121,9 @@ public final class ShutdownListenerManager extends AbstractListenerManager {
             }
             // Take the connection version before checking whether the job is paused, so that a connection change after this point is noticed by the confirmation.
             OptionalLong connectionVersion = JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName);
-            if (connectionVersion.isPresent() && !JobRegistry.getInstance().getJobScheduleController(jobName).isPaused()) {
+            // The job may be shut down after it is checked, and then it has no schedule controller any more.
+            JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
+            if (connectionVersion.isPresent() && null != jobScheduleController && !jobScheduleController.isPaused()) {
                 scheduleShutdownConfirmation(connectionVersion.getAsLong());
             }
         }

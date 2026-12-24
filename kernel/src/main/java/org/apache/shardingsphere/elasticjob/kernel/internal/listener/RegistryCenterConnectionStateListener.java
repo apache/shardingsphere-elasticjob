@@ -61,7 +61,11 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         if (JobRegistry.getInstance().isShutdown(jobName)) {
             return;
         }
+        // The job may be shut down after it is checked, and then it has no schedule controller any more.
         JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
+        if (null == jobScheduleController) {
+            return;
+        }
         if (State.UNAVAILABLE == newState) {
             JobRegistry.getInstance().markRegistryCenterUnavailable(jobName);
             jobScheduleController.pauseJob();

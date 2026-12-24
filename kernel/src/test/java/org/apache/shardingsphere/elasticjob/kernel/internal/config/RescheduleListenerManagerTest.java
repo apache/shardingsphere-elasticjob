@@ -37,12 +37,15 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class RescheduleListenerManagerTest {
@@ -127,6 +130,23 @@ class RescheduleListenerManagerTest {
         assertThat(actual.getFixedRateMillis(), is(0L));
         assertFalse(actual.isSchedule());
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertCronSettingChangedJobListenerWhenJobIsShutdownWhileConfigurationIsParsed() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        DataChangedEvent event = mock(DataChangedEvent.class);
+        when(event.getKey()).thenReturn("/test_job/config");
+        when(event.getType()).thenReturn(DataChangedEvent.Type.UPDATED);
+        // The job is shut down when the value is read, which is the first thing which the listener does after it has checked the job.
+        when(event.getValue()).thenAnswer(invocation -> {
+            JobRegistry.getInstance().shutdown("test_job");
+            return YamlConstants.getJobYaml();
+        });
+        assertDoesNotThrow(() -> rescheduleListenerManager.new CronSettingAndJobEventChangedJobListener().onChange(event));
+        verify(jobScheduleController, times(0)).rescheduleJob(any());
     }
     
     private JobConfiguration captureRescheduledJobConfiguration() {

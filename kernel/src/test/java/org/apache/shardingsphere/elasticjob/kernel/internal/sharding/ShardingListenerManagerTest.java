@@ -209,6 +209,42 @@ class ShardingListenerManagerTest {
     }
     
     @Test
+    void assertListenServersChangedJobListenerWhenIsStaticShardingButShardingItemsAreNotAssigned() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).staticSharding(true).build());
+        when(regCenter.getChildrenKeys("/test_job/sharding")).thenReturn(Lists.newArrayList());
+        shardingListenerManager.new ListenServersChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/servers/127.0.0.1", ""));
+        verify(shardingService).setReshardingFlag();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertListenServersChangedJobListenerWhenJobIsShutdownWhileConfigurationIsLoaded() {
+        registerJobWhichIsShutdownWhenConfigurationIsLoaded();
+        shardingListenerManager.new ListenServersChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/servers/127.0.0.1", ""));
+        verify(shardingService, times(0)).setReshardingFlag();
+    }
+    
+    @Test
+    void assertCronChangedAfterFinishedJobListenerWhenJobIsShutdownWhileConfigurationIsLoaded() {
+        registerJobWhichIsShutdownWhenConfigurationIsLoaded();
+        shardingListenerManager.new CronChangedAfterFinishedJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/config", ""));
+        verify(shardingService, times(0)).hasObsoleteFinishedInstance();
+        verify(shardingService, times(0)).setReshardingFlag();
+    }
+    
+    // The job is shut down while its configuration is loaded, after it has been checked, so the registry has no registry center for it any more.
+    private void registerJobWhichIsShutdownWhenConfigurationIsLoaded() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenAnswer(invocation -> {
+            JobRegistry.getInstance().shutdown("test_job");
+            return JobConfiguration.newBuilder("test_job", 1).staticSharding(true).build();
+        });
+    }
+    
+    @Test
     void assertCronChangedAfterFinishedJobListenerWhenFinishedInstanceIsObsolete() {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);

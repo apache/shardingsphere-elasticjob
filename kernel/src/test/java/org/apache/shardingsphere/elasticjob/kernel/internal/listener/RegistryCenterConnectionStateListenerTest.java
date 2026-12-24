@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Arrays;
@@ -42,11 +43,14 @@ import java.util.OptionalLong;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -167,6 +171,21 @@ class RegistryCenterConnectionStateListenerTest {
         regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
         verify(jobScheduleController, times(0)).pauseJob();
         verify(jobScheduleController, times(0)).resumeJob();
+    }
+    
+    @Test
+    void assertConnectionStateIsIgnoredWhenJobIsShutdownAfterItWasChecked() {
+        // The job is shut down between the check of the job and the read of its schedule controller, so the registry has no schedule controller for a job which it reports as running.
+        JobRegistry jobRegistry = mock(JobRegistry.class);
+        when(jobRegistry.isShutdown("test_job")).thenReturn(false);
+        try (MockedStatic<JobRegistry> mocked = mockStatic(JobRegistry.class)) {
+            mocked.when(JobRegistry::getInstance).thenReturn(jobRegistry);
+            assertDoesNotThrow(() -> regCenterConnectionStateListener.onStateChanged(null, State.UNAVAILABLE));
+            assertDoesNotThrow(() -> regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED));
+        }
+        verify(jobRegistry, never()).markRegistryCenterUnavailable(anyString());
+        verify(jobRegistry, never()).markRegistryCenterReconnected(anyString());
+        verify(instanceService, never()).persistOnline();
     }
     
     @Test

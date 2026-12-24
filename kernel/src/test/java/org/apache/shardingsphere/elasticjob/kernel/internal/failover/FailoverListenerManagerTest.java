@@ -33,6 +33,7 @@ import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent.Type;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -91,6 +92,11 @@ class FailoverListenerManagerTest {
         ReflectionUtils.setFieldValue(failoverListenerManager, "instanceNode", instanceNode);
     }
     
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
     @Test
     void assertStart() {
         failoverListenerManager.start();
@@ -138,9 +144,27 @@ class FailoverListenerManagerTest {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        when(instanceNode.isInstancePath("/test_job/instances/127.0.0.1@-@0")).thenReturn(true);
+        when(instanceNode.getInstanceFullPath()).thenReturn("/test_job/instances");
         failoverListenerManager.new JobCrashedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@0", ""));
+        verifyNoInteractions(shardingService);
         verify(failoverService, times(0)).failoverIfNecessary();
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertJobCrashedJobListenerWhenJobIsShutdownWhileConfigurationIsLoaded() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenAnswer(invocation -> {
+            JobRegistry.getInstance().shutdown("test_job");
+            return JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build();
+        });
+        when(instanceNode.isInstancePath("/test_job/instances/127.0.0.1@-@1")).thenReturn(true);
+        when(instanceNode.getInstanceFullPath()).thenReturn("/test_job/instances");
+        failoverListenerManager.new JobCrashedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@1", ""));
+        verifyNoInteractions(shardingService);
+        verify(failoverService, times(0)).failoverIfNecessary();
     }
     
     @Test

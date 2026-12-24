@@ -52,10 +52,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -383,6 +385,46 @@ class ShardingServiceTest {
         when(jobNodeStorage.getJobNodeData("instances/127.0.0.1@-@0")).thenReturn("jobInstanceId: 127.0.0.1@-@0\nserverIp: 127.0.0.1\n");
         assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 2)));
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertGetLocalShardingItemsWhenJobIsShutdownWhileServerIsChecked() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(serverService.isAvailableServer("127.0.0.1")).thenAnswer(invocation -> {
+            JobRegistry.getInstance().shutdown("test_job");
+            return true;
+        });
+        // The shutdown of the job removes its instance node.
+        String jobInstanceData = "jobInstanceId: 127.0.0.1@-@0\nserverIp: 127.0.0.1\n";
+        when(jobNodeStorage.getJobNodeData("instances/127.0.0.1@-@0")).thenAnswer(invocation -> JobRegistry.getInstance().isShutdown("test_job") ? null : jobInstanceData);
+        assertThat(shardingService.getLocalShardingItems(), is(Collections.<Integer>emptyList()));
+        assertTrue(JobRegistry.getInstance().isShutdown("test_job"));
+    }
+    
+    @Test
+    void assertGetShardingItemsWhenJobInstanceIsRemoved() {
+        when(jobNodeStorage.getJobNodeData("instances/127.0.0.1@-@0")).thenReturn(null);
+        assertThat(shardingService.getShardingItems("127.0.0.1@-@0"), is(Collections.<Integer>emptyList()));
+        verifyNoInteractions(serverService);
+    }
+    
+    @Test
+    void assertGetShardingItemsWhenDataOfJobInstanceIsEmpty() {
+        when(jobNodeStorage.getJobNodeData("instances/127.0.0.1@-@0")).thenReturn("");
+        assertThat(shardingService.getShardingItems("127.0.0.1@-@0"), is(Collections.<Integer>emptyList()));
+        verifyNoInteractions(serverService);
+    }
+    
+    @Test
+    void assertGetLocalShardingItemsWhenJobIsShutdownAfterItWasChecked() {
+        JobRegistry jobRegistry = mock(JobRegistry.class);
+        when(jobRegistry.isShutdown("test_job")).thenReturn(false);
+        try (MockedStatic<JobRegistry> mocked = mockStatic(JobRegistry.class)) {
+            mocked.when(JobRegistry::getInstance).thenReturn(jobRegistry);
+            assertThat(shardingService.getLocalShardingItems(), is(Collections.<Integer>emptyList()));
+        }
+        verifyNoInteractions(serverService);
     }
     
     @Test
