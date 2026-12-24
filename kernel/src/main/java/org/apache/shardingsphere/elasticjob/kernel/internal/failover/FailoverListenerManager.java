@@ -103,8 +103,9 @@ public final class FailoverListenerManager extends AbstractListenerManager {
         }
     }
     
-    // A job instance which cannot run the job flags the items of a job instance which is gone, whether it crashed or shut down gracefully, but does not take them over, and it may do so before a job instance
-    // which can run the job has looked at them. So a job instance which can run the job takes flagged items over when it comes online, and after it has looked at the items of a job instance which is gone.
+    // A job instance which cannot run the job flags the items of a job instance which is gone, whether it crashed or shut down gracefully, but does not take them over.
+    // It may do so before a job instance which can run the job has looked at them. So a job instance which can run the job takes flagged items over when it comes online,
+    // and after it has looked at the items of a job instance which is gone.
     private void failoverIfNecessaryForLabelledJob() {
         if (isLabelled()) {
             failoverService.failoverIfNecessary();
