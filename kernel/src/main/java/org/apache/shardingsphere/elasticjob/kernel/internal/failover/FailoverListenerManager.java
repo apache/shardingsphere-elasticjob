@@ -128,7 +128,9 @@ public final class FailoverListenerManager extends AbstractListenerManager {
         }
         Set<String> registeredJobInstanceIds = instanceService.getRegisteredJobInstanceIds();
         for (String each : failoverService.getOwnerJobInstanceIds()) {
-            if (!each.equals(localJobInstance.getJobInstanceId()) && !registeredJobInstanceIds.contains(each)) {
+            // A job instance may come online after the registered ones were read, while the others are looked at. So it is looked at again before it is failed over,
+            // as the listener does.
+            if (!each.equals(localJobInstance.getJobInstanceId()) && !registeredJobInstanceIds.contains(each) && !instanceService.isJobInstanceOnline(each)) {
                 failoverCrashedInstance(each);
             }
         }

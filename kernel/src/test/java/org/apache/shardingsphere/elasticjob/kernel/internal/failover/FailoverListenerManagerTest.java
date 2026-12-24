@@ -645,6 +645,24 @@ class FailoverListenerManagerTest {
     }
     
     @Test
+    void assertReplayChangesKeepsInstanceWhichComesOnlineAfterRegisteredInstancesWereRead() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        when(instanceService.getRegisteredJobInstanceIds()).thenReturn(Collections.singleton("127.0.0.1@-@0"));
+        when(failoverService.getOwnerJobInstanceIds()).thenReturn(new LinkedHashSet<>(Arrays.asList("127.0.0.1@-@0", "127.0.0.1@-@1", "127.0.0.1@-@2")));
+        // The instance 1 registered its node after the registered instances were read, the instance 2 is gone.
+        when(instanceService.isJobInstanceOnline("127.0.0.1@-@1")).thenReturn(true);
+        when(shardingService.getCrashedShardingItems("127.0.0.1@-@2")).thenReturn(Collections.singletonList(1));
+        failoverListenerManager.replayChanges();
+        verify(failoverService).setCrashedFailoverFlag(1, "127.0.0.1@-@2");
+        verify(failoverService, times(1)).setCrashedFailoverFlag(anyInt(), anyString());
+        verify(failoverService, never()).getFailoveringItems("127.0.0.1@-@1");
+        verify(shardingService, never()).getCrashedShardingItems("127.0.0.1@-@1");
+        verify(instanceService, never()).getGracefulShutdownItems("127.0.0.1@-@1");
+    }
+    
+    @Test
     void assertReplayChangesKeepsItemsWhichInstanceStillExecutesOnGracefulShutdown() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
