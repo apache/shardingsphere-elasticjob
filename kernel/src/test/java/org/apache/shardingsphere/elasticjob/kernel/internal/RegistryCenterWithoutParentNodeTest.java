@@ -172,11 +172,34 @@ class RegistryCenterWithoutParentNodeTest {
         JobRegistry.getInstance().registerRegistryCenter(JOB_NAME, regCenter);
         JobRegistry.getInstance().registerJob(JOB_NAME, new JobScheduleController(scheduler, JobBuilder.newJob(LiteJob.class).withIdentity(JOB_NAME).build(), JOB_NAME));
         JobRegistry.getInstance().addJobInstance(JOB_NAME, new JobInstance("127.0.0.1@-@1", null, "127.0.0.1"));
+        regCenter.persist("/" + JOB_NAME + "/sharding/1/running", "127.0.0.1@-@0");
         FailoverService failoverService = new FailoverService(regCenter, JOB_NAME);
-        failoverService.setCrashedFailoverFlag(1);
+        failoverService.setCrashedFailoverFlag(1, "127.0.0.1@-@0");
         failoverService.failoverIfNecessary();
         assertThat(regCenter.get("/" + JOB_NAME + "/sharding/1/failover"), is("127.0.0.1@-@1"));
         verify(scheduler).scheduleJob(any(JobDetail.class), any(Trigger.class));
+    }
+    
+    @Test
+    void assertSetCrashedFailoverFlagKeepsItemTakenOverByOtherInstance() {
+        regCenter.persist("/" + JOB_NAME + "/sharding/1/running", "127.0.0.1@-@2");
+        new FailoverService(regCenter, JOB_NAME).setCrashedFailoverFlag(1, "127.0.0.1@-@0");
+        assertNull(regCenter.get("/" + JOB_NAME + "/leader/failover/items/1"));
+        assertThat(regCenter.get("/" + JOB_NAME + "/sharding/1/running"), is("127.0.0.1@-@2"));
+    }
+    
+    @Test
+    void assertRemoveRunningNodeOwnedByKeepsItemTakenOverByOtherInstance() {
+        regCenter.persist("/" + JOB_NAME + "/sharding/1/running", "127.0.0.1@-@2");
+        new FailoverService(regCenter, JOB_NAME).removeRunningNodeOwnedBy(1, "127.0.0.1@-@0");
+        assertThat(regCenter.get("/" + JOB_NAME + "/sharding/1/running"), is("127.0.0.1@-@2"));
+    }
+    
+    @Test
+    void assertRemoveRunningNodeOwnedByCrashedInstance() {
+        regCenter.persist("/" + JOB_NAME + "/sharding/1/running", "127.0.0.1@-@0");
+        new FailoverService(regCenter, JOB_NAME).removeRunningNodeOwnedBy(1, "127.0.0.1@-@0");
+        assertFalse(regCenter.isExisted("/" + JOB_NAME + "/sharding/1/running"));
     }
     
     @Test

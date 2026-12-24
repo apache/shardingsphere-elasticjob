@@ -548,6 +548,8 @@ public final class JobScheduler {
         scheduler.getContext().put(JobShutdownHookPlugin.REG_CENTER_CONTEXT_KEY, regCenter);
         // The plugin takes the name of the job from the context, as the name of the Quartz scheduler has a unique suffix.
         scheduler.getContext().put(JobShutdownHookPlugin.JOB_NAME_CONTEXT_KEY, getJobConfig().getJobName());
+        // The plugin reads the executor of this scheduler to write the graceful shutdown node of the job instance.
+        scheduler.getContext().put(JobShutdownHookPlugin.EXECUTOR_CONTEXT_KEY, jobExecutor);
         scheduler.getListenerManager().addTriggerListener(schedulerFacade.newJobTriggerListener(this::isCurrent, this::recordVetoedExecution));
         scheduler.getListenerManager().addSchedulerListener(new LastFireShutdownListener(getJobConfig().getJobName(), this::isShutdownAfterLastFire, this::shutdownAfterLastFire));
         scheduler.getListenerManager().addSchedulerListener(new SchedulerListenerSupport() {
@@ -665,6 +667,7 @@ public final class JobScheduler {
             }
             // The schedule controller is shut down before the job lock is taken, as its shutdown waits for the Quartz shutdown plugins, which take the job lock
             // while the controller lock is held. Taking the job lock first would reverse that order and could deadlock.
+            // The plugin writes the graceful shutdown node before it removes the instance node, see JobShutdownHookPlugin.
             jobScheduleController.shutdown(false);
             try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobConfig.getJobName())) {
                 // Tear down the registry center after the schedule controller is stopped.

@@ -28,6 +28,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeS
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.TestDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.base.LeaderExecutionCallback;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
@@ -1054,12 +1055,16 @@ class JobSchedulerTest {
         lenient().when(regCenter.getChildrenKeys("/failover_job/instances")).thenAnswer(invocation -> new ArrayList<>(registeredJobInstanceIds));
         lenient().when(regCenter.getChildrenKeys("/failover_job/sharding")).thenReturn(Collections.singletonList("0"));
         lenient().when(regCenter.getDirectly("/failover_job/sharding/0/instance")).thenReturn(crashedJobInstanceId);
+        // The sharding item is running on the crashed job instance, as its running node says.
+        lenient().when(regCenter.getDirectly("/failover_job/sharding/0/running")).thenReturn(crashedJobInstanceId);
         Set<String> existingNodes = new HashSet<>(Arrays.asList("/failover_job", "/failover_job/sharding/0/running"));
         lenient().when(regCenter.isExisted(anyString())).thenAnswer(invocation -> existingNodes.contains(invocation.getArgument(0)));
-        doAnswer(invocation -> {
-            existingNodes.remove(invocation.getArgument(0));
+        // The crashed items are flagged, and their running nodes removed, under the latch of the failover, and only if the nodes belong to the crashed job instance.
+        lenient().doAnswer(invocation -> {
+            invocation.<LeaderExecutionCallback>getArgument(1).execute();
             return null;
-        }).when(regCenter).remove(anyString());
+        }).when(regCenter).executeInLeader(eq("/failover_job/leader/failover/latch"), any());
+        when(regCenter.removeIfEquals(anyString(), anyString())).thenAnswer(invocation -> existingNodes.remove(invocation.<String>getArgument(0)));
         AtomicBoolean failNextWatch = new AtomicBoolean();
         AtomicBoolean failed = new AtomicBoolean();
         doAnswer(invocation -> {
@@ -1081,7 +1086,7 @@ class JobSchedulerTest {
             assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, failoverConfiguration));
             // The restored scheduler fails over the sharding item of the crashed job instance, as the listener would have done on the removal of its node.
             verify(regCenter).persist("/failover_job/leader/failover/items/0", "");
-            verify(regCenter).remove("/failover_job/sharding/0/running");
+            verify(regCenter).removeIfEquals("/failover_job/sharding/0/running", crashedJobInstanceId);
         } finally {
             oldScheduler.shutdown();
         }

@@ -21,6 +21,7 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
@@ -52,6 +53,11 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
      * Key of the scheduler context which holds the name of the job of this scheduler.
      */
     public static final String JOB_NAME_CONTEXT_KEY = "elasticjob.job.name";
+    
+    /**
+     * Key of the scheduler context which holds the executor of the job of this scheduler.
+     */
+    public static final String EXECUTOR_CONTEXT_KEY = "elasticjob.executor";
     
     @Getter(AccessLevel.NONE)
     private Scheduler scheduler;
@@ -111,6 +117,7 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
             if (null == regCenter) {
                 return;
             }
+            persistGracefulShutdown(regCenter, jobName);
             // Each removal is tried on its own, so that a failing one does not keep the other from running.
             try {
                 LeaderService leaderService = new LeaderService(regCenter, jobName);
@@ -136,6 +143,33 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
                 // CHECKSTYLE:ON
                 log.error("Failed to remove the instance of job '{}' from the registry center.", jobName, ex);
             }
+        }
+    }
+    
+    // The graceful shutdown node lists the sharding items which this scheduler still processes. It is written before the instance node is removed, from the
+    // executor of this scheduler, so that it is written both when the job is shut down by shutdown() and when the JVM is terminated.
+    // A failure to write it must not stop the removal of the instance, which then means a takeover of the items which are still running, as before.
+    // The write is skipped while the connection to the registry center is unavailable: the registry center client retries the write for a long time then, which would delay
+    // the removal of the leader and of the instance, and the instance node of an unreachable instance is removed with its session anyway.
+    private void persistGracefulShutdown(final CoordinatorRegistryCenter regCenter, final String jobName) {
+        try {
+            if (null == JobRegistry.getInstance().getJobInstance(jobName)) {
+                // The node is keyed by the job instance ID, which does not exist, so the node is not written.
+                log.warn("Job '{}' has no job instance, the graceful shutdown node is not written.", jobName);
+                return;
+            }
+            if (!JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName).isPresent()) {
+                log.warn("The registry center of job '{}' is unavailable, the graceful shutdown node is not written.", jobName);
+                return;
+            }
+            Object executor = scheduler.getContext().get(EXECUTOR_CONTEXT_KEY);
+            if (executor instanceof ElasticJobExecutor) {
+                new InstanceService(regCenter, jobName).persistGracefulShutdown(((ElasticJobExecutor) executor).getProcessingItems());
+            }
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException | SchedulerException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to persist the graceful shutdown of job '{}', its sharding items which are still executing may be taken over by another instance.", jobName, ex);
         }
     }
     

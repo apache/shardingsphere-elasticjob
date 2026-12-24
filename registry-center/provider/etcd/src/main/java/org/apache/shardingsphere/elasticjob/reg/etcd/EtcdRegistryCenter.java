@@ -400,6 +400,23 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     }
     
     @Override
+    public boolean removeIfEquals(final String key, final String expectedValue) {
+        try {
+            ByteSequence keyBytes = toByteSequence(key);
+            // The comparison and the deletion are one transaction, which fails if the value has been changed since it was read.
+            return kvClient.txn()
+                    .If(new Cmp(keyBytes, Cmp.Op.EQUAL, CmpTarget.value(toByteSequence(expectedValue))))
+                    .Then(Op.delete(keyBytes, DeleteOption.DEFAULT))
+                    .commit().get().isSucceeded();
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            RegExceptionHandler.handleException(ex);
+            return false;
+        }
+    }
+    
+    @Override
     public long getRegistryCenterTime(final String key) {
         try {
             persist(key, "");

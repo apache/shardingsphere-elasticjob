@@ -25,6 +25,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
@@ -97,10 +98,12 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         }
     }
     
-    // While the job is running on this instance, its running nodes belong to the sharding items it is executing, so they are kept.
+    // While the job is running on this instance, its running nodes belong to the sharding items it is executing, so they are kept. Otherwise the running nodes
+    // of the local sharding items are cleared, but only those which still belong to this instance, as another instance may have taken an item over.
     private void clearRunningInfoOfIdleJob() {
-        if (!JobRegistry.getInstance().isJobRunning(jobName)) {
-            executionService.clearRunningInfo(shardingService.getLocalShardingItems());
+        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+        if (null != jobInstance && !JobRegistry.getInstance().isJobRunning(jobName)) {
+            executionService.removeRunningNodesOwnedBy(shardingService.getLocalShardingItems(), jobInstance.getJobInstanceId());
         }
     }
     

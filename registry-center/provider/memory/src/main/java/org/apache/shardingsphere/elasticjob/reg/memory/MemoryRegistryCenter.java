@@ -199,6 +199,18 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
         }
     }
     
+    @Override
+    public boolean removeIfEquals(final String key, final String expectedValue) {
+        // The map removes the entry only if it still has the expected value, in one atomic operation.
+        if (!getDataMap().remove(key, expectedValue)) {
+            return false;
+        }
+        cache.remove(key);
+        ephemeralKeys.remove(key);
+        fireEvent(key, Type.DELETED, expectedValue);
+        return true;
+    }
+    
     private void removeSingle(final String key) {
         String removed = getDataMap().remove(key);
         if (null == removed) {
