@@ -26,6 +26,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceSer
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.LiteJob;
+import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.listener.AbstractDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.reg.memory.MemoryConfiguration;
@@ -172,6 +173,7 @@ class RegistryCenterWithoutParentNodeTest {
         JobRegistry.getInstance().registerRegistryCenter(JOB_NAME, regCenter);
         JobRegistry.getInstance().registerJob(JOB_NAME, new JobScheduleController(scheduler, JobBuilder.newJob(LiteJob.class).withIdentity(JOB_NAME).build(), JOB_NAME));
         JobRegistry.getInstance().addJobInstance(JOB_NAME, new JobInstance("127.0.0.1@-@1", null, "127.0.0.1"));
+        new ServerService(regCenter, JOB_NAME).persistOnline(true);
         FailoverService failoverService = new FailoverService(regCenter, JOB_NAME);
         failoverService.setCrashedFailoverFlag(1);
         failoverService.failoverIfNecessary();
