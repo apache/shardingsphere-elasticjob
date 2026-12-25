@@ -90,7 +90,9 @@ class DynamicShardingInstanceOfflineE2ETest extends BaseE2ETest {
     }
     
     private void joinOtherInstance() {
-        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> getRegistryCenter().isExisted(getJobPath("sharding/" + ITEM + "/fence")));
+        // The sharding creates the fences before it adds the instance nodes and removes the sharding flag in one transaction, so it is done when the sharding flag is gone.
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> getRegistryCenter().isExisted(getJobPath("sharding/" + ITEM + "/fence"))
+                && !getRegistryCenter().isExisted(getJobPath("leader/sharding/necessary")));
         getRegistryCenter().persist(getJobPath("servers/" + OTHER_SERVER_IP), "ENABLED");
         getRegistryCenter().persist(getJobPath("instances/" + OTHER_INSTANCE_ID), "jobInstanceId: " + OTHER_INSTANCE_ID + "\nserverIp: " + OTHER_SERVER_IP + "\n");
         // The reshard which the other instance causes assigns items to both instances, so wait until the other instance holds one of them.

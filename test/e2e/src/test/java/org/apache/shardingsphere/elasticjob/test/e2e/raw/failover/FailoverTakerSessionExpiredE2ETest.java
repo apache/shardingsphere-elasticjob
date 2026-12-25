@@ -59,8 +59,9 @@ class FailoverTakerSessionExpiredE2ETest extends BaseE2ETest {
     @Test
     void assertItemTakenOverWithoutReconciliationWhenTakerSessionExpires() {
         final String localInstanceId = JobRegistry.getInstance().getJobInstance(getJobName()).getJobInstanceId();
+        // The sharding creates the fences before it adds the instance nodes and removes the sharding flag in one transaction, so it is done when the sharding flag is gone.
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> getRegistryCenter().isExisted(getJobPath(fencePath(FAILED_OVER_ITEM)))
-                && getRegistryCenter().isExisted(getJobPath("leader/sharding/fencing-token")));
+                && getRegistryCenter().isExisted(getJobPath("leader/sharding/fencing-token")) && !getRegistryCenter().isExisted(getJobPath("leader/sharding/necessary")));
         // The owner of the item has crashed, and the taker has claimed the failover of the item as the failover of a job does: the fence, the failover node
         // which is ephemeral to the session of the taker, and the failovering node.
         getRegistryCenter().update(getJobPath("sharding/" + FAILED_OVER_ITEM + "/instance"), OWNER_INSTANCE_ID);

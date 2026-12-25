@@ -128,8 +128,13 @@ class ShardingServiceTest {
         // Each sharding increases the fencing token, whatever else the test reads from the job node storage.
         lenient().when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN)).thenReturn(null);
         lenient().when(jobNodeStorage.compareAndSetJobNode(eq(ShardingNode.FENCING_TOKEN), any(), any(), eq(false))).thenReturn(true);
-        // Each sharding creates the fence of the sharding items it assigns, which it has removed before.
-        lenient().when(jobNodeStorage.compareAndSetJobNode(argThat(node -> null != node && node.endsWith("/fence")), isNull(), anyString(), eq(false))).thenReturn(true);
+        // Each sharding creates the fence of the sharding items it assigns, which it has removed before, and reads them back as it has created them.
+        Map<String, String> fences = new HashMap<>();
+        lenient().when(jobNodeStorage.compareAndSetJobNode(argThat(node -> null != node && node.endsWith("/fence")), isNull(), anyString(), eq(false))).thenAnswer(invocation -> {
+            fences.put(invocation.getArgument(0), invocation.getArgument(2));
+            return true;
+        });
+        lenient().when(jobNodeStorage.getJobNodeDataDirectly(argThat(node -> null != node && node.endsWith("/fence")))).thenAnswer(invocation -> fences.get(invocation.<String>getArgument(0)));
     }
     
     @Test
@@ -462,8 +467,10 @@ class ShardingServiceTest {
         assertThat(warnings, is(Collections.singletonList("Job 'test_job' is not sharded now, as the fence of sharding item '1' could not be created. It is sharded again at its next fire.")));
         verifyFencesCreated("1:127.0.0.1@-@0", 0, 1);
         verify(jobNodeStorage, never()).compareAndSetJobNode(eq("sharding/2/fence"), any(), any(), eq(false));
-        // The transaction adds the instance nodes and removes the sharding flag, so none of it happens, and the next fire shards again.
+        // The transaction adds the instance nodes and removes the sharding flag, so none of it happens, and the next fire shards again. The sharding flag is set again, as the sharding
+        // result which has created that fence may have removed it.
         verify(jobNodeStorage, never()).executeInTransactionStrict(any(List.class));
+        verify(jobNodeStorage).createJobNodeIfNeeded("leader/sharding/necessary");
         verify(jobNodeStorage).removeJobNodeIfExisted(ShardingNode.PROCESSING);
     }
     
@@ -486,6 +493,109 @@ class ShardingServiceTest {
     }
     
     @Test
+    void assertShardingAgainWhenFenceIsClaimedWhileSharding() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").monitorExecution(false).build());
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
+        // A failover has claimed sharding item 1 after its fence was created, which the first sharding finds out when it reads the fences back. The second one finds them as it created them.
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/fence")).thenReturn("2:127.0.0.2@-@0", "1:127.0.0.1@-@0");
+        shardingService.shardingIfNecessary();
+        verify(jobNodeStorage, times(2)).executeInTransactionStrict(any(List.class));
+        verify(jobNodeStorage, times(1)).createJobNodeIfNeeded("leader/sharding/necessary");
+        verify(jobNodeStorage, times(2)).fillEphemeralJobNode(ShardingNode.PROCESSING, "");
+        verify(jobNodeStorage, times(1)).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+    }
+    
+    @Test
+    void assertShardingAgainStopsWhenFenceIsWrittenByOtherAndLeaderIsLost() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true, false);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").monitorExecution(false).build());
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/fence")).thenReturn("2:127.0.0.2@-@0");
+        shardingService.shardingIfNecessary();
+        // The sharding flag is set again for the new leader, which has written the fence.
+        verify(jobNodeStorage, times(1)).executeInTransactionStrict(any(List.class));
+        verify(jobNodeStorage, times(1)).createJobNodeIfNeeded("leader/sharding/necessary");
+        verify(jobNodeStorage, times(1)).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+    }
+    
+    @Test
+    void assertShardingStopsShardingAgainAfterMaximumRoundsWhenFenceIsWrittenByOtherEachTime() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").monitorExecution(false).build());
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/fence")).thenReturn("9:127.0.0.9@-@0");
+        List<String> warnings = collectWarnings(shardingService::shardingIfNecessary);
+        assertThat(warnings.size(), is(1));
+        assertTrue(warnings.get(0).contains("is not sharded again at once"));
+        assertTrue(warnings.get(0).contains("the fences of its sharding items have been written by another sharding or by a failover"));
+        verify(jobNodeStorage, times(3)).executeInTransactionStrict(any(List.class));
+        // The sharding flag is set after each round, also after the last one, which leaves the sharding to the next fire.
+        verify(jobNodeStorage, times(3)).createJobNodeIfNeeded("leader/sharding/necessary");
+        verify(jobNodeStorage, times(1)).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+    }
+    
+    // Two leaders shard at the same time, as one of them has lost the election and has not noticed it. The registry center is modelled by its nodes, and a transaction adds its
+    // nodes over the ones which exist. The new leader writes its whole sharding result after the first one has created its fences and before it has added its instance nodes, so
+    // that the fences are the ones of the new leader, and the instance nodes the ones of the first one. The first one finds that out, and sets the sharding flag, which the new
+    // leader has removed, so that the job is sharded again, as no job instance would run a sharding item whose fence and whose instance node name different job instances.
+    @Test
+    void assertShardingFlagIsSetAgainWhenOtherLeaderWritesShardingResultWhileSharding() {
+        Map<String, String> nodes = new HashMap<>();
+        nodes.put(ShardingNode.NECESSARY, "");
+        AtomicBoolean otherLeaderSharding = new AtomicBoolean();
+        JobInstance first = new JobInstance("127.0.0.1@-@0");
+        JobInstance second = new JobInstance("127.0.0.2@-@0");
+        // The new leader reads the job instances in another order, which gives another sharding result for the same job instances.
+        when(instanceService.getAvailableJobInstances()).thenAnswer(invocation -> otherLeaderSharding.get() ? Arrays.asList(second, first) : Arrays.asList(first, second));
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true, true, false);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").monitorExecution(false).build());
+        when(jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.ROOT)).thenReturn(Arrays.asList("0", "1"));
+        when(jobNodeStorage.isJobNodeExisted(anyString())).thenAnswer(invocation -> nodes.containsKey(invocation.<String>getArgument(0)));
+        when(jobNodeStorage.getJobNodeDataDirectly(anyString())).thenAnswer(invocation -> nodes.get(invocation.<String>getArgument(0)));
+        doAnswer(invocation -> {
+            nodes.putIfAbsent(invocation.getArgument(0), "");
+            return null;
+        }).when(jobNodeStorage).createJobNodeIfNeeded(anyString());
+        doAnswer(invocation -> {
+            nodes.remove(invocation.<String>getArgument(0));
+            return null;
+        }).when(jobNodeStorage).removeJobNodeIfExisted(anyString());
+        when(jobNodeStorage.compareAndSetJobNode(anyString(), any(), any(), eq(false))).thenAnswer(invocation -> {
+            String key = invocation.getArgument(0);
+            if (!Objects.equals(invocation.<String>getArgument(1), nodes.get(key))) {
+                return false;
+            }
+            nodes.put(key, invocation.getArgument(2).toString());
+            return true;
+        });
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenAnswer(invocation -> {
+            if (!otherLeaderSharding.getAndSet(true)) {
+                shardingService.shardingIfNecessary();
+            }
+            for (TransactionOperation each : invocation.<List<TransactionOperation>>getArgument(0)) {
+                String key = each.getKey().substring("/test_job/".length());
+                if (TransactionOperation.Type.ADD == each.getType()) {
+                    nodes.put(key, each.getValue());
+                } else {
+                    nodes.remove(key);
+                }
+            }
+            return true;
+        });
+        shardingService.shardingIfNecessary();
+        assertThat(nodes.get("sharding/0/instance"), is("127.0.0.1@-@0"));
+        assertThat(nodes.get("sharding/0/fence"), is("2:127.0.0.2@-@0"));
+        assertTrue(nodes.containsKey(ShardingNode.NECESSARY));
+    }
+    
+    @Test
     void assertShardingClearsProcessingNodeWhenTransactionFails() {
         when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
         when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
@@ -495,6 +605,8 @@ class ShardingServiceTest {
         when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(false);
         shardingService.shardingIfNecessary();
         verify(jobNodeStorage).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+        // The sharding flag is not removed by the transaction which has failed, but it may have been removed by the sharding result which another leader has written meanwhile.
+        verify(jobNodeStorage).createJobNodeIfNeeded("leader/sharding/necessary");
     }
     
     @Test
@@ -619,10 +731,10 @@ class ShardingServiceTest {
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").build());
         when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true, false);
         shardingService.shardingIfNecessary();
-        // The sharding flag which the first round has set again is not removed by the transaction which has failed, and is left for the next fire.
+        // The sharding flag is set again by the first round, and again by the round whose transaction has failed, which leaves the sharding to the next fire.
         verify(instanceService, times(3)).getAvailableJobInstances();
         verify(jobNodeStorage, times(2)).executeInTransactionStrict(any(List.class));
-        verify(jobNodeStorage, times(1)).createJobNodeIfNeeded("leader/sharding/necessary");
+        verify(jobNodeStorage, times(2)).createJobNodeIfNeeded("leader/sharding/necessary");
         verify(jobNodeStorage, times(1)).removeJobNodeIfExisted(ShardingNode.PROCESSING);
     }
     

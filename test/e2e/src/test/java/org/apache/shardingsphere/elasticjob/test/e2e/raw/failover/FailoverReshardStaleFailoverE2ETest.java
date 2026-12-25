@@ -66,7 +66,8 @@ class FailoverReshardStaleFailoverE2ETest extends BaseE2ETest {
     void assertNoStaleFailoverRunsAfterReshardAndReregistration() {
         final ExecutionRecordingJob job = (ExecutionRecordingJob) getElasticJob();
         final String localInstanceId = JobRegistry.getInstance().getJobInstance(getJobName()).getJobInstanceId();
-        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> getRegistryCenter().isExisted(getJobPath(fencePath())));
+        // The sharding creates the fences before it adds the instance nodes and removes the sharding flag in one transaction, so it is done when the sharding flag is gone.
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> getRegistryCenter().isExisted(getJobPath(fencePath())) && !getRegistryCenter().isExisted(getJobPath(NECESSARY_NODE)));
         claimItemForTaker();
         // The session of the taker expires, which removes its failover node. The taker has no instance node in the registry center, so the local instance
         // receives no event for it, and the failovering node of the item stays behind.

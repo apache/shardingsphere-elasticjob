@@ -349,12 +349,9 @@ public final class FailoverService {
             }
             log.debug("Failover job '{}' begin, crashed item '{}'", jobName, crashedItem);
             String jobInstanceId = jobInstance.getJobInstanceId();
-            // The crashed item is assigned to this instance by writing this token to its fence, which the claim does only if the token is larger than the one of the fence.
-            // Once it has done so, the executions which read the fence of the item carry a larger fencing token.
-            long fencingToken = shardingService.increaseFencingToken();
-            // The item stays in the failover items if its fence has been changed by a sharding which is newer, as that sharding has assigned the item already.
-            if (!claimFence(crashedItem, fencingToken, jobInstanceId)) {
-                log.warn("Failover job '{}' of crashed item '{}' is left to the next run, as the item has been assigned again by sharding.", jobName, crashedItem);
+            // The item stays in the failover items if its fence has been changed since the claim read it, as a sharding or the rotation has assigned the item again then.
+            if (!claimFence(crashedItem, jobInstanceId)) {
+                log.warn("Failover job '{}' of crashed item '{}' is left to the next run, as the item has been assigned again since its fence was read.", jobName, crashedItem);
                 return;
             }
             jobNodeStorage.fillEphemeralJobNode(FailoverNode.getExecutionFailoverNode(crashedItem), jobInstanceId);
@@ -364,14 +361,20 @@ public final class FailoverService {
             jobScheduleController.triggerJob();
         }
         
-        // The fence of the item is set to the failover only if no newer fence is there, as a sharding which has run since would otherwise be overwritten.
-        private boolean claimFence(final int item, final long fencingToken, final String jobInstanceId) {
+        // The crashed item is assigned to this instance by writing a new fencing token to its fence, which the claim does only if the fence is still the one it has read. Once it has
+        // done so, the executions which read the fence of the item carry a larger fencing token. The token is taken after the fence is read, so that it is larger than the token of the
+        // fence which is read, whatever has happened to the fence since. A token which was taken before the fence was read could be smaller than the one which a sharding or the rotation
+        // has written meanwhile, and the claim would then put it where the fence has had a larger one. A fence which is read as empty is expected to be absent, so an assignment which
+        // is written first wins.
+        private boolean claimFence(final int item, final String jobInstanceId) {
             String fenceNode = ShardingNode.getFenceNode(item);
             String current = jobNodeStorage.getJobNodeDataDirectly(fenceNode);
+            long fencingToken = shardingService.increaseFencingToken();
+            String fence = ItemFence.format(fencingToken, jobInstanceId);
             if (Strings.isNullOrEmpty(current)) {
-                return jobNodeStorage.compareAndSetJobNode(fenceNode, null, ItemFence.format(fencingToken, jobInstanceId), false);
+                return jobNodeStorage.compareAndSetJobNode(fenceNode, null, fence, false);
             }
-            return ItemFence.parse(current).getFencingToken() < fencingToken && jobNodeStorage.compareAndSetJobNode(fenceNode, current, ItemFence.format(fencingToken, jobInstanceId), false);
+            return ItemFence.parse(current).getFencingToken() < fencingToken && jobNodeStorage.compareAndSetJobNode(fenceNode, current, fence, false);
         }
     }
 }

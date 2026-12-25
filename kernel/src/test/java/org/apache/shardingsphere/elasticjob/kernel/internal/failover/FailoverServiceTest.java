@@ -38,9 +38,13 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -495,6 +499,48 @@ class FailoverServiceTest {
     }
     
     @Test
+    void assertFailoverLeaderExecutionCallbackTakesFencingTokenAfterReadingFence() {
+        String jobName = "failover_token_after_fence_job";
+        FailoverService service = createFailoverServiceOfJobWithCrashedItem(jobName);
+        try {
+            when(shardingService.increaseFencingToken()).thenReturn(3L);
+            when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/fence")).thenReturn("2:127.0.0.1@-@1");
+            when(jobNodeStorage.compareAndSetJobNode("sharding/0/fence", "2:127.0.0.1@-@1", "3:127.0.0.1@-@0", false)).thenReturn(true);
+            executeFailoverLeaderExecutionCallback(service);
+            // A token which was taken before the fence was read could be smaller than one which has been written to the fence since.
+            InOrder inOrder = inOrder(jobNodeStorage, shardingService);
+            inOrder.verify(jobNodeStorage).getJobNodeDataDirectly("sharding/0/fence");
+            inOrder.verify(shardingService).increaseFencingToken();
+            inOrder.verify(jobNodeStorage).compareAndSetJobNode("sharding/0/fence", "2:127.0.0.1@-@1", "3:127.0.0.1@-@0", false);
+        } finally {
+            JobRegistry.getInstance().shutdown(jobName);
+        }
+    }
+    
+    @Test
+    void assertSlowClaimDoesNotWriteSmallerTokenWhenRotationAndShardingAssignItemMeanwhile() {
+        FenceModel fence = new FenceModel();
+        // The rotation replaces the fence by a larger token, then a sharding removes the fence and takes a token which is larger yet, to create the fence with after the claim.
+        verifyFenceTokensOnlyGrowWhileClaimTakesToken(fence, () -> {
+            fence.compareAndSet(fence.get(), fence.increaseFencingToken() + ":127.0.0.1@-@2");
+            fence.remove();
+            fence.increaseFencingToken();
+        });
+    }
+    
+    @Test
+    void assertSlowClaimDoesNotWriteSmallerTokenWhenOtherClaimAndShardingAssignItemMeanwhile() {
+        FenceModel fence = new FenceModel();
+        // The failover leader which holds the latch after this one has lost it claims the item in the meantime, and a sharding removes the fence and takes a larger token after that.
+        verifyFenceTokensOnlyGrowWhileClaimTakesToken(fence, () -> {
+            String read = fence.get();
+            fence.compareAndSet(read, fence.increaseFencingToken() + ":127.0.0.1@-@3");
+            fence.remove();
+            fence.increaseFencingToken();
+        });
+    }
+    
+    @Test
     void assertGetFailoveringItems() {
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         when(jobNodeStorage.getJobNodeChildrenKeys("sharding")).thenReturn(Arrays.asList("0", "1", "2"));
@@ -646,10 +692,67 @@ class FailoverServiceTest {
         service.new FailoverLeaderExecutionCallback().execute();
     }
     
+    // The claim is slow: whatever is done to the fence while the claim takes its token, the fence must not get a smaller token than it has had, as the executions which carry the
+    // smaller token are the ones of the assignments which are replaced. The claim is left to the next run then, as the fence is not the one which it has read.
+    private void verifyFenceTokensOnlyGrowWhileClaimTakesToken(final FenceModel fence, final Runnable whileClaimTakesToken) {
+        String jobName = "failover_slow_claim_job";
+        FailoverService service = createFailoverServiceOfJobWithCrashedItem(jobName);
+        try {
+            when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/fence")).thenAnswer(invocation -> fence.get());
+            when(jobNodeStorage.compareAndSetJobNode(eq("sharding/0/fence"), any(), anyString(), eq(false)))
+                    .thenAnswer(invocation -> fence.compareAndSet(invocation.getArgument(1), invocation.getArgument(2)));
+            when(shardingService.increaseFencingToken()).thenAnswer(invocation -> {
+                long result = fence.increaseFencingToken();
+                whileClaimTakesToken.run();
+                return result;
+            });
+            executeFailoverLeaderExecutionCallback(service);
+            assertThat(fence.getTokens(), is(Arrays.asList(1L, 3L)));
+            verifyFailoverIsLeftToNextRun();
+        } finally {
+            JobRegistry.getInstance().shutdown(jobName);
+        }
+    }
+    
     private void verifyFailoverIsLeftToNextRun() {
         verify(jobNodeStorage, never()).fillEphemeralJobNode(any(), any());
         verify(jobNodeStorage, never()).fillJobNode(any(), any());
         verify(jobNodeStorage, never()).removeJobNodeIfExisted(any());
         verify(jobScheduleController, never()).triggerJob();
+    }
+    
+    // The fence of sharding item 0 as the registry center holds it, which starts with the token 1, with the tokens which it has had, and the fencing token of the job.
+    private static final class FenceModel {
+        
+        private final AtomicLong fencingToken = new AtomicLong(1L);
+        
+        private final List<Long> tokens = new ArrayList<>(Collections.singletonList(1L));
+        
+        private String fence = "1:127.0.0.1@-@1";
+        
+        String get() {
+            return fence;
+        }
+        
+        long increaseFencingToken() {
+            return fencingToken.incrementAndGet();
+        }
+        
+        boolean compareAndSet(final String expect, final String update) {
+            if (!Objects.equals(expect, fence)) {
+                return false;
+            }
+            fence = update;
+            tokens.add(Long.parseLong(update.substring(0, update.indexOf(':'))));
+            return true;
+        }
+        
+        void remove() {
+            fence = null;
+        }
+        
+        List<Long> getTokens() {
+            return tokens;
+        }
     }
 }

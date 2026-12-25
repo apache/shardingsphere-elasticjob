@@ -49,6 +49,7 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 /**
@@ -196,6 +197,8 @@ public final class ShardingService {
      * as the job servers which wait for the sharding to complete would otherwise wait for the next fire of the job.
      * The job servers which are waiting keep waiting until the leader server is done, so they do not run a sharding result which is outdated.
      * A job with static sharding does not shard again because of the job servers, and neither does a job server which has finished the last fire of the CRON expression and leaves.
+     * The leader server also shards again at once if the fences it has created are not there any more when it is done, because a failover has claimed a sharding item, or because
+     * a leader server which has lost the election while it sharded has written next to it.
      * The leader server shards at most three times in a row, and leaves the sharding flag for the next fire if the job still has not settled.
      * The job servers which are waiting then keep waiting for the sharding of the next fire, as they do whenever the sharding flag exists, but at most for the max wait time of the job configuration.
      * </p>
@@ -220,6 +223,8 @@ public final class ShardingService {
     // The sharding result removes the sharding flag, also the one which a job instance has set by going online or offline,
     // or which a change of the sharding total count or of the label has set, while the leader was sharding.
     // So the leader checks whether what the sharding is based on has changed since, and shards again at once if so, otherwise the change would be lost until the next one.
+    // It checks as well that the fences which it has created are still there. Another leader which has not noticed that it has lost the election may have written a sharding result
+    // at the same time, which removes the sharding flag too, and nothing else would make the job sharded again then. A failover which has claimed a sharding item has replaced its fence too.
     // The job instances which wait for the sharding to complete wait for the sharding flag too, so setting it again and leaving the sharding to the next fire would make them wait for it.
     // The processing flag is kept until the leader knows that the sharding result is up to date, or has sharded three times, so that they do not run a sharding result which is outdated in between.
     // After the third time the sharding flag, which is set again, keeps them waiting.
@@ -256,16 +261,18 @@ public final class ShardingService {
                 // The processing flag is removed even if the registry center fails after it has applied the change which fills it.
                 processingToRemove = true;
                 jobNodeStorage.fillEphemeralJobNode(ShardingNode.PROCESSING, "");
-                if (!writeShardingResult(jobConfig, eligibleJobInstances)) {
+                Map<Integer, String> fences = writeShardingResult(jobConfig, eligibleJobInstances);
+                if (null == fences) {
                     return;
                 }
                 removeObsoleteFinishedFlags(jobInstances);
                 log.debug("Job '{}' sharding complete.", jobName);
-                if (!isOutdated(jobInstances, jobConfig)) {
+                String reasonToShardAgain = getReasonToShardAgain(jobInstances, jobConfig, fences);
+                if (null == reasonToShardAgain) {
                     return;
                 }
                 setReshardingFlagDirectly();
-                logShardingAgain(round);
+                logShardingAgain(round, reasonToShardAgain);
             }
         } finally {
             if (processingToRemove) {
@@ -283,7 +290,9 @@ public final class ShardingService {
         }
     }
     
-    private boolean writeShardingResult(final JobConfiguration jobConfig, final List<JobInstance> eligibleJobInstances) {
+    // Returns the fences which the sharding has created, by sharding item, or null if the sharding result has not been written. The sharding flag is set again then, as the sharding
+    // flag is also removed by the sharding result which another leader server writes in the meantime, and this sharding has not written its result.
+    private Map<Integer, String> writeShardingResult(final JobConfiguration jobConfig, final List<JobInstance> eligibleJobInstances) {
         // The sharding assignment decides the sharding items again, so the instance which the rotation of a single sharding job selected is cleared. It is cleared
         // before the necessary flag is removed with the sharding result, so that an instance which sees no resharding reads no stale rotation.
         jobNodeStorage.removeJobNodeIfExisted(ShardingNode.NEXT_JOB_INSTANCE_IP);
@@ -293,39 +302,70 @@ public final class ShardingService {
         Map<JobInstance, List<Integer>> shardingResults = jobShardingStrategy.sharding(eligibleJobInstances, jobName, shardingTotalCount);
         // The token is increased after the fences have been removed, so that it is larger than the token of every assignment which a failover or the rotation has made
         // until now, also of one which has been made while the fences were removed.
-        if (!createFences(increaseFencingToken(), shardingResults)) {
-            return false;
+        Map<Integer, String> result = getFences(increaseFencingToken(), shardingResults);
+        if (!createFences(result)) {
+            setReshardingFlagDirectly();
+            return null;
         }
-        boolean result = jobNodeStorage.executeInTransactionStrict(getShardingResultTransactionOperations(shardingResults));
-        if (!result) {
+        if (!jobNodeStorage.executeInTransactionStrict(getShardingResultTransactionOperations(shardingResults))) {
             log.error("Job '{}' sharding transaction failed due to a registry center exception; clearing PROCESSING flag to avoid indefinite blocking of other instances.", jobName);
+            setReshardingFlagDirectly();
+            return null;
         }
         return result;
     }
     
-    // A fence is created only where the sharding item has none. An assignment which a failover or the rotation has made since the fences were removed is left as it is,
-    // as it would be overwritten with a smaller token otherwise, whatever the registry center does with a node which exists already in a transaction. The sharding is
-    // left to the next fire then, which removes that assignment together with the others. The fences are created before the instance nodes, so that a sharding item which
-    // has a job instance has its fence.
-    private boolean createFences(final long fencingToken, final Map<JobInstance, List<Integer>> shardingResults) {
+    private Map<Integer, String> getFences(final long fencingToken, final Map<JobInstance, List<Integer>> shardingResults) {
+        Map<Integer, String> result = new TreeMap<>();
         for (Entry<JobInstance, List<Integer>> entry : shardingResults.entrySet()) {
             String fence = ItemFence.format(fencingToken, entry.getKey().getJobInstanceId());
             for (int each : entry.getValue()) {
-                if (!jobNodeStorage.compareAndSetJobNode(ShardingNode.getFenceNode(each), null, fence, false)) {
-                    log.warn("Job '{}' is not sharded now, as the fence of sharding item '{}' could not be created. It is sharded again at its next fire.", jobName, each);
-                    return false;
-                }
+                result.put(each, fence);
+            }
+        }
+        return result;
+    }
+    
+    // A fence is created only where the sharding item has none. An assignment which a failover or the rotation has made since the fences were removed is left as it is: its token
+    // can be larger than the one of this sharding, and a transaction would write over it on the registry centers which do not fail it for a node which exists already. The
+    // sharding is left to the next fire then, which removes that assignment together with the others. The fences are created before the instance nodes, so that a sharding item
+    // which has a job instance has its fence. They are created in the order of the sharding items, so that two leader servers which shard at the same time compete for the first of them.
+    private boolean createFences(final Map<Integer, String> fences) {
+        for (Entry<Integer, String> entry : fences.entrySet()) {
+            if (!jobNodeStorage.compareAndSetJobNode(ShardingNode.getFenceNode(entry.getKey()), null, entry.getValue(), false)) {
+                log.warn("Job '{}' is not sharded now, as the fence of sharding item '{}' could not be created. It is sharded again at its next fire.", jobName, entry.getKey());
+                return false;
             }
         }
         return true;
     }
     
-    private void logShardingAgain(final int round) {
+    // Returns why the sharding is to be done again, or null if the sharding result stays.
+    private String getReasonToShardAgain(final List<JobInstance> shardedJobInstances, final JobConfiguration shardedJobConfig, final Map<Integer, String> fences) {
+        if (isOutdated(shardedJobInstances, shardedJobConfig)) {
+            return "its job instances, its sharding total count or its label have changed";
+        }
+        return isOverwritten(fences) ? "the fences of its sharding items have been written by another sharding or by a failover" : null;
+    }
+    
+    // The sharding result is written node by node, so a leader server which has lost the election while it sharded, and has not noticed it, may have written next to it, and a
+    // failover may have claimed a sharding item. The instance node of a sharding item and its fence could name different job instances then, which no job instance would run
+    // the sharding item for. The fences are read after the instance nodes have been added, so that the last one who wrote a fence or an instance node is the one who finds out.
+    private boolean isOverwritten(final Map<Integer, String> fences) {
+        for (Entry<Integer, String> entry : fences.entrySet()) {
+            if (!entry.getValue().equals(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getFenceNode(entry.getKey())))) {
+                return true;
+            }
+        }
+        return false;
+    }
+    
+    private void logShardingAgain(final int round, final String reason) {
         if (round < MAX_SHARDING_ROUNDS) {
-            log.info("Job '{}' is sharded again, as its job instances, its sharding total count or its label have changed while it was sharded.", jobName);
+            log.info("Job '{}' is sharded again, as {} while it was sharded.", jobName, reason);
         } else {
-            log.warn("Job '{}' is not sharded again at once, as it has been sharded {} times in a row and its job instances, its sharding total count or its label are still changing."
-                    + " It is sharded again at its next fire.", jobName, MAX_SHARDING_ROUNDS);
+            log.warn("Job '{}' is not sharded again at once, as it has been sharded {} times in a row and {} while it was sharded the last time."
+                    + " It is sharded again at its next fire.", jobName, MAX_SHARDING_ROUNDS, reason);
         }
     }
     
@@ -534,10 +574,18 @@ public final class ShardingService {
      * <p>
      * It is increased whenever the sharding items are assigned again, by resharding, by failover or by the rotation of a job with a single sharding item and
      * the {@code SINGLE_SHARDING_BALANCE} sharding strategy. The assignment writes the token to the fence of each sharding item it assigns, which is where
-     * the executions read their token from. The fence of a sharding item only gets larger tokens, as every assignment writes it conditionally: resharding removes
-     * the fences, increases the token and then creates a fence only where there is none, failover replaces the fence which it has read, only by a larger token,
-     * and the rotation replaces the fence which its run started with. So an execution which reads the fence after the assignment is written carries a larger
+     * the executions read their token from. The fence of a sharding item only gets larger tokens, as every assignment writes it conditionally, and increases the
+     * token after it has read what it replaces, so that its token is larger than the one of the fence which it replaces: resharding removes the fences, increases the
+     * token and then creates a fence only where there is none, failover reads the fence, increases the token and replaces the fence which it has read, and the rotation
+     * increases the token and replaces the fence which its run started with. So an execution which reads the fence after the assignment is written carries a larger
      * token than one which reads it before, wherever the increase falls in between.
+     * </p>
+     *
+     * <p>
+     * An assignment which creates a fence where it has read none cannot tell that a sharding has not written the fence and removed it again in the meantime. So an assignment
+     * which is suspended between increasing the token and writing the fence, for as long as two reshardings take, can write a token which is smaller than one which the fence
+     * has had. It is the token of a stale holder, which the downstream rejects by its token like any other stale one, and the resharding which finds the fence in its way is done
+     * again at its next fire.
      * </p>
      *
      * <p>
