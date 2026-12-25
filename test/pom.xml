@@ -33,7 +33,7 @@
     </modules>
     
     <profiles>
-        <!-- Block `elasticjob-test-native` module from compiling on JDK 8 to JDK16 -->
+        <!-- Block the native test modules from compiling on JDK 8 to JDK16 -->
         <profile>
             <id>jdk17+</id>
             <activation>
@@ -41,6 +41,7 @@
             </activation>
             <modules>
                 <module>native</module>
+                <module>native-without-script-executor</module>
             </modules>
         </profile>
     </profiles>
