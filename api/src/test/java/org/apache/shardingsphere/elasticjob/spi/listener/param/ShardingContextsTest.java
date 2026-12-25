@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.spi.listener.param;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
 import org.junit.jupiter.api.Test;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -41,10 +42,24 @@ class ShardingContextsTest {
     }
     
     @Test
-    void assertCreateShardingContextWithFencingToken() {
+    void assertCreateShardingContextWithFencingTokenOfShardingItem() {
         ShardingContexts shardingContexts = createShardingContexts();
-        shardingContexts.setFencingToken(3L);
-        assertThat(shardingContexts.createShardingContext(1).getFencingToken(), is(3L));
+        Map<Integer, Long> fencingTokens = new HashMap<>(2, 1F);
+        fencingTokens.put(0, 3L);
+        fencingTokens.put(1, 8L);
+        shardingContexts.setFencingTokens(fencingTokens);
+        assertThat(shardingContexts.createShardingContext(0).getFencingToken(), is(3L));
+        assertThat(shardingContexts.createShardingContext(1).getFencingToken(), is(8L));
+    }
+    
+    @Test
+    void assertGetFencingTokenOfShardingItemWithoutToken() {
+        ShardingContexts shardingContexts = createShardingContexts();
+        assertThat(shardingContexts.getFencingToken(1), is(0L));
+        shardingContexts.setFencingTokens(Collections.singletonMap(0, 3L));
+        assertThat(shardingContexts.getFencingToken(0), is(3L));
+        assertThat(shardingContexts.getFencingToken(1), is(0L));
+        assertThat(shardingContexts.createShardingContext(1).getFencingToken(), is(0L));
     }
     
     private ShardingContexts createShardingContexts() {

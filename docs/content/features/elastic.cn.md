@@ -131,7 +131,7 @@ leader节点是内部使用的节点，如果对作业框架原理不感兴趣�
 | election\latch         | 否    | 主节点选举的分布式锁<br />为 curator 的分布式锁使用                                                                               |
 | sharding\necessary     | 否    | 是否需要重新分片的标记<br />如果分片总数或作业标签变化，或作业服务器节点上下线或启用/禁用，以及主节点选举，会触发设置重分片标记<br />主节点写入的分片结果如果已经过时，主节点会自己再次设置此标记并立即重新分片，连续最多分片三次<br />作业在下次执行时使用主节点重新分片，且中间不会被打断<br />作业执行时不会触发分片 |
 | sharding\processing    | 是    | 主节点在分片时持有的节点<br />如果有此节点，所有的作业执行都将阻塞，直至分片结束<br />主节点重新分片时会一直持有此节点，直至分片结果为最新或已连续分片三次<br />主节点分片结束或主节点崩溃会删除此临时节点                                          |
-| sharding\fencing-token | 否    | 作业的 fencing token<br />每次通过分片或失效转移重新分配分片项，或只有一个分片项且使用 `SINGLE_SHARDING_BALANCE` 分片策略的作业轮到下一个作业运行实例时递增，作业通过 `ShardingContext#getFencingToken()` 取得 |
+| sharding\fencing-token | 否    | 最近一次为分片项分配发放的 fencing token<br />每次通过分片或失效转移重新分配分片项，或只有一个分片项且使用 `SINGLE_SHARDING_BALANCE` 分片策略的作业轮到下一个作业运行实例时递增。分配时会把它写入所分配分片项的 `fence` 节点，作业通过 `ShardingContext#getFencingToken()` 取得 |
 | failover\items\分片项     | 否    | 一旦有作业崩溃，则会向此节点记录<br />当有空闲作业服务器时，会从此节点抓取需失效转移的作业项                                                               |
 | failover\items\latch   | 否    | 分配失效转移分片项时占用的分布式锁<br />为 curator 的分布式锁使用                                                                        |
 

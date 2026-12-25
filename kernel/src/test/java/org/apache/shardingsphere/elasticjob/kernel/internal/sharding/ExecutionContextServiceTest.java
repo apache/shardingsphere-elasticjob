@@ -40,6 +40,9 @@ import java.util.stream.IntStream;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -125,22 +128,39 @@ class ExecutionContextServiceTest {
     }
     
     @Test
-    void assertGetShardingContextWithFencingToken() {
+    void assertGetShardingContextWithFencingTokensOfShardingItems() {
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3)
                 .cron("0/1 * * * * ?").shardingItemParameters("0=A,1=B,2=C").monitorExecution(false).build());
-        when(jobNodeStorage.getJobNodeDataDirectly("leader/sharding/fencing-token")).thenReturn("7");
-        ShardingContexts actual = executionContextService.getJobShardingContext(Lists.newArrayList(1), ExecutionType.READY);
-        assertThat(actual.getFencingToken(), is(7L));
-        assertThat(actual.createShardingContext(1).getFencingToken(), is(7L));
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/fence")).thenReturn("5:127.0.0.1@-@0");
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/fence")).thenReturn("8:127.0.0.1@-@0");
+        ShardingContexts actual = executionContextService.getJobShardingContext(Lists.newArrayList(0, 1), ExecutionType.READY);
+        // The sharding items were assigned at different times, so each carries the token of its own assignment.
+        assertThat(actual.getFencingToken(0), is(5L));
+        assertThat(actual.getFencingToken(1), is(8L));
+        assertThat(actual.createShardingContext(0).getFencingToken(), is(5L));
+        assertThat(actual.createShardingContext(1).getFencingToken(), is(8L));
     }
     
     @Test
-    void assertGetShardingContextWithEmptyFencingToken() {
+    void assertGetShardingContextDoesNotCarryFencingTokenOfJobWhichIsNotAssignedYet() {
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3)
                 .cron("0/1 * * * * ?").shardingItemParameters("0=A,1=B,2=C").monitorExecution(false).build());
-        when(jobNodeStorage.getJobNodeDataDirectly("leader/sharding/fencing-token")).thenReturn("");
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/fence")).thenReturn("5:127.0.0.1@-@0");
+        // An assignment of the sharding items increases the token of the job before it writes the fences, so the token of the job is ahead of them in between.
+        lenient().when(jobNodeStorage.getJobNodeDataDirectly("leader/sharding/fencing-token")).thenReturn("6");
         ShardingContexts actual = executionContextService.getJobShardingContext(Lists.newArrayList(1), ExecutionType.READY);
-        assertThat(actual.getFencingToken(), is(0L));
+        assertThat(actual.getFencingToken(1), is(5L));
+        verify(jobNodeStorage, never()).getJobNodeDataDirectly("leader/sharding/fencing-token");
+    }
+    
+    @Test
+    void assertGetShardingContextWithoutFence() {
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3)
+                .cron("0/1 * * * * ?").shardingItemParameters("0=A,1=B,2=C").monitorExecution(false).build());
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/fence")).thenReturn("");
+        ShardingContexts actual = executionContextService.getJobShardingContext(Lists.newArrayList(1), ExecutionType.READY);
+        // A job which was sharded before fences existed has no fence, so its sharding items carry the token zero.
+        assertThat(actual.getFencingToken(1), is(0L));
         assertThat(actual.createShardingContext(1).getFencingToken(), is(0L));
     }
     

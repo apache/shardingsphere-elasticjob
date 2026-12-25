@@ -509,11 +509,17 @@ public final class ShardingService {
     }
     
     /**
-     * Increase the fencing token of the job, so that the executions started from now on carry a larger one than the executions started before.
+     * Increase the fencing token of the job, which gives the token of the next assignment of sharding items.
      *
      * <p>
      * It is increased whenever the sharding items are assigned again, by resharding, by failover or by the rotation of a job with a single sharding item and
-     * the {@code SINGLE_SHARDING_BALANCE} sharding strategy. Sharding, failover and the rotation may run on different instances at the same time, so the token
+     * the {@code SINGLE_SHARDING_BALANCE} sharding strategy. The assignment writes the token to the fence of each sharding item it assigns, which is where
+     * the executions read their token from. So an execution which reads the fence after the assignment is written carries a larger token than one which reads
+     * it before, wherever the increase falls in between.
+     * </p>
+     *
+     * <p>
+     * Sharding, failover and the rotation may run on different instances at the same time, so the token
      * is increased by a compare-and-set, which the registry center serializes across all job instances, and which fails for the increase which another
      * instance has made first. The increase is retried from the value it has now, and is given up after a bounded number of attempts, so that a
      * compare-and-set which never succeeds fails the sharding instead of blocking it.
@@ -541,21 +547,6 @@ public final class ShardingService {
      */
     public ItemFence getItemFence(final int item) {
         return ItemFence.read(jobNodeStorage, item);
-    }
-    
-    /**
-     * Get the fencing token of the job.
-     *
-     * @return fencing token, which is zero if it has never been increased
-     */
-    public long getFencingToken() {
-        return readFencingToken(jobNodeStorage);
-    }
-    
-    // Also read for the sharding contexts of the job, see ExecutionContextService.
-    static long readFencingToken(final JobNodeStorage jobNodeStorage) {
-        String result = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN);
-        return null == result || result.isEmpty() ? 0L : Long.parseLong(result);
     }
     
     /**

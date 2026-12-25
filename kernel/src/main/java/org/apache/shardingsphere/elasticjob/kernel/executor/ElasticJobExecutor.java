@@ -216,8 +216,8 @@ public final class ElasticJobExecutor {
                 if (jobConfig.isDependent()) {
                     misfiredContexts = jobFacade.retainReadyShardingContexts(misfiredContexts);
                 }
-                // A misfired execution carries the fencing token of the time it runs, as the sharding items may have been assigned again since the trigger.
-                misfiredContexts.setFencingToken(jobFacade.getFencingToken());
+                // A misfired execution carries the fencing tokens of the time it starts, as the sharding items may have been assigned again since the trigger.
+                misfiredContexts.setFencingTokens(jobFacade.getFencingTokens(misfiredContexts.getShardingItemParameters().keySet()));
                 executeItems(jobConfig, misfiredContexts, ExecutionSource.MISFIRE, connectionVersion, localJobInstanceId, runCompleted);
             }
             // CHECKSTYLE:OFF
@@ -532,7 +532,7 @@ public final class ElasticJobExecutor {
         // one which the run began with, also if the job is shut down meanwhile.
         result.setJobInstanceId(jobInstanceId);
         result.setConnectionVersion(connectionVersion);
-        result.setFencingToken(shardingContexts.getFencingToken());
+        result.setFencingToken(shardingContexts.getFencingToken(item));
         return result;
     }
     

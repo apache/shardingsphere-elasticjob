@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.kernel.executor.facade;
 
 import java.util.Collection;
+import java.util.Map;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionEnvironmentException;
@@ -106,11 +107,16 @@ public interface JobFacade {
     boolean isItemAssignedTo(int item, String jobInstanceId);
     
     /**
-     * Get the fencing token of the job, which the sharding items carry from now on.
+     * Get the fencing tokens of sharding items, which the executions of the sharding items carry from now on.
      *
-     * @return fencing token
+     * <p>
+     * The token of a sharding item is the one of its latest assignment, which is read from the fence of the sharding item.
+     * </p>
+     *
+     * @param shardingItems sharding items
+     * @return fencing tokens of the sharding items, by sharding item
      */
-    long getFencingToken();
+    Map<Integer, Long> getFencingTokens(Collection<Integer> shardingItems);
     
     /**
      * Register the run completed, once the misfired executions of the run have completed too.

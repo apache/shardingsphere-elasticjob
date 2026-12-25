@@ -45,6 +45,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -104,6 +105,25 @@ class ElasticJobExecutorFencingTest {
         elasticJobExecutor.execute();
         verify(jobFacade, times(2)).isExecutionFenced(eq(7L), eq(shardingContexts.getShardingItemParameters().keySet().iterator().next()), anyLong());
         verify(jobItemExecutor).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+    }
+    
+    @Test
+    void assertExecuteChecksAndCarriesFencingTokenOfEachShardingItem() {
+        Map<Integer, String> shardingItemParameters = new HashMap<>(2, 1);
+        shardingItemParameters.put(0, "A");
+        shardingItemParameters.put(1, "B");
+        ShardingContexts shardingContexts = new ShardingContexts("test_job@-@0,1@-@READY@-@127.0.0.1@-@1", "test_job", 3, "param", shardingItemParameters);
+        Map<Integer, Long> fencingTokens = new HashMap<>(2, 1);
+        fencingTokens.put(0, 4L);
+        fencingTokens.put(1, 9L);
+        shardingContexts.setFencingTokens(fencingTokens);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        elasticJobExecutor.execute();
+        // The sharding items were assigned at different times, so each execution is checked with the token of its own sharding item, and carries it to the job.
+        verify(jobFacade).isExecutionFenced(anyLong(), eq(0), eq(4L));
+        verify(jobFacade).isExecutionFenced(anyLong(), eq(1), eq(9L));
+        verify(jobItemExecutor).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), argThat(each -> 0 == each.getShardingItem() && 4L == each.getFencingToken()));
+        verify(jobItemExecutor).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), argThat(each -> 1 == each.getShardingItem() && 9L == each.getFencingToken()));
     }
     
     @Test

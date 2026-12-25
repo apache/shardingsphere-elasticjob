@@ -156,27 +156,10 @@ class ShardingServiceTest {
     }
     
     @Test
-    void assertGetFencingTokenWhenNeverIncreased() {
-        assertThat(shardingService.getFencingToken(), is(0L));
-    }
-    
-    @Test
     void assertIncreaseFencingTokenFromEmptyValue() {
         when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN)).thenReturn("");
         assertThat(shardingService.increaseFencingToken(), is(1L));
         verify(jobNodeStorage).compareAndSetJobNode(ShardingNode.FENCING_TOKEN, "", 1L, false);
-    }
-    
-    @Test
-    void assertGetFencingTokenFromPersistedValue() {
-        when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN)).thenReturn("7");
-        assertThat(shardingService.getFencingToken(), is(7L));
-    }
-    
-    @Test
-    void assertGetFencingTokenFromEmptyValue() {
-        when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN)).thenReturn("");
-        assertThat(shardingService.getFencingToken(), is(0L));
     }
     
     @Test

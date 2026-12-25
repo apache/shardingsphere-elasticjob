@@ -78,7 +78,18 @@ public final class ExecutionContextService {
             result = new ShardingContexts(buildTaskId(jobConfig, shardingItems, executionType), jobConfig.getJobName(), jobConfig.getShardingTotalCount(),
                     jobConfig.getJobParameter(), getAssignedShardingItemParameterMap(shardingItems, shardingItemParameterMap));
         }
-        result.setFencingToken(ShardingService.readFencingToken(jobNodeStorage));
+        result.setFencingTokens(readFencingTokens(shardingItems));
+        return result;
+    }
+    
+    // The token of a sharding item is read from its fence, which holds the token together with the job instance of the assignment, as the assignment writes them in one step.
+    // The token of the job is not read, as it is increased before the assignment is written, so an execution which read it in between would carry the token of an assignment
+    // which does not have its sharding item yet.
+    private Map<Integer, Long> readFencingTokens(final List<Integer> shardingItems) {
+        Map<Integer, Long> result = new HashMap<>(shardingItems.size(), 1);
+        for (int each : shardingItems) {
+            result.put(each, ItemFence.read(jobNodeStorage, each).getFencingToken());
+        }
         return result;
     }
     

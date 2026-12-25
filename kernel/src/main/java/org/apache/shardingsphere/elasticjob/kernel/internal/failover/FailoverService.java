@@ -349,7 +349,7 @@ public final class FailoverService {
             }
             log.debug("Failover job '{}' begin, crashed item '{}'", jobName, crashedItem);
             String jobInstanceId = jobInstance.getJobInstanceId();
-            // The crashed item is assigned to another instance, so the executions started from now on carry a larger fencing token.
+            // The crashed item is assigned to another instance, so the executions which read the fence of the item from now on carry a larger fencing token.
             long fencingToken = shardingService.increaseFencingToken();
             // The item stays in the failover items if its fence has been changed by a sharding which is newer, as that sharding has assigned the item already.
             if (!claimFence(crashedItem, fencingToken, jobInstanceId)) {

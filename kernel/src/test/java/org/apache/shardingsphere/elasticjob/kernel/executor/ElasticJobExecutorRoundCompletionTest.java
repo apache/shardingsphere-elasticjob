@@ -36,6 +36,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -140,7 +141,7 @@ class ElasticJobExecutorRoundCompletionTest {
     @Test
     void assertMisfiredExecutionOfDependentJobCarriesFencingTokenOfTheTimeItRuns() {
         ShardingContexts shardingContexts = createSingleShardingContexts();
-        shardingContexts.setFencingToken(3L);
+        shardingContexts.setFencingTokens(Collections.singletonMap(0, 3L));
         // No job instance is registered for the job, so no running node is written, and the fence is checked once for each token.
         JobConfiguration dependentJobConfig = JobConfiguration.newBuilder("test_job", 1).dependsOn("upstream_job").build();
         when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(dependentJobConfig);
@@ -149,11 +150,11 @@ class ElasticJobExecutorRoundCompletionTest {
         when(jobFacade.getShardingContexts()).thenReturn(shardingContexts);
         when(jobFacade.misfireIfRunning(shardingContexts.getShardingItemParameters().keySet())).thenReturn(false);
         when(jobFacade.isExecuteMisfired(any())).thenReturn(true, false);
-        // The sharding items which are still ready are returned as new sharding contexts, which carry the token of the ones they were taken from.
+        // The sharding items which are still ready are returned as new sharding contexts, which carry the tokens of the ones they were taken from.
         ShardingContexts readyShardingContexts = new ShardingContexts(shardingContexts.getTaskId(), "test_job", 1, "", shardingContexts.getShardingItemParameters());
-        readyShardingContexts.setFencingToken(3L);
+        readyShardingContexts.setFencingTokens(Collections.singletonMap(0, 3L));
         when(jobFacade.retainReadyShardingContexts(shardingContexts)).thenReturn(readyShardingContexts);
-        when(jobFacade.getFencingToken()).thenReturn(5L);
+        when(jobFacade.getFencingTokens(readyShardingContexts.getShardingItemParameters().keySet())).thenReturn(Collections.singletonMap(0, 5L));
         executor.execute();
         // The sharding items may have been assigned again since the trigger, so the misfired execution is checked with the token of the time it runs, not with the
         // one of the sharding contexts which the ready sharding items were taken from.

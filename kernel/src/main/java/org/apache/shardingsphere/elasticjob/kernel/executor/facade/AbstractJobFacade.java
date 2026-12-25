@@ -189,13 +189,22 @@ abstract class AbstractJobFacade implements JobFacade {
     }
     
     /**
-     * Get the fencing token of the job, which the sharding items carry from now on.
+     * Get the fencing tokens of sharding items, which the executions of the sharding items carry from now on.
      *
-     * @return fencing token
+     * <p>
+     * The token of a sharding item is the one of its latest assignment, which is read from the fence of the sharding item.
+     * </p>
+     *
+     * @param shardingItems sharding items
+     * @return fencing tokens of the sharding items, by sharding item
      */
     @Override
-    public long getFencingToken() {
-        return shardingService.getFencingToken();
+    public Map<Integer, Long> getFencingTokens(final Collection<Integer> shardingItems) {
+        Map<Integer, Long> result = new LinkedHashMap<>(shardingItems.size(), 1);
+        for (int each : shardingItems) {
+            result.put(each, shardingService.getItemFence(each).getFencingToken());
+        }
+        return result;
     }
     
     // The items have run, so their failover is completed even if the registry center fails the removal of their running nodes. A failure of the completion
@@ -303,13 +312,15 @@ abstract class AbstractJobFacade implements JobFacade {
         }
         Map<Integer, String> shardingItemParameters = shardingContexts.getShardingItemParameters();
         Map<Integer, String> readyItemParameters = new LinkedHashMap<>(shardingItemParameters.size(), 1);
+        Map<Integer, Long> readyFencingTokens = new LinkedHashMap<>(shardingItemParameters.size(), 1);
         for (int each : dependencyService.retainReadyShardingItems(shardingItemParameters.keySet())) {
             readyItemParameters.put(each, shardingItemParameters.get(each));
+            readyFencingTokens.put(each, shardingContexts.getFencingToken(each));
         }
         ShardingContexts result = new ShardingContexts(shardingContexts.getTaskId(), shardingContexts.getJobName(), shardingContexts.getShardingTotalCount(),
                 shardingContexts.getJobParameter(), readyItemParameters, shardingContexts.getJobEventSamplingCount());
-        // The sharding items which are left carry the fencing token of the sharding items they were taken from.
-        result.setFencingToken(shardingContexts.getFencingToken());
+        // The sharding items which are left carry the fencing tokens they had.
+        result.setFencingTokens(readyFencingTokens);
         return result;
     }
     
