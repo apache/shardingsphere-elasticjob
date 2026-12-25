@@ -46,10 +46,10 @@ public final class ShardingContext {
      *
      * <p>
      * It increases whenever the sharding items of the job are assigned again, by resharding, by failover or by the rotation of a job with a single sharding
-     * item and the {@code SINGLE_SHARDING_BALANCE} sharding strategy. An execution whose run began after such an assignment carries a larger token than the
-     * executions whose run began before that assignment, and executions under the same assignment carry the same token. A downstream system which has received
-     * a larger token for the sharding item must reject a write carrying a smaller one, because that write comes from an execution which the job has taken away
-     * from its instance. It must accept a write carrying an equal token.
+     * item and the {@code SINGLE_SHARDING_BALANCE} sharding strategy. An execution reads the token when its run gets its sharding items, and a misfired execution
+     * reads it again when it starts. A token read after such an assignment is larger than one read before that assignment, and executions under the same
+     * assignment carry the same token. A downstream system which has received a larger token for the sharding item must reject a write carrying a smaller one,
+     * because that write comes from an execution which the job has taken away from its instance. It must not reject a write because its token is equal.
      * </p>
      */
     private final long fencingToken;

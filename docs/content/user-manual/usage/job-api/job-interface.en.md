@@ -173,7 +173,7 @@ If a sharding item fails, its round is not used up. The same round runs again at
 
 ## Fencing Token
 
-`ShardingContext#getFencingToken()` returns the fencing token of a sharding item. The token is a number which grows each time the sharding items of the job are assigned again, by resharding, by failover, or, for a job with a single sharding item and the `SINGLE_SHARDING_BALANCE` sharding strategy, when the item moves on to the next job instance after a run. An execution whose run began after the sharding items were assigned again has a larger token than the executions whose run began before that, and executions under the same assignment carry the same token. A script job gets the token as the field `fencingToken` of the JSON in its last argument, and an HTTP job sends the same field in the JSON of its `shardingContext` header.
+`ShardingContext#getFencingToken()` returns the fencing token of a sharding item. The token is a number which grows each time the sharding items of the job are assigned again, by resharding, by failover, or, for a job with a single sharding item and the `SINGLE_SHARDING_BALANCE` sharding strategy, when the item moves on to the next job instance after a run. An execution reads the token when its run gets its sharding items, and a misfired execution reads it again when it starts. A token read after the sharding items were assigned again is larger than one read before that, and executions under the same assignment carry the same token. A script job gets the token as the field `fencingToken` of the JSON in its last argument, and an HTTP job sends the same field in the JSON of its `shardingContext` header.
 
 ElasticJob checks the token before it starts an execution. It cannot stop an execution which is already running. Such an execution can still write after another instance has taken over its sharding item.
 
@@ -182,9 +182,10 @@ When an instance loses its connection to the registry center, ElasticJob pauses 
 So the downstream system must do the check itself. ElasticJob cannot do it for you.
 
 - Keep the largest token the downstream system has accepted for each sharding item.
-- Reject any write whose token is smaller than that, and accept a write whose token is equal, because executions under the same assignment carry the same token.
+- Reject any write whose token is smaller than that. Accept a write whose token is equal, because executions under the same assignment carry the same token.
 
 For example, a table keeps the largest token it has accepted for each sharding item:
 
 1. A write for item 2 carries token 7. The table accepts it and keeps 7.
 2. A slow execution of item 2 started before the item was taken over. It writes with token 6. The table rejects it, because 6 is smaller than 7.
+3. Another execution of the same assignment writes for item 2 with token 7. The table accepts it, because 7 is equal to 7.
