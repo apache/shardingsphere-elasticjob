@@ -50,6 +50,13 @@
     },
     {
       "condition": {
+        "typeReached": "org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext"
+      },
+      "type": "org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext",
+      "allDeclaredFields": true
+    },
+    {
+      "condition": {
         "typeReached": "org.apache.shardingsphere.elasticjob.spring.core.scanner.ClassPathJobScanner"
       },
       "type": "org.apache.shardingsphere.elasticjob.spring.core.scanner.ElasticJobScan",

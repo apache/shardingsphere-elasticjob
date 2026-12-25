@@ -320,9 +320,11 @@ ElasticJob 定义了 `elasticjob-test-native` 的 Maven Module 用于为 native 
 此单元测试子集避免了使用 Mockito 等 native Test 下无法使用的第三方库。
 
 ElasticJob 定义了 `nativeTestInElasticJob` 的 Maven Profile 用于为 `elasticjob-test-native` 模块执行 nativeTest 。
+该 Profile 同时为 `elasticjob-test-native-without-script-executor` 模块执行 nativeTest，该模块的原生镜像不含脚本执行器，
+用于验证 HTTP 作业类型不依赖脚本执行器。`generateMetadata` Profile 不会用该模块生成 GraalVM Reachability Metadata。
 
 假设贡献者处于新的 Ubuntu 22.04.4 LTS 实例下，其可通过如下 bash 命令通过 SDKMAN! 管理 JDK 和工具链，
-并为 `elasticjob-test-native` 子模块执行 nativeTest。
+并为 `elasticjob-test-native` 和 `elasticjob-test-native-without-script-executor` 子模块执行 nativeTest。
 
 贡献者必须安装 Docker Engine 以执行 `testcontainers-java` 相关的单元测试。
 
