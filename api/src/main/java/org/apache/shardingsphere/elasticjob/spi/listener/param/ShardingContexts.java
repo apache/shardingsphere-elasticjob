@@ -74,7 +74,9 @@ public final class ShardingContexts implements Serializable {
      *
      * <p>
      * It is the token of the latest assignment of the sharding item which was read when the run got its sharding items. A misfired execution reads the tokens
-     * again when it starts, and they replace the ones of the run.
+     * again when it starts. For a job which does not depend on other jobs they replace the ones of the run, so the listeners of the run get the ones which
+     * were read last. For a job which depends on other jobs they belong to the misfired execution only, and the listeners keep the ones which were read when the
+     * run got its sharding items.
      * </p>
      *
      * @param shardingItem sharding item

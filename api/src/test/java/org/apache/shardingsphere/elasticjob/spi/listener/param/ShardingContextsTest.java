@@ -62,6 +62,16 @@ class ShardingContextsTest {
         assertThat(shardingContexts.createShardingContext(1).getFencingToken(), is(0L));
     }
     
+    @Test
+    void assertNewShardingContextsWithJobEventSamplingCountHasNoFencingToken() {
+        Map<Integer, String> map = new HashMap<>(1, 1F);
+        map.put(0, "A");
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", map, 5);
+        assertThat(shardingContexts.getJobEventSamplingCount(), is(5));
+        assertThat(shardingContexts.getFencingTokens().isEmpty(), is(true));
+        assertThat(shardingContexts.getFencingToken(0), is(0L));
+    }
+    
     private ShardingContexts createShardingContexts() {
         Map<Integer, String> map = new HashMap<>(2, 1F);
         map.put(0, "A");

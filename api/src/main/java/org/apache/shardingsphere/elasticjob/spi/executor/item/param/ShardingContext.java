@@ -52,6 +52,12 @@ public final class ShardingContext {
      * assignment carry the same token. A downstream system which has received a larger token for the sharding item must reject a write carrying a smaller one,
      * because that write comes from an execution of an assignment which the job has replaced. It must not reject a write because its token is equal.
      * </p>
+     *
+     * <p>
+     * The tokens of different sharding items are not comparable, as an assignment may concern some of the sharding items only, as a failover does. A downstream system
+     * keeps the largest token of each sharding item, not of the job. The token is zero for a sharding item whose latest assignment was made by a version of
+     * ElasticJob which has no fencing tokens.
+     * </p>
      */
     private final long fencingToken;
 }

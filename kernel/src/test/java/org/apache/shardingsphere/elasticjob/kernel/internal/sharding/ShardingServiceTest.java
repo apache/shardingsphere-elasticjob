@@ -50,8 +50,10 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -62,8 +64,12 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
@@ -122,6 +128,8 @@ class ShardingServiceTest {
         // Each sharding increases the fencing token, whatever else the test reads from the job node storage.
         lenient().when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN)).thenReturn(null);
         lenient().when(jobNodeStorage.compareAndSetJobNode(eq(ShardingNode.FENCING_TOKEN), any(), any(), eq(false))).thenReturn(true);
+        // Each sharding creates the fence of the sharding items it assigns, which it has removed before.
+        lenient().when(jobNodeStorage.compareAndSetJobNode(argThat(node -> null != node && node.endsWith("/fence")), isNull(), anyString(), eq(false))).thenReturn(true);
     }
     
     @Test
@@ -235,11 +243,10 @@ class ShardingServiceTest {
         shardingService.shardingIfNecessary();
         verify(jobNodeStorage).fillEphemeralJobNode("leader/sharding/processing", "");
         verify(jobNodeStorage).executeInTransactionStrict(shardingResultCaptor.capture());
-        // The fence of each sharding item is written in the transaction of its assignment, with the token which the sharding has increased.
-        assertThat(describe(shardingResultCaptor.getValue()), is(Arrays.asList("ADD /test_job/sharding/0/instance 127.0.0.1@-@0", "ADD /test_job/sharding/0/fence 1:127.0.0.1@-@0",
-                "ADD /test_job/sharding/1/instance 127.0.0.1@-@0", "ADD /test_job/sharding/1/fence 1:127.0.0.1@-@0",
-                "ADD /test_job/sharding/2/instance 127.0.0.1@-@0", "ADD /test_job/sharding/2/fence 1:127.0.0.1@-@0",
-                "DELETE /test_job/leader/sharding/necessary")));
+        assertThat(describe(shardingResultCaptor.getValue()), is(Arrays.asList("ADD /test_job/sharding/0/instance 127.0.0.1@-@0", "ADD /test_job/sharding/1/instance 127.0.0.1@-@0",
+                "ADD /test_job/sharding/2/instance 127.0.0.1@-@0", "DELETE /test_job/leader/sharding/necessary")));
+        // The fence of each sharding item is created before the transaction, with the token which the sharding has increased.
+        verifyFencesCreated("1:127.0.0.1@-@0", 0, 1, 2);
     }
     
     @Test
@@ -254,11 +261,10 @@ class ShardingServiceTest {
         when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
         shardingService.shardingIfNecessary();
         verify(jobNodeStorage).executeInTransactionStrict(shardingResultCaptor.capture());
-        // The fence of each sharding item is written in the transaction of its assignment, with the token which the sharding has increased.
-        assertThat(describe(shardingResultCaptor.getValue()), is(Arrays.asList("ADD /test_job/sharding/0/instance 127.0.0.1@-@0", "ADD /test_job/sharding/0/fence 1:127.0.0.1@-@0",
-                "ADD /test_job/sharding/1/instance 127.0.0.1@-@0", "ADD /test_job/sharding/1/fence 1:127.0.0.1@-@0",
-                "ADD /test_job/sharding/2/instance 127.0.0.1@-@0", "ADD /test_job/sharding/2/fence 1:127.0.0.1@-@0",
-                "DELETE /test_job/leader/sharding/necessary")));
+        assertThat(describe(shardingResultCaptor.getValue()), is(Arrays.asList("ADD /test_job/sharding/0/instance 127.0.0.1@-@0", "ADD /test_job/sharding/1/instance 127.0.0.1@-@0",
+                "ADD /test_job/sharding/2/instance 127.0.0.1@-@0", "DELETE /test_job/leader/sharding/necessary")));
+        // The fence of each sharding item is created before the transaction, with the token which the sharding has increased.
+        verifyFencesCreated("1:127.0.0.1@-@0", 0, 1, 2);
     }
     
     @Test
@@ -423,6 +429,60 @@ class ShardingServiceTest {
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/3");
         verify(jobNodeStorage).fillEphemeralJobNode("leader/sharding/processing", "");
         verify(jobNodeStorage).executeInTransactionStrict(any(List.class));
+    }
+    
+    @Test
+    void assertShardingCreatesFencesAfterRemovingThemAndBeforeAddingInstanceNodes() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").monitorExecution(false).build());
+        when(jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.ROOT)).thenReturn(Arrays.asList("0", "1"));
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
+        shardingService.shardingIfNecessary();
+        // The token is increased after the last fence is removed, so that it is larger than the token of an assignment which was made meanwhile.
+        InOrder inOrder = inOrder(jobNodeStorage);
+        inOrder.verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/fence");
+        inOrder.verify(jobNodeStorage).compareAndSetJobNode(ShardingNode.FENCING_TOKEN, null, 1L, false);
+        inOrder.verify(jobNodeStorage).compareAndSetJobNode("sharding/0/fence", null, "1:127.0.0.1@-@0", false);
+        inOrder.verify(jobNodeStorage).compareAndSetJobNode("sharding/1/fence", null, "1:127.0.0.1@-@0", false);
+        inOrder.verify(jobNodeStorage).executeInTransactionStrict(any(List.class));
+    }
+    
+    @Test
+    void assertShardingIsLeftToNextFireWhenFenceExistsAlready() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(false).build());
+        when(jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.ROOT)).thenReturn(Arrays.asList("0", "1", "2"));
+        // A failover has assigned sharding item 1 since the fences were removed.
+        when(jobNodeStorage.compareAndSetJobNode("sharding/1/fence", null, "1:127.0.0.1@-@0", false)).thenReturn(false);
+        List<String> warnings = collectWarnings(shardingService::shardingIfNecessary);
+        assertThat(warnings, is(Collections.singletonList("Job 'test_job' is not sharded now, as the fence of sharding item '1' could not be created. It is sharded again at its next fire.")));
+        verifyFencesCreated("1:127.0.0.1@-@0", 0, 1);
+        verify(jobNodeStorage, never()).compareAndSetJobNode(eq("sharding/2/fence"), any(), any(), eq(false));
+        // The transaction adds the instance nodes and removes the sharding flag, so none of it happens, and the next fire shards again.
+        verify(jobNodeStorage, never()).executeInTransactionStrict(any(List.class));
+        verify(jobNodeStorage).removeJobNodeIfExisted(ShardingNode.PROCESSING);
+    }
+    
+    @Test
+    void assertFenceGetsLargerTokensOnlyWhenFailoverReplacesFenceBeforeShardingRemovesFences() {
+        // The fence of sharding item 1 has the token 3, which a failover replaces by 4 as the sharding begins. The token which the sharding takes after it has removed the fences is 5.
+        verifyFenceTokensOfShardingItem(ShardingNode.NEXT_JOB_INSTANCE_IP, "3:127.0.0.1@-@0", 1, 3L, 4L, 5L, 6L);
+    }
+    
+    @Test
+    void assertFenceGetsLargerTokensOnlyWhenFailoverClaimsShardingItemWhileFencesAreRemoved() {
+        // The failover creates the fence with the token 1 before the sharding has taken a token, so the sharding does not write its result, and the next fire of the job shards again.
+        verifyFenceTokensOfShardingItem("sharding/1/fence", null, 0, 1L, 3L);
+    }
+    
+    @Test
+    void assertFenceGetsLargerTokensOnlyWhenFailoverClaimsShardingItemWhileShardingIncreasesToken() {
+        // The failover creates the fence with the token 2 while the sharding takes the token 1, which it must not write over it.
+        verifyFenceTokensOfShardingItem(ShardingNode.FENCING_TOKEN, null, 0, 2L, 3L);
     }
     
     @Test
@@ -1404,6 +1464,74 @@ class ShardingServiceTest {
         JobRegistry.getInstance().shutdown("test_job");
     }
     
+    // The registry center is modelled by its nodes, and a transaction adds its nodes over the ones which exist, as the registry centers which do not fail it do. A failover claims
+    // sharding item 1 once, when the sharding touches the node claimAt: it increases the token, then creates the fence where there is none, or replaces the one it has read, as
+    // FailoverService does. The tokens of the fence of the sharding item must only grow, as the executions which carry a smaller token are the ones of assignments which are replaced.
+    private void verifyFenceTokensOfShardingItem(final String claimAt, final String fenceBefore, final int transactionsOfFirstSharding, final Long... expectedTokens) {
+        Map<String, String> nodes = new HashMap<>();
+        List<Long> tokensOfShardingItem = new ArrayList<>();
+        final AtomicBoolean claimed = new AtomicBoolean();
+        final AtomicInteger transactions = new AtomicInteger();
+        if (null != fenceBefore) {
+            writeNode(nodes, tokensOfShardingItem, "sharding/1/fence", fenceBefore);
+            nodes.put(ShardingNode.FENCING_TOKEN, fenceBefore.split(":")[0]);
+        }
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").monitorExecution(false).build());
+        when(jobNodeStorage.getJobNodeDataDirectly(anyString())).thenAnswer(invocation -> nodes.get(invocation.<String>getArgument(0)));
+        when(jobNodeStorage.compareAndSetJobNode(anyString(), any(), any(), eq(false))).thenAnswer(invocation -> {
+            String key = invocation.getArgument(0);
+            if (!Objects.equals(invocation.<String>getArgument(1), nodes.get(key))) {
+                return false;
+            }
+            writeNode(nodes, tokensOfShardingItem, key, invocation.getArgument(2).toString());
+            claimFenceOnce(nodes, claimed, claimAt, key);
+            return true;
+        });
+        doAnswer(invocation -> {
+            String key = invocation.getArgument(0);
+            nodes.remove(key);
+            claimFenceOnce(nodes, claimed, claimAt, key);
+            return null;
+        }).when(jobNodeStorage).removeJobNodeIfExisted(anyString());
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenAnswer(invocation -> {
+            transactions.incrementAndGet();
+            for (TransactionOperation each : invocation.<List<TransactionOperation>>getArgument(0)) {
+                if (TransactionOperation.Type.ADD == each.getType()) {
+                    writeNode(nodes, tokensOfShardingItem, each.getKey().substring("/test_job/".length()), each.getValue());
+                }
+            }
+            return true;
+        });
+        shardingService.shardingIfNecessary();
+        assertThat(transactions.get(), is(transactionsOfFirstSharding));
+        shardingService.shardingIfNecessary();
+        assertThat(transactions.get(), is(transactionsOfFirstSharding + 1));
+        assertThat(tokensOfShardingItem, is(Arrays.asList(expectedTokens)));
+    }
+    
+    private void writeNode(final Map<String, String> nodes, final List<Long> tokensOfShardingItem, final String key, final String value) {
+        nodes.put(key, value);
+        if ("sharding/1/fence".equals(key)) {
+            tokensOfShardingItem.add(Long.parseLong(value.split(":")[0]));
+        }
+    }
+    
+    private void claimFenceOnce(final Map<String, String> nodes, final AtomicBoolean claimed, final String claimAt, final String key) {
+        if (claimAt.equals(key) && !claimed.getAndSet(true)) {
+            long fencingToken = shardingService.increaseFencingToken();
+            jobNodeStorage.compareAndSetJobNode("sharding/1/fence", nodes.get("sharding/1/fence"), fencingToken + ":127.0.0.2@-@0", false);
+        }
+    }
+    
+    private void verifyFencesCreated(final String fence, final int... shardingItems) {
+        for (int each : shardingItems) {
+            verify(jobNodeStorage).compareAndSetJobNode("sharding/" + each + "/fence", null, fence, false);
+        }
+    }
+    
     private List<JobInstance> createJobInstances(final int count) {
         List<JobInstance> result = new ArrayList<>(count);
         for (int i = 1; i <= count; i++) {
@@ -1450,8 +1578,7 @@ class ShardingServiceTest {
     private Map<Integer, String> getAssignedJobInstanceIds(final List<TransactionOperation> transactionOperations) {
         Map<Integer, String> result = new TreeMap<>();
         for (TransactionOperation each : transactionOperations) {
-            // The fence of an item is added with its instance, and is not an assignment.
-            if (TransactionOperation.Type.ADD == each.getType() && each.getKey().endsWith("/instance")) {
+            if (TransactionOperation.Type.ADD == each.getType()) {
                 result.put(Integer.parseInt(each.getKey().split("/")[3]), each.getValue());
             }
         }

@@ -173,7 +173,7 @@ If a sharding item fails, its round is not used up. The same round runs again at
 
 ## Fencing Token
 
-`ShardingContext#getFencingToken()` returns the fencing token of a sharding item. The token is a number which grows each time the sharding item is assigned to a job instance again. Resharding assigns all the sharding items of the job again, also the ones which stay on the same job instance. Failover assigns the sharding item which fails over to the job instance which takes it over. For a job with a single sharding item and the `SINGLE_SHARDING_BALANCE` sharding strategy, the item is assigned again when it moves on to the next job instance after a run. An execution carries the token of the latest assignment of its sharding item. A run reads the token when it gets its sharding items, and a misfired execution reads it again when it starts. A token read after the sharding item was assigned again is larger than one read before that, and executions under the same assignment carry the same token. A script job gets the token as the field `fencingToken` of the JSON in its last argument, and an HTTP job sends the same field in the JSON of its `shardingContext` header.
+`ShardingContext#getFencingToken()` returns the fencing token of a sharding item. The token is a number which grows each time the sharding item is assigned to a job instance again. Resharding assigns all the sharding items of the job again, also the ones which stay on the same job instance. Failover assigns the sharding item which fails over to the job instance which takes it over. For a job with a single sharding item and the `SINGLE_SHARDING_BALANCE` sharding strategy, the item is assigned again when it moves on to the next job instance after a run. An execution carries the token of the latest assignment of its sharding item. A run reads the token when it gets its sharding items, and a misfired execution reads it again when it starts. A token read after the sharding item was assigned again is larger than one read before that, and executions under the same assignment carry the same token. The tokens of different sharding items are not comparable, as an assignment may concern some of the sharding items only, as a failover does. The token is 0 for a sharding item which a version of ElasticJob without fencing tokens has assigned. A script job gets the token as the field `fencingToken` of the JSON in its last argument, and an HTTP job sends the same field in the JSON of its `shardingContext` header.
 
 ElasticJob checks the token before it starts an execution. It cannot stop an execution which is already running. Such an execution can still write after another instance has taken over its sharding item.
 
@@ -181,7 +181,7 @@ When an instance loses its connection to the registry center, ElasticJob pauses 
 
 So the downstream system must do the check itself. ElasticJob cannot do it for you.
 
-- Keep the largest token the downstream system has accepted for each sharding item.
+- Keep the largest token the downstream system has accepted for each sharding item, not for the job.
 - Reject any write whose token is smaller than that. Accept a write whose token is equal, because executions under the same assignment carry the same token.
 
 For example, a table keeps the largest token it has accepted for each sharding item:

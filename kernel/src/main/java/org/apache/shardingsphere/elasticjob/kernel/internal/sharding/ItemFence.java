@@ -53,6 +53,8 @@ public final class ItemFence {
      *
      * <p>
      * A job which was sharded before fences existed has no fence node, so the sharding assignment decides the job instance, with the token zero.
+     * A sharding creates the fence before the instance node, so the fence is read again after the instance node, in case the sharding has assigned
+     * the sharding item since the fence was read.
      * </p>
      *
      * @param jobNodeStorage job node storage
@@ -61,10 +63,12 @@ public final class ItemFence {
      */
     static ItemFence read(final JobNodeStorage jobNodeStorage, final int item) {
         String value = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getFenceNode(item));
-        if (Strings.isNullOrEmpty(value)) {
-            return new ItemFence(0L, jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getInstanceNode(item)));
+        if (!Strings.isNullOrEmpty(value)) {
+            return parse(value);
         }
-        return parse(value);
+        String jobInstanceId = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getInstanceNode(item));
+        value = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getFenceNode(item));
+        return Strings.isNullOrEmpty(value) ? new ItemFence(0L, jobInstanceId) : parse(value);
     }
     
     /**

@@ -284,19 +284,40 @@ public final class ShardingService {
     }
     
     private boolean writeShardingResult(final JobConfiguration jobConfig, final List<JobInstance> eligibleJobInstances) {
-        final long fencingToken = increaseFencingToken();
         // The sharding assignment decides the sharding items again, so the instance which the rotation of a single sharding job selected is cleared. It is cleared
         // before the necessary flag is removed with the sharding result, so that an instance which sees no resharding reads no stale rotation.
         jobNodeStorage.removeJobNodeIfExisted(ShardingNode.NEXT_JOB_INSTANCE_IP);
         int shardingTotalCount = jobConfig.getShardingTotalCount();
         resetShardingInfo(shardingTotalCount);
         JobShardingStrategy jobShardingStrategy = TypedSPILoader.getService(JobShardingStrategy.class, jobConfig.getJobShardingStrategyType());
-        boolean result = jobNodeStorage.executeInTransactionStrict(
-                getShardingResultTransactionOperations(fencingToken, jobShardingStrategy.sharding(eligibleJobInstances, jobName, shardingTotalCount)));
+        Map<JobInstance, List<Integer>> shardingResults = jobShardingStrategy.sharding(eligibleJobInstances, jobName, shardingTotalCount);
+        // The token is increased after the fences have been removed, so that it is larger than the token of every assignment which a failover or the rotation has made
+        // until now, also of one which has been made while the fences were removed.
+        if (!createFences(increaseFencingToken(), shardingResults)) {
+            return false;
+        }
+        boolean result = jobNodeStorage.executeInTransactionStrict(getShardingResultTransactionOperations(shardingResults));
         if (!result) {
             log.error("Job '{}' sharding transaction failed due to a registry center exception; clearing PROCESSING flag to avoid indefinite blocking of other instances.", jobName);
         }
         return result;
+    }
+    
+    // A fence is created only where the sharding item has none. An assignment which a failover or the rotation has made since the fences were removed is left as it is,
+    // as it would be overwritten with a smaller token otherwise, whatever the registry center does with a node which exists already in a transaction. The sharding is
+    // left to the next fire then, which removes that assignment together with the others. The fences are created before the instance nodes, so that a sharding item which
+    // has a job instance has its fence.
+    private boolean createFences(final long fencingToken, final Map<JobInstance, List<Integer>> shardingResults) {
+        for (Entry<JobInstance, List<Integer>> entry : shardingResults.entrySet()) {
+            String fence = ItemFence.format(fencingToken, entry.getKey().getJobInstanceId());
+            for (int each : entry.getValue()) {
+                if (!jobNodeStorage.compareAndSetJobNode(ShardingNode.getFenceNode(each), null, fence, false)) {
+                    log.warn("Job '{}' is not sharded now, as the fence of sharding item '{}' could not be created. It is sharded again at its next fire.", jobName, each);
+                    return false;
+                }
+            }
+        }
+        return true;
     }
     
     private void logShardingAgain(final int round) {
@@ -413,7 +434,8 @@ public final class ShardingService {
     private void resetShardingInfo(final int shardingTotalCount) {
         for (int i = 0; i < shardingTotalCount; i++) {
             jobNodeStorage.removeJobNodeIfExisted(ShardingNode.getInstanceNode(i));
-            // The fence is written again with the sharding result, in the same transaction as the instance node, so an empty fence is never read as an assignment.
+            // The sharding creates the fence again, before it adds the instance node, so a sharding item which has an instance node has its fence, except for a job which was
+            // sharded before fences existed.
             jobNodeStorage.removeJobNodeIfExisted(ShardingNode.getFenceNode(i));
             // The failover state of the item belongs to the assignment which is replaced. Left behind, a failover of the item would run it on the instance which
             // the sharding has assigned it to, in addition to the execution of that instance.
@@ -440,15 +462,13 @@ public final class ShardingService {
         }
     }
     
-    private List<TransactionOperation> getShardingResultTransactionOperations(final long fencingToken, final Map<JobInstance, List<Integer>> shardingResults) {
-        List<TransactionOperation> result = new ArrayList<>(shardingResults.size() * 2 + 1);
+    private List<TransactionOperation> getShardingResultTransactionOperations(final Map<JobInstance, List<Integer>> shardingResults) {
+        List<TransactionOperation> result = new ArrayList<>(shardingResults.size() + 1);
         for (Entry<JobInstance, List<Integer>> entry : shardingResults.entrySet()) {
             for (int shardingItem : entry.getValue()) {
                 String key = jobNodePath.getFullPath(ShardingNode.getInstanceNode(shardingItem));
                 String value = new String(entry.getKey().getJobInstanceId().getBytes(), StandardCharsets.UTF_8);
                 result.add(TransactionOperation.opAdd(key, value));
-                String fenceKey = jobNodePath.getFullPath(ShardingNode.getFenceNode(shardingItem));
-                result.add(TransactionOperation.opAdd(fenceKey, ItemFence.format(fencingToken, entry.getKey().getJobInstanceId())));
             }
         }
         result.add(TransactionOperation.opDelete(jobNodePath.getFullPath(ShardingNode.NECESSARY)));
@@ -514,8 +534,10 @@ public final class ShardingService {
      * <p>
      * It is increased whenever the sharding items are assigned again, by resharding, by failover or by the rotation of a job with a single sharding item and
      * the {@code SINGLE_SHARDING_BALANCE} sharding strategy. The assignment writes the token to the fence of each sharding item it assigns, which is where
-     * the executions read their token from. So an execution which reads the fence after the assignment is written carries a larger token than one which reads
-     * it before, wherever the increase falls in between.
+     * the executions read their token from. The fence of a sharding item only gets larger tokens, as every assignment writes it conditionally: resharding removes
+     * the fences, increases the token and then creates a fence only where there is none, failover replaces the fence which it has read, only by a larger token,
+     * and the rotation replaces the fence which its run started with. So an execution which reads the fence after the assignment is written carries a larger
+     * token than one which reads it before, wherever the increase falls in between.
      * </p>
      *
      * <p>

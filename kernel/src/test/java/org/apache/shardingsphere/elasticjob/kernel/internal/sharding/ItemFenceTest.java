@@ -75,6 +75,16 @@ class ItemFenceTest {
     }
     
     @Test
+    void assertReadFenceCreatedWhileInstanceNodeIsRead() {
+        // A sharding creates the fence before the instance node, so the fence exists once the instance node which the sharding has added has been read.
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/fence")).thenReturn(null, "6:127.0.0.1@-@4");
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/instance")).thenReturn("127.0.0.1@-@4");
+        ItemFence actual = ItemFence.read(jobNodeStorage, 1);
+        assertThat(actual.getFencingToken(), is(6L));
+        assertThat(actual.getJobInstanceId(), is("127.0.0.1@-@4"));
+    }
+    
+    @Test
     void assertReadWithEmptyFenceNode() {
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/fence")).thenReturn("");
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/1/instance")).thenReturn("127.0.0.1@-@3");
