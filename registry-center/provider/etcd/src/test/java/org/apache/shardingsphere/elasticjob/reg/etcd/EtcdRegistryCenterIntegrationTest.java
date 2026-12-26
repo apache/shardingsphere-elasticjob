@@ -295,6 +295,8 @@ class EtcdRegistryCenterIntegrationTest {
                 }
                 listener.onStateChanged(center, state);
             });
+            // jetcd gives up on a lease whose first renewal is not answered within 10 seconds, which would report the loss by itself, so a renewal is awaited first.
+            sleep(5000L);
             proxy.dropConnections();
             Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> listener.getStates().contains(State.LOST));
             assertThat(remainingSecondsWhenLost.get(0), greaterThan(0L));

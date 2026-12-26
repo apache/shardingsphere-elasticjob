@@ -166,7 +166,7 @@ class JobRegistryTest {
     }
     
     @Test
-    void assertLostSessionIsNotReportedAsInterruptedForExecutionsOfLaterSessions() {
+    void assertExecutionOfLostSessionIsNotReportedAsInterrupted() {
         String jobName = "test_job_for_lost_session";
         JobRegistry.getInstance().markRegistryCenterSessionLost(jobName);
         assertTrue(JobRegistry.getInstance().isRegistryCenterConnectionInterrupted(jobName, 1L));
