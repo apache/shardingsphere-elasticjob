@@ -63,6 +63,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -322,9 +323,15 @@ class ShardingJobFacadeTest {
         AtomicBoolean shutdownStarted = new AtomicBoolean();
         registerJobShutDownWhen(shutdownStarted);
         CountDownLatch waitEnded = new CountDownLatch(1);
-        doAnswer(invocation -> waitForLeaderLatchWhileShutDown(shutdownStarted, waitEnded)).when(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        AtomicReference<Thread> waiting = new AtomicReference<>();
+        doAnswer(invocation -> {
+            waiting.set(Thread.currentThread());
+            return waitForLeaderLatchWhileShutDown(shutdownStarted, waitEnded);
+        }).when(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
         shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
         assertTrue(waitEnded.await(5L, TimeUnit.SECONDS));
+        // The abandoned thread writes again if it finds the connection available, so it ends before the job leaves the registry, which the next tests share.
+        waiting.get().join();
     }
     
     @Test
@@ -381,7 +388,9 @@ class ShardingJobFacadeTest {
     void assertRearmFailoverItemIfOwnedGivesUpWhenItsThreadIsInterruptedWhileItWaitsForLeaderLatch() throws InterruptedException {
         Thread caller = Thread.currentThread();
         CountDownLatch waitEnded = new CountDownLatch(1);
+        AtomicReference<Thread> waiting = new AtomicReference<>();
         doAnswer(invocation -> {
+            waiting.set(Thread.currentThread());
             caller.interrupt();
             try {
                 new CountDownLatch(1).await();
@@ -393,6 +402,8 @@ class ShardingJobFacadeTest {
         shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
         assertTrue(Thread.interrupted());
         assertTrue(waitEnded.await(5L, TimeUnit.SECONDS));
+        // The abandoned thread writes again if a later test interrupts the connection before it ends, so it ends first.
+        waiting.get().join();
     }
     
     @Test
