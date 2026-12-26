@@ -461,10 +461,19 @@ class ShardingServiceTest {
     
     @Test
     void assertFenceIsNotLeftBehindWhileShardingRemovesMarker() {
-        // A sharding removes the marker before the instance node, while its sharding flag is there.
+        // A sharding removes the marker before the instance node, while its processing node is there.
         when(jobNodeStorage.isJobNodeExisted("sharding/0/instance")).thenReturn(true);
-        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/processing")).thenReturn(true);
         assertFalse(shardingService.isFenceLeftBehind(0));
+    }
+    
+    @Test
+    void assertFenceIsLeftBehindWhileShardingIsOnlyPending() {
+        // An older leader server has assigned the item, and the job is to be sharded again.
+        when(jobNodeStorage.isJobNodeExisted("sharding/0/instance")).thenReturn(true);
+        lenient().when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/processing")).thenReturn(false);
+        assertTrue(shardingService.isFenceLeftBehind(0));
     }
     
     @Test
@@ -527,6 +536,7 @@ class ShardingServiceTest {
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/instance/fenced")).thenReturn(null, null, "3");
         when(jobNodeStorage.getJobNodeDataDirectly("next-job-instance-ip")).thenReturn(null);
         when(jobNodeStorage.isJobNodeExisted("sharding/0/instance")).thenReturn(true);
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/processing")).thenReturn(false);
         when(jobNodeStorage.isJobNodeExisted("leader/failover/items/0")).thenReturn(true, false);
         when(jobNodeStorage.isJobNodeExisted("sharding/0/failover")).thenReturn(true, false);
         when(executionService.hasRunningItems(Collections.singletonList(0))).thenReturn(true);
@@ -1066,10 +1076,13 @@ class ShardingServiceTest {
         when(leaderService.isLeaderUntilBlock()).thenReturn(true);
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").label("gray").build());
         shardingService.shardingIfNecessary();
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/instance");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/instance");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/2/instance");
-        verify(jobNodeStorage, times(0)).fillEphemeralJobNode(ShardingNode.PROCESSING, "");
+        // The processing node is there while the instance nodes are removed, so that a marker which is removed before its instance node is not taken for a missing one.
+        InOrder inOrder = inOrder(jobNodeStorage);
+        inOrder.verify(jobNodeStorage).fillEphemeralJobNode(ShardingNode.PROCESSING, "");
+        inOrder.verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/instance");
+        inOrder.verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/instance");
+        inOrder.verify(jobNodeStorage).removeJobNodeIfExisted("sharding/2/instance");
+        inOrder.verify(jobNodeStorage).removeJobNodeIfExisted(ShardingNode.PROCESSING);
         verify(jobNodeStorage, times(0)).executeInTransactionStrict(any(List.class));
         verify(jobNodeStorage, times(0)).removeJobNodeIfExisted(ShardingNode.NECESSARY);
     }

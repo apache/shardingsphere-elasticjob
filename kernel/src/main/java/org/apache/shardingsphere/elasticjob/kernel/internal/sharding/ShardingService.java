@@ -257,6 +257,8 @@ public final class ShardingService {
                 }
                 List<JobInstance> eligibleJobInstances = getEligibleJobInstances(jobInstances, jobConfig.getLabel());
                 if (eligibleJobInstances.isEmpty()) {
+                    processingToRemove = true;
+                    jobNodeStorage.fillEphemeralJobNode(ShardingNode.PROCESSING, "");
                     clearShardingInfoWithoutEligibleJobInstance(jobConfig);
                     return;
                 }
@@ -659,9 +661,11 @@ public final class ShardingService {
     public boolean isFenceLeftBehind(final int item) {
         String markerNode = ShardingNode.getFenceMarkerNode(item);
         if (null == jobNodeStorage.getJobNodeDataDirectly(markerNode)) {
-            // A sharding removes the marker before the instance node, and writes both before it removes the sharding flag, so neither a marker which it has removed nor one which
-            // it writes while the flag is read is taken for a missing one. The fence decides then.
-            return jobNodeStorage.isJobNodeExisted(ShardingNode.getInstanceNode(item)) && !isNeedSharding() && null == jobNodeStorage.getJobNodeDataDirectly(markerNode);
+            // A sharding removes the marker before the instance node, and writes both before it removes the processing flag, so neither a marker which it has removed nor one which
+            // it writes while the flag is read is taken for a missing one. The fence decides then. A resharding which is only pending does not count, as an older leader may
+            // have assigned the item.
+            return jobNodeStorage.isJobNodeExisted(ShardingNode.getInstanceNode(item)) && !jobNodeStorage.isJobNodeExisted(ShardingNode.PROCESSING)
+                    && null == jobNodeStorage.getJobNodeDataDirectly(markerNode);
         }
         String nextServerIp = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.NEXT_JOB_INSTANCE_IP);
         if (null == nextServerIp) {

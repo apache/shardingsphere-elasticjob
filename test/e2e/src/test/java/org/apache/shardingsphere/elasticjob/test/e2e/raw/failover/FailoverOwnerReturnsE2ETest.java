@@ -55,9 +55,10 @@ class FailoverOwnerReturnsE2ETest extends BaseE2ETest {
     
     @Test
     void assertItemTakenBackOnceItsFailoverIsComplete() {
-        // The sharding creates the fences before it adds the instance nodes and removes the sharding flag in one transaction, so it is done when the sharding flag is gone.
+        // The sharding creates the fences before it adds the instance nodes and removes the sharding flag in one transaction, and reads both back before it removes the processing node.
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> getRegistryCenter().isExisted(getJobPath(fencePath()))
-                && getRegistryCenter().isExisted(getJobPath("leader/sharding/fencing-token")) && !getRegistryCenter().isExisted(getJobPath("leader/sharding/necessary")));
+                && getRegistryCenter().isExisted(getJobPath("leader/sharding/fencing-token")) && !getRegistryCenter().isExisted(getJobPath("leader/sharding/necessary"))
+                && !getRegistryCenter().isExisted(getJobPath("leader/sharding/processing")));
         // What the failover of the item leaves behind once it is complete: the fence which the claim has written. Its failover nodes are gone.
         long claimedToken = Long.parseLong(getRegistryCenter().get(getJobPath("leader/sharding/fencing-token"))) + 1L;
         getRegistryCenter().update(getJobPath("leader/sharding/fencing-token"), String.valueOf(claimedToken));

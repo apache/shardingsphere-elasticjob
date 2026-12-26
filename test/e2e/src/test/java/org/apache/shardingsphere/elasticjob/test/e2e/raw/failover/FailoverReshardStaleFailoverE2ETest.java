@@ -51,6 +51,8 @@ class FailoverReshardStaleFailoverE2ETest extends BaseE2ETest {
     
     private static final String NECESSARY_NODE = "leader/sharding/necessary";
     
+    private static final String PROCESSING_NODE = "leader/sharding/processing";
+    
     private static final String FENCING_TOKEN_NODE = "leader/sharding/fencing-token";
     
     FailoverReshardStaleFailoverE2ETest() {
@@ -66,15 +68,16 @@ class FailoverReshardStaleFailoverE2ETest extends BaseE2ETest {
     void assertNoStaleFailoverRunsAfterReshardAndReregistration() {
         final ExecutionRecordingJob job = (ExecutionRecordingJob) getElasticJob();
         final String localInstanceId = JobRegistry.getInstance().getJobInstance(getJobName()).getJobInstanceId();
-        // The sharding creates the fences before it adds the instance nodes and removes the sharding flag in one transaction, so it is done when the sharding flag is gone.
-        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> getRegistryCenter().isExisted(getJobPath(fencePath())) && !getRegistryCenter().isExisted(getJobPath(NECESSARY_NODE)));
+        // The sharding creates the fences before it adds the instance nodes and removes the sharding flag in one transaction, and reads both back before it removes the processing node.
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> getRegistryCenter().isExisted(getJobPath(fencePath())) && !getRegistryCenter().isExisted(getJobPath(NECESSARY_NODE))
+                && !getRegistryCenter().isExisted(getJobPath(PROCESSING_NODE)));
         claimItemForTaker();
         // The session of the taker expires, which removes its failover node. The taker has no instance node in the registry center, so the local instance
         // receives no event for it, and the failovering node of the item stays behind.
         getRegistryCenter().remove(getJobPath(failoverPath()));
         // A reshard assigns every item to the only available instance, which is the local one.
         getRegistryCenter().persist(getJobPath(NECESSARY_NODE), "");
-        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> !getRegistryCenter().isExisted(getJobPath(NECESSARY_NODE))
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> !getRegistryCenter().isExisted(getJobPath(NECESSARY_NODE)) && !getRegistryCenter().isExisted(getJobPath(PROCESSING_NODE))
                 && localInstanceId.equals(getRegistryCenter().get(getJobPath(instancePath()))));
         int marker = job.size();
         // The local instance registers again as the only instance, which is how it comes back after its registry center connection is re-established.

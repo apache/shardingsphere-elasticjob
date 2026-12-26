@@ -692,6 +692,7 @@ class SingleShardingJobFacadeTest {
         when(jobNodeStorage.getJobNodeDataDirectly("next-job-instance-ip")).thenReturn("192.168.1.2");
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("192.168.1.2@-@0", null, "192.168.1.2"));
         // Another job instance on the local server has the label of the job, and the local one does not.
+        lenient().when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/instance/fenced")).thenReturn("3");
         when(instanceService.getAvailableJobInstances()).thenReturn(Arrays.asList(new JobInstance("192.168.1.3@-@0", "gray", "192.168.1.3"),
                 new JobInstance("192.168.1.2@-@1", "gray", "192.168.1.2")));
         ShardingContexts withoutItem = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap());
@@ -714,6 +715,11 @@ class SingleShardingJobFacadeTest {
         lenient().when(executionContextService.getJobShardingContext(Collections.singletonList(0))).thenReturn(withItem);
         // The fence is the one of the sharding, while the server IP names another server, whose job instance takes the item over.
         assertThat(singleShardingJobFacade.getShardingContexts(), is(withoutItem));
+        // The server IP names the server of the holder.
+        when(jobNodeStorage.getJobNodeDataDirectly("next-job-instance-ip")).thenReturn("192.168.1.2");
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("192.168.1.2@-@0", null, "192.168.1.2")));
+        assertThat(singleShardingJobFacade.getShardingContexts(), is(withItem));
+        when(jobNodeStorage.getJobNodeDataDirectly("next-job-instance-ip")).thenReturn("192.168.1.3");
         // No available job instance on that server can take it over.
         when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("192.168.1.2@-@0", null, "192.168.1.2")));
         assertThat(singleShardingJobFacade.getShardingContexts(), is(withItem));
