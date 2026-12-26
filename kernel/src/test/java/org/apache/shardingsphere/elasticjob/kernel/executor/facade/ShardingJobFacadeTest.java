@@ -44,6 +44,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobEvent;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -136,13 +137,18 @@ class ShardingJobFacadeTest {
         ReflectionUtils.setFieldValue(shardingJobFacade, "failoverService", failoverService);
     }
     
+    @AfterEach
+    void tearDown() {
+        // The registry of the jobs is static, so what a test has registered in it is removed, also when the test fails.
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
     @Test
     void assertIsExecutionFencedWhenConnectionVersionIsChanged() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
         long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
         JobRegistry.getInstance().markRegistryCenterSessionLost("test_job");
         assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 0L));
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -154,7 +160,6 @@ class ShardingJobFacadeTest {
         long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
         assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 0L));
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -163,7 +168,6 @@ class ShardingJobFacadeTest {
         long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
         when(shardingService.getItemFence(0)).thenReturn(new ItemFence(0L, "127.0.0.1@-@1"));
         assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 0L));
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -172,7 +176,6 @@ class ShardingJobFacadeTest {
         long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
         when(shardingService.getItemFence(0)).thenReturn(new ItemFence(0L, "127.0.0.1@-@0"));
         assertFalse(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 0L));
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -185,7 +188,6 @@ class ShardingJobFacadeTest {
             return new ItemFence(0L, "127.0.0.1@-@0");
         });
         assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 0L));
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -202,7 +204,6 @@ class ShardingJobFacadeTest {
         // So does a fence which a sharding has replaced while the nodes of the version without fences were read.
         when(shardingService.getItemFence(0)).thenReturn(new ItemFence(2L, "127.0.0.1@-@1"), new ItemFence(3L, "127.0.0.1@-@1"));
         assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 2L));
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -212,7 +213,6 @@ class ShardingJobFacadeTest {
         when(shardingService.getItemFence(0)).thenReturn(new ItemFence(2L, "127.0.0.1@-@0"));
         assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 1L));
         assertFalse(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 2L));
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -286,7 +286,6 @@ class ShardingJobFacadeTest {
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
         shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
         verify(failoverService, never()).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -301,15 +300,20 @@ class ShardingJobFacadeTest {
         JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
         handBack.join();
         verify(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
     void assertRearmFailoverItemIfOwnedWhileJobShutsDownWithAvailableRegistryCenter() {
         registerJobShutDownWhen(new AtomicBoolean(true));
+        AtomicBoolean handedBack = new AtomicBoolean();
+        // The hand back takes longer than one wait for its thread, and it is not given up, as the registry center is available.
+        doAnswer(invocation -> {
+            Thread.sleep(300L);
+            handedBack.set(true);
+            return null;
+        }).when(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
         shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
-        verify(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
-        JobRegistry.getInstance().shutdown("test_job");
+        assertTrue(handedBack.get());
     }
     
     @Test
@@ -321,7 +325,6 @@ class ShardingJobFacadeTest {
         doAnswer(invocation -> waitForLeaderLatchWhileShutDown(shutdownStarted, waitEnded)).when(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
         shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
         assertTrue(waitEnded.await(5L, TimeUnit.SECONDS));
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -334,7 +337,6 @@ class ShardingJobFacadeTest {
         doAnswer(invocation -> waitForLeaderLatchWhileShutDown(shutdownStarted, waitEnded)).when(failoverService).failoverIfNoneClaimed();
         shardingJobFacade.failoverIfNoneClaimed();
         assertTrue(waitEnded.await(5L, TimeUnit.SECONDS));
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -445,7 +447,6 @@ class ShardingJobFacadeTest {
         JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
         release.join();
         verify(executionService, times(2)).releaseRunningNodeIfOwned(2, "127.0.0.1@-@0");
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -457,7 +458,6 @@ class ShardingJobFacadeTest {
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
         shardingJobFacade.releaseRunningNodeIfOwned(2, "127.0.0.1@-@0");
         verify(executionService).releaseRunningNodeIfOwned(2, "127.0.0.1@-@0");
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     private void writeWhileConnectionIsUnavailable(final Runnable write) throws InterruptedException {
@@ -468,7 +468,6 @@ class ShardingJobFacadeTest {
         assertTrue(writer.isAlive());
         JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
         writer.join();
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -674,7 +673,6 @@ class ShardingJobFacadeTest {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", null, "127.0.0.1"));
         assertThat(shardingJobFacade.getShardingContexts(), is(shardingContexts));
         verify(shardingService, never()).takeBackShardingItems(any(), any());
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
