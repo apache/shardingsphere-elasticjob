@@ -212,6 +212,50 @@ class FailoverServiceTest {
     }
     
     @Test
+    void assertFailoverIfNoneClaimedClaimsWhenInstanceHasNoFailoverItem() {
+        runLeaderCallbacksInline();
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setJobRunning("test_job", false);
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Collections.singletonList("1"));
+        when(jobNodeStorage.getJobNodeChildrenKeys("sharding")).thenReturn(Arrays.asList("0", "1"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 2).build());
+        failoverService.failoverIfNoneClaimed();
+        verify(jobScheduleController).assignExecution(any(Runnable.class));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertFailoverIfNoneClaimedDoesNotClaimAnotherItem() {
+        runLeaderCallbacksInline();
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().setJobRunning("test_job", false);
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Collections.singletonList("1"));
+        when(jobNodeStorage.getJobNodeChildrenKeys("sharding")).thenReturn(Arrays.asList("0", "1"));
+        when(jobNodeStorage.isJobNodeExisted("sharding/0/failover")).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failover")).thenReturn("127.0.0.1@-@0");
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 2).build());
+        failoverService.failoverIfNoneClaimed();
+        verify(jobScheduleController, never()).assignExecution(any(Runnable.class));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertOfferFailoverItems() {
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1", "2"));
+        when(jobNodeStorage.getJobNodeDataDirectly("leader/failover/items/0")).thenReturn("");
+        when(jobNodeStorage.getJobNodeDataDirectly("leader/failover/items/1")).thenReturn("");
+        // The sharding item 2 has been claimed meanwhile, so its flag is gone.
+        when(jobNodeStorage.getJobNodeDataDirectly("leader/failover/items/2")).thenReturn(null);
+        when(jobNodeStorage.isJobNodeExisted("sharding/0/running")).thenReturn(true);
+        failoverService.offerFailoverItems();
+        verify(jobNodeStorage).compareAndSetJobNode(eq("leader/failover/items/1"), eq(""), any(), eq(false));
+        verify(jobNodeStorage, never()).compareAndSetJobNode(eq("leader/failover/items/0"), any(), any(), eq(false));
+        verify(jobNodeStorage, never()).compareAndSetJobNode(eq("leader/failover/items/2"), any(), any(), eq(false));
+    }
+    
+    @Test
     void assertFailoverLeaderExecutionCallbackIfNotNecessary() {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
@@ -319,6 +363,70 @@ class FailoverServiceTest {
         verify(jobScheduleController).triggerJob();
         JobRegistry.getInstance().setJobRunning("test_job", false);
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertFailoverLeaderExecutionCallbackLeavesItemWhichStartsToRunWhileItsFenceIsClaimed() {
+        JobRegistry.getInstance().setJobRunning("test_job", false);
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Collections.singletonList("0"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        doAnswer(invocation -> {
+            invocation.<Runnable>getArgument(0).run();
+            return null;
+        }).when(jobScheduleController).assignExecution(any(Runnable.class));
+        when(shardingService.increaseFencingToken()).thenReturn(1L);
+        // The running node is written after the items are filtered, and before the fence is claimed.
+        when(jobNodeStorage.isJobNodeExisted("sharding/0/running")).thenReturn(false, true);
+        when(jobNodeStorage.isJobNodeExisted("leader/failover/items/0")).thenReturn(true);
+        when(jobNodeStorage.compareAndSetJobNode("sharding/0/fence", null, "1:127.0.0.1@-@0", false)).thenReturn(true);
+        failoverService.new FailoverLeaderExecutionCallback().execute();
+        verify(jobNodeStorage, never()).fillEphemeralJobNode("sharding/0/failover", "127.0.0.1@-@0");
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted("leader/failover/items/0");
+        verify(jobScheduleController, never()).triggerJob();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertFailoverLeaderExecutionCallbackClaimsNextItemWhenOneStartsToRunWhileItsFenceIsClaimed() {
+        prepareTwoCrashedItems();
+        when(jobNodeStorage.isJobNodeExisted("sharding/0/running")).thenReturn(false, true);
+        when(jobNodeStorage.compareAndSetJobNode("sharding/0/fence", null, "1:127.0.0.1@-@0", false)).thenReturn(true);
+        failoverService.new FailoverLeaderExecutionCallback().execute();
+        verify(jobNodeStorage).fillEphemeralJobNode("sharding/1/failover", "127.0.0.1@-@0");
+        verify(jobNodeStorage, never()).fillEphemeralJobNode("sharding/0/failover", "127.0.0.1@-@0");
+        verify(jobScheduleController).triggerJob();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertFailoverLeaderExecutionCallbackClaimsNextItemWhenFenceOfOneHasBeenReplaced() {
+        prepareTwoCrashedItems();
+        when(jobNodeStorage.isJobNodeExisted("sharding/0/running")).thenReturn(false);
+        when(jobNodeStorage.compareAndSetJobNode("sharding/0/fence", null, "1:127.0.0.1@-@0", false)).thenReturn(false);
+        failoverService.new FailoverLeaderExecutionCallback().execute();
+        verify(jobNodeStorage).fillEphemeralJobNode("sharding/1/failover", "127.0.0.1@-@0");
+        verify(jobNodeStorage, never()).fillEphemeralJobNode("sharding/0/failover", "127.0.0.1@-@0");
+        verify(jobScheduleController).triggerJob();
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    private void prepareTwoCrashedItems() {
+        JobRegistry.getInstance().setJobRunning("test_job", false);
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1"));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        doAnswer(invocation -> {
+            invocation.<Runnable>getArgument(0).run();
+            return null;
+        }).when(jobScheduleController).assignExecution(any(Runnable.class));
+        when(shardingService.increaseFencingToken()).thenReturn(1L);
+        when(jobNodeStorage.isJobNodeExisted("leader/failover/items/0")).thenReturn(true);
+        when(jobNodeStorage.isJobNodeExisted("leader/failover/items/1")).thenReturn(true);
+        when(jobNodeStorage.isJobNodeExisted("sharding/1/running")).thenReturn(false);
+        when(jobNodeStorage.compareAndSetJobNode("sharding/1/fence", null, "1:127.0.0.1@-@0", false)).thenReturn(true);
     }
     
     @Test

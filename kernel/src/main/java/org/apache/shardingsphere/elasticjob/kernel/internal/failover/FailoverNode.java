@@ -91,6 +91,16 @@ public final class FailoverNode {
         return Integer.parseInt(path.substring(jobNodePath.getFullPath(ShardingNode.ROOT).length() + 1, path.lastIndexOf(FailoverNode.FAILOVER) - 1));
     }
     
+    /**
+     * Judge whether the path is the one of a failover items node.
+     *
+     * @param path full path of a node
+     * @return whether the path is the one of a failover items node
+     */
+    public boolean isItemsPath(final String path) {
+        return path.startsWith(jobNodePath.getFullPath(ITEMS_ROOT) + "/");
+    }
+    
     private boolean isFailoverPath(final String path) {
         return path.startsWith(jobNodePath.getFullPath(ShardingNode.ROOT)) && path.endsWith(FailoverNode.FAILOVER);
     }

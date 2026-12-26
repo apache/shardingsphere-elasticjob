@@ -87,6 +87,7 @@ import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -428,6 +429,52 @@ class ElasticJobExecutorRunningNodeTest {
         assertTrue(findKeptExecutions().isEmpty());
     }
     
+    // Failover nodes which are left from before failover was disabled would mislead the failover once it is enabled again.
+    @Test
+    @Timeout(30)
+    void assertReturnedKeptShardingItemCompletesItsFailoverWithoutFailover() throws InterruptedException, ExecutionException, TimeoutException {
+        prepareShardingContexts(ExecutionType.READY, 0);
+        registerJobInstance();
+        ElasticJobExecutor executor = createExecutor(createJobConfiguration(false, true, 60_000L));
+        CountDownLatch taskReturned = new CountDownLatch(1);
+        replaceExecutorService(executor, new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>()) {
+            
+            @Override
+            protected void afterExecute(final Runnable task, final Throwable cause) {
+                taskReturned.countDown();
+            }
+        });
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            started.countDown();
+            Uninterruptibles.awaitUninterruptibly(released);
+            return null;
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
+        try {
+            executeInterruptingThreadWhichWaitsForShardingItem(executor, started);
+        } finally {
+            released.countDown();
+        }
+        assertTrue(taskReturned.await(30L, TimeUnit.SECONDS));
+        verify(jobFacade).releaseRunningNodeIfOwned(0, JOB_INSTANCE_ID);
+        verify(jobFacade).updateFailoverCompleteIfOwned(0, JOB_INSTANCE_ID);
+    }
+    
+    @Test
+    void assertShutdownCompletesFailoverOfShardingItemsWhichHaveNotStartedWithoutFailover() {
+        prepareShardingContexts(ExecutionType.READY, 0, 1);
+        registerJobInstance();
+        ElasticJobExecutor executor = createExecutor(createJobConfiguration(false, true, 0L));
+        executor.prepareShutdown();
+        executor.shutdown();
+        executor.execute();
+        verify(jobFacade).releaseRunningNodeIfOwned(0, JOB_INSTANCE_ID);
+        verify(jobFacade).releaseRunningNodeIfOwned(1, JOB_INSTANCE_ID);
+        verify(jobFacade).updateFailoverCompleteIfOwned(0, JOB_INSTANCE_ID);
+        verify(jobFacade).updateFailoverCompleteIfOwned(1, JOB_INSTANCE_ID);
+    }
+    
     @Test
     void assertInterruptRunningItemsDoesNotInterruptThreadWhichCallsIt() {
         prepareShardingContexts(ExecutionType.READY, 0);
@@ -547,6 +594,115 @@ class ElasticJobExecutorRunningNodeTest {
         executor.execute();
         assertFalse(JobRegistry.getInstance().isJobRunning(JOB_NAME));
         verify(jobItemExecutor, times(2)).process(any(), any(), any(), any());
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertReturnedKeptShardingItemChecksSkippedFailoverOnceJobStopsRunning() throws InterruptedException, ExecutionException, TimeoutException {
+        prepareShardingContexts(ExecutionType.READY, 0);
+        registerJobInstance();
+        markJobRunningAtBegin();
+        ElasticJobExecutor executor = createExecutor(createJobConfiguration(true, true, 60_000L));
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            started.countDown();
+            Uninterruptibles.awaitUninterruptibly(released);
+            return null;
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
+        AtomicBoolean interruptedWhenChecking = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            interruptedWhenChecking.set(Thread.currentThread().isInterrupted());
+            return null;
+        }).when(jobFacade).failoverIfNoneClaimed();
+        try {
+            executeInterruptingThreadWhichWaitsForShardingItem(executor, started);
+            // The run is over while the sharding item still executes, so the job is still running, and nothing is claimed.
+            verify(jobFacade, never()).failoverIfNoneClaimed();
+        } finally {
+            released.countDown();
+        }
+        verify(jobFacade, timeout(20_000L)).failoverIfNoneClaimed();
+        assertFalse(JobRegistry.getInstance().isJobRunning(JOB_NAME));
+        assertFalse(interruptedWhenChecking.get());
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertReturnedKeptShardingItemChecksSkippedFailoverWhileAnotherOneKeepsJobRunning() throws InterruptedException, ExecutionException, TimeoutException {
+        prepareShardingContexts(ExecutionType.READY, 0, 1);
+        registerJobInstance();
+        markJobRunningAtBegin();
+        ElasticJobExecutor executor = createExecutor(createJobConfiguration(true, true, 60_000L));
+        CountDownLatch started = new CountDownLatch(2);
+        CountDownLatch firstReleased = new CountDownLatch(1);
+        CountDownLatch secondReleased = new CountDownLatch(1);
+        AtomicBoolean firstCall = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            CountDownLatch released = firstCall.compareAndSet(true, false) ? firstReleased : secondReleased;
+            started.countDown();
+            Uninterruptibles.awaitUninterruptibly(released);
+            return null;
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
+        try {
+            executeInterruptingThreadWhichWaitsForShardingItem(executor, started);
+            firstReleased.countDown();
+            // The job is still running, as the other sharding item still executes.
+            verify(jobFacade, timeout(20_000L)).failoverIfNoneClaimed();
+            assertTrue(JobRegistry.getInstance().isJobRunning(JOB_NAME));
+        } finally {
+            firstReleased.countDown();
+            secondReleased.countDown();
+        }
+        verify(jobFacade, timeout(20_000L).times(2)).failoverIfNoneClaimed();
+        assertFalse(JobRegistry.getInstance().isJobRunning(JOB_NAME));
+    }
+    
+    @Test
+    void assertExecuteChecksSkippedFailoverWhenKeptExecutionReturnsAfterFailoverCheck() {
+        prepareShardingContexts(ExecutionType.READY, 0);
+        markJobRunningAtBegin();
+        ShardingItemExecution keptExecution = createExecution(1);
+        doAnswer(invocation -> {
+            keptExecution.markStarted();
+            findKeptExecutions().add(keptExecution);
+            return null;
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
+        doAnswer(invocation -> {
+            // The thread of the kept sharding item returns after the run has checked the failover, while the job was still running because of it.
+            keptExecution.markReturned();
+            return null;
+        }).when(jobFacade).afterJobExecuted(any());
+        createExecutor(createJobConfiguration(true, true, 0L)).execute();
+        verify(jobFacade).failoverIfNoneClaimed();
+        assertFalse(JobRegistry.getInstance().isJobRunning(JOB_NAME));
+    }
+    
+    @Test
+    void assertExecuteDoesNotCheckSkippedFailoverAgainWhenRunCompletes() {
+        prepareShardingContexts(ExecutionType.READY, 0);
+        markJobRunningAtBegin();
+        createExecutor(createJobConfiguration(true, true, 0L)).execute();
+        verify(jobFacade).failoverIfNecessary();
+        verify(jobFacade, never()).failoverIfNoneClaimed();
+    }
+    
+    @Test
+    void assertExecuteChecksSkippedFailoverWhenRunThrows() {
+        when(jobFacade.getShardingContexts()).thenThrow(new IllegalStateException("The run has failed."));
+        doThrow(new IllegalStateException("The registry center is unavailable.")).when(jobFacade).failoverIfNoneClaimed();
+        ElasticJobExecutor executor = createExecutor(createJobConfiguration(true, true, 0L));
+        // The failure of the check is logged, and the failure of the run reaches the caller.
+        assertThat(assertThrows(IllegalStateException.class, executor::execute).getMessage(), is("The run has failed."));
+        verify(jobFacade).failoverIfNoneClaimed();
+    }
+    
+    // The job facade marks the job as running as a run begins.
+    private void markJobRunningAtBegin() {
+        doAnswer(invocation -> {
+            JobRegistry.getInstance().setJobRunning(JOB_NAME, true);
+            return null;
+        }).when(jobFacade).registerJobBegin(any());
     }
     
     // Executes the only sharding item with an execution timeout, and abandons the sharding item while its thread writes the running node, by interrupting the thread

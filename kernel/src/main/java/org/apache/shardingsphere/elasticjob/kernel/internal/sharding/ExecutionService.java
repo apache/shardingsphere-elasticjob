@@ -138,6 +138,16 @@ public final class ExecutionService {
     }
     
     /**
+     * Judge whether the path is the one of a running node.
+     *
+     * @param path full path of a node
+     * @return whether the path is the one of a running node
+     */
+    public boolean isRunningNodePath(final String path) {
+        return null != new ShardingNode(jobName).getItemByRunningItemPath(path);
+    }
+    
+    /**
      * Remove the running nodes of sharding items which still belong to the job instance.
      * 
      * @param items sharding items

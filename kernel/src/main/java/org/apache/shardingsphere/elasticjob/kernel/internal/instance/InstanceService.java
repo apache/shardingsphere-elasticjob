@@ -129,6 +129,16 @@ public final class InstanceService {
     }
     
     /**
+     * Judge whether the job instance is online, reading the registry center only if the cache of the job does not hold its instance node.
+     *
+     * @param jobInstanceId job instance ID
+     * @return whether the job instance is online
+     */
+    public boolean isJobInstanceOnlineAsCached(final String jobInstanceId) {
+        return null != jobNodeStorage.getJobNodeData(instanceNode.getInstancePath(jobInstanceId));
+    }
+    
+    /**
      * Get available job instances.
      *
      * @return available job instances

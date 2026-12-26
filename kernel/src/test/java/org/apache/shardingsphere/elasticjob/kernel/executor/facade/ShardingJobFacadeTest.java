@@ -311,6 +311,33 @@ class ShardingJobFacadeTest {
     }
     
     @Test
+    void assertFailoverIfNoneClaimed() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        shardingJobFacade.failoverIfNoneClaimed();
+        verify(failoverService).failoverIfNoneClaimed();
+    }
+    
+    @Test
+    void assertFailoverIfNoneClaimedOffersItemsWhileJobIsRunning() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        JobRegistry.getInstance().setJobRunning("test_job", true);
+        try {
+            shardingJobFacade.failoverIfNoneClaimed();
+        } finally {
+            JobRegistry.getInstance().setJobRunning("test_job", false);
+        }
+        verify(failoverService).offerFailoverItems();
+        verify(failoverService, never()).failoverIfNoneClaimed();
+    }
+    
+    @Test
+    void assertFailoverIfNoneClaimedWhenFailoverDisabled() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        shardingJobFacade.failoverIfNoneClaimed();
+        verify(failoverService, never()).failoverIfNoneClaimed();
+    }
+    
+    @Test
     void assertRegisterJobCompletedUpdatesFailoverWhenRunningNodesCannotBeRemoved() {
         ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.singletonMap(0, "A"));
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());

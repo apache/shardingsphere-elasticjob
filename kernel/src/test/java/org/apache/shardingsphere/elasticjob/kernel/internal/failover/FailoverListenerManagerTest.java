@@ -110,7 +110,7 @@ class FailoverListenerManagerTest {
     @Test
     void assertStart() {
         failoverListenerManager.start();
-        verify(jobNodeStorage, times(4)).addDataListener(ArgumentMatchers.any(DataChangedEventListener.class));
+        verify(jobNodeStorage, times(6)).addDataListener(ArgumentMatchers.any(DataChangedEventListener.class));
     }
     
     @Test
@@ -282,6 +282,7 @@ class FailoverListenerManagerTest {
         failoverListenerManager.new JobCrashedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@1", ""));
         verify(failoverService, times(0)).setCrashedFailoverFlagOfFailoveringItem(anyInt(), anyString());
         verify(failoverService, times(0)).failoverIfNecessary();
+        verify(failoverService).failoverIfNoneClaimed();
         JobRegistry.getInstance().shutdown("test_job");
     }
     
@@ -308,6 +309,7 @@ class FailoverListenerManagerTest {
         when(instanceNode.getInstanceFullPath()).thenReturn("/test_job/instances");
         failoverListenerManager.new JobCrashedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@1", ""));
         verify(failoverService, times(0)).failoverIfNecessary();
+        verify(failoverService).failoverIfNoneClaimed();
         JobRegistry.getInstance().shutdown("test_job");
     }
     
@@ -746,5 +748,66 @@ class FailoverListenerManagerTest {
         failoverListenerManager.new GracefulShutdownJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/graceful-shutdown/127.0.0.1@-@1", ""));
         verify(failoverService, never()).setCrashedFailoverFlag(anyInt(), anyString());
         verify(failoverService, never()).failoverIfNecessary();
+    }
+    
+    @Test
+    void assertReleasedRunningItemListenerChecksFailoverWhenOwnerIsNotOnline() {
+        registerJobWithFailover();
+        when(executionService.isRunningNodePath("/test_job/sharding/0/running")).thenReturn(true);
+        failoverListenerManager.new ReleasedRunningItemListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/sharding/0/running", "127.0.0.1@-@1"));
+        verify(failoverService).failoverIfNoneClaimed();
+    }
+    
+    @Test
+    void assertReleasedRunningItemListenerLeavesItemOfOnlineOwnerToIt() {
+        registerJobWithFailover();
+        when(executionService.isRunningNodePath("/test_job/sharding/0/running")).thenReturn(true);
+        when(instanceService.isJobInstanceOnlineAsCached("127.0.0.1@-@1")).thenReturn(true);
+        failoverListenerManager.new ReleasedRunningItemListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/sharding/0/running", "127.0.0.1@-@1"));
+        verify(failoverService, never()).failoverIfNoneClaimed();
+    }
+    
+    @Test
+    void assertReleasedRunningItemListenerIgnoresOtherEvents() {
+        registerJobWithFailover();
+        lenient().when(executionService.isRunningNodePath("/test_job/sharding/0/running")).thenReturn(true);
+        DataChangedEventListener listener = failoverListenerManager.new ReleasedRunningItemListener();
+        listener.onChange(new DataChangedEvent(Type.ADDED, "/test_job/sharding/0/running", "127.0.0.1@-@1"));
+        listener.onChange(new DataChangedEvent(Type.UPDATED, "/test_job/sharding/0/running", "127.0.0.1@-@1"));
+        listener.onChange(new DataChangedEvent(Type.DELETED, "/test_job/sharding/0/misfire", "127.0.0.1@-@1"));
+        // A running node which an earlier version has written has no value.
+        listener.onChange(new DataChangedEvent(Type.DELETED, "/test_job/sharding/0/running", ""));
+        verify(failoverService, never()).failoverIfNoneClaimed();
+    }
+    
+    @Test
+    void assertOfferedFailoverItemListenerChecksFailoverWhenFlagIsWrittenAgain() {
+        registerJobWithFailover();
+        failoverListenerManager.new OfferedFailoverItemListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/leader/failover/items/0", "1"));
+        verify(failoverService).failoverIfNoneClaimed();
+    }
+    
+    @Test
+    void assertOfferedFailoverItemListenerChecksFailoverWhenCreationAndOfferAreReportedAsOne() {
+        registerJobWithFailover();
+        failoverListenerManager.new OfferedFailoverItemListener().onChange(new DataChangedEvent(Type.ADDED, "/test_job/leader/failover/items/0", "1"));
+        verify(failoverService).failoverIfNoneClaimed();
+    }
+    
+    @Test
+    void assertOfferedFailoverItemListenerIgnoresOtherEvents() {
+        registerJobWithFailover();
+        DataChangedEventListener listener = failoverListenerManager.new OfferedFailoverItemListener();
+        listener.onChange(new DataChangedEvent(Type.ADDED, "/test_job/leader/failover/items/0", ""));
+        listener.onChange(new DataChangedEvent(Type.UPDATED, "/test_job/leader/failover/items/0", ""));
+        listener.onChange(new DataChangedEvent(Type.DELETED, "/test_job/leader/failover/items/0", ""));
+        listener.onChange(new DataChangedEvent(Type.UPDATED, "/test_job/sharding/0/failover", "127.0.0.1@-@1"));
+        verify(failoverService, never()).failoverIfNoneClaimed();
+    }
+    
+    private void registerJobWithFailover() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        lenient().when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
     }
 }

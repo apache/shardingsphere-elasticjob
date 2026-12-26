@@ -139,6 +139,18 @@ abstract class AbstractJobFacade implements JobFacade {
         }
     }
     
+    @Override
+    public void failoverIfNoneClaimed() {
+        if (!configService.load(true).isFailover()) {
+            return;
+        }
+        if (JobRegistry.getInstance().isJobRunning(jobName)) {
+            failoverService.offerFailoverItems();
+        } else {
+            failoverService.failoverIfNoneClaimed();
+        }
+    }
+    
     /**
      * Register job begin.
      *

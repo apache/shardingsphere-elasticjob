@@ -62,6 +62,12 @@ public interface JobFacade {
     void failoverIfNecessary();
     
     /**
+     * Failover if necessary, unless this job instance has claimed a sharding item which it has not run. While the job is running on this job instance, which cannot
+     * claim then, the flagged sharding items are offered to the other job instances instead.
+     */
+    void failoverIfNoneClaimed();
+    
+    /**
      * Register job begin.
      *
      * @param shardingContexts sharding contexts

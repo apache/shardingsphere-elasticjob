@@ -37,7 +37,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * Failover service.
@@ -142,6 +141,43 @@ public final class FailoverService {
     public void failoverIfNecessary() {
         if (needFailover()) {
             jobNodeStorage.executeInLeader(FailoverNode.LATCH, new FailoverLeaderExecutionCallback());
+        }
+    }
+    
+    /**
+     * Failover if necessary, unless this job instance has claimed a sharding item which it has not run.
+     *
+     * <p>
+     * It is called where a sharding item which a claim has skipped, as it was running, has been released, apart from the check at the end of a run. The job is
+     * triggered once for every claim, so a second claim before the first one has run would execute the job once more than there is to run.
+     * </p>
+     */
+    public void failoverIfNoneClaimed() {
+        if (needFailover()) {
+            jobNodeStorage.executeInLeader(FailoverNode.LATCH, () -> {
+                if (getLocalFailoverItems().isEmpty()) {
+                    new FailoverLeaderExecutionCallback().execute();
+                }
+            });
+        }
+    }
+    
+    /**
+     * Offer the flagged sharding items which are not running to the job instances of the job, as this job instance cannot claim them while the job is running on it.
+     *
+     * <p>
+     * The time is written to the flag of each of them, which the job instances listen for, as a flag is created without data.
+     * </p>
+     */
+    public void offerFailoverItems() {
+        for (String each : jobNodeStorage.getJobNodeChildrenKeys(FailoverNode.ITEMS_ROOT)) {
+            int item = Integer.parseInt(each);
+            String flagNode = FailoverNode.getItemsNode(item);
+            String current = jobNodeStorage.getJobNodeDataDirectly(flagNode);
+            // The flag is written only over what has been read, so that a sharding item which has been claimed meanwhile is not flagged again.
+            if (null != current && !jobNodeStorage.isJobNodeExisted(ShardingNode.getRunningNode(item))) {
+                jobNodeStorage.compareAndSetJobNode(flagNode, current, System.currentTimeMillis(), false);
+            }
         }
     }
     
@@ -366,26 +402,35 @@ public final class FailoverService {
             }
         }
         
+        // One sharding item is claimed at most. An item which cannot be claimed, as it is assigned or starts to run meanwhile, does not keep the next one from being claimed.
         private void failover(final JobScheduleController jobScheduleController) {
-            // A crashed item which is running, for example as a sharding has assigned it meanwhile, stays flagged until that execution has ended, so that the failover does not fence it.
-            Optional<Integer> itemToTakeOver = jobNodeStorage.getJobNodeChildrenKeys(FailoverNode.ITEMS_ROOT).stream().map(Integer::valueOf)
-                    .filter(each -> !jobNodeStorage.isJobNodeExisted(ShardingNode.getRunningNode(each))).findFirst();
-            if (!itemToTakeOver.isPresent()) {
-                return;
+            for (String each : jobNodeStorage.getJobNodeChildrenKeys(FailoverNode.ITEMS_ROOT)) {
+                int item = Integer.parseInt(each);
+                // A crashed item which is running, for example as a sharding has assigned it meanwhile, stays flagged until that execution has ended, so that the failover does not fence it.
+                if (jobNodeStorage.isJobNodeExisted(ShardingNode.getRunningNode(item))) {
+                    continue;
+                }
+                // The job may be shut down while the crashed item is read, and then it has no job instance any more, so it leaves the item to other job instances.
+                JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+                if (null == jobInstance || claim(item, jobInstance.getJobInstanceId(), jobScheduleController)) {
+                    return;
+                }
             }
-            int crashedItem = itemToTakeOver.get();
-            // The job may be shut down while the crashed item is read, and then it has no job instance any more, so it leaves the item to other job instances.
-            JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
-            if (null == jobInstance) {
-                return;
-            }
+        }
+        
+        // Returns whether the sharding item has been claimed.
+        private boolean claim(final int crashedItem, final String jobInstanceId, final JobScheduleController jobScheduleController) {
             log.debug("Failover job '{}' begin, crashed item '{}'", jobName, crashedItem);
-            String jobInstanceId = jobInstance.getJobInstanceId();
             // The item stays in the failover items, or has been taken off them, if it has been assigned again since the claim read it.
             String fence = claimFence(crashedItem, jobInstanceId);
             if (null == fence) {
                 log.warn("Failover job '{}' of crashed item '{}' is left to the next run, as the item has been assigned again since it was read.", jobName, crashedItem);
-                return;
+                return false;
+            }
+            // A run of the item which starts meanwhile passes its checks of the fence if they come before the fence is written here, and it has written its running
+            // node then. The execution of the claim would be dropped as a misfire, so the item stays flagged until that run has ended.
+            if (jobNodeStorage.isJobNodeExisted(ShardingNode.getRunningNode(crashedItem))) {
+                return false;
             }
             jobNodeStorage.fillEphemeralJobNode(FailoverNode.getExecutionFailoverNode(crashedItem), jobInstanceId);
             jobNodeStorage.fillJobNode(FailoverNode.getExecutingFailoverNode(crashedItem), jobInstanceId);
@@ -394,10 +439,11 @@ public final class FailoverService {
             if (isFenceReplaced(crashedItem, fence)) {
                 handBackFailover(crashedItem, jobInstanceId);
                 log.warn("Failover job '{}' of crashed item '{}' is left to the next run, as the item has been assigned again since it was claimed.", jobName, crashedItem);
-                return;
+                return false;
             }
             // TODO Instead of using triggerJob, use executor for unified scheduling
             jobScheduleController.triggerJob();
+            return true;
         }
         
         // The crashed item is assigned to this instance by writing a new fencing token to its fence, which the claim does only if the item is still a failover item and the fence is

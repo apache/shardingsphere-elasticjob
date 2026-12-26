@@ -141,10 +141,15 @@ public final class ElasticJobExecutor {
     public void execute() {
         JobConfiguration jobConfig = jobFacade.loadJobConfiguration(true);
         beginExecution();
+        boolean completed = false;
         try {
             executeJob(jobConfig);
+            completed = true;
         } finally {
-            endExecution(jobConfig.getJobName());
+            // An execution which has thrown has not checked the failover, and neither has one whose check ran while a kept sharding item was still executing.
+            if (endExecution(jobConfig.getJobName()) || !completed) {
+                failoverSkippedItems(jobConfig.getJobName());
+            }
         }
     }
     
@@ -253,18 +258,37 @@ public final class ElasticJobExecutor {
         }
     }
     
-    private void endExecution(final String jobName) {
+    private boolean endExecution(final String jobName) {
         synchronized (RUNNING_LOCK) {
             EXECUTIONS_IN_PROGRESS.computeIfPresent(jobName, (key, count) -> 1 == count ? null : count - 1);
-            resetJobRunningIfIdle(jobName);
+            return resetJobRunningIfIdle(jobName);
         }
     }
     
     // The job is not running any more once no execution of it is in progress in this JVM, and no sharding item of this executor is executing. A sharding item kept by
-    // any executor of the job in this JVM is still executing too. The caller holds RUNNING_LOCK.
-    private void resetJobRunningIfIdle(final String jobName) {
-        if (!EXECUTIONS_IN_PROGRESS.containsKey(jobName) && !isProcessingItems(Collections.emptySet()) && !hasKeptExecution(jobName)) {
-            JobRegistry.getInstance().setJobRunning(jobName, false);
+    // any executor of the job in this JVM is still executing too. Returns whether the job has stopped running by this call. The caller holds RUNNING_LOCK.
+    private boolean resetJobRunningIfIdle(final String jobName) {
+        if (EXECUTIONS_IN_PROGRESS.containsKey(jobName) || isProcessingItems(Collections.emptySet()) || hasKeptExecution(jobName) || !JobRegistry.getInstance().isJobRunning(jobName)) {
+            return false;
+        }
+        JobRegistry.getInstance().setJobRunning(jobName, false);
+        return true;
+    }
+    
+    // A failover claim skips the flagged sharding items which are running. This instance checks them again where the check at the end of a run cannot: once a kept
+    // sharding item has returned, and after a run which has thrown. While the job is still running here, the items are offered to the other job instances.
+    private void failoverSkippedItems(final String jobName) {
+        boolean interrupted = Thread.interrupted();
+        try {
+            jobFacade.failoverIfNoneClaimed();
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to check the failover of job '{}', its crashed sharding items are taken over after a later execution.", jobName, ex);
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
     
@@ -440,13 +464,16 @@ public final class ElasticJobExecutor {
                 "Sharding item %d of job '%s' has not finished when the job was shut down or its thread was interrupted.", execution.getItem(), shardingContexts.getJobName())));
     }
     
-    // A sharding item which has not started when its run completes never runs on this job instance. Without failover its running node is released. With failover
-    // the node is kept, so that the failover of another instance takes the item over once this job instance has left, and nothing is removed for it, not even
-    // its failover nodes: the failover node of an item which this job instance took over by failover is what lets another instance take the item over once this
-    // job instance has left. When the job is shut down, the node is kept only while the item is still assigned to the job instance which had it, see
-    // isKeptOnShutdown.
+    // A sharding item which has not started when its run completes never runs on this job instance. Without failover its running node is released, together with
+    // the failover nodes which are left from before failover was disabled. With failover the node is kept, so that the failover of another instance takes the item
+    // over once this job instance has left, and nothing is removed for it, not even its failover nodes: the failover node of an item which this job instance took
+    // over by failover is what lets another instance take the item over once this job instance has left. When the job is shut down, the node is kept only while the
+    // item is still assigned to the job instance which had it, see isKeptOnShutdown.
     private void releaseRunningNodeOfNotStartedItem(final JobConfiguration jobConfig, final ShardingItemExecution execution) {
-        if (!jobConfig.isFailover() || jobConfig.isMonitorExecution() && isShuttingDown() && !isKeptOnShutdown(execution)) {
+        if (!jobConfig.isFailover()) {
+            releaseRunningNode(execution);
+            completeFailoverOfItem(execution);
+        } else if (jobConfig.isMonitorExecution() && isShuttingDown() && !isKeptOnShutdown(execution)) {
             releaseRunningNode(execution);
         }
     }
@@ -726,6 +753,7 @@ public final class ElasticJobExecutor {
             }
             itemProcessingThreads.put(Thread.currentThread(), execution.getItem());
         }
+        boolean keptItemReturned = false;
         try {
             if (!startItem(jobConfig, shardingContexts, execution, itemErrorMessages)) {
                 return;
@@ -735,22 +763,28 @@ public final class ElasticJobExecutor {
             } finally {
                 if (execution.markReturned()) {
                     releaseRunningNode(execution);
-                    completeFailoverOfItem(jobConfig, execution);
+                    completeFailoverOfItem(execution);
+                    keptItemReturned = true;
                 }
                 // The thread has returned, so the execution is no longer kept, see findKeptItems().
                 getKeptExecutions().remove(execution);
             }
         } finally {
-            leaveProcessingItems(jobConfig.getJobName());
+            leaveProcessingItems(jobConfig.getJobName(), keptItemReturned);
         }
     }
     
     // The thread leaves the sharding items being processed, and the job is reset to not running if that was the last one. The removal and the check are under
     // RUNNING_LOCK together, so that two sharding items which return at the same time cannot both see the other one, and neither reset the job.
-    private void leaveProcessingItems(final String jobName) {
+    private void leaveProcessingItems(final String jobName, final boolean keptItemReturned) {
+        boolean stoppedRunning;
         synchronized (RUNNING_LOCK) {
             itemProcessingThreads.remove(Thread.currentThread());
-            resetJobRunningIfIdle(jobName);
+            stoppedRunning = resetJobRunningIfIdle(jobName);
+        }
+        // A kept sharding item which has returned may leave the job running, as another one is still executing, and the flagged items have to be looked at then too.
+        if (stoppedRunning || keptItemReturned) {
+            failoverSkippedItems(jobName);
         }
     }
     
@@ -861,10 +895,11 @@ public final class ElasticJobExecutor {
     }
     
     // A sharding item which was kept while it was executing has returned, so it is finished as far as its failover is concerned, or the next run of the job would
-    // take it over again. The failover nodes are removed only if they still belong to this job instance, as another instance may have taken the item over in the
+    // take it over again. Its failover nodes are removed also without failover, as they are then left from before failover was disabled, and would mislead the
+    // failover once it is enabled again. They are removed only if they still belong to this job instance, as another instance may have taken the item over in the
     // meantime.
-    private void completeFailoverOfItem(final JobConfiguration jobConfig, final ShardingItemExecution execution) {
-        if (!jobConfig.isFailover() || null == execution.getJobInstanceId()) {
+    private void completeFailoverOfItem(final ShardingItemExecution execution) {
+        if (null == execution.getJobInstanceId()) {
             return;
         }
         boolean interrupted = Thread.interrupted();

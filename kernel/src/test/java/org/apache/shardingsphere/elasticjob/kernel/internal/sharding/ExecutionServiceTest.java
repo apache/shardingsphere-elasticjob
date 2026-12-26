@@ -414,4 +414,11 @@ class ExecutionServiceTest {
         map.put(2, "");
         return new ShardingContexts("fake_task_id", "test_job", 10, "", map);
     }
+    
+    @Test
+    void assertIsRunningNodePath() {
+        assertTrue(executionService.isRunningNodePath("/test_job/sharding/0/running"));
+        assertFalse(executionService.isRunningNodePath("/test_job/sharding/0/misfire"));
+        assertFalse(executionService.isRunningNodePath("/test_job/instances/127.0.0.1@-@0"));
+    }
 }

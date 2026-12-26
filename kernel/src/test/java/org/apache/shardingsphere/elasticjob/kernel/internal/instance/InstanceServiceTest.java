@@ -223,6 +223,13 @@ class InstanceServiceTest {
     }
     
     @Test
+    void assertIsJobInstanceOnlineAsCached() {
+        when(jobNodeStorage.getJobNodeData("instances/127.0.0.1@-@1")).thenReturn("jobInstanceId: 127.0.0.1@-@1", (String) null);
+        assertTrue(instanceService.isJobInstanceOnlineAsCached("127.0.0.1@-@1"));
+        assertFalse(instanceService.isJobInstanceOnlineAsCached("127.0.0.1@-@1"));
+    }
+    
+    @Test
     void assertIsLocalJobInstanceExisted() {
         when(jobNodeStorage.isJobNodeExisted("instances/127.0.0.1@-@0")).thenReturn(true);
         assertTrue(instanceService.isLocalJobInstanceExisted());
