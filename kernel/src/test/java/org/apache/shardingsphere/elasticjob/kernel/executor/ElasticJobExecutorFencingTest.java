@@ -77,6 +77,8 @@ class ElasticJobExecutorFencingTest {
     
     @BeforeEach
     void setUp() {
+        // The registry of the jobs is static, so a job instance which another test has left in it would make the executor write running nodes here.
+        JobRegistry.getInstance().shutdown("test_job");
         jobConfig = createJobConfiguration();
         when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(jobConfig);
         when(jobFacade.getJobRuntimeService()).thenReturn(jobRuntimeService);
