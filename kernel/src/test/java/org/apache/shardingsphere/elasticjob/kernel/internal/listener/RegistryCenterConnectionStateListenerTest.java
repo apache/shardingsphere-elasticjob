@@ -701,6 +701,75 @@ class RegistryCenterConnectionStateListenerTest {
         assertTrue(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
     }
     
+    @Test
+    @Timeout(30)
+    void assertStopRestorationWaitsForRestorationOnReportingThread() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        CountDownLatch restoring = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        AtomicReference<Thread> restorer = new AtomicReference<>();
+        blockFirstRestoration(restoring, released, restorer);
+        Thread reporter = new Thread(() -> regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED));
+        Thread stopper = new Thread(regCenterConnectionStateListener::stopRestoration);
+        try {
+            reporter.start();
+            assertTrue(restoring.await(10L, TimeUnit.SECONDS));
+            stopper.start();
+            stopper.join(500L);
+            assertTrue(stopper.isAlive());
+        } finally {
+            released.countDown();
+            stopper.join(TimeUnit.SECONDS.toMillis(5L));
+        }
+        assertFalse(stopper.isAlive());
+        reporter.join(TimeUnit.SECONDS.toMillis(10L));
+    }
+    
+    @Test
+    @Timeout(8)
+    void assertStopRestorationDoesNotWaitForRestorationOfItsOwnThread() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        doAnswer(invocation -> {
+            regCenterConnectionStateListener.stopRestoration();
+            return null;
+        }).when(instanceService).persistOnline();
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        verify(instanceService).persistOnline();
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertRestorationOnReportingThreadWhichShutdownStoppedWaitingForRemovesItsInstanceNode() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        ReflectionUtils.setFieldValue(regCenterConnectionStateListener, "jobNodeStorage", jobNodeStorage);
+        CountDownLatch restoring = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        AtomicReference<Thread> restorer = new AtomicReference<>();
+        blockFirstRestoration(restoring, released, restorer);
+        Thread reporter = new Thread(() -> regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED));
+        Thread stopper = new Thread(regCenterConnectionStateListener::stopRestoration);
+        try {
+            reporter.start();
+            assertTrue(restoring.await(10L, TimeUnit.SECONDS));
+            stopper.start();
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> Thread.State.TIMED_WAITING == stopper.getState());
+            stopper.interrupt();
+            stopper.join(TimeUnit.SECONDS.toMillis(5L));
+            assertFalse(stopper.isAlive());
+            JobRegistry.getInstance().shutdown("test_job");
+            regCenterConnectionStateListener.shutdownFinished();
+        } finally {
+            released.countDown();
+            reporter.join(TimeUnit.SECONDS.toMillis(10L));
+        }
+        verify(instanceService, timeout(10000L)).removeInstance("127.0.0.1@-@0");
+    }
+    
     private boolean isWaitingForMonitor(final Thread thread, final Object monitor) {
         ThreadInfo threadInfo = null == thread ? null : ManagementFactory.getThreadMXBean().getThreadInfo(thread.getId());
         return null != threadInfo && Thread.State.BLOCKED == threadInfo.getThreadState() && System.identityHashCode(monitor) == threadInfo.getLockInfo().getIdentityHashCode();

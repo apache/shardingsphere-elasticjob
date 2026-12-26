@@ -46,7 +46,7 @@ import java.util.concurrent.locks.ReentrantLock;
 @Slf4j
 public final class RegistryCenterConnectionStateListener implements ConnectionStateChangedEventListener {
     
-    // How long a shutdown waits for the restoration in the background. The calls of a registry center have no time limit with every provider.
+    // How long a shutdown waits for the restorations which are running. The calls of a registry center have no time limit with every provider.
     private static final long STOP_RESTORATION_TIMEOUT_MILLISECONDS = 10_000L;
     
     private final String jobName;
@@ -83,6 +83,9 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     private JobScheduleController reconnectedJobScheduleController;
     
     private long lossesBeforeReconnection;
+    
+    // Guarded by the state lock: the threads which restore the job as they report a reconnection, once for each of their restorations.
+    private final List<Thread> restoringReporters = new ArrayList<>();
     
     public RegistryCenterConnectionStateListener(final CoordinatorRegistryCenter regCenter, final String jobName) {
         this.jobName = jobName;
@@ -132,7 +135,7 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
                 restoreInBackground(() -> restore(jobScheduleController, lossesBefore));
             } else {
                 // The thread which reports the state here is calling the registry center, and the job is to be restored when that call returns.
-                restore(jobScheduleController, lossesBefore);
+                restoreOnReportingThread(() -> restore(jobScheduleController, lossesBefore));
             }
         }
     }
@@ -155,18 +158,38 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         result.start();
     }
     
+    // A shutdown waits for these restorations too. They do not wait for the ones in the background, as their thread may hold a lock of the registry center.
+    private void restoreOnReportingThread(final Runnable restoration) {
+        synchronized (stateLock) {
+            restoringReporters.add(Thread.currentThread());
+        }
+        try {
+            restoration.run();
+        } finally {
+            synchronized (stateLock) {
+                restoringReporters.remove(Thread.currentThread());
+                stateLock.notifyAll();
+            }
+        }
+    }
+    
     /**
-     * Stop restoring the job after reconnections, and wait for the restoration which is running in the background, so that it does not write to the registry
-     * center after the job is shut down.
+     * Stop restoring the job after reconnections, and wait for the restorations which are running, so that they do not write to the registry center after the
+     * job is shut down. The wait has a time limit, and what a restoration which is not waited for any longer writes is cleaned up once the shutdown is finished.
+     * A restoration which the calling thread is running is not waited for.
      */
     void stopRestoration() {
         restorationStopped = true;
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(STOP_RESTORATION_TIMEOUT_MILLISECONDS);
         // The shutdown may run on a thread which it has interrupted itself, as that thread was executing the job.
         boolean interrupted = Thread.interrupted();
         try {
-            if (restorationLock.tryLock(STOP_RESTORATION_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS)) {
+            boolean restored = restorationLock.tryLock(STOP_RESTORATION_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS);
+            if (restored) {
                 restorationLock.unlock();
-            } else {
+                restored = awaitRestoringReporters(deadline);
+            }
+            if (!restored) {
                 restorationAbandoned = true;
                 log.warn("Elastic Job: job `{}` is still being restored after the registry center reconnected, shut it down anyway.", jobName);
             }
@@ -183,6 +206,19 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
             if (null != reconnectedJobScheduleController) {
                 markReconnected(reconnectedJobScheduleController, lossesBeforeReconnection);
             }
+        }
+    }
+    
+    private boolean awaitRestoringReporters(final long deadline) throws InterruptedException {
+        synchronized (stateLock) {
+            while (restoringReporters.stream().anyMatch(each -> each != Thread.currentThread())) {
+                long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                if (remaining <= 0L) {
+                    return false;
+                }
+                stateLock.wait(remaining);
+            }
+            return true;
         }
     }
     
