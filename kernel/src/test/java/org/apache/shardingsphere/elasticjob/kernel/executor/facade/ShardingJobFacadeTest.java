@@ -305,6 +305,14 @@ class ShardingJobFacadeTest {
     }
     
     @Test
+    void assertRearmFailoverItemIfOwnedWhileJobShutsDownWithAvailableRegistryCenter() {
+        registerJobShutDownWhen(new AtomicBoolean(true));
+        shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        verify(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
     @Timeout(10)
     void assertRearmFailoverItemIfOwnedGivesUpWhenShutdownStartsAndConnectionIsLostWhileItWaitsForLeaderLatch() throws InterruptedException {
         AtomicBoolean shutdownStarted = new AtomicBoolean();
