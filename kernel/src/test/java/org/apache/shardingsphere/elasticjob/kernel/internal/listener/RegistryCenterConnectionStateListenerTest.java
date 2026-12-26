@@ -303,6 +303,79 @@ class RegistryCenterConnectionStateListenerTest {
         verify(jobScheduleController, times(2)).pauseJob();
     }
     
+    @Test
+    @Timeout(30)
+    void assertRestorationsInBackgroundRunOneAtATime() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        CountDownLatch restoring = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        AtomicReference<Thread> restorer = new AtomicReference<>();
+        blockFirstRestoration(restoring, released, restorer);
+        when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true);
+        try {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            assertTrue(restoring.await(10L, TimeUnit.SECONDS));
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            verify(instanceService, after(500L).times(1)).persistOnline();
+        } finally {
+            released.countDown();
+            if (null != restorer.get()) {
+                restorer.get().join(TimeUnit.SECONDS.toMillis(10L));
+            }
+        }
+        // A verification which waits holds the lock of the mock of the schedule controller, which its resumption takes, so it is verified again and again instead.
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> verify(jobScheduleController, times(2)).resumeJob());
+        verify(instanceService, times(2)).persistOnline();
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertRestorationOfShutDownJobDoesNotMarkJobRegisteredAgainAsReconnected() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        CountDownLatch restoring = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        AtomicReference<Thread> restorer = new AtomicReference<>();
+        blockFirstRestoration(restoring, released, restorer);
+        when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true);
+        try {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            assertTrue(restoring.await(10L, TimeUnit.SECONDS));
+            JobRegistry.getInstance().shutdown("test_job");
+            JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+            JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+            // As the listener of the new job does when the connection is lost, which the listener of the old one is not told.
+            JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        } finally {
+            released.countDown();
+            if (null != restorer.get()) {
+                restorer.get().join(TimeUnit.SECONDS.toMillis(10L));
+            }
+        }
+        assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertRestorationWhichANewerOneOvertakesDoesNotPauseTheJob() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        // The restorations run on the calling threads, as the one of a read which finds the session expired does.
+        Thread reader = new Thread(() -> regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED));
+        synchronized (jobScheduleController) {
+            reader.start();
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> isWaitingForMonitor(reader, jobScheduleController));
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        }
+        reader.join(TimeUnit.SECONDS.toMillis(10L));
+        assertFalse(reader.isAlive());
+        // The one pause is the one of the loss.
+        verify(jobScheduleController).pauseJob();
+    }
+    
     private boolean isWaitingForMonitor(final Thread thread, final Object monitor) {
         ThreadInfo threadInfo = null == thread ? null : ManagementFactory.getThreadMXBean().getThreadInfo(thread.getId());
         return null != threadInfo && Thread.State.BLOCKED == threadInfo.getThreadState() && System.identityHashCode(monitor) == threadInfo.getLockInfo().getIdentityHashCode();

@@ -148,17 +148,27 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     // session expired by a call to the registry center, and it then reports the loss here.
     private void resume(final JobScheduleController jobScheduleController, final long lossesBefore) {
         synchronized (stateLock) {
-            if (lossesBefore != connectionLosses) {
+            // The job may have been shut down while it was restored, and a job of the same name registered meanwhile, whose connection state is not to be changed.
+            if (lossesBefore != connectionLosses || jobScheduleController != JobRegistry.getInstance().getJobScheduleController(jobName)) {
                 return;
             }
             // Marked after the running info is cleared, so that a run which waits for the reconnection writes its running nodes after that.
             JobRegistry.getInstance().markRegistryCenterReconnected(jobName);
         }
         jobScheduleController.resumeJob();
-        // The connection may have been lost since it was marked, and the job paused for that before it was resumed here.
-        if (isLostSince(lossesBefore)) {
+        // The connection may have been lost since it was marked, and the job paused for that before it was resumed here. It is paused only while the connection is
+        // lost, as a newer restoration may have resumed it meanwhile, and it is resumed again if one does so while it is paused here.
+        while (!isRegistryCenterAvailable()) {
             jobScheduleController.pauseJob();
+            if (!isRegistryCenterAvailable()) {
+                return;
+            }
+            jobScheduleController.resumeJob();
         }
+    }
+    
+    private boolean isRegistryCenterAvailable() {
+        return JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName).isPresent();
     }
     
     private boolean isLostSince(final long lossesBefore) {
