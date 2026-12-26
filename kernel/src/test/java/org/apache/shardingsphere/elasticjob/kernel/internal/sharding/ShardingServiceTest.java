@@ -399,15 +399,8 @@ class ShardingServiceTest {
         verify(jobNodeStorage).createJobNodeIfNeeded("sharding/1");
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/2/instance");
         verify(jobNodeStorage).createJobNodeIfNeeded("sharding/2");
-        verify(jobNodeStorage).removeJobNodeIfExisted("leader/failover/items/0");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failover");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failovering");
-        verify(jobNodeStorage).removeJobNodeIfExisted("leader/failover/items/1");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/failover");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/failovering");
-        verify(jobNodeStorage).removeJobNodeIfExisted("leader/failover/items/2");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/2/failover");
-        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/2/failovering");
+        // The failover state of the sharding items stays, as the sharding does not cancel a failover.
+        verifyFailoverStateIsKept(3);
         verify(jobNodeStorage).fillEphemeralJobNode("leader/sharding/processing", "");
         verify(jobNodeStorage).executeInTransactionStrict(any(List.class));
     }
@@ -447,8 +440,9 @@ class ShardingServiceTest {
         verify(jobNodeStorage).createJobNodeIfNeeded("sharding/2");
         verify(jobNodeStorage, times(0)).removeJobNodeIfExisted("execution/2");
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/3");
-        // The failover flag of the sharding item which is removed goes too, as no job instance would run it.
+        // The failover flag of the sharding item which is removed goes too, as no job instance would run it, and the ones of the others stay.
         verify(jobNodeStorage).removeJobNodeIfExisted("leader/failover/items/3");
+        verifyFailoverStateIsKept(3);
         verify(jobNodeStorage).fillEphemeralJobNode("leader/sharding/processing", "");
         verify(jobNodeStorage).executeInTransactionStrict(any(List.class));
     }
@@ -619,15 +613,13 @@ class ShardingServiceTest {
         fences.put("sharding/0/fence", "3:127.0.0.2@-@0");
         shardingService.shardingIfNecessary();
         InOrder inOrder = inOrder(jobNodeStorage);
-        // The failover flags are removed before the fences are read and replaced, and the token is increased after they are read.
-        inOrder.verify(jobNodeStorage).removeJobNodeIfExisted("leader/failover/items/1");
+        // The token is increased after the fences are read.
         inOrder.verify(jobNodeStorage).getJobNodeDataDirectly("sharding/1/fence");
         inOrder.verify(jobNodeStorage).compareAndSetJobNode(ShardingNode.FENCING_TOKEN, "3", 4L, false);
         inOrder.verify(jobNodeStorage).compareAndSetJobNode("sharding/0/fence", "3:127.0.0.2@-@0", "4:127.0.0.1@-@0", false);
         inOrder.verify(jobNodeStorage).compareAndSetJobNode("sharding/1/fence", null, "4:127.0.0.1@-@0", false);
-        // The instance nodes and the failover nodes are removed once the fences are replaced.
+        // The instance nodes are removed once the fences are replaced.
         inOrder.verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/instance");
-        inOrder.verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failover");
         inOrder.verify(jobNodeStorage).executeInTransactionStrict(any(List.class));
         verify(jobNodeStorage, never()).removeJobNodeIfExisted("sharding/0/fence");
     }
@@ -638,7 +630,6 @@ class ShardingServiceTest {
         when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
         when(leaderService.isLeaderUntilBlock()).thenReturn(true);
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(false).build());
-        when(jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.ROOT)).thenReturn(Arrays.asList("0", "1", "2"));
         // A failover has assigned sharding item 1 since its fence was read.
         doReturn(false).when(jobNodeStorage).compareAndSetJobNode("sharding/1/fence", null, "1:127.0.0.1@-@0", false);
         List<String> warnings = collectWarnings(shardingService::shardingIfNecessary);
@@ -656,8 +647,8 @@ class ShardingServiceTest {
     
     @Test
     void assertFenceGetsLargerTokensOnlyWhenFailoverReplacesFenceBeforeShardingReadsFences() {
-        // The fence of sharding item 1 has the token 3, which a failover replaces by 4 as the sharding begins. The sharding reads 4 and takes the token 5.
-        verifyFenceTokensOfShardingItem("leader/failover/items/1", "3:127.0.0.1@-@0", 1, 3L, 4L, 5L, 6L);
+        // The fence of sharding item 1 has the token 3, which a failover replaces by 4 while the sharding reads the fence of sharding item 0. The sharding reads 4 and takes the token 5.
+        verifyFenceTokensOfShardingItem("read sharding/0/fence", "3:127.0.0.1@-@0", 1, 3L, 4L, 5L, 6L);
     }
     
     @Test
@@ -827,11 +818,32 @@ class ShardingServiceTest {
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").label("gray").build());
         fences.put("sharding/0/fence", "3:127.0.0.9@-@0");
         fences.put("sharding/1/fence", "3:");
+        // No available job instance can run the job, so the execution of a failover is fenced too.
+        lenient().when(jobNodeStorage.isJobNodeExisted("sharding/0/failover")).thenReturn(true);
         shardingService.shardingIfNecessary();
         // Only the fence which names a job instance is replaced, by one which names none, so that the executions of that job instance are fenced.
         assertThat(fences.get("sharding/0/fence"), is("1:"));
         assertThat(fences.get("sharding/1/fence"), is("3:"));
         assertFalse(fences.containsKey("sharding/2/fence"));
+    }
+    
+    @Test
+    void assertShardingKeepsFenceOfShardingItemWhichIsBeingFailedOver() {
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
+        lenient().when(jobNodeStorage.isJobNodeExisted("sharding/1/failover")).thenReturn(true);
+        when(leaderService.isLeaderUntilBlock()).thenReturn(true);
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").monitorExecution(false).build());
+        when(jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.ROOT)).thenReturn(Arrays.asList("0", "1"));
+        when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenReturn(true);
+        fences.put("sharding/1/fence", "3:127.0.0.2@-@0");
+        shardingService.shardingIfNecessary();
+        // The job instance which is failing the item over keeps the fence, so that the failover runs on. The item is assigned all the same, with a marker without a token.
+        assertThat(fences.get("sharding/1/fence"), is("3:127.0.0.2@-@0"));
+        verify(jobNodeStorage).executeInTransactionStrict(shardingResultCaptor.capture());
+        assertThat(describe(shardingResultCaptor.getValue()), is(Arrays.asList("ADD /test_job/sharding/0/instance 127.0.0.1@-@0", "ADD /test_job/sharding/0/instance/fenced 1",
+                "ADD /test_job/sharding/1/instance 127.0.0.1@-@0", "ADD /test_job/sharding/1/instance/fenced ", "DELETE /test_job/leader/sharding/necessary")));
+        verify(jobNodeStorage, never()).createJobNodeIfNeeded("leader/sharding/necessary");
     }
     
     @Test
@@ -1085,6 +1097,8 @@ class ShardingServiceTest {
         inOrder.verify(jobNodeStorage).removeJobNodeIfExisted(ShardingNode.PROCESSING);
         verify(jobNodeStorage, times(0)).executeInTransactionStrict(any(List.class));
         verify(jobNodeStorage, times(0)).removeJobNodeIfExisted(ShardingNode.NECESSARY);
+        // The sharding items which wait for their failover, or are being failed over, do so for a job instance with the label.
+        verifyFailoverStateIsKept(3);
     }
     
     @Test
@@ -1495,7 +1509,7 @@ class ShardingServiceTest {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").build();
         when(configService.load(false)).thenReturn(jobConfig);
         // The job instance has executed the last fire of the CRON expression, so it keeps its sharding items when it leaves, as the listeners do not reshard for it.
-        when(jobNodeStorage.isJobNodeExisted("leader/sharding/finished/127.0.0.2@-@0")).thenReturn(true);
+        lenient().when(jobNodeStorage.isJobNodeExisted("leader/sharding/finished/127.0.0.2@-@0")).thenReturn(true);
         when(jobNodeStorage.getJobNodeDataDirectly("leader/sharding/finished/127.0.0.2@-@0")).thenReturn("0/1 * * * * ?");
         when(configService.load(true)).thenReturn(jobConfig);
         List<List<TransactionOperation>> actual = captureTransactions();
@@ -1830,7 +1844,8 @@ class ShardingServiceTest {
     }
     
     // The registry center is modelled by its nodes, and a transaction adds its nodes over the ones which exist, as the registry centers which do not fail it do. A failover claims
-    // sharding item 1 once, when the sharding touches the node claimAt: it replaces the fence which it has read, or creates one where there is none, with a token which it increases,
+    // sharding item 1 once, when the sharding writes or removes the node claimAt, or reads it if claimAt begins with "read ": it replaces the fence which it has read, or creates one where
+    // there is none, with a token which it increases,
     // as FailoverService does. The tokens of the fence of the sharding item must only grow, as the executions which carry a smaller token are the ones of assignments which are replaced.
     private void verifyFenceTokensOfShardingItem(final String claimAt, final String fenceBefore, final int transactionsOfFirstSharding, final Long... expectedTokens) {
         Map<String, String> nodes = new HashMap<>();
@@ -1845,7 +1860,11 @@ class ShardingServiceTest {
         when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
         when(leaderService.isLeaderUntilBlock()).thenReturn(true);
         when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").monitorExecution(false).build());
-        when(jobNodeStorage.getJobNodeDataDirectly(anyString())).thenAnswer(invocation -> nodes.get(invocation.<String>getArgument(0)));
+        when(jobNodeStorage.getJobNodeDataDirectly(anyString())).thenAnswer(invocation -> {
+            String key = invocation.getArgument(0);
+            claimFenceOnce(nodes, claimed, claimAt, "read " + key);
+            return nodes.get(key);
+        });
         when(jobNodeStorage.compareAndSetJobNode(anyString(), any(), any(), eq(false))).thenAnswer(invocation -> {
             String key = invocation.getArgument(0);
             if (!Objects.equals(invocation.<String>getArgument(1), nodes.get(key))) {
@@ -1888,6 +1907,14 @@ class ShardingServiceTest {
         if (claimAt.equals(key) && !claimed.getAndSet(true)) {
             long fencingToken = shardingService.increaseFencingToken();
             jobNodeStorage.compareAndSetJobNode("sharding/1/fence", nodes.get("sharding/1/fence"), fencingToken + ":127.0.0.2@-@0", false);
+        }
+    }
+    
+    private void verifyFailoverStateIsKept(final int shardingTotalCount) {
+        for (int i = 0; i < shardingTotalCount; i++) {
+            verify(jobNodeStorage, never()).removeJobNodeIfExisted("leader/failover/items/" + i);
+            verify(jobNodeStorage, never()).removeJobNodeIfExisted("sharding/" + i + "/failover");
+            verify(jobNodeStorage, never()).removeJobNodeIfExisted("sharding/" + i + "/failovering");
         }
     }
     

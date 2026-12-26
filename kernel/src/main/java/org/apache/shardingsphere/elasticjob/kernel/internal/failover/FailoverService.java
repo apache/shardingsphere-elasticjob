@@ -37,6 +37,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Failover service.
@@ -197,27 +198,24 @@ public final class FailoverService {
      * Hand the failover of a fenced sharding item back to the failover items, so that its next failover takes it over on any available instance.
      *
      * <p>
-     * Nothing is done unless the failover node still names the job instance, as otherwise another instance has taken the failover over. The failover is handed
-     * back while the fence of the sharding item names the job instance too. A fence which names another job instance, or none, has been written by a sharding or
-     * by the rotation since, so the failover is not run again. In both cases the failover nodes of the job instance are removed, so that the job instance does
-     * not run the item again, and so that the failover no longer depends on the session of the job instance, which the failover node is ephemeral to. Nothing is
-     * done either if the assignment of the sharding item cannot be read.
+     * Nothing is done unless the failover node still names the job instance, as otherwise another instance has taken the failover over, or the session of the job
+     * instance has expired. The failover is handed back whatever the fence of the sharding item names, as a sharding or the rotation which has assigned the item
+     * meanwhile does not run the execution which is failed over. The failover nodes of the job instance are removed, so that the failover no longer depends on the
+     * session of the job instance, which the failover node is ephemeral to.
      * </p>
      *
      * @param item fenced sharding item
      * @param jobInstanceId job instance which ran the fenced execution, or null if it was not registered when the execution began
      */
     public void rearmFailoverItemIfOwned(final int item, final String jobInstanceId) {
-        if (null == jobInstanceId || !jobInstanceId.equals(getFailoverInstance(item))) {
-            return;
+        if (null != jobInstanceId && jobInstanceId.equals(getFailoverInstance(item))) {
+            handBackFailover(item, jobInstanceId);
         }
-        String holder = shardingService.getItemFence(item).getJobInstanceId();
-        if (null == holder) {
-            return;
-        }
-        if (holder.equals(jobInstanceId)) {
-            jobNodeStorage.createJobNodeIfNeeded(FailoverNode.getItemsNode(item));
-        }
+    }
+    
+    // The flag is created before the failover nodes are removed, so that a failure in between does not lose the failover.
+    private void handBackFailover(final int item, final String jobInstanceId) {
+        jobNodeStorage.createJobNodeIfNeeded(FailoverNode.getItemsNode(item));
         removeFailoverNodesOwnedBy(item, jobInstanceId);
     }
     
@@ -349,7 +347,13 @@ public final class FailoverService {
         }
         
         private void failover(final JobScheduleController jobScheduleController) {
-            int crashedItem = Integer.parseInt(jobNodeStorage.getJobNodeChildrenKeys(FailoverNode.ITEMS_ROOT).get(0));
+            // A crashed item which is running, for example as a sharding has assigned it meanwhile, stays flagged until that execution has ended, so that the failover does not fence it.
+            Optional<Integer> itemToTakeOver = jobNodeStorage.getJobNodeChildrenKeys(FailoverNode.ITEMS_ROOT).stream().map(Integer::valueOf)
+                    .filter(each -> !jobNodeStorage.isJobNodeExisted(ShardingNode.getRunningNode(each))).findFirst();
+            if (!itemToTakeOver.isPresent()) {
+                return;
+            }
+            int crashedItem = itemToTakeOver.get();
             // The job may be shut down while the crashed item is read, and then it has no job instance any more, so it leaves the item to other job instances.
             JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
             if (null == jobInstance) {
@@ -366,10 +370,10 @@ public final class FailoverService {
             jobNodeStorage.fillEphemeralJobNode(FailoverNode.getExecutionFailoverNode(crashedItem), jobInstanceId);
             jobNodeStorage.fillJobNode(FailoverNode.getExecutingFailoverNode(crashedItem), jobInstanceId);
             jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getItemsNode(crashedItem));
-            // A sharding may have replaced the fence and removed the failover nodes before they were written, so they are removed again, as they belong to the replaced assignment.
+            // A sharding which has not seen the failover node of this claim may have replaced the fence, which fences the execution, so the failover is handed back.
             if (isFenceReplaced(crashedItem, fence)) {
-                removeFailoverNodesOwnedBy(crashedItem, jobInstanceId);
-                log.warn("Failover job '{}' of crashed item '{}' is not run, as the item has been assigned again since it was claimed.", jobName, crashedItem);
+                handBackFailover(crashedItem, jobInstanceId);
+                log.warn("Failover job '{}' of crashed item '{}' is left to the next run, as the item has been assigned again since it was claimed.", jobName, crashedItem);
                 return;
             }
             // TODO Instead of using triggerJob, use executor for unified scheduling
@@ -377,10 +381,10 @@ public final class FailoverService {
         }
         
         // The crashed item is assigned to this instance by writing a new fencing token to its fence, which the claim does only if the item is still a failover item and the fence is
-        // still the one it has read. A sharding removes the failover items before it replaces the fences, so a claim which reads a fence written by a sharding does not find the flag
-        // of the item any more. Once the claim has written, the executions which read the fence of the item carry a larger fencing token. The token is taken after the fence is read,
-        // so that it is larger than the token of the fence which is read, whatever has happened to the fence since. A fence which is read as empty is expected to be absent, so an
-        // assignment which is written first wins. Returns the fence which has been written, or null if nothing has been written.
+        // still the one it has read: another claim may have taken the item, or a sharding may have removed it, since the failover items were read. Once the claim has written, the
+        // executions which read the fence of the item carry a larger fencing token. The token is taken after the fence is read, so that it is larger than the token of the fence
+        // which is read, whatever has happened to the fence since. A fence which is read as empty is expected to be absent, so an assignment which is written first wins.
+        // Returns the fence which has been written, or null if nothing has been written.
         private String claimFence(final int item, final String jobInstanceId) {
             String fenceNode = ShardingNode.getFenceNode(item);
             String current = jobNodeStorage.getJobNodeDataDirectly(fenceNode);

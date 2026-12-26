@@ -54,6 +54,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
  * Sharding service.
@@ -205,6 +206,11 @@ public final class ShardingService {
      * The leader server shards at most three times in a row, and leaves the sharding flag for the next fire if the job still has not settled.
      * The job servers which are waiting then keep waiting for the sharding of the next fire, as they do whenever the sharding flag exists, but at most for the max wait time of the job configuration.
      * </p>
+     *
+     * <p>
+     * The sharding does not cancel a failover. A sharding item which waits for its failover stays flagged, and one which a job server is failing over keeps its fence, so that
+     * the failover runs on. The job server which the sharding assigns such an item to skips it while it is being failed over.
+     * </p>
      */
     public void shardingIfNecessary() {
         List<JobInstance> availableJobInstances;
@@ -300,10 +306,9 @@ public final class ShardingService {
     // flag is also removed by the sharding result which another leader server writes in the meantime, and this sharding has not written its result.
     private Map<Integer, String> writeShardingResult(final JobConfiguration jobConfig, final List<JobInstance> eligibleJobInstances) {
         int shardingTotalCount = jobConfig.getShardingTotalCount();
-        removeFailoverFlags(shardingTotalCount);
         JobShardingStrategy jobShardingStrategy = TypedSPILoader.getService(JobShardingStrategy.class, jobConfig.getJobShardingStrategyType());
         Map<JobInstance, List<Integer>> shardingResults = jobShardingStrategy.sharding(eligibleJobInstances, jobName, shardingTotalCount);
-        Map<Integer, String> result = replaceFences(shardingTotalCount, shardingResults);
+        Map<Integer, String> result = replaceFences(shardingTotalCount, shardingResults, getFailingOverItems(shardingTotalCount));
         if (null == result) {
             setReshardingFlagDirectly();
             return null;
@@ -312,8 +317,6 @@ public final class ShardingService {
         // fences are replaced: a rotation which has written it before has it removed here, and one which writes it later finds its fence replaced and removes it itself. It is
         // removed before the necessary flag is removed with the sharding result, so that an instance which sees no resharding reads no stale rotation.
         jobNodeStorage.removeJobNodeIfExisted(ShardingNode.NEXT_JOB_INSTANCE_IP);
-        // The instance nodes and the failover nodes are removed after the fences are replaced, so that a failover, which reads the fence again once it has written its nodes,
-        // either finds the fence replaced or has its nodes removed here.
         resetShardingInfo(shardingTotalCount);
         if (!jobNodeStorage.executeInTransactionStrict(getShardingResultTransactionOperations(shardingResults, result))) {
             log.error("Job '{}' sharding transaction failed due to a registry center exception; clearing PROCESSING flag to avoid indefinite blocking of other instances.", jobName);
@@ -323,17 +326,25 @@ public final class ShardingService {
         return result;
     }
     
-    // Replaces the fences of the sharding items by the ones of the assignment. A sharding item which no job instance has been assigned gets a fence without a job instance, if its fence
-    // names one, so that the executions of that job instance are fenced. A fence is only written over the one which has been read, so an assignment which a failover or the rotation
-    // or another leader server has made meanwhile is not written over, as its token can be larger than the one of this sharding. The sharding is left to the next fire then. The fences
-    // are written before the instance nodes are added, so that a sharding item which has a job instance has its fence, and in the order of the sharding items, so that two leader
-    // servers which shard at the same time compete for the first of them.
+    // A sharding item which a job instance is failing over keeps its fence, as a new one would fence the execution of the failover.
+    private Set<Integer> getFailingOverItems(final int shardingTotalCount) {
+        return IntStream.range(0, shardingTotalCount).filter(each -> jobNodeStorage.isJobNodeExisted(FailoverNode.getExecutionFailoverNode(each))).boxed().collect(Collectors.toSet());
+    }
+    
+    // Replaces the fences of the sharding items by the ones of the assignment, apart from the ones which are to be kept. A sharding item which no job instance has been assigned gets a
+    // fence without a job instance, if its fence names one, so that the executions of that job instance are fenced. A fence is only written over the one which has been read, so an
+    // assignment which a failover or the rotation or another leader server has made meanwhile is not written over, as its token can be larger than the one of this sharding. The
+    // sharding is left to the next fire then. The fences are written before the instance nodes are added, so that a sharding item which has a job instance has its fence, and in the
+    // order of the sharding items, so that two leader servers which shard at the same time compete for the first of them.
     // Returns the fences which have been written, by sharding item, or null if one of them has been written by others since it was read.
-    private Map<Integer, String> replaceFences(final int shardingTotalCount, final Map<JobInstance, List<Integer>> shardingResults) {
+    private Map<Integer, String> replaceFences(final int shardingTotalCount, final Map<JobInstance, List<Integer>> shardingResults, final Set<Integer> keptItems) {
         Map<Integer, String> assignedJobInstanceIds = getAssignedJobInstanceIds(shardingResults);
         Map<Integer, String> currentFences = new HashMap<>(shardingTotalCount, 1);
         Map<Integer, String> newJobInstanceIds = new TreeMap<>();
         for (int i = 0; i < shardingTotalCount; i++) {
+            if (keptItems.contains(i)) {
+                continue;
+            }
             String current = Strings.emptyToNull(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getFenceNode(i)));
             currentFences.put(i, current);
             String jobInstanceId = assignedJobInstanceIds.get(i);
@@ -454,9 +465,9 @@ public final class ShardingService {
     // The sharding info is cleared every time, because another leader may have assigned the sharding items to job instances which have left since this one was the leader last.
     private void clearShardingInfoWithoutEligibleJobInstance(final JobConfiguration jobConfig) {
         int shardingTotalCount = jobConfig.getShardingTotalCount();
-        removeFailoverFlags(shardingTotalCount);
-        // The fences which name a job instance are replaced by fences without one. The sharding flag is kept, so the next fire clears again if a fence has been written meanwhile.
-        replaceFences(shardingTotalCount, Collections.emptyMap());
+        // The fences which name a job instance are replaced by fences without one, also the ones of the items which are being failed over, as no available job instance can run the job.
+        // The sharding flag is kept, so the next fire clears again if a fence has been written meanwhile.
+        replaceFences(shardingTotalCount, Collections.emptyMap(), Collections.emptySet());
         resetShardingInfo(shardingTotalCount);
         String jobLabel = JobInstance.normalizeLabel(jobConfig.getLabel());
         if (!jobLabel.equals(noEligibleJobInstanceLabel)) {
@@ -509,27 +520,16 @@ public final class ShardingService {
         }
     }
     
-    // The failover flags of the items which are assigned again are removed before their fences are replaced, so that a failover which reads a replaced fence no longer finds the
-    // flag, and also the ones of the items which a smaller sharding total count removes, as no job instance runs them.
-    private void removeFailoverFlags(final int shardingTotalCount) {
-        int itemCount = Math.max(shardingTotalCount, jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.ROOT).size());
-        for (int i = 0; i < itemCount; i++) {
-            jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getItemsNode(i));
-        }
-    }
-    
     private void resetShardingInfo(final int shardingTotalCount) {
         for (int i = 0; i < shardingTotalCount; i++) {
             jobNodeStorage.removeJobNodeIfExisted(ShardingNode.getInstanceNode(i));
-            // The failover state of the item belongs to the assignment which is replaced. Left behind, a failover of the item would run it on the instance which
-            // the sharding has assigned it to, in addition to the execution of that instance.
-            jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getExecutionFailoverNode(i));
-            jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getExecutingFailoverNode(i));
             jobNodeStorage.createJobNodeIfNeeded(ShardingNode.ROOT + "/" + i);
         }
         int actualShardingTotalCount = jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.ROOT).size();
         if (actualShardingTotalCount > shardingTotalCount) {
             for (int i = shardingTotalCount; i < actualShardingTotalCount; i++) {
+                // The failover flag of a sharding item which is removed goes too, as no job instance would run it.
+                jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getItemsNode(i));
                 jobNodeStorage.removeJobNodeIfExisted(ShardingNode.ROOT + "/" + i);
             }
         }
@@ -552,7 +552,7 @@ public final class ShardingService {
                 String key = jobNodePath.getFullPath(ShardingNode.getInstanceNode(shardingItem));
                 String value = new String(entry.getKey().getJobInstanceId().getBytes(), StandardCharsets.UTF_8);
                 result.add(TransactionOperation.opAdd(key, value));
-                // A sharding item beyond the sharding total count, which a sharding strategy may return, has no fence.
+                // A sharding item beyond the sharding total count, which a sharding strategy may return, has no fence, and one which is being failed over keeps the one it has.
                 String fence = fences.get(shardingItem);
                 String fencingToken = null == fence ? "" : String.valueOf(ItemFence.parse(fence).getFencingToken());
                 result.add(TransactionOperation.opAdd(jobNodePath.getFullPath(ShardingNode.getFenceMarkerNode(shardingItem)), fencingToken));

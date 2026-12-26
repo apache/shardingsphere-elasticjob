@@ -32,16 +32,17 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * An item is failed over from its owner to a taker, and the session of the taker expires. A reshard then assigns the item to the local instance, which is the
- * only available instance. When the local instance registers again, the failover of the item which the reshard has assigned must not run again, or the item
- * runs as a failover in addition to its execution by the local instance.
+ * only available instance. The reshard does not cancel the failover, which the taker may not have run: when the local instance registers again, it runs the
+ * item as a failover once, and goes on to execute it as its owner.
  */
-class FailoverReshardStaleFailoverE2ETest extends BaseE2ETest {
+class FailoverAfterReshardE2ETest extends BaseE2ETest {
     
     private static final int ITEM = 1;
     
@@ -55,7 +56,7 @@ class FailoverReshardStaleFailoverE2ETest extends BaseE2ETest {
     
     private static final String FENCING_TOKEN_NODE = "leader/sharding/fencing-token";
     
-    FailoverReshardStaleFailoverE2ETest() {
+    FailoverAfterReshardE2ETest() {
         super(TestType.SCHEDULE, new ExecutionRecordingJob());
     }
     
@@ -65,7 +66,7 @@ class FailoverReshardStaleFailoverE2ETest extends BaseE2ETest {
     }
     
     @Test
-    void assertNoStaleFailoverRunsAfterReshardAndReregistration() {
+    void assertFailoverRunsOnceAfterReshardAndReregistration() {
         final ExecutionRecordingJob job = (ExecutionRecordingJob) getElasticJob();
         final String localInstanceId = JobRegistry.getInstance().getJobInstance(getJobName()).getJobInstanceId();
         // The sharding creates the fences before it adds the instance nodes and removes the sharding flag in one transaction, and reads both back before it removes the processing node.
@@ -79,18 +80,16 @@ class FailoverReshardStaleFailoverE2ETest extends BaseE2ETest {
         getRegistryCenter().persist(getJobPath(NECESSARY_NODE), "");
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> !getRegistryCenter().isExisted(getJobPath(NECESSARY_NODE)) && !getRegistryCenter().isExisted(getJobPath(PROCESSING_NODE))
                 && localInstanceId.equals(getRegistryCenter().get(getJobPath(instancePath()))));
+        assertTrue(getRegistryCenter().isExisted(getJobPath(failoveringPath())), "The reshard has cancelled the failover of the item.");
         int marker = job.size();
         // The local instance registers again as the only instance, which is how it comes back after its registry center connection is re-established.
         InstanceService instanceService = new InstanceService(getRegistryCenter(), getJobName());
         instanceService.removeInstance();
         instanceService.persistOnline();
-        Awaitility.await().atMost(15L, TimeUnit.SECONDS).until(() -> countItem(job.getExecutionsSince(marker), 0) >= 3);
-        List<Execution> executions = job.getExecutionsSince(marker);
-        assertTrue(executions.stream().noneMatch(each -> ExecutionType.FAILOVER == each.getType()),
-                "A failover ran after the local instance registered again, although the reshard had assigned the item to it.");
-        assertTrue(Math.abs(countItem(executions, ITEM) - countItem(executions, 0)) <= 1,
-                "The item is not executed once per round by its current owner.");
+        Awaitility.await().atMost(15L, TimeUnit.SECONDS).until(() -> countExecutionsOfItemAfterFailover(job.getExecutionsSince(marker)) >= 2);
+        assertEquals(1L, job.getExecutionsSince(marker).stream().filter(each -> ExecutionType.FAILOVER == each.getType()).count());
         assertEquals(localInstanceId, getRegistryCenter().get(getJobPath(instancePath())));
+        assertTrue(getRegistryCenter().get(getJobPath(fencePath())).endsWith(":" + localInstanceId), "The fence does not name the owner of the item.");
     }
     
     // The owner of the item has crashed, and the taker has claimed the item as the failover of a job does: the fence, the failover node which is ephemeral to
@@ -104,8 +103,10 @@ class FailoverReshardStaleFailoverE2ETest extends BaseE2ETest {
         getRegistryCenter().persist(getJobPath(failoveringPath()), TAKER_INSTANCE_ID);
     }
     
-    private long countItem(final List<Execution> executions, final int item) {
-        return executions.stream().filter(each -> item == each.getItem()).count();
+    private long countExecutionsOfItemAfterFailover(final List<Execution> executions) {
+        List<ExecutionType> types = executions.stream().filter(each -> ITEM == each.getItem()).map(Execution::getType).collect(Collectors.toList());
+        int failover = types.indexOf(ExecutionType.FAILOVER);
+        return failover < 0 ? 0L : types.size() - failover - 1L;
     }
     
     private String instancePath() {

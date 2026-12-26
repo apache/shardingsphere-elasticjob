@@ -96,11 +96,12 @@ class DynamicShardingInstanceOfflineE2ETest extends BaseE2ETest {
         getRegistryCenter().persist(getJobPath("servers/" + OTHER_SERVER_IP), "ENABLED");
         getRegistryCenter().persist(getJobPath("instances/" + OTHER_INSTANCE_ID), "jobInstanceId: " + OTHER_INSTANCE_ID + "\nserverIp: " + OTHER_SERVER_IP + "\n");
         // The reshard which the other instance causes assigns items to both instances, so wait until the other instance holds one of them.
-        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> OTHER_INSTANCE_ID.equals(getShardingInstance(0)) || OTHER_INSTANCE_ID.equals(getShardingInstance(ITEM)));
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> (OTHER_INSTANCE_ID.equals(getShardingInstance(0)) || OTHER_INSTANCE_ID.equals(getShardingInstance(ITEM)))
+                && !getRegistryCenter().isExisted(getJobPath("leader/sharding/necessary")) && !getRegistryCenter().isExisted(getJobPath("leader/sharding/processing")));
     }
     
     private void assignItem(final int item, final String instanceId) {
-        final long token = Long.parseLong(getRegistryCenter().get(getJobPath("leader/sharding/fencing-token"))) + 1L;
+        final long token = Long.parseLong(getRegistryCenter().getDirectly(getJobPath("leader/sharding/fencing-token"))) + 1L;
         getRegistryCenter().update(getJobPath("leader/sharding/fencing-token"), String.valueOf(token));
         getRegistryCenter().update(getJobPath("sharding/" + item + "/instance"), instanceId);
         getRegistryCenter().update(getJobPath("sharding/" + item + "/fence"), token + ":" + instanceId);

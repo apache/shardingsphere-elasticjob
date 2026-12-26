@@ -148,7 +148,7 @@ public interface JobFacade {
     void updateFailoverCompleteIfOwned(int item, String jobInstanceId);
     
     /**
-     * Hand the failover of a fenced sharding item back to the failover items, if its failover nodes and its fence still belong to the job instance.
+     * Hand the failover of a fenced sharding item back to the failover items, if its failover node still names the job instance.
      *
      * @param item fenced sharding item
      * @param jobInstanceId job instance which ran the fenced execution

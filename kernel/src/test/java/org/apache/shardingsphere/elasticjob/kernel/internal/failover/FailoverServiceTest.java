@@ -26,7 +26,6 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobSchedule
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
-import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ItemFence;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.base.LeaderExecutionCallback;
@@ -226,11 +225,13 @@ class FailoverServiceTest {
     @Test
     void assertRearmFailoverItemIfOwnedHandsFailoverBackToItems() {
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failover")).thenReturn("127.0.0.1@-@0");
-        when(shardingService.getItemFence(0)).thenReturn(new ItemFence(3L, "127.0.0.1@-@0"));
         failoverService.rearmFailoverItemIfOwned(0, "127.0.0.1@-@0");
-        verify(jobNodeStorage).createJobNodeIfNeeded("leader/failover/items/0");
-        verify(jobNodeStorage).removeJobNodeIfEquals("sharding/0/failover", "127.0.0.1@-@0");
-        verify(jobNodeStorage).removeJobNodeIfEquals("sharding/0/failovering", "127.0.0.1@-@0");
+        InOrder inOrder = inOrder(jobNodeStorage);
+        inOrder.verify(jobNodeStorage).createJobNodeIfNeeded("leader/failover/items/0");
+        inOrder.verify(jobNodeStorage).removeJobNodeIfEquals("sharding/0/failover", "127.0.0.1@-@0");
+        inOrder.verify(jobNodeStorage).removeJobNodeIfEquals("sharding/0/failovering", "127.0.0.1@-@0");
+        // The failover is handed back whatever the fence of the item names, so the fence is not read.
+        verifyNoInteractions(shardingService);
     }
     
     @Test
@@ -238,27 +239,6 @@ class FailoverServiceTest {
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failover")).thenReturn("127.0.0.2@-@0");
         failoverService.rearmFailoverItemIfOwned(0, "127.0.0.1@-@0");
         verify(jobNodeStorage, never()).createJobNodeIfNeeded("leader/failover/items/0");
-    }
-    
-    @Test
-    void assertRearmFailoverItemIfOwnedSkipsItemAssignedAgainBySharding() {
-        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failover")).thenReturn("127.0.0.1@-@0");
-        when(shardingService.getItemFence(0)).thenReturn(new ItemFence(4L, "127.0.0.2@-@0"));
-        failoverService.rearmFailoverItemIfOwned(0, "127.0.0.1@-@0");
-        // The item is not failed over again, but the failover nodes of the replaced assignment are removed, so that the job instance does not run it again.
-        verify(jobNodeStorage, never()).createJobNodeIfNeeded("leader/failover/items/0");
-        verify(jobNodeStorage).removeJobNodeIfEquals("sharding/0/failover", "127.0.0.1@-@0");
-        verify(jobNodeStorage).removeJobNodeIfEquals("sharding/0/failovering", "127.0.0.1@-@0");
-    }
-    
-    @Test
-    void assertRearmFailoverItemIfOwnedKeepsFailoverNodesWhenAssignmentCannotBeRead() {
-        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/failover")).thenReturn("127.0.0.1@-@0");
-        // The registry center returns no data for the fence and for the instance node of the item, for example while the connection is lost.
-        when(shardingService.getItemFence(0)).thenReturn(new ItemFence(0L, null));
-        failoverService.rearmFailoverItemIfOwned(0, "127.0.0.1@-@0");
-        verify(jobNodeStorage, never()).createJobNodeIfNeeded("leader/failover/items/0");
-        verify(jobNodeStorage, never()).removeJobNodeIfEquals(any(), any());
     }
     
     @Test
@@ -282,6 +262,7 @@ class FailoverServiceTest {
         }).when(jobScheduleController).assignExecution(any(Runnable.class));
         // The failover claims the fence of the item with the fencing token it increases to, which the sharding has not assigned yet.
         when(shardingService.increaseFencingToken()).thenReturn(1L);
+        when(jobNodeStorage.isJobNodeExisted("sharding/0/running")).thenReturn(false);
         when(jobNodeStorage.isJobNodeExisted("leader/failover/items/0")).thenReturn(true);
         when(jobNodeStorage.compareAndSetJobNode("sharding/0/fence", null, "1:127.0.0.1@-@0", false)).thenReturn(true);
         failoverService.new FailoverLeaderExecutionCallback().execute();
@@ -331,6 +312,7 @@ class FailoverServiceTest {
             return null;
         }).when(jobScheduleController).assignExecution(any(Runnable.class));
         doThrow(new JobSystemException("The fencing token is not increased.")).when(shardingService).increaseFencingToken();
+        when(jobNodeStorage.isJobNodeExisted("sharding/0/running")).thenReturn(false);
         when(jobNodeStorage.isJobNodeExisted("leader/failover/items/0")).thenReturn(true);
         assertThrows(JobSystemException.class, () -> failoverService.new FailoverLeaderExecutionCallback().execute());
         // The item stays in the failover queue, so that the failover is retried, while the executions do not carry a token which is not increased.
@@ -470,8 +452,8 @@ class FailoverServiceTest {
         FailoverService service = createFailoverServiceOfJobWithCrashedItem(jobName);
         try {
             when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/fence")).thenReturn("3:127.0.0.1@-@1");
-            // A sharding removes the flag before it replaces the fence, so the fence which has been read may be the one of the sharding.
-            when(jobNodeStorage.isJobNodeExisted("leader/failover/items/0")).thenReturn(false);
+            // Another claim has taken the item since the failover items were read, and has removed its flag.
+            lenient().when(jobNodeStorage.isJobNodeExisted("leader/failover/items/0")).thenReturn(false);
             executeFailoverLeaderExecutionCallback(service);
             verify(shardingService, never()).increaseFencingToken();
             verify(jobNodeStorage, never()).compareAndSetJobNode(eq("sharding/0/fence"), any(), any(), eq(false));
@@ -482,18 +464,54 @@ class FailoverServiceTest {
     }
     
     @Test
-    void assertFailoverLeaderExecutionCallbackRemovesItsFailoverNodesWhenFenceIsReplacedWhileItWritesThem() {
+    void assertFailoverLeaderExecutionCallbackHandsFailoverBackWhenFenceIsReplacedWhileItWritesItsNodes() {
         String jobName = "failover_fence_replaced_job";
         FailoverService service = createFailoverServiceOfJobWithCrashedItem(jobName);
         try {
             when(shardingService.increaseFencingToken()).thenReturn(3L);
-            // A sharding replaces the fence, and removes the failover nodes, before the claim has written them.
+            // A sharding which has not seen the failover node replaces the fence before the claim reads it again.
             when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/fence")).thenReturn("2:127.0.0.1@-@1", "4:127.0.0.2@-@0");
             when(jobNodeStorage.compareAndSetJobNode("sharding/0/fence", "2:127.0.0.1@-@1", "3:127.0.0.1@-@0", false)).thenReturn(true);
             executeFailoverLeaderExecutionCallback(service);
+            verify(jobNodeStorage).createJobNodeIfNeeded("leader/failover/items/0");
             verify(jobNodeStorage).removeJobNodeIfEquals("sharding/0/failover", "127.0.0.1@-@0");
             verify(jobNodeStorage).removeJobNodeIfEquals("sharding/0/failovering", "127.0.0.1@-@0");
             verify(jobScheduleController, never()).triggerJob();
+        } finally {
+            JobRegistry.getInstance().shutdown(jobName);
+        }
+    }
+    
+    @Test
+    void assertFailoverLeaderExecutionCallbackTakesOverCrashedItemWhichIsNotRunning() {
+        String jobName = "failover_running_item_job";
+        FailoverService service = createFailoverServiceOfJobWithCrashedItem(jobName);
+        try {
+            when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Arrays.asList("0", "1"));
+            // A sharding has assigned item 0 meanwhile, and it is running, so taking it over would fence that execution.
+            lenient().when(jobNodeStorage.isJobNodeExisted("sharding/0/running")).thenReturn(true);
+            lenient().when(jobNodeStorage.isJobNodeExisted("leader/failover/items/1")).thenReturn(true);
+            when(shardingService.increaseFencingToken()).thenReturn(3L);
+            when(jobNodeStorage.compareAndSetJobNode("sharding/1/fence", null, "3:127.0.0.1@-@0", false)).thenReturn(true);
+            executeFailoverLeaderExecutionCallback(service);
+            verify(jobNodeStorage).fillEphemeralJobNode("sharding/1/failover", "127.0.0.1@-@0");
+            verify(jobNodeStorage).removeJobNodeIfExisted("leader/failover/items/1");
+            verify(jobNodeStorage, never()).removeJobNodeIfExisted("leader/failover/items/0");
+            verify(jobScheduleController).triggerJob();
+        } finally {
+            JobRegistry.getInstance().shutdown(jobName);
+        }
+    }
+    
+    @Test
+    void assertFailoverLeaderExecutionCallbackLeavesCrashedItemsWhichAreRunning() {
+        String jobName = "failover_all_items_running_job";
+        FailoverService service = createFailoverServiceOfJobWithCrashedItem(jobName);
+        try {
+            lenient().when(jobNodeStorage.isJobNodeExisted("sharding/0/running")).thenReturn(true);
+            executeFailoverLeaderExecutionCallback(service);
+            verify(shardingService, never()).increaseFencingToken();
+            verifyFailoverIsLeftToNextRun();
         } finally {
             JobRegistry.getInstance().shutdown(jobName);
         }
