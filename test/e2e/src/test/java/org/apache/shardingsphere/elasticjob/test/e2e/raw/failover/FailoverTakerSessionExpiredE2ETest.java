@@ -63,6 +63,9 @@ class FailoverTakerSessionExpiredE2ETest extends BaseE2ETest {
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> getRegistryCenter().isExisted(getJobPath(fencePath(FAILED_OVER_ITEM)))
                 && getRegistryCenter().isExisted(getJobPath("leader/sharding/fencing-token")) && !getRegistryCenter().isExisted(getJobPath("leader/sharding/necessary"))
                 && !getRegistryCenter().isExisted(getJobPath("leader/sharding/processing")));
+        // The job is told of the removal of a node only if its registry cache has read the node before, so the test watches the job as the job does.
+        List<String> changedPaths = new CopyOnWriteArrayList<>();
+        getRegistryCenter().watch("/" + getJobName(), event -> changedPaths.add(event.getKey()), Runnable::run);
         // The owner of the item has crashed, and the taker has claimed the failover of the item as the failover of a job does: the fence, the failover node
         // which is ephemeral to the session of the taker, and the failovering node.
         getRegistryCenter().update(getJobPath("sharding/" + FAILED_OVER_ITEM + "/instance"), OWNER_INSTANCE_ID);
@@ -72,6 +75,7 @@ class FailoverTakerSessionExpiredE2ETest extends BaseE2ETest {
         getRegistryCenter().persist(getJobPath(fencePath(FAILED_OVER_ITEM)), claimedToken + ":" + TAKER_INSTANCE_ID);
         getRegistryCenter().persistEphemeral(getJobPath("sharding/" + FAILED_OVER_ITEM + "/failover"), TAKER_INSTANCE_ID);
         getRegistryCenter().persist(getJobPath("sharding/" + FAILED_OVER_ITEM + "/failovering"), TAKER_INSTANCE_ID);
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> changedPaths.contains(getJobPath("instances/" + TAKER_INSTANCE_ID)));
         // The session of the taker expires: its ephemeral failover node and its instance node are removed, and its failovering node is kept, as it is not ephemeral.
         getRegistryCenter().remove(getJobPath("sharding/" + FAILED_OVER_ITEM + "/failover"));
         getRegistryCenter().remove(getJobPath("instances/" + TAKER_INSTANCE_ID));
