@@ -784,7 +784,7 @@ public final class ElasticJobExecutor {
                 if (execution.markReturned()) {
                     releaseRunningNode(execution);
                     if (isInterruptedFailover(execution, shardingContexts)) {
-                        handBackFailoverOfReturnedItem(execution, shardingContexts);
+                        handBackFencedFailover(execution, shardingContexts, execution.getJobInstanceId());
                     } else {
                         completeFailoverOfItem(execution);
                     }
@@ -897,19 +897,15 @@ public final class ElasticJobExecutor {
         if (ExecutionType.FAILOVER != TaskContext.from(shardingContexts.getTaskId()).getType()) {
             return;
         }
-        releaseUninterrupted(() -> jobFacade.rearmFailoverItemIfOwned(execution.getItem(), jobInstanceId));
-    }
-    
-    // The thread of a kept sharding item returns after its run has ended, so a failure of its hand back reaches nobody, and it is logged, as a failure of the
-    // completion of its failover is.
-    private void handBackFailoverOfReturnedItem(final ShardingItemExecution execution, final ShardingContexts shardingContexts) {
-        try {
-            handBackFencedFailover(execution, shardingContexts, execution.getJobInstanceId());
-            // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
-            // CHECKSTYLE:ON
-            log.warn("Failed to hand back the failover of sharding item {}, which may be left behind.", execution.getItem(), ex);
-        }
+        releaseUninterrupted(() -> {
+            try {
+                jobFacade.rearmFailoverItemIfOwned(execution.getItem(), jobInstanceId);
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                log.warn("Failed to hand back the failover of sharding item {}, which may stay claimed by this job instance.", execution.getItem(), ex);
+            }
+        });
     }
     
     // The running node of a sharding item which was kept while it was executing is released once it returns, as nobody runs the sharding item while the

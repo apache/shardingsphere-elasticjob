@@ -31,6 +31,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.JobRuntimeService;
+import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent.ExecutionSource;
@@ -71,7 +72,6 @@ import java.util.stream.Collectors;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.hasItem;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -443,7 +443,7 @@ class ElasticJobExecutorRunningNodeTest {
     
     @Test
     @Timeout(30)
-    void assertReturnedKeptFailoverItemWhoseHandBackFailsIsLogged() {
+    void assertReturnedKeptFailoverItemLogsFailureToHandItBack() throws InterruptedException, ExecutionException, TimeoutException {
         prepareShardingContexts(ExecutionType.FAILOVER, 0);
         registerJobInstance();
         ElasticJobExecutor executor = createExecutor(createJobConfiguration(true, true, 60_000L));
@@ -462,18 +462,39 @@ class ElasticJobExecutorRunningNodeTest {
             Uninterruptibles.awaitUninterruptibly(released);
             return null;
         }).when(jobItemExecutor).process(any(), any(), any(), any());
-        doThrow(new IllegalStateException()).when(jobFacade).rearmFailoverItemIfOwned(0, JOB_INSTANCE_ID);
+        doThrow(new IllegalStateException("The registry center failed.")).when(jobFacade).rearmFailoverItemIfOwned(0, JOB_INSTANCE_ID);
         List<String> warnings = collectWarnings(() -> assertDoesNotThrow(() -> {
             try {
                 executeInterruptingThreadWhichWaitsForShardingItem(executor, started);
-                // The connection is lost while the thread of the kept sharding item is still executing it.
                 executor.interruptRunningItems();
             } finally {
                 released.countDown();
             }
             assertTrue(taskReturned.await(30L, TimeUnit.SECONDS));
         }));
-        assertThat(warnings, hasItem("Failed to hand back the failover of sharding item 0, which may be left behind."));
+        assertTrue(warnings.contains("Failed to hand back the failover of sharding item 0, which may stay claimed by this job instance."));
+        // The failure does not keep the thread from leaving the sharding item, which is no longer kept.
+        assertTrue(findKeptExecutions().isEmpty());
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertExecuteCompletesOtherShardingItemsWhenHandingBackFailoverFails() {
+        prepareShardingContexts(ExecutionType.FAILOVER, 0, 1);
+        registerJobInstance();
+        ElasticJobExecutor executor = createExecutor(createJobConfiguration(true, true, 60_000L));
+        replaceExecutorService(executor, new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>()));
+        doAnswer(invocation -> {
+            // The connection is lost while sharding item 0 is executing. Sharding item 1 has not started then, and completes by itself afterwards.
+            if (0 == ((ShardingContext) invocation.getArgument(3)).getShardingItem()) {
+                executor.interruptRunningItems();
+            }
+            return null;
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
+        doThrow(new IllegalStateException("The registry center failed.")).when(jobFacade).rearmFailoverItemIfOwned(0, JOB_INSTANCE_ID);
+        List<String> warnings = collectWarnings(executor::execute);
+        assertTrue(warnings.contains("Failed to hand back the failover of sharding item 0, which may stay claimed by this job instance."));
+        verify(jobFacade).registerShardingItemsCompleted(argThat(each -> Collections.singleton(1).equals(each.getShardingItemParameters().keySet())), eq(JOB_INSTANCE_ID));
     }
     
     @Test
