@@ -337,6 +337,25 @@ class ShardingJobFacadeTest {
         JobRegistry.getInstance().shutdown("test_job");
     }
     
+    @Test
+    @Timeout(10)
+    void assertRearmFailoverItemIfOwnedGivesUpWhenJobIsRemovedFromRegistryWhileItWaitsForLeaderLatch() throws InterruptedException {
+        registerJobShutDownWhen(new AtomicBoolean(true));
+        CountDownLatch waitEnded = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            // The shutdown removes the job from the registry, and the state of its connection with it, while the leader latch is waited for.
+            JobRegistry.getInstance().shutdown("test_job");
+            try {
+                new CountDownLatch(1).await();
+            } catch (final InterruptedException ex) {
+                waitEnded.countDown();
+            }
+            return null;
+        }).when(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        assertTrue(waitEnded.await(5L, TimeUnit.SECONDS));
+    }
+    
     private void registerJobShutDownWhen(final AtomicBoolean shutdownStarted) {
         JobScheduleController jobScheduleController = mock(JobScheduleController.class);
         when(jobScheduleController.isShutdownStarted()).thenAnswer(invocation -> shutdownStarted.get());

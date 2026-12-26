@@ -74,6 +74,8 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 abstract class AbstractJobFacade implements JobFacade {
     
+    private static final int WAITS_OF_REMOVED_JOB = 30;
+    
     private final ConfigurationService configService;
     
     private final ShardingService shardingService;
@@ -298,14 +300,19 @@ abstract class AbstractJobFacade implements JobFacade {
     
     // A graceful shutdown waits for the running execution, and the leader latch is waited for without a limit, also while the connection is lost. So such a wait is made
     // on a thread of its own, which is interrupted, and not waited for any longer, once the job is shutting down while the registry center is unavailable, or once the
-    // current thread is interrupted. Returns whether the action has run to its end.
+    // current thread is interrupted. A shutdown which has removed the job from the job registry has removed the state of its connection too, so whether the registry
+    // center is available cannot be told any more, and the wait is then bounded. Returns whether the action has run to its end.
     private boolean runUnlessShutDownWhileUnavailable(final Runnable action) {
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread thread = new Thread(action, "elasticjob-leader-latch-" + jobName);
         thread.setDaemon(true);
         thread.setUncaughtExceptionHandler((ignored, cause) -> failure.set(cause));
         thread.start();
-        while (!Thread.currentThread().isInterrupted() && (!isShutdownStarted() || isRegistryCenterAvailable())) {
+        int remainingWaitsOfRemovedJob = WAITS_OF_REMOVED_JOB;
+        while (0 < remainingWaitsOfRemovedJob && !Thread.currentThread().isInterrupted() && (!isShutdownStarted() || isRegistryCenterAvailable())) {
+            if (JobRegistry.getInstance().isShutdown(jobName)) {
+                remainingWaitsOfRemovedJob--;
+            }
             try {
                 thread.join(100L);
             } catch (final InterruptedException ex) {
