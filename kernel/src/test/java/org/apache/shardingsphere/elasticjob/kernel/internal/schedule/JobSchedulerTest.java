@@ -23,11 +23,14 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurat
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.setup.SetUpFacade;
 import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.TestDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.quartz.SchedulerException;
@@ -41,7 +44,9 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.spy;
 
 @ExtendWith(MockitoExtension.class)
 class JobSchedulerTest {
@@ -96,6 +101,20 @@ class JobSchedulerTest {
         } finally {
             jobScheduler.shutdown();
         }
+    }
+    
+    // A restoration which the shutdown stopped waiting for waits for this before it removes what it has written late.
+    @Test
+    void assertShutdownTellsThatItIsFinished() {
+        stubJobConfiguration("finished_job");
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("finished_job"));
+        SetUpFacade setUpFacade = spy((SetUpFacade) ReflectionUtils.getFieldValue(jobScheduler, "setUpFacade"));
+        ReflectionUtils.setFieldValue(jobScheduler, "setUpFacade", setUpFacade);
+        jobScheduler.shutdown();
+        InOrder inOrder = inOrder(setUpFacade);
+        inOrder.verify(setUpFacade).stopRestoration();
+        inOrder.verify(setUpFacade).tearDown();
+        inOrder.verify(setUpFacade).shutdownFinished();
     }
     
     @Test

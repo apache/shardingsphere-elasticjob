@@ -91,6 +91,12 @@ class JobNodeStorageTest {
     }
     
     @Test
+    void assertGetJobRootNodeChildrenKeys() {
+        when(regCenter.getChildrenKeys("/test_job")).thenReturn(Arrays.asList("config", "instances"));
+        assertThat(jobNodeStorage.getJobRootNodeChildrenKeys(), is(Arrays.asList("config", "instances")));
+    }
+    
+    @Test
     void assertCreateJobNodeIfNeeded() {
         when(regCenter.isExisted("/test_job")).thenReturn(true);
         when(regCenter.isExisted("/test_job/config")).thenReturn(false);

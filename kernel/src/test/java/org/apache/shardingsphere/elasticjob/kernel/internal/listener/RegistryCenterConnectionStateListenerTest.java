@@ -28,6 +28,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobSchedule
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
@@ -37,6 +38,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
@@ -45,6 +48,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadInfo;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.OptionalLong;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -62,6 +66,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
@@ -70,6 +75,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -100,6 +106,9 @@ class RegistryCenterConnectionStateListenerTest {
     
     @Mock
     private JobScheduleController jobScheduleController;
+    
+    @Mock
+    private JobNodeStorage jobNodeStorage;
     
     private RegistryCenterConnectionStateListener regCenterConnectionStateListener;
     
@@ -482,6 +491,7 @@ class RegistryCenterConnectionStateListenerTest {
         AtomicReference<Thread> restorer = new AtomicReference<>();
         blockFirstRestoration(restoring, released, restorer);
         when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true);
+        ReflectionUtils.setFieldValue(regCenterConnectionStateListener, "jobNodeStorage", jobNodeStorage);
         Thread stopper = new Thread(regCenterConnectionStateListener::stopRestoration);
         try {
             regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
@@ -497,6 +507,10 @@ class RegistryCenterConnectionStateListenerTest {
                 restorer.get().join(TimeUnit.SECONDS.toMillis(10L));
             }
         }
+        // What the restoration which was not waited for has written is removed once the shutdown is finished.
+        JobRegistry.getInstance().shutdown("test_job");
+        regCenterConnectionStateListener.shutdownFinished();
+        verify(instanceService, timeout(10000L)).removeInstance("127.0.0.1@-@0");
     }
     
     @Test
@@ -522,13 +536,114 @@ class RegistryCenterConnectionStateListenerTest {
         assertTrue(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
     }
     
+    @Test
+    @Timeout(30)
+    void assertRestorationWhichShutdownStoppedWaitingForRemovesItsInstanceNodeAfterShutdown() throws InterruptedException {
+        CountDownLatch released = new CountDownLatch(1);
+        Thread restorer = abandonRestoration(released);
+        released.countDown();
+        restorer.join(TimeUnit.SECONDS.toMillis(10L));
+        // The shutdown may still be removing nodes, so nothing is removed before it is finished.
+        verify(instanceService, after(300L).never()).removeInstance(anyString());
+        JobRegistry.getInstance().shutdown("test_job");
+        regCenterConnectionStateListener.shutdownFinished();
+        verify(instanceService, timeout(10000L)).removeInstance("127.0.0.1@-@0");
+        verify(serverService, never()).persistOnlineIfAbsent(anyBoolean());
+        verify(jobScheduleController, never()).resumeJob();
+        verify(jobNodeStorage, never()).removeJobRootNode();
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertRestorationWhichShutdownStoppedWaitingForRestoresInstanceNodeOfSchedulerStartedWhileItRemovesNode() throws InterruptedException {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        CoordinatorRegistryCenter newerRegCenter = mock(CoordinatorRegistryCenter.class);
+        doAnswer(invocation -> {
+            JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+            JobRegistry.getInstance().registerRegistryCenter("test_job", newerRegCenter);
+            JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+            return null;
+        }).when(instanceService).removeInstance("127.0.0.1@-@0");
+        CountDownLatch released = new CountDownLatch(1);
+        final Thread restorer = abandonRestoration(released);
+        JobRegistry.getInstance().shutdown("test_job");
+        regCenterConnectionStateListener.shutdownFinished();
+        released.countDown();
+        restorer.join(TimeUnit.SECONDS.toMillis(10L));
+        verify(newerRegCenter, timeout(10000L)).persistEphemeral(eq("/test_job/instances/127.0.0.1@-@0"), anyString());
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertRestorationWhichShutdownStoppedWaitingForKeepsInstanceNodeOfNewerScheduler() throws InterruptedException {
+        CountDownLatch released = new CountDownLatch(1);
+        final Thread restorer = abandonRestoration(released);
+        JobRegistry.getInstance().shutdown("test_job");
+        regCenterConnectionStateListener.shutdownFinished();
+        JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+        released.countDown();
+        restorer.join(TimeUnit.SECONDS.toMillis(10L));
+        verify(instanceService, after(500L).never()).removeInstance(anyString());
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"instances", "servers"})
+    @Timeout(30)
+    void assertRestorationWhichShutdownStoppedWaitingForRemovesDataOfRemovedJob(final String node) throws InterruptedException {
+        // The data of the job has been removed, and a late write has created the instance node or the server node again.
+        when(jobNodeStorage.getJobRootNodeChildrenKeys()).thenReturn(Collections.singletonList(node));
+        CountDownLatch released = new CountDownLatch(1);
+        final Thread restorer = abandonRestoration(released);
+        JobRegistry.getInstance().shutdown("test_job");
+        regCenterConnectionStateListener.shutdownFinished();
+        released.countDown();
+        restorer.join(TimeUnit.SECONDS.toMillis(10L));
+        verify(jobNodeStorage, timeout(10000L)).removeJobRootNode();
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"", "config,instances,servers"})
+    @Timeout(30)
+    void assertRestorationWhichShutdownStoppedWaitingForKeepsDataWhichMayBeOfLiveJob(final String nodes) throws InterruptedException {
+        // A listing which fails returns nothing.
+        when(jobNodeStorage.getJobRootNodeChildrenKeys()).thenReturn(nodes.isEmpty() ? Collections.emptyList() : Arrays.asList(nodes.split(",")));
+        CountDownLatch released = new CountDownLatch(1);
+        final Thread restorer = abandonRestoration(released);
+        JobRegistry.getInstance().shutdown("test_job");
+        regCenterConnectionStateListener.shutdownFinished();
+        released.countDown();
+        restorer.join(TimeUnit.SECONDS.toMillis(10L));
+        verify(jobNodeStorage, timeout(10000L)).getJobRootNodeChildrenKeys();
+        verify(jobNodeStorage, after(300L).never()).removeJobRootNode();
+    }
+    
+    // A restoration which blocks in its write of the instance node, and which a shutdown stops waiting for, at once as its thread is interrupted.
+    private Thread abandonRestoration(final CountDownLatch released) throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        ReflectionUtils.setFieldValue(regCenterConnectionStateListener, "jobNodeStorage", jobNodeStorage);
+        CountDownLatch restoring = new CountDownLatch(1);
+        AtomicReference<Thread> result = new AtomicReference<>();
+        blockFirstRestoration(restoring, released, result);
+        when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true);
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        assertTrue(restoring.await(10L, TimeUnit.SECONDS));
+        Thread stopper = new Thread(() -> regCenterConnectionStateListener.stopRestoration());
+        stopper.start();
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> Thread.State.TIMED_WAITING == stopper.getState());
+        stopper.interrupt();
+        stopper.join(TimeUnit.SECONDS.toMillis(10L));
+        return result.get();
+    }
+    
     private boolean isWaitingForMonitor(final Thread thread, final Object monitor) {
         ThreadInfo threadInfo = null == thread ? null : ManagementFactory.getThreadMXBean().getThreadInfo(thread.getId());
         return null != threadInfo && Thread.State.BLOCKED == threadInfo.getThreadState() && System.identityHashCode(monitor) == threadInfo.getLockInfo().getIdentityHashCode();
     }
     
     private void blockFirstRestoration(final CountDownLatch restoring, final CountDownLatch released, final AtomicReference<Thread> restorer) {
-        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        // A restoration which a shutdown did not wait for stops before it loads the configuration.
+        lenient().when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
         AtomicBoolean first = new AtomicBoolean(true);
         // Like a call to a registry center which does not answer.
         doAnswer(invocation -> {

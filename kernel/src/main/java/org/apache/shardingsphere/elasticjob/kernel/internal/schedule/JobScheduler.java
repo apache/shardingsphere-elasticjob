@@ -408,6 +408,7 @@ public final class JobScheduler {
             // them again.
             setUpFacade.stopDependencyListeners();
             releaseDistributeOnceListeners();
+            setUpFacade.shutdownFinished();
         }
     }
     

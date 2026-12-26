@@ -72,6 +72,7 @@ public final class SetUpFacade {
         leaderService.electLeader();
         serverService.persistOnline(enabled);
         instanceService.persistOnline();
+        instanceService.removeGracefulShutdownNode();
         // Other instances may have removed the server node as an offline one before the instance node was persisted
         serverService.persistOnlineIfAbsent(enabled);
         if (!reconcileService.isRunning()) {
@@ -99,6 +100,13 @@ public final class SetUpFacade {
      */
     public void stopRestoration() {
         listenerManager.stopRestoration();
+    }
+    
+    /**
+     * Tell that the shutdown of the job is finished, so that a restoration which it did not wait for can remove what it has written since.
+     */
+    public void shutdownFinished() {
+        listenerManager.shutdownFinished();
     }
     
     /**

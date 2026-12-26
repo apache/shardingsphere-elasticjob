@@ -17,8 +17,10 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.listener;
 
+import com.google.common.util.concurrent.Uninterruptibles;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
@@ -28,11 +30,13 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -59,11 +63,18 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     
     private final ExecutionService executionService;
     
+    private final JobNodeStorage jobNodeStorage;
+    
     private final Object stateLock = new Object();
     
     private final ReentrantLock restorationLock = new ReentrantLock();
     
     private volatile boolean restorationStopped;
+    
+    // Set when a shutdown stops waiting for the restoration which is still running.
+    private volatile boolean restorationAbandoned;
+    
+    private final CountDownLatch shutdownFinished = new CountDownLatch(1);
     
     // Guarded by the state lock.
     private long connectionLosses;
@@ -76,6 +87,7 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         shardingService = new ShardingService(regCenter, jobName);
         failoverService = new FailoverService(regCenter, jobName);
         executionService = new ExecutionService(regCenter, jobName);
+        jobNodeStorage = new JobNodeStorage(regCenter, jobName);
     }
     
     @Override
@@ -148,9 +160,11 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
             if (restorationLock.tryLock(STOP_RESTORATION_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS)) {
                 restorationLock.unlock();
             } else {
+                restorationAbandoned = true;
                 log.warn("Elastic Job: job `{}` is still being restored after the registry center reconnected, shut it down anyway.", jobName);
             }
         } catch (final InterruptedException ex) {
+            restorationAbandoned = true;
             interrupted = true;
         } finally {
             if (interrupted) {
@@ -159,19 +173,76 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         }
     }
     
+    /**
+     * Let a restoration which the shutdown did not wait for remove what it has written since.
+     */
+    void shutdownFinished() {
+        shutdownFinished.countDown();
+    }
+    
     // A restoration which the connection was lost again after is left to the next reconnection. One whose job has been shut down while it waited for its turn is
     // dropped, as a job of the same name may have been registered meanwhile.
     private void restore(final JobScheduleController jobScheduleController, final long lossesBefore) {
         if (restorationStopped || isLostSince(lossesBefore) || jobScheduleController != JobRegistry.getInstance().getJobScheduleController(jobName)) {
             return;
         }
-        instanceService.persistOnline();
-        restoreServerNode();
+        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
         try {
-            clearRunningInfoOfIdleJob();
+            instanceService.persistOnline();
+            if (restorationAbandoned) {
+                return;
+            }
+            restoreServerNode();
+            try {
+                clearRunningInfoOfIdleJob();
+            } finally {
+                // The job is resumed even if the registry center fails the clearing, or the job would stay paused.
+                resume(jobScheduleController, lossesBefore);
+            }
         } finally {
-            // The job is resumed even if the registry center fails the clearing, or the job would stay paused.
-            resume(jobScheduleController, lossesBefore);
+            if (restorationAbandoned && null != jobInstance) {
+                removeLateNodesAfterShutdown(jobInstance.getJobInstanceId());
+            }
+        }
+    }
+    
+    // A shutdown which stops waiting removes the instance node meanwhile, and a write which lands after that leaves the job online, so that sharding items would be
+    // assigned to a job which does not run them. The node is removed again once the shutdown is finished, on a thread of its own, as the shutdown may wait for this one.
+    private void removeLateNodesAfterShutdown(final String jobInstanceId) {
+        Thread result = new Thread(() -> {
+            Uninterruptibles.awaitUninterruptibly(shutdownFinished);
+            // A newer scheduler of the job in this JVM writes the same instance node.
+            if (null != JobRegistry.getInstance().getJobScheduleController(jobName)) {
+                return;
+            }
+            try {
+                instanceService.removeInstance(jobInstanceId);
+                removeDataOfRemovedJob();
+                restoreInstanceOfNewerScheduler();
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                log.error("Elastic Job: failed to remove the instance of job `{}`, which was restored while the job was shut down.", jobName, ex);
+            }
+        }, "elasticjob-reconnection-cleanup-" + jobName);
+        result.setDaemon(true);
+        result.start();
+    }
+    
+    // A newer scheduler may have registered the job and written its instance node since the check above, and the node has then been removed.
+    private void restoreInstanceOfNewerScheduler() {
+        CoordinatorRegistryCenter regCenter = JobRegistry.getInstance().getRegCenter(jobName);
+        if (null != JobRegistry.getInstance().getJobScheduleController(jobName) && null != regCenter && null != JobRegistry.getInstance().getJobInstance(jobName)) {
+            new InstanceService(regCenter, jobName).persistOnline();
+        }
+    }
+    
+    // remove() may have removed the data of the job meanwhile, which a late write of the instance node or of the server node has then created again. Only a listing
+    // which finds nodes tells that the job has no configuration any more, as a read which fails looks like one which finds nothing.
+    private void removeDataOfRemovedJob() {
+        List<String> nodes = jobNodeStorage.getJobRootNodeChildrenKeys();
+        if (!nodes.isEmpty() && !nodes.contains(ConfigurationNode.ROOT)) {
+            jobNodeStorage.removeJobRootNode();
         }
     }
     

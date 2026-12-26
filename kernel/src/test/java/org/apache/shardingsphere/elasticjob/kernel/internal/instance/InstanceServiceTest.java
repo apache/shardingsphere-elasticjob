@@ -26,7 +26,6 @@ import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -36,13 +35,13 @@ import java.util.List;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -76,11 +75,10 @@ class InstanceServiceTest {
     }
     
     @Test
-    void assertPersistOnlineRemovesGracefulShutdownNodeOfEarlierSchedulerAfterWritingInstanceNode() {
+    void assertPersistOnlineKeepsGracefulShutdownNode() {
         instanceService.persistOnline();
-        InOrder inOrder = inOrder(jobNodeStorage);
-        inOrder.verify(jobNodeStorage).fillEphemeralJobNode("instances/127.0.0.1@-@0", "jobInstanceId: 127.0.0.1@-@0\nserverIp: 127.0.0.1\n");
-        inOrder.verify(jobNodeStorage).removeJobNodeIfExisted("graceful-shutdown/127.0.0.1@-@0");
+        // A restoration after a reconnection calls it too, which may return after the job is shut down.
+        verify(jobNodeStorage, never()).removeJobNodeIfExisted(anyString());
     }
     
     @Test
@@ -96,8 +94,27 @@ class InstanceServiceTest {
             JobRegistry.getInstance().shutdown("test_job");
             return null;
         }).when(jobNodeStorage).fillEphemeralJobNode(anyString(), anyString());
-        instanceService.persistOnline();
+        assertDoesNotThrow(() -> instanceService.persistOnline());
+    }
+    
+    @Test
+    void assertRemoveGracefulShutdownNode() {
+        instanceService.removeGracefulShutdownNode();
         verify(jobNodeStorage).removeJobNodeIfExisted("graceful-shutdown/127.0.0.1@-@0");
+    }
+    
+    @Test
+    void assertRemoveGracefulShutdownNodeWithoutJobInstance() {
+        JobRegistry.getInstance().shutdown("test_job");
+        instanceService.removeGracefulShutdownNode();
+        verifyNoInteractions(jobNodeStorage);
+    }
+    
+    @Test
+    void assertRemoveInstanceOfShutDownJob() {
+        JobRegistry.getInstance().shutdown("test_job");
+        instanceService.removeInstance("127.0.0.1@-@0");
+        verify(jobNodeStorage).removeJobNodeIfExisted("instances/127.0.0.1@-@0");
     }
     
     @Test

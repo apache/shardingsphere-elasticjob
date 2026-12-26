@@ -87,6 +87,7 @@ class SetUpFacadeTest {
         InOrder inOrder = inOrder(serverService, instanceService);
         inOrder.verify(serverService).persistOnline(false);
         inOrder.verify(instanceService).persistOnline();
+        inOrder.verify(instanceService).removeGracefulShutdownNode();
         inOrder.verify(serverService).persistOnlineIfAbsent(false);
         inOrder.verify(serverService).removeOfflineServers();
     }

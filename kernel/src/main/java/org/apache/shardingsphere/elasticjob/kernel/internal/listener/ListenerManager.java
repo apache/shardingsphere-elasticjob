@@ -105,6 +105,13 @@ public final class ListenerManager {
     }
     
     /**
+     * Tell that the shutdown of the job is finished, so that a restoration which it did not wait for can remove what it has written since.
+     */
+    public void shutdownFinished() {
+        regCenterConnectionStateListener.shutdownFinished();
+    }
+    
+    /**
      * Stop the listeners which keep a schedule, when the job is torn down.
      */
     public void stopDependencyListeners() {

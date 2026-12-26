@@ -96,6 +96,15 @@ public final class JobNodeStorage {
     }
     
     /**
+     * Get the keys of the nodes of the job.
+     *
+     * @return children keys of the job root node, empty if they cannot be read
+     */
+    public List<String> getJobRootNodeChildrenKeys() {
+        return regCenter.getChildrenKeys("/" + jobName);
+    }
+    
+    /**
      * Get job root node data.
      *
      * @return data of job node
