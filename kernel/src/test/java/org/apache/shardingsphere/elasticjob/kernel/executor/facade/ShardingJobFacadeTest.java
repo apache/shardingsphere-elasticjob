@@ -383,6 +383,16 @@ class ShardingJobFacadeTest {
     
     @Test
     @Timeout(10)
+    void assertAwaitRegistryCenterReconnectionEndsWhenItsThreadIsInterrupted() {
+        long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        Thread.currentThread().interrupt();
+        assertFalse(shardingJobFacade.awaitRegistryCenterReconnection(connectionVersion));
+        assertTrue(Thread.interrupted());
+    }
+    
+    @Test
+    @Timeout(10)
     void assertRearmFailoverItemIfOwnedIsSkippedWhenItsThreadIsInterruptedWhileConnectionIsLost() {
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
         Thread.currentThread().interrupt();

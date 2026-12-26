@@ -472,6 +472,14 @@ class JobScheduleControllerTest {
     }
     
     @Test
+    void assertHasNoFireTimeLeftOnceSchedulerIsShutDown() throws SchedulerException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        when(scheduler.isShutdown()).thenReturn(true);
+        assertFalse(jobScheduleController.hasFireTimeLeft());
+        verify(scheduler, never()).getTrigger(any(TriggerKey.class));
+    }
+    
+    @Test
     void assertScheduleJobDoesNothingOnceShutdownHasStarted() throws SchedulerException {
         ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
         jobScheduleController.shutdown();
