@@ -82,6 +82,8 @@ final class ShardingItemExecution {
     
     private boolean fenced;
     
+    private boolean interruptedByConnectionLoss;
+    
     @Getter
     private volatile long startNanos;
     
@@ -175,6 +177,22 @@ final class ShardingItemExecution {
      */
     synchronized boolean isFenced() {
         return fenced;
+    }
+    
+    /**
+     * Mark that the thread of the sharding item has been interrupted while it executed, as the registry center connection has been lost.
+     */
+    synchronized void markInterruptedByConnectionLoss() {
+        interruptedByConnectionLoss = true;
+    }
+    
+    /**
+     * Judge whether the thread of the sharding item has been interrupted while it executed, as the registry center connection has been lost.
+     *
+     * @return whether the execution has been interrupted by the loss of the connection
+     */
+    synchronized boolean isInterruptedByConnectionLoss() {
+        return interruptedByConnectionLoss;
     }
     
     /**

@@ -39,6 +39,7 @@ import org.mockito.quality.Strictness;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -47,6 +48,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -99,12 +101,52 @@ class ElasticJobExecutorFencingTest {
     void assertExecuteChecksFencingWithConnectionVersionOfExecution() {
         ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
         prepareForIsNotMisfire(jobFacade, shardingContexts);
-        when(jobFacade.getRegistryCenterConnectionVersion()).thenReturn(7L);
+        AtomicLong connectionVersion = new AtomicLong(7L);
+        when(jobFacade.getRegistryCenterConnectionVersion()).thenAnswer(invocation -> connectionVersion.get());
+        // The connection changes once the run has begun, so the checks tell the version of the execution from the current one.
+        doAnswer(invocation -> {
+            connectionVersion.incrementAndGet();
+            return null;
+        }).when(jobFacade).registerJobBegin(shardingContexts);
         // The job instance is registered, so the execution is monitored, and the fence is checked before the running node is written and again after it.
         addJobInstanceToRegistry();
         elasticJobExecutor.execute();
         verify(jobFacade, times(2)).isExecutionFenced(eq(7L), eq(shardingContexts.getShardingItemParameters().keySet().iterator().next()), anyLong());
         verify(jobItemExecutor).process(eq(fooJob), eq(jobConfig), eq(jobRuntimeService), any());
+    }
+    
+    @Test
+    void assertMisfiredExecutionIsFencedByConnectionOfItsStart() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true, false);
+        AtomicLong connectionVersion = new AtomicLong(7L);
+        when(jobFacade.getRegistryCenterConnectionVersion()).thenAnswer(invocation -> connectionVersion.get());
+        // The connection is lost and re-established while the run executes, then the misfired execution follows.
+        doAnswer(invocation -> {
+            connectionVersion.set(9L);
+            return null;
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
+        elasticJobExecutor.execute();
+        verify(jobFacade).isExecutionFenced(eq(9L), eq(0), anyLong());
+        verify(jobItemExecutor, times(2)).process(any(), any(), any(), any());
+    }
+    
+    @Test
+    void assertMisfireFlagIsLeftWhileConnectionIsUnavailable() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true, false);
+        AtomicLong connectionVersion = new AtomicLong(7L);
+        when(jobFacade.getRegistryCenterConnectionVersion()).thenAnswer(invocation -> connectionVersion.get());
+        // The connection is lost while the run executes, and is not re-established yet.
+        doAnswer(invocation -> {
+            connectionVersion.set(JobFacade.UNAVAILABLE_CONNECTION_VERSION);
+            return null;
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
+        elasticJobExecutor.execute();
+        verify(jobFacade, never()).clearMisfire(any());
+        verify(jobItemExecutor).process(any(), any(), any(), any());
     }
     
     @Test
@@ -144,6 +186,37 @@ class ElasticJobExecutorFencingTest {
         String jobInstanceId = addJobInstanceToRegistry();
         elasticJobExecutor.execute();
         verify(jobFacade).rearmFailoverItemIfOwned(0, jobInstanceId);
+    }
+    
+    @Test
+    void assertExecuteHandsBackFailoverItemInterruptedByConnectionLoss() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.FAILOVER);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        final String jobInstanceId = addJobInstanceToRegistry();
+        // The connection is lost while the sharding item executes, which interrupts it.
+        doAnswer(invocation -> {
+            elasticJobExecutor.interruptRunningItems();
+            return null;
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
+        elasticJobExecutor.execute();
+        verify(jobFacade).rearmFailoverItemIfOwned(0, jobInstanceId);
+        verify(jobFacade, never()).registerJobCompleted(any(), any());
+        verify(jobFacade, never()).registerShardingItemsCompleted(any(), any());
+        verify(jobFacade).releaseRunningNodeIfOwned(0, jobInstanceId);
+    }
+    
+    @Test
+    void assertExecuteCompletesReadyItemInterruptedByConnectionLoss() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        final String jobInstanceId = addJobInstanceToRegistry();
+        doAnswer(invocation -> {
+            elasticJobExecutor.interruptRunningItems();
+            return null;
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
+        elasticJobExecutor.execute();
+        verify(jobFacade, never()).rearmFailoverItemIfOwned(anyInt(), any());
+        verify(jobFacade).registerJobCompleted(shardingContexts, jobInstanceId);
     }
     
     @Test
@@ -301,10 +374,6 @@ class ElasticJobExecutorFencingTest {
     private String addJobInstanceToRegistry() {
         JobRegistry.getInstance().addJobInstance("test_job", JobInstance.createLocalInstance());
         return JobRegistry.getInstance().getJobInstance("test_job").getJobInstanceId();
-    }
-    
-    private ShardingContexts createSingleShardingContexts() {
-        return createSingleShardingContexts(ExecutionType.READY);
     }
     
     private ShardingContexts createSingleShardingContexts(final ExecutionType executionType) {

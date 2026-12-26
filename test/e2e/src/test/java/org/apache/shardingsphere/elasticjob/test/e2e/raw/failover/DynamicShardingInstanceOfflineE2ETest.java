@@ -86,6 +86,8 @@ class DynamicShardingInstanceOfflineE2ETest extends BaseE2ETest {
         final int offlineMarker = job.size();
         getRegistryCenter().remove(getJobPath(failoverPath()));
         getRegistryCenter().remove(getJobPath("instances/" + OTHER_INSTANCE_ID));
+        // The item is taken over by failover, not only assigned by the resharding which the removal of the instance causes.
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> job.getFailedOverItems().contains(ITEM));
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> countItem(job.getExecutionsSince(offlineMarker), ITEM) > 0L);
     }
     
@@ -139,9 +141,18 @@ class DynamicShardingInstanceOfflineE2ETest extends BaseE2ETest {
         
         private final List<Integer> executedItems = new CopyOnWriteArrayList<>();
         
+        private final List<Integer> failedOverItems = new CopyOnWriteArrayList<>();
+        
         @Override
         public void execute(final ShardingContext shardingContext) {
             executedItems.add(shardingContext.getShardingItem());
+            if (shardingContext.getTaskId().contains("@-@FAILOVER@-@")) {
+                failedOverItems.add(shardingContext.getShardingItem());
+            }
+        }
+        
+        List<Integer> getFailedOverItems() {
+            return failedOverItems;
         }
         
         int size() {

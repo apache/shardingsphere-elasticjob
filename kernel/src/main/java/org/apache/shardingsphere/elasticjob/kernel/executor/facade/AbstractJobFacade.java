@@ -171,7 +171,7 @@ abstract class AbstractJobFacade implements JobFacade {
      */
     @Override
     public void registerJobCompleted(final ShardingContexts shardingContexts, final String jobInstanceId) {
-        runThenCompleteFailover(shardingContexts, jobInstanceId, () -> executionService.registerJobCompleted(shardingContexts, jobInstanceId));
+        writeAgainAfterInterruption(() -> runThenCompleteFailover(shardingContexts, jobInstanceId, () -> executionService.registerJobCompleted(shardingContexts, jobInstanceId)));
     }
     
     /**
@@ -182,7 +182,8 @@ abstract class AbstractJobFacade implements JobFacade {
      */
     @Override
     public void registerShardingItemsCompleted(final ShardingContexts shardingContexts, final String jobInstanceId) {
-        runThenCompleteFailover(shardingContexts, jobInstanceId, () -> executionService.registerShardingItemsCompleted(shardingContexts, jobInstanceId));
+        writeAgainAfterInterruption(
+                () -> runThenCompleteFailover(shardingContexts, jobInstanceId, () -> executionService.registerShardingItemsCompleted(shardingContexts, jobInstanceId)));
     }
     
     /**
@@ -268,7 +269,7 @@ abstract class AbstractJobFacade implements JobFacade {
      */
     @Override
     public void releaseRunningNodeIfOwned(final int item, final String jobInstanceId) {
-        executionService.releaseRunningNodeIfOwned(item, jobInstanceId);
+        writeAgainAfterInterruption(() -> executionService.releaseRunningNodeIfOwned(item, jobInstanceId));
     }
     
     /**
@@ -279,21 +280,37 @@ abstract class AbstractJobFacade implements JobFacade {
      */
     @Override
     public void updateFailoverCompleteIfOwned(final int item, final String jobInstanceId) {
-        failoverService.updateFailoverCompleteIfOwned(item, jobInstanceId);
+        writeAgainAfterInterruption(() -> failoverService.updateFailoverCompleteIfOwned(item, jobInstanceId));
     }
     
     @Override
     public void rearmFailoverItemIfOwned(final int item, final String jobInstanceId) {
-        // The hand back waits for the leader latch, which cannot be acquired while the connection is lost, and a graceful shutdown waits for the running execution.
-        // So the connection is waited for here, where a shutdown ends the wait, and the sharding item is left to the instances which see this one leave.
-        while (!Thread.currentThread().isInterrupted() && !isShutdownStarted() && !isRegistryCenterAvailable()) {
-            BlockUtils.waitingShortTime();
-        }
-        if (isRegistryCenterAvailable()) {
-            failoverService.rearmFailoverItemIfOwned(item, jobInstanceId);
+        // The hand back waits for the leader latch, which cannot be acquired while the connection is lost. When the job shuts down meanwhile, the sharding item is left
+        // to the instances which see this one leave.
+        if (awaitRegistryCenterAvailable()) {
+            writeAgainAfterInterruption(() -> failoverService.rearmFailoverItemIfOwned(item, jobInstanceId));
         } else {
             log.warn("The failover of sharding item {} of job '{}' is not handed back, as the registry center is unavailable and the job is shutting down.", item, jobName);
         }
+    }
+    
+    // A registry center ignores a write which fails while the connection to it is lost. So writes which release what this job instance holds, such as its running
+    // nodes, are made again once the connection is re-established, if it has been interrupted meanwhile. They change nothing which another instance holds.
+    private void writeAgainAfterInterruption(final Runnable writes) {
+        OptionalLong connectionVersion = JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName);
+        writes.run();
+        boolean interrupted = !connectionVersion.isPresent() || !connectionVersion.equals(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName));
+        if (interrupted && awaitRegistryCenterAvailable()) {
+            writes.run();
+        }
+    }
+    
+    // A graceful shutdown, such as the one when the JVM exits, waits for the running execution, so a shutdown ends the wait.
+    private boolean awaitRegistryCenterAvailable() {
+        while (!Thread.currentThread().isInterrupted() && !isShutdownStarted() && !isRegistryCenterAvailable()) {
+            BlockUtils.waitingShortTime();
+        }
+        return isRegistryCenterAvailable();
     }
     
     private boolean isRegistryCenterAvailable() {

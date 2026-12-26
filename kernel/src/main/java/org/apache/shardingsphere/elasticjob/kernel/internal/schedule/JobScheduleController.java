@@ -51,6 +51,8 @@ public final class JobScheduleController {
     
     private final Object assignmentLock = new Object();
     
+    private final Object shutdownLock = new Object();
+    
     private final Scheduler scheduler;
     
     private final JobDetail jobDetail;
@@ -67,6 +69,9 @@ public final class JobScheduleController {
      * @param jobConfig job configuration with a CRON expression or a fixed rate
      */
     public synchronized void scheduleJob(final JobConfiguration jobConfig) {
+        if (shutdownStarted) {
+            return;
+        }
         try {
             if (!scheduler.checkExists(TriggerKey.triggerKey(triggerIdentity))) {
                 // A manual trigger may keep the job, which Quartz removes as soon as that execution completes, so add the job and the trigger in one step.
@@ -97,7 +102,7 @@ public final class JobScheduleController {
      */
     public synchronized void rescheduleJob(final JobConfiguration jobConfig) {
         try {
-            if (scheduler.isShutdown()) {
+            if (shutdownStarted || scheduler.isShutdown()) {
                 return;
             }
             TriggerKey triggerKey = TriggerKey.triggerKey(triggerIdentity);
@@ -203,7 +208,7 @@ public final class JobScheduleController {
      */
     public synchronized void pauseJob() {
         try {
-            if (!scheduler.isShutdown()) {
+            if (!shutdownStarted && !scheduler.isShutdown()) {
                 scheduler.pauseAll();
                 // Pausing all only pauses the groups of existing triggers, and the job has no trigger while it has no schedule.
                 scheduler.pauseTriggers(GroupMatcher.triggerGroupEquals(Scheduler.DEFAULT_GROUP));
@@ -218,7 +223,7 @@ public final class JobScheduleController {
      */
     public synchronized void resumeJob() {
         try {
-            if (!scheduler.isShutdown()) {
+            if (!shutdownStarted && !scheduler.isShutdown()) {
                 scheduler.resumeAll();
             }
         } catch (final SchedulerException ex) {
@@ -246,7 +251,7 @@ public final class JobScheduleController {
      */
     public synchronized void triggerJob() {
         try {
-            if (scheduler.isShutdown()) {
+            if (shutdownStarted || scheduler.isShutdown()) {
                 return;
             }
             // A manual trigger never takes the identity of the schedule trigger, so that it is neither mistaken for the schedule nor replaced by it.
@@ -270,7 +275,7 @@ public final class JobScheduleController {
     }
     
     /**
-     * Run the task which assigns an execution to this instance and triggers it, unless the scheduler is shut down.
+     * Run the task which assigns an execution to this instance and triggers it, unless the scheduler is shut down or is being shut down.
      * 
      * <p>
      * {@link #shutdownIfIdle(Runnable)} waits while the task runs, so it never shuts the scheduler down between the assignment and the trigger.
@@ -280,7 +285,7 @@ public final class JobScheduleController {
      */
     public void assignExecution(final Runnable assignment) {
         synchronized (assignmentLock) {
-            if (!isSchedulerShutdown()) {
+            if (!shutdownStarted && !isSchedulerShutdown()) {
                 assignment.run();
             }
         }
@@ -293,7 +298,7 @@ public final class JobScheduleController {
      */
     public synchronized boolean hasFireTimeLeft() {
         try {
-            if (scheduler.isShutdown()) {
+            if (shutdownStarted || scheduler.isShutdown()) {
                 return false;
             }
             Trigger trigger = scheduler.getTrigger(TriggerKey.triggerKey(triggerIdentity));
@@ -358,27 +363,37 @@ public final class JobScheduleController {
     /**
      * Shutdown scheduler.
      */
-    public synchronized void shutdown() {
+    public void shutdown() {
         shutdown(false);
     }
     
     /**
      * Shutdown scheduler graceful.
+     *
+     * <p>
+     * The lock of the controller is not held while the running executions are waited for, as they may call the controller, for example to trigger the job after they have
+     * taken over a failed sharding item. Those calls have no effect once the shutdown has started. Concurrent calls of this method wait for each other.
+     * </p>
+     *
      * @param isCleanShutdown if wait jobs complete
      */
-    public synchronized void shutdown(final boolean isCleanShutdown) {
-        shutdownStarted = true;
-        try {
-            if (!scheduler.isShutdown()) {
-                scheduler.shutdown(isCleanShutdown);
+    public void shutdown(final boolean isCleanShutdown) {
+        synchronized (this) {
+            shutdownStarted = true;
+        }
+        synchronized (shutdownLock) {
+            try {
+                if (!scheduler.isShutdown()) {
+                    scheduler.shutdown(isCleanShutdown);
+                }
+            } catch (final SchedulerException ex) {
+                throw new JobSystemException(ex);
             }
-        } catch (final SchedulerException ex) {
-            throw new JobSystemException(ex);
         }
     }
     
     /**
-     * Judge whether the shutdown of the scheduler has started. It does not lock, as a graceful shutdown holds the lock while it waits for the running execution.
+     * Judge whether the shutdown of the scheduler has started.
      *
      * @return whether the shutdown has started
      */

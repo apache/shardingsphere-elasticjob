@@ -818,7 +818,7 @@ class ShardingServiceTest {
         when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.2@-@0", "blue", "127.0.0.2")));
         when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true);
         when(leaderService.isLeaderUntilBlock()).thenReturn(true);
-        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").label("gray").build());
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").label("gray").failover(true).build());
         fences.put("sharding/0/fence", "3:127.0.0.9@-@0");
         fences.put("sharding/1/fence", "3:");
         // No available job instance can run the job, so the execution of a failover is fenced too.
@@ -1880,7 +1880,6 @@ class ShardingServiceTest {
         doAnswer(invocation -> {
             String key = invocation.getArgument(0);
             nodes.remove(key);
-            claimFenceOnce(nodes, claimed, claimAt, key);
             return null;
         }).when(jobNodeStorage).removeJobNodeIfExisted(anyString());
         when(jobNodeStorage.executeInTransactionStrict(any(List.class))).thenAnswer(invocation -> {

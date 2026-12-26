@@ -208,6 +208,8 @@ reconcile 是周期性检查，每 `reconcileIntervalMinutes` 分钟运行一次
 因此之后启动的实例不会分到分片项，已下线实例的分片项也不会转给其他实例。
 如果实例下线时正在执行自己的分片项，失效转移可以在其他实例上把这些分片项再执行一次，前提是同时开启 `failover` 和 `monitorExecution`。
 之后这些分片项不再执行，直到作业实例 ID（由 IP 地址和进程号组成）相同的实例重新上线，或者作业重新分片。
+只有一个分片项且使用 `SINGLE_SHARDING_BALANCE` 分片策略的作业，即使启用了 `staticSharding`，每次运行后也会把分片项轮到下一个实例。
+轮到的实例已经下线时，作业会重新分片，使作业继续运行。
 修改 `shardingTotalCount` 或 `label` 仍会触发重新分片。
 
 **maxWaitMillis:**

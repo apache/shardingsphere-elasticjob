@@ -147,7 +147,7 @@ class ExecutionServiceTest {
     @Test
     void assertRegisterJobCompletedWithoutMonitorExecution() {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(false).build());
-        executionService.registerJobCompleted(new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap()), "127.0.0.1@-@1");
+        executionService.registerJobCompleted(getShardingContext(), "127.0.0.1@-@1");
         verify(jobNodeStorage, times(0)).removeJobNodeIfExisted(any());
         verify(jobNodeStorage, times(0)).removeJobNodeIfEquals(any(), any());
         verify(jobNodeStorage, times(0)).createJobNodeIfNeeded(any());

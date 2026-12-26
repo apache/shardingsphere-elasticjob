@@ -19,8 +19,10 @@ package org.apache.shardingsphere.elasticjob.reg.zookeeper;
 
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
+import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import lombok.AccessLevel;
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.curator.framework.CuratorFramework;
 import org.apache.curator.framework.CuratorFrameworkFactory;
@@ -32,6 +34,7 @@ import org.apache.curator.framework.recipes.cache.ChildData;
 import org.apache.curator.framework.recipes.cache.CuratorCache;
 import org.apache.curator.framework.recipes.cache.CuratorCacheListener;
 import org.apache.curator.framework.recipes.leader.LeaderLatch;
+import org.apache.curator.framework.state.ConnectionState;
 import org.apache.curator.framework.state.ConnectionStateListener;
 import org.apache.curator.retry.ExponentialBackoffRetry;
 import org.apache.curator.utils.CloseableUtils;
@@ -63,6 +66,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -75,6 +80,13 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
      * Max attempts to write a node, a write is attempted again if another client has created or removed the node since it was checked.
      */
     private static final int MAX_WRITE_ATTEMPTS = 10;
+    
+    /**
+     * The part of the session timeout after which the session of an interrupted connection counts as lost. The client finds its connection interrupted once it has not
+     * heard from the server for two thirds of the session timeout at the latest, and the server expires the session once it has not heard from the client for the whole
+     * of it, so a quarter of it after the interruption is before the server can expire the session.
+     */
+    private static final int SESSION_LOSS_REPORT_DIVISOR = 4;
     
     @Getter(AccessLevel.PROTECTED)
     private final ZookeeperConfiguration zkConfig;
@@ -95,6 +107,9 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
      * Connections state listener list.
      */
     private final Map<String, List<ConnectionStateListener>> connStateListeners = new ConcurrentHashMap<>();
+    
+    private final ScheduledExecutorService sessionLossReporter = Executors.newSingleThreadScheduledExecutor(
+            new ThreadFactoryBuilder().setDaemon(true).setNameFormat("elasticjob-zookeeper-session-loss-%d").build());
     
     @Getter
     private CuratorFramework client;
@@ -150,6 +165,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     public void close() {
         dataListeners.keySet().forEach(this::removeDataListeners);
         connStateListeners.keySet().forEach(this::removeConnStateListener);
+        sessionLossReporter.shutdownNow();
         for (Entry<String, CuratorCache> each : caches.entrySet()) {
             each.getValue().close();
         }
@@ -541,28 +557,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     @Override
     public void addConnectionStateChangedEventListener(final String key,
                                                        final ConnectionStateChangedEventListener listener) {
-        CoordinatorRegistryCenter coordinatorRegistryCenter = this;
-        ConnectionStateListener connStateListener = (client, newState) -> {
-            State state;
-            switch (newState) {
-                case CONNECTED:
-                    state = State.CONNECTED;
-                    break;
-                case LOST:
-                    state = State.LOST;
-                    break;
-                case SUSPENDED:
-                    state = State.UNAVAILABLE;
-                    break;
-                case RECONNECTED:
-                    state = State.RECONNECTED;
-                    break;
-                case READ_ONLY:
-                default:
-                    throw new IllegalStateException("Illegal registry center connection state: " + newState);
-            }
-            listener.onStateChanged(coordinatorRegistryCenter, state);
-        };
+        ConnectionStateListener connStateListener = new SessionLossReportingListener(listener);
         client.getConnectionStateListenable().addListener(connStateListener);
         connStateListeners.computeIfAbsent(key, k -> new LinkedList<>()).add(connStateListener);
     }
@@ -691,7 +686,12 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         if (Objects.isNull(listenerList)) {
             return;
         }
-        listenerList.forEach(listener -> client.getConnectionStateListenable().removeListener(listener));
+        listenerList.forEach(listener -> {
+            client.getConnectionStateListenable().removeListener(listener);
+            if (listener instanceof SessionLossReportingListener) {
+                ((SessionLossReportingListener) listener).stop();
+            }
+        });
     }
     
     private Type getTypeFromCuratorType(final CuratorCacheListener.Type curatorType) {
@@ -712,6 +712,56 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
             Thread.currentThread().interrupt();
         } else {
             throw new RegException(ex);
+        }
+    }
+    
+    // Forwards the connection states of Curator, and reports the session as lost before it can expire, which Curator only does once the whole session timeout has passed.
+    // The states are forwarded one at a time, so a report cannot come after the reconnection which makes it wrong.
+    @RequiredArgsConstructor
+    private final class SessionLossReportingListener implements ConnectionStateListener {
+        
+        private final ConnectionStateChangedEventListener listener;
+        
+        private long stateChanges;
+        
+        @Override
+        public synchronized void stateChanged(final CuratorFramework curatorClient, final ConnectionState newState) {
+            stateChanges++;
+            State state;
+            switch (newState) {
+                case CONNECTED:
+                    state = State.CONNECTED;
+                    break;
+                case LOST:
+                    state = State.LOST;
+                    break;
+                case SUSPENDED:
+                    state = State.UNAVAILABLE;
+                    scheduleSessionLossReport(curatorClient.getZookeeperClient().getLastNegotiatedSessionTimeoutMs() / SESSION_LOSS_REPORT_DIVISOR);
+                    break;
+                case RECONNECTED:
+                    state = State.RECONNECTED;
+                    break;
+                case READ_ONLY:
+                default:
+                    throw new IllegalStateException("Illegal registry center connection state: " + newState);
+            }
+            listener.onStateChanged(ZookeeperRegistryCenter.this, state);
+        }
+        
+        private void scheduleSessionLossReport(final long delayMillis) {
+            long expectedStateChanges = stateChanges;
+            sessionLossReporter.schedule(() -> reportSessionLoss(expectedStateChanges), delayMillis, TimeUnit.MILLISECONDS);
+        }
+        
+        private synchronized void reportSessionLoss(final long expectedStateChanges) {
+            if (expectedStateChanges == stateChanges) {
+                listener.onStateChanged(ZookeeperRegistryCenter.this, State.LOST);
+            }
+        }
+        
+        private synchronized void stop() {
+            stateChanges++;
         }
     }
 }

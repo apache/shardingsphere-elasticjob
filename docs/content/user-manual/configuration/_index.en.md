@@ -210,6 +210,8 @@ From then on, job instances going online or offline and the reconcile task no lo
 so instances that start later get no sharding items, and the sharding items of an instance that goes offline are not given to other instances.
 If that instance goes offline while running its sharding items, failover can run those items once more on another instance, which requires both `failover` and `monitorExecution`.
 After that, the items are not executed until an instance with the same job instance ID, made of the IP address and the process ID, is online again, or until the job is resharded.
+A job with a single sharding item and the `SINGLE_SHARDING_BALANCE` sharding strategy moves the item to the next instance after each run, also with `staticSharding`.
+It is resharded if the instance whose turn it is has gone offline, so that the job keeps running.
 A change of `shardingTotalCount` or `label` still triggers resharding.
 
 **maxWaitMillis:**

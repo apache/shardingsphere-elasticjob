@@ -770,7 +770,7 @@ class ElasticJobExecutorTest {
         Method reportTimeout = ElasticJobExecutor.class.getDeclaredMethod("reportTimeout", ShardingItemExecution.class, JobExecutionTimeoutException.class, Map.class);
         reportTimeout.setAccessible(true);
         reportTimeout.invoke(executor, execution, new JobExecutionTimeoutException("test_job", 0, 50L), new HashMap<Integer, String>());
-        assertTrue(findKeptItems(executor).isEmpty());
+        assertTrue(findAllKeptExecutions().stream().noneMatch(each -> each == execution));
     }
     
     @Test
@@ -865,6 +865,13 @@ class ElasticJobExecutorTest {
         Field field = ElasticJobExecutor.class.getDeclaredField("KEPT_EXECUTIONS");
         field.setAccessible(true);
         ((Map<?, ?>) field.get(null)).clear();
+    }
+    
+    @SuppressWarnings("unchecked")
+    private Collection<Object> findAllKeptExecutions() throws ReflectiveOperationException {
+        Field field = ElasticJobExecutor.class.getDeclaredField("KEPT_EXECUTIONS");
+        field.setAccessible(true);
+        return ((Map<String, Set<Object>>) field.get(null)).values().stream().flatMap(Collection::stream).collect(Collectors.toList());
     }
     
     @SuppressWarnings("unchecked")

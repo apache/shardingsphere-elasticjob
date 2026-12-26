@@ -550,8 +550,8 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
                 if (Boolean.TRUE.equals(connected)) {
                     fireConnectionStateChanged(State.UNAVAILABLE);
                     unavailableSince = System.currentTimeMillis();
-                } else if (null != unavailableSince && System.currentTimeMillis() - unavailableSince >= nacosConfig.getSessionTimeoutMilliseconds()) {
-                    // The others may remove the ephemeral nodes of a session which has been missing for the session timeout, so the session counts as lost by then.
+                } else if (null != unavailableSince && System.currentTimeMillis() - unavailableSince >= nacosConfig.getSessionTimeoutMilliseconds() * 3L / 4L) {
+                    // The others remove the ephemeral nodes of a session which they have seen missing for the session timeout, so the session counts as lost before.
                     unavailableSince = null;
                     fireConnectionStateChanged(State.LOST);
                 }

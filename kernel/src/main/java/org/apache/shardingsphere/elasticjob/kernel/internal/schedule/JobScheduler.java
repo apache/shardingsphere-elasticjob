@@ -289,7 +289,7 @@ public final class JobScheduler {
                 
                 // The scheduler is also shut down without shutdown(), for example when the instance of the job is removed from the registry center.
                 // Quartz calls this before it shuts the plugins down, which can fail if the registry center fails.
-                // The lock of the schedule controller is held here, which shutdown() takes while holding the lock of this object, so this must not lock this object.
+                // The shutdown lock of the schedule controller is held here, which shutdown() takes while holding the lock of this object, so this must not lock this object.
                 @Override
                 public void schedulerShuttingdown() {
                     releaseDistributeOnceListeners();

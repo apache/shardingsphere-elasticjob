@@ -372,7 +372,7 @@ public final class ElasticJobExecutor {
         // The job is completed only if every sharding item has returned. A sharding item which has not run, as it is fenced, abandoned on its timeout before it
         // started, or never submitted, must not be completed as the job is, as the job would then complete its failover. A sharding item which timed out while its
         // thread is still running is kept, so that its running node and its failover stay until the thread returns.
-        if (itemsAwaited && executions.stream().allMatch(ShardingItemExecution::isReturned)) {
+        if (itemsAwaited && executions.stream().allMatch(each -> each.isReturned() && !isInterruptedFailover(each, shardingContexts))) {
             jobFacade.registerJobCompleted(shardingContexts, jobInstanceId);
             runCompleted.set(true);
             return;
@@ -380,7 +380,9 @@ public final class ElasticJobExecutor {
         Map<Integer, String> finishedItemParameters = new LinkedHashMap<>(executions.size(), 1);
         for (ShardingItemExecution each : executions) {
             ShardingItemExecution.Outcome outcome = each.decideOutcomeAtCompletion();
-            if (ShardingItemExecution.Outcome.FINISHED == outcome) {
+            // An interrupted failover is not completed, or nobody would run the sharding item again while the session of this instance is kept.
+            boolean interruptedFailover = ShardingItemExecution.Outcome.FINISHED == outcome && isInterruptedFailover(each, shardingContexts);
+            if (ShardingItemExecution.Outcome.FINISHED == outcome && !interruptedFailover) {
                 finishedItemParameters.put(each.getItem(), shardingContexts.getShardingItemParameters().get(each.getItem()));
             } else {
                 if (ShardingItemExecution.Outcome.KEPT == outcome) {
@@ -388,8 +390,8 @@ public final class ElasticJobExecutor {
                     getKeptExecutions().add(each);
                 }
                 final boolean fenced = each.isFenced();
-                if (fenced) {
-                    // A fenced sharding item may have been taken over by another instance, so its running node is released only if this instance still owns it.
+                if (fenced || interruptedFailover) {
+                    // A fenced or interrupted sharding item may have been taken over by another instance, so its running node is released only if this instance still owns it.
                     releaseRunningNode(each);
                     handBackFencedFailover(each, shardingContexts, jobInstanceId);
                 } else if (ShardingItemExecution.Outcome.NOT_RUN == outcome) {
@@ -763,6 +765,7 @@ public final class ElasticJobExecutor {
             itemProcessingThreads.put(Thread.currentThread(), execution.getItem());
         }
         boolean keptItemReturned = false;
+        long interruptionsBeforeItem = connectionLossInterruptions.get();
         try {
             if (!startItem(jobConfig, shardingContexts, execution, itemErrorMessages)) {
                 return;
@@ -770,9 +773,17 @@ public final class ElasticJobExecutor {
             try {
                 doProcessItem(jobConfig, shardingContexts, execution, itemErrorMessages);
             } finally {
+                // Marked before the sharding item is marked as returned, so that whoever sees it returned sees the mark too.
+                if (interruptionsBeforeItem != connectionLossInterruptions.get()) {
+                    execution.markInterruptedByConnectionLoss();
+                }
                 if (execution.markReturned()) {
                     releaseRunningNode(execution);
-                    completeFailoverOfItem(execution);
+                    if (isInterruptedFailover(execution, shardingContexts)) {
+                        handBackFencedFailover(execution, shardingContexts, execution.getJobInstanceId());
+                    } else {
+                        completeFailoverOfItem(execution);
+                    }
                     keptItemReturned = true;
                 }
                 // The thread has returned, so the execution is no longer kept, see findKeptItems().
@@ -872,11 +883,24 @@ public final class ElasticJobExecutor {
         }
     }
     
-    // The failover of a fenced item is handed back to the failover items, so that its next failover takes it over, and does not depend on the failover node of this
-    // instance, which expires with the session of the instance.
+    private boolean isInterruptedFailover(final ShardingItemExecution execution, final ShardingContexts shardingContexts) {
+        return execution.isInterruptedByConnectionLoss() && ExecutionType.FAILOVER == TaskContext.from(shardingContexts.getTaskId()).getType();
+    }
+    
+    // The failover of a fenced or interrupted item is handed back to the failover items, so that its next failover takes it over, and does not depend on the failover
+    // node of this instance, which expires with the session of the instance.
     private void handBackFencedFailover(final ShardingItemExecution execution, final ShardingContexts shardingContexts, final String jobInstanceId) {
-        if (ExecutionType.FAILOVER == TaskContext.from(shardingContexts.getTaskId()).getType()) {
+        if (ExecutionType.FAILOVER != TaskContext.from(shardingContexts.getTaskId()).getType()) {
+            return;
+        }
+        // The hand back waits for the registry center, which an interrupted thread would not wait for.
+        boolean interrupted = Thread.interrupted();
+        try {
             jobFacade.rearmFailoverItemIfOwned(execution.getItem(), jobInstanceId);
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
     

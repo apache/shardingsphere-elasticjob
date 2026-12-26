@@ -25,6 +25,7 @@ import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -539,6 +540,42 @@ class JobScheduleControllerTest {
         assertFalse(jobScheduleController.isShutdownStarted());
         jobScheduleController.shutdown(true);
         assertTrue(startedBeforeSchedulerShutdown.get());
+    }
+    
+    // A graceful shutdown, such as the one when the JVM exits, waits for the running executions, which call the controller, for example to trigger a failover.
+    @Test
+    @Timeout(20)
+    void assertCallsDoNotWaitForGracefulShutdown() throws SchedulerException, InterruptedException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        CountDownLatch shuttingDown = new CountDownLatch(1);
+        CountDownLatch executionsReturned = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            shuttingDown.countDown();
+            executionsReturned.await();
+            return null;
+        }).when(scheduler).shutdown(true);
+        Thread shutdown = new Thread(() -> jobScheduleController.shutdown(true));
+        shutdown.start();
+        try {
+            assertTrue(shuttingDown.await(5L, TimeUnit.SECONDS));
+            AtomicBoolean assigned = new AtomicBoolean();
+            Thread caller = new Thread(() -> {
+                jobScheduleController.triggerJob();
+                jobScheduleController.pauseJob();
+                jobScheduleController.resumeJob();
+                jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+                jobScheduleController.assignExecution(() -> assigned.set(true));
+            });
+            caller.setDaemon(true);
+            caller.start();
+            caller.join(5000L);
+            assertFalse(caller.isAlive());
+            assertFalse(assigned.get());
+        } finally {
+            executionsReturned.countDown();
+            shutdown.join(5000L);
+        }
+        assertFalse(shutdown.isAlive());
     }
     
     @Test

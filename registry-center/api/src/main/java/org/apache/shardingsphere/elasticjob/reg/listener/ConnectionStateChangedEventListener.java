@@ -33,7 +33,8 @@ public interface ConnectionStateChangedEventListener {
         UNAVAILABLE,
         
         /**
-         * The session is lost, so the ephemeral nodes of this client are gone or about to be.
+         * The session is lost, or may be lost soon, so other clients may see the ephemeral nodes of this client disappear. {@link #UNAVAILABLE} only says that the
+         * connection is interrupted.
          */
         LOST
     }

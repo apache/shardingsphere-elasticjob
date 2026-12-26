@@ -29,6 +29,9 @@ import org.junit.jupiter.api.Test;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
+
 class AssignmentWithoutFenceE2ETest extends BaseE2ETest {
     
     AssignmentWithoutFenceE2ETest() {
@@ -48,11 +51,14 @@ class AssignmentWithoutFenceE2ETest extends BaseE2ETest {
         long fencingToken = ItemFence.parse(getRegistryCenter().get(itemPath + "/fence")).getFencingToken();
         // The item was assigned to an instance which has left, and a version without fences, such as the one of a leader during a rolling upgrade, has assigned it to this
         // instance since: it has written the instance node again, without the fence marker below it, and left the fence as it was.
-        getRegistryCenter().persist(itemPath + "/fence", ItemFence.format(fencingToken, "127.0.0.1@-@departed"));
+        String fenceLeftBehind = ItemFence.format(fencingToken, "127.0.0.1@-@departed");
+        getRegistryCenter().persist(itemPath + "/fence", fenceLeftBehind);
         getRegistryCenter().remove(itemPath + "/instance");
         getRegistryCenter().persist(itemPath + "/instance", JobRegistry.getInstance().getJobInstance(getJobName()).getJobInstanceId());
         int executionsBefore = job.getCount();
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> job.getCount() >= executionsBefore + 3);
+        // The fence is left as it is: the item runs as assigned by the instance node, rather than being taken back, which would assign it again.
+        assertThat(getRegistryCenter().get(itemPath + "/fence"), is(fenceLeftBehind));
     }
     
     private static final class CountingJob implements SimpleJob {

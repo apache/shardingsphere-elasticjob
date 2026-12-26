@@ -72,6 +72,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
@@ -172,19 +173,9 @@ class ShardingJobFacadeTest {
     }
     
     @Test
-    void assertIsNotExecutionFencedWhenShardingItemIsFailingOverToLocalInstance() {
-        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
-        long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
-        when(shardingService.getItemFence(0)).thenReturn(new ItemFence(0L, "127.0.0.1@-@0"));
-        assertFalse(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 0L));
-        JobRegistry.getInstance().shutdown("test_job");
-    }
-    
-    @Test
     void assertIsExecutionFencedWhenConnectionChangesWhileOwnerIsRead() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
         long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
-        when(shardingService.getItemFence(0)).thenReturn(new ItemFence(0L, "127.0.0.1@-@0"));
         when(shardingService.getItemFence(0)).thenAnswer(invocation -> {
             // The session is lost after the owner has been read, so the execution is fenced all the same.
             JobRegistry.getInstance().markRegistryCenterSessionLost("test_job");
@@ -218,15 +209,6 @@ class ShardingJobFacadeTest {
         when(shardingService.getItemFence(0)).thenReturn(new ItemFence(2L, "127.0.0.1@-@0"));
         assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 1L));
         assertFalse(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 2L));
-        JobRegistry.getInstance().shutdown("test_job");
-    }
-    
-    @Test
-    void assertIsExecutionFencedWhenShardingItemIsFailingOverToAnotherInstance() {
-        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
-        long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
-        when(shardingService.getItemFence(0)).thenReturn(new ItemFence(0L, "127.0.0.1@-@1"));
-        assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 0L));
         JobRegistry.getInstance().shutdown("test_job");
     }
     
@@ -316,6 +298,78 @@ class ShardingJobFacadeTest {
         JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
         handBack.join();
         verify(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertReleaseRunningNodeAgainOnceConnectionIsAvailable() throws InterruptedException {
+        writeWhileConnectionIsUnavailable(() -> shardingJobFacade.releaseRunningNodeIfOwned(2, "127.0.0.1@-@0"));
+        verify(executionService, times(2)).releaseRunningNodeIfOwned(2, "127.0.0.1@-@0");
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertUpdateFailoverCompleteAgainOnceConnectionIsAvailable() throws InterruptedException {
+        writeWhileConnectionIsUnavailable(() -> shardingJobFacade.updateFailoverCompleteIfOwned(1, "127.0.0.1@-@0"));
+        verify(failoverService, times(2)).updateFailoverCompleteIfOwned(1, "127.0.0.1@-@0");
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertRegisterJobCompletedAgainOnceConnectionIsAvailable() throws InterruptedException {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.singletonMap(0, ""));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
+        writeWhileConnectionIsUnavailable(() -> shardingJobFacade.registerJobCompleted(shardingContexts, "127.0.0.1@-@0"));
+        verify(executionService, times(2)).registerJobCompleted(shardingContexts, "127.0.0.1@-@0");
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertRegisterShardingItemsCompletedAgainOnceConnectionIsAvailable() throws InterruptedException {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 2, "", Collections.singletonMap(0, ""));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").build());
+        writeWhileConnectionIsUnavailable(() -> shardingJobFacade.registerShardingItemsCompleted(shardingContexts, "127.0.0.1@-@0"));
+        verify(executionService, times(2)).registerShardingItemsCompleted(shardingContexts, "127.0.0.1@-@0");
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertReleaseRunningNodeAgainAfterConnectionIsLostWhileItIsReleased() throws InterruptedException {
+        doAnswer(invocation -> {
+            JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+            return null;
+        }).doNothing().when(executionService).releaseRunningNodeIfOwned(2, "127.0.0.1@-@0");
+        Thread release = new Thread(() -> shardingJobFacade.releaseRunningNodeIfOwned(2, "127.0.0.1@-@0"));
+        release.start();
+        release.join(300L);
+        assertTrue(release.isAlive());
+        JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+        release.join();
+        verify(executionService, times(2)).releaseRunningNodeIfOwned(2, "127.0.0.1@-@0");
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertReleaseRunningNodeDoesNotWaitForConnectionWhenShutdownStarts() {
+        JobScheduleController jobScheduleController = mock(JobScheduleController.class);
+        when(jobScheduleController.isShutdownStarted()).thenReturn(true);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        shardingJobFacade.releaseRunningNodeIfOwned(2, "127.0.0.1@-@0");
+        verify(executionService).releaseRunningNodeIfOwned(2, "127.0.0.1@-@0");
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    private void writeWhileConnectionIsUnavailable(final Runnable write) throws InterruptedException {
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        Thread writer = new Thread(write);
+        writer.start();
+        writer.join(300L);
+        assertTrue(writer.isAlive());
+        JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+        writer.join();
         JobRegistry.getInstance().shutdown("test_job");
     }
     

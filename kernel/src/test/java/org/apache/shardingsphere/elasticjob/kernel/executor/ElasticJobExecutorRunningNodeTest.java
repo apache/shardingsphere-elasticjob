@@ -382,12 +382,15 @@ class ElasticJobExecutorRunningNodeTest {
             interruptedWhenCompleting.set(Thread.currentThread().isInterrupted());
             throw new IllegalStateException("The registry center is unavailable.");
         }).when(jobFacade).updateFailoverCompleteIfOwned(0, JOB_INSTANCE_ID);
-        try {
-            executeInterruptingThreadWhichWaitsForShardingItem(executor, started);
-        } finally {
-            released.countDown();
-        }
-        assertTrue(taskReturned.await(30L, TimeUnit.SECONDS));
+        List<String> warnings = collectWarnings(() -> assertDoesNotThrow(() -> {
+            try {
+                executeInterruptingThreadWhichWaitsForShardingItem(executor, started);
+            } finally {
+                released.countDown();
+            }
+            assertTrue(taskReturned.await(30L, TimeUnit.SECONDS));
+        }));
+        assertTrue(warnings.contains("Failed to complete the failover of sharding item 0, which may be run again."));
         verify(jobFacade).releaseRunningNodeIfOwned(0, JOB_INSTANCE_ID);
         verify(jobFacade).updateFailoverCompleteIfOwned(0, JOB_INSTANCE_ID);
         // The registry center is called without the interrupted flag, which the job has left set, and the flag is set again afterwards.
@@ -395,6 +398,46 @@ class ElasticJobExecutorRunningNodeTest {
         assertTrue(interruptedAfterReturn.get());
         // The failure does not keep the thread from leaving the sharding item, which is no longer kept.
         assertTrue(findKeptExecutions().isEmpty());
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertReturnedKeptFailoverItemInterruptedByConnectionLossIsHandedBack() throws InterruptedException, ExecutionException, TimeoutException {
+        prepareShardingContexts(ExecutionType.FAILOVER, 0);
+        registerJobInstance();
+        ElasticJobExecutor executor = createExecutor(createJobConfiguration(true, true, 60_000L));
+        CountDownLatch taskReturned = new CountDownLatch(1);
+        replaceExecutorService(executor, new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>()) {
+            
+            @Override
+            protected void afterExecute(final Runnable task, final Throwable cause) {
+                taskReturned.countDown();
+            }
+        });
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            started.countDown();
+            Uninterruptibles.awaitUninterruptibly(released);
+            return null;
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
+        AtomicBoolean interruptedWhenHandingBack = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            interruptedWhenHandingBack.set(Thread.currentThread().isInterrupted());
+            return null;
+        }).when(jobFacade).rearmFailoverItemIfOwned(0, JOB_INSTANCE_ID);
+        try {
+            executeInterruptingThreadWhichWaitsForShardingItem(executor, started);
+            // The connection is lost while the thread of the kept sharding item is still executing it.
+            executor.interruptRunningItems();
+        } finally {
+            released.countDown();
+        }
+        assertTrue(taskReturned.await(30L, TimeUnit.SECONDS));
+        verify(jobFacade).rearmFailoverItemIfOwned(0, JOB_INSTANCE_ID);
+        verify(jobFacade, never()).updateFailoverCompleteIfOwned(0, JOB_INSTANCE_ID);
+        // The hand back waits for the registry center, which a thread with the interrupted flag set would not wait for.
+        assertFalse(interruptedWhenHandingBack.get());
     }
     
     @Test

@@ -86,6 +86,7 @@ class ZookeeperConnectionLossE2ETest {
         // The proxy drops the TCP connections of the registry center client, so the ZooKeeper connection of the job is lost for real.
         proxy.dropConnections();
         Awaitility.await().atMost(20L, TimeUnit.SECONDS).until(() -> !isConnectionAvailable());
+        Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> JobRegistry.getInstance().getJobScheduleController(jobName).isPaused());
         // The job is paused while its connection is unavailable. An execution which was started before the pause has returned after one second.
         Uninterruptibles.sleepUninterruptibly(1L, TimeUnit.SECONDS);
         final int executionsDuringOutage = job.getFencingTokens().size();
