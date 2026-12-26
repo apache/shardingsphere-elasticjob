@@ -149,6 +149,30 @@ class RegistryCenterConnectionStateListenerTest {
     
     @Test
     @Timeout(30)
+    void assertJobStaysPausedWhenConnectionIsInterruptedWhileItIsBeingRestored() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        CountDownLatch restoring = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        AtomicReference<Thread> restorer = new AtomicReference<>();
+        blockFirstRestoration(restoring, released, restorer);
+        when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true);
+        try {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            assertTrue(restoring.await(10L, TimeUnit.SECONDS));
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
+        } finally {
+            released.countDown();
+            if (null != restorer.get()) {
+                restorer.get().join(TimeUnit.SECONDS.toMillis(10L));
+            }
+        }
+        verify(jobScheduleController, never()).resumeJob();
+        assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
+    }
+    
+    @Test
+    @Timeout(30)
     void assertCallerOfRegistryCenterDoesNotWaitForRestorationInBackground() throws InterruptedException {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);

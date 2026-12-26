@@ -30,6 +30,11 @@ import static org.mockito.Mockito.when;
 class CoordinatorRegistryCenterTest {
     
     @Test
+    void assertConnectionStatesAreReportedOnThreadOfRegistryCenterByDefault() {
+        assertTrue(mock(CoordinatorRegistryCenter.class, CALLS_REAL_METHODS).isReportingConnectionStatesOnCurrentThread());
+    }
+    
+    @Test
     void assertCompareAndSetWithoutEphemeralSetsKeyWhichIsNotEphemeral() {
         CoordinatorRegistryCenter registryCenter = mock(CoordinatorRegistryCenter.class, CALLS_REAL_METHODS);
         when(registryCenter.compareAndSet("/job/token", "1", "2", false)).thenReturn(true);
