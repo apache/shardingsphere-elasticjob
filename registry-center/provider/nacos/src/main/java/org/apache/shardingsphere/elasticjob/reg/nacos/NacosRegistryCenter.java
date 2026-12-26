@@ -112,7 +112,7 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     
     private volatile Thread sessionCheckerThread;
     
-    // Unknown until the first check.
+    // Whether the server answered at the last check, or when init() connected to it.
     private Boolean connected;
     
     // Since when the connection has been unavailable, until the loss of the session is reported.
