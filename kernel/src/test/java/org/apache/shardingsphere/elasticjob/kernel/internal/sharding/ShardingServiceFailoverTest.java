@@ -118,6 +118,18 @@ class ShardingServiceFailoverTest {
     }
     
     @Test
+    void assertShardingKeepsFenceOfShardingItemWhichFailoverHasClaimedSinceItsFenceWasRead() {
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(false).failover(true).build());
+        // The claim is complete, so the sharding item has its failover node and is no longer flagged when the compare-and-set of the sharding fails.
+        when(jobNodeStorage.isJobNodeExisted("sharding/1/failover")).thenReturn(false, true);
+        doReturn(false).when(jobNodeStorage).compareAndSetJobNode(eq("sharding/1/fence"), any(), any(), eq(false));
+        shardingService.shardingIfNecessary();
+        assertThat(fences.get("sharding/2/fence"), is("1:127.0.0.1@-@0"));
+        verify(jobNodeStorage).executeInTransactionStrict(any(List.class));
+        verify(jobNodeStorage, never()).createJobNodeIfNeeded("leader/sharding/necessary");
+    }
+    
+    @Test
     void assertTakeBackShardingItemsTakesItemWithLeftOverFailoverNodesWhenFailoverIsDisabled() {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
         fences.put("sharding/0/fence", "3:127.0.0.2@-@0");
