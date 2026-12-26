@@ -165,6 +165,8 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
             throw new RegException(ex);
         }
         awaitConnection();
+        // So that a loss before the first check is reported.
+        connected = true;
         sessions = new NacosSessions(namingService, getGroup());
         sessionChecker = Executors.newSingleThreadScheduledExecutor(this::createSessionCheckerThread);
         sessionChecker.scheduleWithFixedDelay(this::checkSession, SESSION_CHECK_INTERVAL_MILLISECONDS, SESSION_CHECK_INTERVAL_MILLISECONDS, TimeUnit.MILLISECONDS);
@@ -209,6 +211,11 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     
     @Override
     public void close() {
+        // There is nothing to release when init() has failed or has not been called, and init() can still be tried afterwards.
+        if (null == configService) {
+            closed = true;
+            return;
+        }
         stopSessionChecker();
         statusExecutor.shutdownNow();
         removeOwnEphemeralNodes();
@@ -612,7 +619,9 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     // a proxy which keeps the connections open. So the status is asked on another thread, and the connection counts as unavailable until the answer comes.
     private boolean isServerUp() throws InterruptedException, ExecutionException {
         if (null == serverStatus) {
-            serverStatus = statusExecutor.submit(() -> "UP".equals(configService.getServerStatus()) && "UP".equals(namingService.getServerStatus()));
+            // The config client, which only reads a flag, is asked again after the naming client, which may answer late, as its connection may be lost meanwhile.
+            serverStatus = statusExecutor.submit(
+                    () -> "UP".equals(configService.getServerStatus()) && "UP".equals(namingService.getServerStatus()) && "UP".equals(configService.getServerStatus()));
         } else if (!serverStatus.isDone()) {
             return false;
         }

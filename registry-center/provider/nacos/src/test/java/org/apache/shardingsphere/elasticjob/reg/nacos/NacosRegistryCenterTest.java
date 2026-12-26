@@ -715,6 +715,114 @@ class NacosRegistryCenterTest {
         assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.LOST, State.RECONNECTED)));
     }
     
+    // The config client may lose its connection while the naming client takes long to answer.
+    @Test
+    @Timeout(60)
+    void assertLateStatusOfServerDoesNotReportReconnectionWhileConfigClientIsDisconnected() throws InterruptedException {
+        ConfigService configClient = server.createClient();
+        NamingService namingClient = server.createNamingClient();
+        AtomicBoolean configUp = new AtomicBoolean(true);
+        AtomicBoolean answering = new AtomicBoolean(true);
+        CountDownLatch answer = new CountDownLatch(1);
+        Mockito.doAnswer(invocation -> configUp.get() ? "UP" : "DOWN").when(configClient).getServerStatus();
+        Mockito.doAnswer(invocation -> {
+            if (!answering.get()) {
+                answer.await();
+            }
+            return "UP";
+        }).when(namingClient).getServerStatus();
+        NacosRegistryCenter center = createRegistryCenter(configClient, namingClient);
+        List<State> states = new CopyOnWriteArrayList<>();
+        center.addConnectionStateChangedEventListener("/job", (client, state) -> states.add(state));
+        center.checkSession();
+        answering.set(false);
+        center.checkSession();
+        configUp.set(false);
+        answer.countDown();
+        for (int i = 0; i < 5; i++) {
+            Thread.sleep(50L);
+            center.checkSession();
+        }
+        // LOST follows UNAVAILABLE, as the session timeout of these tests is short.
+        assertTrue(states.contains(State.UNAVAILABLE));
+        assertFalse(states.contains(State.RECONNECTED));
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertLossBeforeFirstCheckAfterInitIsReported() throws InterruptedException {
+        NacosConfiguration config = new NacosConfiguration("nacos://127.0.0.1:8848", GROUP);
+        config.setSessionTimeoutMilliseconds(SESSION_TIMEOUT_MILLISECONDS);
+        ConfigService configClient = server.createClient();
+        NamingService namingClient = server.createNamingClient();
+        NacosRegistryCenter center = new NacosRegistryCenter(config);
+        registryCenters.add(center);
+        List<State> states = new CopyOnWriteArrayList<>();
+        center.addConnectionStateChangedEventListener("/job", (client, state) -> states.add(state));
+        try (MockedStatic<NacosFactory> nacosFactory = Mockito.mockStatic(NacosFactory.class)) {
+            nacosFactory.when(() -> NacosFactory.createConfigService(any(Properties.class))).thenReturn(configClient);
+            nacosFactory.when(() -> NacosFactory.createNamingService(any(Properties.class))).thenReturn(namingClient);
+            center.init();
+        }
+        // The checks of the session checker start after its interval, so the server is lost before the first one.
+        server.setAvailable(false);
+        assertThat(awaitFirstState(states), is(State.UNAVAILABLE));
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertLossIsReportedAfterInitIsTriedAgainOnceClosed() throws InterruptedException {
+        NacosConfiguration config = new NacosConfiguration("nacos://127.0.0.1:8848", GROUP);
+        config.setTimeoutMs(100L);
+        config.setSessionTimeoutMilliseconds(SESSION_TIMEOUT_MILLISECONDS);
+        ConfigService configClient = server.createClient();
+        NamingService namingClient = server.createNamingClient();
+        NacosRegistryCenter center = new NacosRegistryCenter(config);
+        registryCenters.add(center);
+        List<State> states = new CopyOnWriteArrayList<>();
+        center.addConnectionStateChangedEventListener("/job", (client, state) -> states.add(state));
+        try (MockedStatic<NacosFactory> nacosFactory = Mockito.mockStatic(NacosFactory.class)) {
+            nacosFactory.when(() -> NacosFactory.createConfigService(any(Properties.class))).thenReturn(configClient);
+            nacosFactory.when(() -> NacosFactory.createNamingService(any(Properties.class))).thenReturn(namingClient);
+            server.setAvailable(false);
+            assertThrows(RegException.class, center::init);
+            center.close();
+            server.setAvailable(true);
+            center.init();
+        }
+        server.setAvailable(false);
+        assertThat(awaitFirstState(states), is(State.UNAVAILABLE));
+    }
+    
+    // A check does not wait again for a query which an earlier check has waited for, so that the checks still follow each other at their interval.
+    @Test
+    @Timeout(60)
+    void assertCheckDoesNotWaitAgainForStatusQueryWhichDoesNotAnswer() {
+        NamingService namingClient = server.createNamingClient();
+        CountDownLatch answer = new CountDownLatch(1);
+        Mockito.doAnswer(invocation -> {
+            answer.await();
+            return "UP";
+        }).when(namingClient).getServerStatus();
+        NacosRegistryCenter center = createRegistryCenter(server.createClient(), namingClient);
+        center.checkSession();
+        long startedAt = System.nanoTime();
+        for (int i = 0; i < 5; i++) {
+            center.checkSession();
+        }
+        // Waiting for the status in each of these checks would take five seconds.
+        assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt) < 4000L);
+        answer.countDown();
+    }
+    
+    private State awaitFirstState(final List<State> states) throws InterruptedException {
+        for (int i = 0; i < 300 && states.isEmpty(); i++) {
+            Thread.sleep(100L);
+        }
+        assertFalse(states.isEmpty());
+        return states.get(0);
+    }
+    
     @Test
     @Timeout(60)
     void assertFailedStatusQueryDoesNotStopLaterOnes() {
