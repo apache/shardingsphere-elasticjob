@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.reg.etcd;
 import io.etcd.jetcd.ByteSequence;
 import io.etcd.jetcd.Client;
 import io.etcd.jetcd.KeyValue;
+import io.etcd.jetcd.options.LeaseOption;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
@@ -53,6 +54,7 @@ import java.util.stream.Collectors;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.greaterThan;
 
 /**
  * Integration test of {@link EtcdRegistryCenter} against a real etcd.
@@ -273,24 +275,30 @@ class EtcdRegistryCenterIntegrationTest {
     }
     
     @Test
-    void assertSessionIsReportedLostWhileEtcdStillHoldsItsEphemeralKeys() throws Exception {
-        // The lease is renewed every 3 seconds, and is reported lost 9 seconds after the last renewal, which leaves 3 seconds until it expires
+    void assertSessionIsReportedLostBeforeItsLeaseExpires() throws Exception {
+        // The lease is renewed every 4 seconds, and is reported lost 9 seconds after the last renewal, which leaves 3 seconds until it expires
         long sessionTimeoutMilliseconds = 12000L;
-        try (EtcdTcpProxy proxy = new EtcdTcpProxy(etcdContainer.getMappedPort(CLIENT_PORT))) {
+        try (
+                EtcdTcpProxy proxy = new EtcdTcpProxy(etcdContainer.getMappedPort(CLIENT_PORT));
+                Client otherClient = Client.builder().endpoints(getServerLists()).build()) {
             EtcdRegistryCenter registryCenter = newRegistryCenter(proxy.getServerLists(), sessionTimeoutMilliseconds);
             EtcdRegistryCenter other = newRegistryCenter(sessionTimeoutMilliseconds);
             registryCenter.persistEphemeral("/early/ephemeral", "before");
-            List<String> seenByOtherWhenLost = new CopyOnWriteArrayList<>();
+            long leaseId = leaseIdOf(registryCenter, "/early/ephemeral");
+            List<String> valuesWhenLost = new CopyOnWriteArrayList<>();
+            List<Long> remainingSecondsWhenLost = new CopyOnWriteArrayList<>();
             RecordingListener listener = new RecordingListener();
             registryCenter.addConnectionStateChangedEventListener("/early", (ConnectionStateChangedEventListener) (center, state) -> {
                 if (State.LOST == state) {
-                    seenByOtherWhenLost.add(String.valueOf(other.getDirectly("/early/ephemeral")));
+                    remainingSecondsWhenLost.add(remainingSeconds(otherClient, leaseId));
+                    valuesWhenLost.add(String.valueOf(other.getDirectly("/early/ephemeral")));
                 }
                 listener.onStateChanged(center, state);
             });
             proxy.dropConnections();
             Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> listener.getStates().contains(State.LOST));
-            assertThat(seenByOtherWhenLost, is(Collections.singletonList("before")));
+            assertThat(remainingSecondsWhenLost.get(0), greaterThan(0L));
+            assertThat(valuesWhenLost, is(Collections.singletonList("before")));
             Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> null == other.getDirectly("/early/ephemeral"));
             proxy.allowConnections();
             Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.LOST, State.RECONNECTED).equals(listener.getStates()));
@@ -337,13 +345,27 @@ class EtcdRegistryCenterIntegrationTest {
     }
     
     private void revokeLeaseOf(final EtcdRegistryCenter registryCenter, final String key) throws Exception {
-        Client client = registryCenter.getClient();
-        List<KeyValue> keyValues = client.getKVClient().get(ByteSequence.from(key, StandardCharsets.UTF_8)).get().getKvs();
-        assertThat(keyValues.size(), is(1));
-        long leaseId = keyValues.get(0).getLease();
-        assertThat(leaseId != 0L, is(true));
+        long leaseId = leaseIdOf(registryCenter, key);
         try (Client otherClient = Client.builder().endpoints(getServerLists()).build()) {
             otherClient.getLeaseClient().revoke(leaseId).get(10L, TimeUnit.SECONDS);
+        }
+    }
+    
+    private long leaseIdOf(final EtcdRegistryCenter registryCenter, final String key) throws Exception {
+        List<KeyValue> keyValues = registryCenter.getClient().getKVClient().get(ByteSequence.from(key, StandardCharsets.UTF_8)).get().getKvs();
+        assertThat(keyValues.size(), is(1));
+        long result = keyValues.get(0).getLease();
+        assertThat(result != 0L, is(true));
+        return result;
+    }
+    
+    private static long remainingSeconds(final Client client, final long leaseId) {
+        try {
+            return client.getLeaseClient().timeToLive(leaseId, LeaseOption.DEFAULT).get(5L, TimeUnit.SECONDS).getTTL();
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            throw new IllegalStateException(ex);
         }
     }
     
