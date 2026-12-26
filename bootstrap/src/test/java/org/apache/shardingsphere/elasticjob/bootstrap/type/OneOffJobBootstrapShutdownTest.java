@@ -134,7 +134,8 @@ class OneOffJobBootstrapShutdownTest {
             if ("addConnectionStateChangedEventListener".equals(invocation.getMethod().getName())) {
                 connectionStateListener.set(invocation.getArgument(1));
             }
-            return delegate.answer(invocation);
+            // The listener restores the job before it returns, so that the running nodes are checked after the restoration.
+            return "isReportingConnectionStatesOnCurrentThread".equals(invocation.getMethod().getName()) ? Boolean.FALSE : delegate.answer(invocation);
         });
         OneOffJobBootstrap bootstrap = new OneOffJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
             started.countDown();
