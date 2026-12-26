@@ -874,7 +874,7 @@ class NacosRegistryCenterTest {
         other.update("/job/config", "b");
         other.persist("/other-job/config", "c");
         other.remove("/job/config");
-        assertThat(events, is(Arrays.asList("ADDED /job/config=a", "UPDATED /job/config=a", "UPDATED /job/config=b", "DELETED /job/config=")));
+        assertThat(events, is(Arrays.asList("ADDED /job/config=a", "UPDATED /job/config=a", "UPDATED /job/config=b", "DELETED /job/config=b")));
         events.clear();
         registryCenter.removeDataListeners("/job");
         other.persist("/job/config", "d");

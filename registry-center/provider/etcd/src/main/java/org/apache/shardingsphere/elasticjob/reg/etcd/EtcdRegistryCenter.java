@@ -564,8 +564,10 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     @Override
     public void watch(final String key, final DataChangedEventListener listener, final Executor executor) {
         String prefix = key.endsWith("/") ? key : key + "/";
+        // A listener gets the value of a key which is deleted, which the event of the deletion does not carry.
         WatchOption option = WatchOption.newBuilder()
                 .withPrefix(toByteSequence(prefix))
+                .withPrevKV(true)
                 .build();
         Watcher watcher = client.getWatchClient().watch(toByteSequence(prefix), option, new EtcdWatchListener(key, listener, executor));
         watches.computeIfAbsent(key, k -> new ArrayList<>()).add(watcher);
@@ -675,7 +677,8 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             for (WatchEvent event : response.getEvents()) {
                 Type type = getTypeFromWatchEvent(event);
                 String eventKey = event.getKeyValue().getKey().toString(StandardCharsets.UTF_8);
-                String eventValue = event.getKeyValue().getValue().toString(StandardCharsets.UTF_8);
+                KeyValue valued = Type.DELETED == type ? event.getPrevKV() : event.getKeyValue();
+                String eventValue = valued.getValue().toString(StandardCharsets.UTF_8);
                 if (executor != null) {
                     executor.execute(() -> listener.onChange(new DataChangedEvent(type, eventKey, eventValue)));
                 } else {

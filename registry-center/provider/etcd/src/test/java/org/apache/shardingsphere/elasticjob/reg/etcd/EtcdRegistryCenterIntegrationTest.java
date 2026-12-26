@@ -40,6 +40,7 @@ import org.testcontainers.utility.DockerImageName;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -157,6 +158,8 @@ class EtcdRegistryCenterIntegrationTest {
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertThat(
                 events.stream().filter(each -> each.getKey().endsWith("/watch/node")).map(DataChangedEvent::getType).collect(Collectors.toList()),
                 is(Arrays.asList(Type.ADDED, Type.UPDATED, Type.UPDATED, Type.DELETED))));
+        // The deletion carries the value which the key had, as with the other registry centers.
+        assertThat(events.stream().filter(each -> Type.DELETED == each.getType()).map(DataChangedEvent::getValue).collect(Collectors.toList()), is(Collections.singletonList("changed")));
     }
     
     @Test
