@@ -181,7 +181,7 @@ ElasticJob keeps the tokens with the data of the job in the registry center. Aft
 
 ElasticJob checks the token before it starts an execution. It cannot stop an execution which is already running. Such an execution can still write after another instance has taken over its sharding item.
 
-While an instance has lost its connection to the registry center, ElasticJob pauses the job. The sharding items which are running on that instance keep running. The ones which have not started wait for the connection, and then run only if they are still assigned to the instance. They are not run if the job is shut down while they wait.
+While an instance has lost its connection to the registry center, ElasticJob pauses the job. With etcd, ElasticJob learns of the loss only when the session lease expires, so the job is not paused before that. The sharding items which are running on that instance keep running. The ones which have not started wait for the connection, and then run only if they are still assigned to the instance. They are not run if the job is shut down while they wait.
 
 If the connection stays interrupted for so long that the session may expire, ElasticJob treats the session as lost: with ZooKeeper after a quarter of the session timeout, which is before the server can expire the session, with Nacos after three quarters of it, and with etcd when the session lease expires. Another instance may take the sharding items over then, so ElasticJob interrupts the running ones and does not start the waiting ones. An instance which is paused, for example by a long garbage collection, learns of the loss only once it runs again. A job which ignores the interruption keeps running, see [Execution Timeout](#execution-timeout).
 
