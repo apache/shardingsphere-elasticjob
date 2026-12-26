@@ -418,7 +418,7 @@ public final class JobScheduler {
      * </p>
      */
     private void releaseResourcesOfRemoteShutdown() {
-        // This runs while the lock of the schedule controller is held, which shutdown() acquires while holding the lock of this object,
+        // This runs while the shutdown lock of the schedule controller is held, which shutdown() acquires while holding the lock of this object,
         // so it must not lock this object.
         if (shutdownStarted || shuttingDownAfterLastFire) {
             return;

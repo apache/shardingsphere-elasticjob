@@ -63,13 +63,16 @@ public final class JobScheduleController {
     
     private volatile boolean shutdownStarted;
     
+    // Set while an idle scheduler is shut down, see shutdownIfIdle.
+    private volatile boolean idleShutdownStarted;
+    
     /**
      * Schedule job.
      * 
      * @param jobConfig job configuration with a CRON expression or a fixed rate
      */
     public synchronized void scheduleJob(final JobConfiguration jobConfig) {
-        if (shutdownStarted) {
+        if (isShutdownStarted()) {
             return;
         }
         try {
@@ -102,7 +105,7 @@ public final class JobScheduleController {
      */
     public synchronized void rescheduleJob(final JobConfiguration jobConfig) {
         try {
-            if (shutdownStarted || scheduler.isShutdown()) {
+            if (isShutdownStarted() || scheduler.isShutdown()) {
                 return;
             }
             TriggerKey triggerKey = TriggerKey.triggerKey(triggerIdentity);
@@ -208,7 +211,7 @@ public final class JobScheduleController {
      */
     public synchronized void pauseJob() {
         try {
-            if (!shutdownStarted && !scheduler.isShutdown()) {
+            if (!isShutdownStarted() && !scheduler.isShutdown()) {
                 scheduler.pauseAll();
                 // Pausing all only pauses the groups of existing triggers, and the job has no trigger while it has no schedule.
                 scheduler.pauseTriggers(GroupMatcher.triggerGroupEquals(Scheduler.DEFAULT_GROUP));
@@ -223,7 +226,7 @@ public final class JobScheduleController {
      */
     public synchronized void resumeJob() {
         try {
-            if (!shutdownStarted && !scheduler.isShutdown()) {
+            if (!isShutdownStarted() && !scheduler.isShutdown()) {
                 scheduler.resumeAll();
             }
         } catch (final SchedulerException ex) {
@@ -251,7 +254,7 @@ public final class JobScheduleController {
      */
     public synchronized void triggerJob() {
         try {
-            if (shutdownStarted || scheduler.isShutdown()) {
+            if (isShutdownStarted() || scheduler.isShutdown()) {
                 return;
             }
             // A manual trigger never takes the identity of the schedule trigger, so that it is neither mistaken for the schedule nor replaced by it.
@@ -285,7 +288,7 @@ public final class JobScheduleController {
      */
     public void assignExecution(final Runnable assignment) {
         synchronized (assignmentLock) {
-            if (!shutdownStarted && !isSchedulerShutdown()) {
+            if (!isShutdownStarted() && !isSchedulerShutdown()) {
                 assignment.run();
             }
         }
@@ -298,7 +301,7 @@ public final class JobScheduleController {
      */
     public synchronized boolean hasFireTimeLeft() {
         try {
-            if (shutdownStarted || scheduler.isShutdown()) {
+            if (isShutdownStarted() || scheduler.isShutdown()) {
                 return false;
             }
             Trigger trigger = scheduler.getTrigger(TriggerKey.triggerKey(triggerIdentity));
@@ -316,7 +319,7 @@ public final class JobScheduleController {
     /**
      * Shut down the scheduler, unless an execution of the job is queued or running.
      * 
-     * @param beforeShutdown task to run right before shutting down
+     * @param beforeShutdown task to run right before shutting down, the scheduler is not shut down if it fails
      * @return whether the scheduler is shut down
      */
     public boolean shutdownIfIdle(final Runnable beforeShutdown) {
@@ -328,10 +331,19 @@ public final class JobScheduleController {
                 if (hasPendingExecution()) {
                     return false;
                 }
-                beforeShutdown.run();
-                shutdown(false);
-                return true;
+                // Triggering, rescheduling, pausing and resuming have no effect from now on, so no execution is added once the lock is released.
+                idleShutdownStarted = true;
             }
+            // The lock of the controller is released, as the task and the shutdown call the registry center, which may report a connection state which pauses the job.
+            boolean prepared = false;
+            try {
+                beforeShutdown.run();
+                prepared = true;
+            } finally {
+                idleShutdownStarted = prepared;
+            }
+            shutdown(false);
+            return true;
         }
     }
     
@@ -398,6 +410,6 @@ public final class JobScheduleController {
      * @return whether the shutdown has started
      */
     public boolean isShutdownStarted() {
-        return shutdownStarted;
+        return shutdownStarted || idleShutdownStarted;
     }
 }

@@ -430,6 +430,54 @@ class JobScheduleControllerTest {
         }
     }
     
+    // The task and the shutdown call the registry center, which may report a connection state on a thread which the registry center waits for, and pause the job.
+    @Test
+    @Timeout(30)
+    void assertShutdownIfIdleDoesNotHoldLockWhileItShutsDown() throws SchedulerException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        AtomicBoolean waitedInTask = new AtomicBoolean(true);
+        AtomicBoolean waitedInShutdown = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            waitedInShutdown.set(isWaitingForController());
+            return null;
+        }).when(scheduler).shutdown(false);
+        assertTrue(jobScheduleController.shutdownIfIdle(() -> waitedInTask.set(isWaitingForController())));
+        assertFalse(waitedInTask.get());
+        assertFalse(waitedInShutdown.get());
+        verify(scheduler).shutdown(false);
+        verify(scheduler, never()).pauseAll();
+        verify(scheduler, never()).resumeAll();
+        verify(scheduler, never()).triggerJob(any());
+    }
+    
+    private boolean isWaitingForController() {
+        Thread caller = new Thread(() -> {
+            jobScheduleController.triggerJob();
+            jobScheduleController.pauseJob();
+            jobScheduleController.resumeJob();
+        });
+        caller.setDaemon(true);
+        caller.start();
+        try {
+            caller.join(5000L);
+        } catch (final InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+        return caller.isAlive();
+    }
+    
+    @Test
+    void assertShutdownIfIdleKeepsJobWhenTaskFails() throws SchedulerException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        assertThrows(IllegalStateException.class, () -> jobScheduleController.shutdownIfIdle(() -> {
+            throw new IllegalStateException("The task fails.");
+        }));
+        assertFalse(jobScheduleController.isShutdownStarted());
+        jobScheduleController.pauseJob();
+        verify(scheduler).pauseAll();
+        verify(scheduler, never()).shutdown(false);
+    }
+    
     @Test
     void assertInterruptRunningItems() {
         ElasticJobExecutor jobExecutor = mock(ElasticJobExecutor.class);
