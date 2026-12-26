@@ -69,7 +69,6 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -173,6 +172,35 @@ class RegistryCenterConnectionStateListenerTest {
     
     @Test
     @Timeout(30)
+    void assertLaterReconnectionRestoresJobWhenRestorationInBackgroundFails() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true);
+        AtomicReference<Thread> restorer = new AtomicReference<>();
+        AtomicBoolean failing = new AtomicBoolean(true);
+        // Like a call to a registry center which is lost again.
+        doAnswer(invocation -> {
+            restorer.set(Thread.currentThread());
+            if (failing.get()) {
+                throw new IllegalStateException("The registry center is unavailable.");
+            }
+            return null;
+        }).when(instanceService).persistOnline();
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> null != restorer.get());
+        restorer.get().join(TimeUnit.SECONDS.toMillis(10L));
+        verify(jobScheduleController, never()).resumeJob();
+        failing.set(false);
+        restorer.set(null);
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> null != restorer.get());
+        restorer.get().join(TimeUnit.SECONDS.toMillis(10L));
+        verify(jobScheduleController).resumeJob();
+    }
+    
+    @Test
+    @Timeout(30)
     void assertCallerOfRegistryCenterDoesNotWaitForRestorationInBackground() throws InterruptedException {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
@@ -253,7 +281,7 @@ class RegistryCenterConnectionStateListenerTest {
     
     @Test
     @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void assertLossWhichIsReportedWhileTheLockOfScheduleControllerIsHeldDoesNotWaitForResumption() {
+    void assertLossWhichIsReportedWhileTheLockOfScheduleControllerIsHeldDoesNotWaitForResumption() throws InterruptedException {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
@@ -269,8 +297,10 @@ class RegistryCenterConnectionStateListenerTest {
             Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> isWaitingForMonitor(restorer.get(), jobScheduleController));
             regCenterConnectionStateListener.onStateChanged(regCenter, State.LOST);
         }
+        // A verification holds the lock of the mock while it runs, as the verified method is synchronized, so the restoration is waited for first.
+        restorer.get().join(TimeUnit.SECONDS.toMillis(10L));
         // The loss pauses the job, and so does the resumption which it came in the middle of.
-        verify(jobScheduleController, timeout(10000L).times(2)).pauseJob();
+        verify(jobScheduleController, times(2)).pauseJob();
     }
     
     private boolean isWaitingForMonitor(final Thread thread, final Object monitor) {

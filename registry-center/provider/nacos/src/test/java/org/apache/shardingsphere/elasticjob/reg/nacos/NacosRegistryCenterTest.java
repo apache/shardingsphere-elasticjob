@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.reg.nacos;
 
+import com.alibaba.nacos.api.NacosFactory;
 import com.alibaba.nacos.api.config.ConfigService;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.naming.NamingService;
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mockito.AdditionalAnswers;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import java.util.ArrayList;
@@ -39,10 +41,13 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Properties;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -54,6 +59,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 
 class NacosRegistryCenterTest {
@@ -652,6 +658,29 @@ class NacosRegistryCenterTest {
         sessionChecker.join();
         assertTrue(reportingOnSessionChecker.get());
         assertFalse(registryCenter.isReportingConnectionStatesOnCurrentThread());
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertThreadWhichInitStartsCountsAsOneWhichReportsConnectionStates() throws InterruptedException {
+        NacosRegistryCenter initialized = new NacosRegistryCenter(new NacosConfiguration("nacos://127.0.0.1:8848", GROUP));
+        registryCenters.add(initialized);
+        NamingService namingClient = server.createNamingClient();
+        try (MockedStatic<NacosFactory> nacosFactory = Mockito.mockStatic(NacosFactory.class)) {
+            nacosFactory.when(() -> NacosFactory.createConfigService(any(Properties.class))).thenReturn(configService);
+            nacosFactory.when(() -> NacosFactory.createNamingService(any(Properties.class))).thenReturn(namingClient);
+            initialized.init();
+        }
+        BlockingQueue<Boolean> reportedOnCurrentThread = new LinkedBlockingQueue<>();
+        initialized.addConnectionStateChangedEventListener("/job",
+                (center, state) -> reportedOnCurrentThread.add(initialized.isReportingConnectionStatesOnCurrentThread()));
+        // A state is only reported when the connection changes between two checks, so it is changed until one is.
+        Boolean actual = null;
+        for (int i = 0; null == actual && i < 20; i++) {
+            server.setAvailable(1 == i % 2);
+            actual = reportedOnCurrentThread.poll(1500L, TimeUnit.MILLISECONDS);
+        }
+        assertThat(actual, is(true));
     }
     
     @Test
