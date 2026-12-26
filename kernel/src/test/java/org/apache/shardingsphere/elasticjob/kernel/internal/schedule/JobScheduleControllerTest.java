@@ -478,6 +478,71 @@ class JobScheduleControllerTest {
         verify(scheduler, never()).shutdown(false);
     }
     
+    // A shutdown which returned meanwhile would remove the data of the job before the task has written it.
+    @Test
+    @Timeout(30)
+    void assertShutdownReturnsOnlyAfterTaskOfShutdownIfIdle() throws InterruptedException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        CountDownLatch taskStarted = new CountDownLatch(1);
+        CountDownLatch taskReleased = new CountDownLatch(1);
+        Thread idleShutdown = new Thread(() -> jobScheduleController.shutdownIfIdle(() -> {
+            taskStarted.countDown();
+            awaitQuietly(taskReleased);
+        }));
+        Thread shutdown = new Thread(jobScheduleController::shutdown);
+        try {
+            idleShutdown.start();
+            assertTrue(taskStarted.await(10L, TimeUnit.SECONDS));
+            shutdown.start();
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> Thread.State.WAITING == shutdown.getState());
+        } finally {
+            taskReleased.countDown();
+            idleShutdown.join(10000L);
+            shutdown.join(10000L);
+        }
+        assertFalse(shutdown.isAlive());
+    }
+    
+    // The shutdown in progress may wait for an execution which assigns another one, so it is not waited for while the assignment lock is held.
+    @Test
+    @Timeout(30)
+    void assertShutdownIfIdleDoesNotWaitForShutdownInProgress() throws SchedulerException, InterruptedException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        CountDownLatch shuttingDown = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            shuttingDown.countDown();
+            awaitQuietly(released);
+            return null;
+        }).when(scheduler).shutdown(true);
+        Thread shutdown = new Thread(() -> jobScheduleController.shutdown(true));
+        AtomicInteger taskCount = new AtomicInteger();
+        try {
+            shutdown.start();
+            assertTrue(shuttingDown.await(10L, TimeUnit.SECONDS));
+            assertFalse(jobScheduleController.shutdownIfIdle(taskCount::incrementAndGet));
+        } finally {
+            released.countDown();
+            shutdown.join(10000L);
+        }
+        assertThat(taskCount.get(), is(0));
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertShutdownIfIdleDoesNotKeepShutdownLockWhenTaskFails() throws SchedulerException, InterruptedException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        assertThrows(IllegalStateException.class, () -> jobScheduleController.shutdownIfIdle(() -> {
+            throw new IllegalStateException("The task fails.");
+        }));
+        Thread shutdown = new Thread(jobScheduleController::shutdown);
+        shutdown.setDaemon(true);
+        shutdown.start();
+        shutdown.join(10000L);
+        assertFalse(shutdown.isAlive());
+        verify(scheduler).shutdown(false);
+    }
+    
     @Test
     void assertInterruptRunningItems() {
         ElasticJobExecutor jobExecutor = mock(ElasticJobExecutor.class);

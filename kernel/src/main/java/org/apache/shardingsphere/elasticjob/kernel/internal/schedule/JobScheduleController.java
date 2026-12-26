@@ -39,6 +39,8 @@ import org.quartz.impl.matchers.GroupMatcher;
 import java.util.Collections;
 import java.util.Date;
 import java.util.TimeZone;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Job schedule controller.
@@ -51,7 +53,7 @@ public final class JobScheduleController {
     
     private final Object assignmentLock = new Object();
     
-    private final Object shutdownLock = new Object();
+    private final Lock shutdownLock = new ReentrantLock();
     
     private final Scheduler scheduler;
     
@@ -324,26 +326,35 @@ public final class JobScheduleController {
      */
     public boolean shutdownIfIdle(final Runnable beforeShutdown) {
         synchronized (assignmentLock) {
-            synchronized (this) {
-                if (isSchedulerShutdown()) {
-                    return true;
-                }
-                if (hasPendingExecution()) {
-                    return false;
-                }
-                // Triggering, rescheduling, pausing and resuming have no effect from now on, so no execution is added once the lock is released.
-                idleShutdownStarted = true;
+            // Held until the scheduler is shut down, so that a concurrent shutdown returns only after the task. It is not waited for here, as a shutdown which holds it may
+            // wait for an execution which needs the assignment lock.
+            if (!shutdownLock.tryLock()) {
+                return false;
             }
-            // The lock of the controller is released, as the task and the shutdown call the registry center, which may report a connection state which pauses the job.
-            boolean prepared = false;
             try {
-                beforeShutdown.run();
-                prepared = true;
+                synchronized (this) {
+                    if (isSchedulerShutdown()) {
+                        return true;
+                    }
+                    if (hasPendingExecution()) {
+                        return false;
+                    }
+                    // Triggering, rescheduling, pausing and resuming have no effect from now on, so no execution is added once the lock of the controller is released.
+                    idleShutdownStarted = true;
+                }
+                // The lock of the controller is released, as the task and the shutdown call the registry center, which may report a connection state which pauses the job.
+                boolean prepared = false;
+                try {
+                    beforeShutdown.run();
+                    prepared = true;
+                } finally {
+                    idleShutdownStarted = prepared;
+                }
+                shutdown(false);
+                return true;
             } finally {
-                idleShutdownStarted = prepared;
+                shutdownLock.unlock();
             }
-            shutdown(false);
-            return true;
         }
     }
     
@@ -384,7 +395,8 @@ public final class JobScheduleController {
      *
      * <p>
      * The lock of the controller is not held while the running executions are waited for, as they may call the controller, for example to trigger the job after they have
-     * taken over a failed sharding item. Those calls have no effect once the shutdown has started. Concurrent calls of this method wait for each other.
+     * taken over a failed sharding item. Those calls have no effect once the shutdown has started. Concurrent calls of this method wait for each other, and for a
+     * shutdown of the idle scheduler which is in progress, see {@link #shutdownIfIdle(Runnable)}.
      * </p>
      *
      * @param isCleanShutdown if wait jobs complete
@@ -393,14 +405,15 @@ public final class JobScheduleController {
         synchronized (this) {
             shutdownStarted = true;
         }
-        synchronized (shutdownLock) {
-            try {
-                if (!scheduler.isShutdown()) {
-                    scheduler.shutdown(isCleanShutdown);
-                }
-            } catch (final SchedulerException ex) {
-                throw new JobSystemException(ex);
+        shutdownLock.lock();
+        try {
+            if (!scheduler.isShutdown()) {
+                scheduler.shutdown(isCleanShutdown);
             }
+        } catch (final SchedulerException ex) {
+            throw new JobSystemException(ex);
+        } finally {
+            shutdownLock.unlock();
         }
     }
     
