@@ -64,7 +64,7 @@ Nacos authentication information. They can also be passed as the `digest` argume
 - Nacos has no ephemeral configs, so each registry center registers an ephemeral instance of the service `elasticjob-session` as its session.
   An ephemeral node belongs to the session which wrote it, and is removed when the registry center is closed.
   Once a session has been missing for `sessionTimeoutMilliseconds`, the other instances of a job remove its ephemeral nodes, or the next one which starts when none is left.
-  An instance whose client has found the server unreachable for three quarters of that time treats its own session as lost. This is before the others remove its ephemeral nodes unless the client finds the server unreachable more than a quarter of that time, less the second between two of its checks, after the server has lost the client.
+  An instance whose client has found the server unreachable, or has got no answer to its status query, for three quarters of that time treats its own session as lost. This is before the others remove its ephemeral nodes unless the client finds the server unreachable more than a quarter of that time, less the second between two of its checks, after the server has lost the client.
   The naming service of Nacos must therefore be enabled, with permission for the account to register instances.
 - Leader election is JVM-local. In a multi-node deployment only one thread per JVM is guaranteed to execute the callback.
 
