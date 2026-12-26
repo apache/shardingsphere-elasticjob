@@ -318,7 +318,8 @@ class ShardingJobFacadeTest {
     }
     
     @Test
-    @Timeout(10)
+    // The default thread mode only interrupts the test, which does not end a wait that ignores the interruption.
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void assertRearmFailoverItemIfOwnedGivesUpWhenShutdownStartsAndConnectionIsLostWhileItWaitsForLeaderLatch() throws InterruptedException {
         AtomicBoolean shutdownStarted = new AtomicBoolean();
         registerJobShutDownWhen(shutdownStarted);
@@ -335,7 +336,8 @@ class ShardingJobFacadeTest {
     }
     
     @Test
-    @Timeout(10)
+    // The default thread mode only interrupts the test, which does not end a wait that ignores the interruption.
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void assertFailoverIfNoneClaimedGivesUpWhenShutdownStartsAndConnectionIsLostWhileItWaitsForLeaderLatch() throws InterruptedException {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
         AtomicBoolean shutdownStarted = new AtomicBoolean();
@@ -347,7 +349,8 @@ class ShardingJobFacadeTest {
     }
     
     @Test
-    @Timeout(10)
+    // The default thread mode only interrupts the test, which does not end a wait that ignores the interruption.
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void assertRearmFailoverItemIfOwnedGivesUpWhenJobIsRemovedFromRegistryWhileItWaitsForLeaderLatch() throws InterruptedException {
         registerJobShutDownWhen(new AtomicBoolean(true));
         CountDownLatch waitEnded = new CountDownLatch(1);
