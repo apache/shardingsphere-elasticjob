@@ -636,6 +636,71 @@ class RegistryCenterConnectionStateListenerTest {
         return result.get();
     }
     
+    // The shutdown writes the graceful shutdown node only while the connection is available, so a dropped restoration must not leave the job marked as unavailable.
+    @Test
+    @Timeout(30)
+    void assertStopRestorationLeavesConnectionAvailableWhenItDropsWaitingRestoration() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        CountDownLatch restoring = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        AtomicReference<Thread> restorer = new AtomicReference<>();
+        blockFirstRestoration(restoring, released, restorer);
+        when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true);
+        Thread stopper = new Thread(regCenterConnectionStateListener::stopRestoration);
+        try {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            assertTrue(restoring.await(10L, TimeUnit.SECONDS));
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            stopper.start();
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> Thread.State.TIMED_WAITING == stopper.getState());
+        } finally {
+            released.countDown();
+            stopper.join(TimeUnit.SECONDS.toMillis(10L));
+        }
+        assertTrue(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
+        verify(instanceService, after(500L).times(1)).persistOnline();
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertStopRestorationLeavesConnectionAvailableWhenItGivesUp() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
+        CountDownLatch released = new CountDownLatch(1);
+        Thread restorer = abandonRestoration(released);
+        assertTrue(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
+        released.countDown();
+        restorer.join(TimeUnit.SECONDS.toMillis(10L));
+    }
+    
+    @Test
+    void assertStopRestorationKeepsConnectionUnavailableWhenItIsLostAgain() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
+        regCenterConnectionStateListener.stopRestoration();
+        assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
+    }
+    
+    @Test
+    void assertReconnectionWhileJobIsShutDownClearsRunningInfoWithoutWritingNodes() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(shardingService.getLocalShardingItems()).thenReturn(Arrays.asList(0, 1));
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
+        regCenterConnectionStateListener.stopRestoration();
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        verify(executionService).removeRunningNodesOwnedBy(Arrays.asList(0, 1), "127.0.0.1@-@0");
+        verify(instanceService, never()).persistOnline();
+        verify(jobScheduleController, never()).resumeJob();
+        assertTrue(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
+    }
+    
     private boolean isWaitingForMonitor(final Thread thread, final Object monitor) {
         ThreadInfo threadInfo = null == thread ? null : ManagementFactory.getThreadMXBean().getThreadInfo(thread.getId());
         return null != threadInfo && Thread.State.BLOCKED == threadInfo.getThreadState() && System.identityHashCode(monitor) == threadInfo.getLockInfo().getIdentityHashCode();
