@@ -106,11 +106,13 @@ ElasticJob 并无作业调度中心节点，而是基于部署作业框架的程
 |----------|:-----|:--------------------------------------------|
 | instance | 否    | 执行该分片项的作业运行实例主键                             |
 | fence    | 否    | 分片项最近一次分配的 fencing token，以及被分配到的作业运行实例主键，格式为 `<token>:<作业运行实例主键>`。重分片没有把分片项分配给任何实例时，主键为空 |
-| instance\fenced | 否 | 由写 `fence` 节点的版本和 `instance` 节点一起创建，值为单分片项作业轮转最近一次选出的服务器 IP，未选出时为空。没有该节点说明 `instance` 节点是没有 fencing token 的版本写的，此时由 `instance` 节点决定分片项在哪个实例上运行 |
+| instance\fenced | 否 | 由写 `fence` 节点的版本和 `instance` 节点一起创建，值为这次分片的 fencing token。没有该节点说明 `instance` 节点是没有 fencing token 的版本写的，此时由 `instance` 节点决定分片项在哪个实例上运行 |
 | running  | 是/否  | 分片项正在运行的状态，节点值为正在执行该分片项的作业运行实例主键<br />仅配置 monitorExecution 时有效<br />开启 failover 时为持久节点，以便作业实例崩溃后仍能找到其正在运行的分片项并进行失效转移，否则为临时节点 |
 | failover | 是    | 如果该分片项被失效转移分配给其他作业服务器，则此节点值记录执行此分片的作业运行实例主键 |
 | misfire  | 否    | 是否开启错过任务重新执行                                |
 | disabled | 否    | 是否禁用此分片项                                    |
+
+只有一个分片项且使用 `SINGLE_SHARDING_BALANCE` 分片策略的作业，还会直接在作业名称节点下写两个节点：`next-job-instance-ip` 是下一次运行分片项的实例的服务器 IP，`fenced-next-job-instance-ip` 是写 `fence` 节点的版本最近一次写入前者的服务器 IP，该版本写下一个服务器 IP 期间，后者同时保存新旧两个值（逗号分隔）。`next-job-instance-ip` 中的服务器 IP 如果不在后者里，说明是没有 fencing token 的版本写的，此时由它决定分片项在哪个实例上运行。
 
 ### servers 节点
 
@@ -132,7 +134,7 @@ leader节点是内部使用的节点，如果对作业框架原理不感兴趣�
 | election\latch         | 否    | 主节点选举的分布式锁<br />为 curator 的分布式锁使用                                                                               |
 | sharding\necessary     | 否    | 是否需要重新分片的标记<br />如果分片总数或作业标签变化，或作业服务器节点上下线或启用/禁用，以及主节点选举，会触发设置重分片标记<br />主节点写入的分片结果如果已经过时，主节点会自己再次设置此标记并立即重新分片，连续最多分片三次<br />作业在下次执行时使用主节点重新分片，且中间不会被打断<br />作业执行时不会触发分片 |
 | sharding\processing    | 是    | 主节点在分片时持有的节点<br />如果有此节点，所有的作业执行都将阻塞，直至分片结束<br />主节点重新分片时会一直持有此节点，直至分片结果为最新或已连续分片三次<br />主节点分片结束或主节点崩溃会删除此临时节点                                          |
-| sharding\fencing-token | 否    | 最近一次为分片项分配发放的 fencing token<br />每次通过分片或失效转移重新分配分片项，或只有一个分片项且使用 `SINGLE_SHARDING_BALANCE` 分片策略的作业轮到下一个作业运行实例时递增。分配时会把它写入所分配分片项的 `fence` 节点，作业通过 `ShardingContext#getFencingToken()` 取得其分片项的令牌 |
+| sharding\fencing-token | 否    | 最近一次为分片项分配发放的 fencing token<br />每次通过分片或失效转移重新分配分片项、只有一个分片项且使用 `SINGLE_SHARDING_BALANCE` 分片策略的作业轮到下一个作业运行实例，或作业运行实例拿回分片时分配给它的分片项时递增。分配时会把它写入所分配分片项的 `fence` 节点，作业通过 `ShardingContext#getFencingToken()` 取得其分片项的令牌 |
 | failover\items\分片项     | 否    | 一旦有作业崩溃，则会向此节点记录<br />当有空闲作业服务器时，会从此节点抓取需失效转移的作业项                                                               |
 | failover\items\latch   | 否    | 分配失效转移分片项时占用的分布式锁<br />为 curator 的分布式锁使用                                                                        |
 

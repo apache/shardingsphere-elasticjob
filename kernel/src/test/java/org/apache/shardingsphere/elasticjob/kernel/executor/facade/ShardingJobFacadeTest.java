@@ -47,10 +47,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -67,6 +70,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -186,6 +190,9 @@ class ShardingJobFacadeTest {
         assertTrue(shardingJobFacade.isItemAssignedTo(0, "127.0.0.1@-@0"));
         // A token which was taken after the execution read its own still fences it.
         assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 1L));
+        // So does a fence which a sharding has replaced while the nodes of the version without fences were read.
+        when(shardingService.getItemFence(0)).thenReturn(new ItemFence(2L, "127.0.0.1@-@1"), new ItemFence(3L, "127.0.0.1@-@1"));
+        assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 2L));
         JobRegistry.getInstance().shutdown("test_job");
     }
     
@@ -412,6 +419,27 @@ class ShardingJobFacadeTest {
         when(executionContextService.getJobShardingContext(Collections.singletonList(0))).thenReturn(shardingContexts);
         assertThat(shardingJobFacade.getShardingContexts(), is(shardingContexts));
         verify(shardingService).shardingIfNecessary();
+    }
+    
+    @Test
+    void assertGetShardingContextTakesBackShardingItemsBeforeTheirTokensAreRead() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(false).build());
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", null, "127.0.0.1"));
+        when(shardingService.getLocalShardingItems()).thenReturn(Lists.newArrayList(0, 1));
+        when(executionService.getDisabledItems(Arrays.asList(0, 1))).thenReturn(Collections.singletonList(1));
+        when(executionContextService.getJobShardingContext(Collections.singletonList(0)))
+                .thenReturn(new ShardingContexts("fake_task_id", "test_job", 3, "", Collections.emptyMap()));
+        Collection<Integer> takenBack = new ArrayList<>();
+        when(shardingService.takeBackShardingItems(any(), eq("127.0.0.1@-@0"))).thenAnswer(invocation -> {
+            // The disabled items have been removed by then.
+            takenBack.addAll(invocation.getArgument(0));
+            return Collections.emptyMap();
+        });
+        shardingJobFacade.getShardingContexts();
+        assertThat(takenBack, is(Collections.singletonList(0)));
+        InOrder inOrder = inOrder(shardingService, executionContextService);
+        inOrder.verify(shardingService).takeBackShardingItems(any(), eq("127.0.0.1@-@0"));
+        inOrder.verify(executionContextService).getJobShardingContext(Collections.singletonList(0));
     }
     
     @Test

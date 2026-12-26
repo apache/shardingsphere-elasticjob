@@ -19,10 +19,13 @@ package org.apache.shardingsphere.elasticjob.kernel.executor.facade;
 
 import lombok.extern.slf4j.Slf4j;
 
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionContextService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
@@ -93,7 +96,8 @@ public final class ShardingJobFacade extends AbstractJobFacade {
      */
     @Override
     protected ShardingContexts createShardingContexts() {
-        boolean isFailover = configService.load(true).isFailover();
+        JobConfiguration jobConfig = configService.load(true);
+        boolean isFailover = jobConfig.isFailover();
         if (isFailover) {
             List<Integer> failoverShardingItems = failoverService.getLocalFailoverItems();
             if (!failoverShardingItems.isEmpty()) {
@@ -109,9 +113,16 @@ public final class ShardingJobFacade extends AbstractJobFacade {
             shardingItems.removeAll(failoverService.getLocalTakeOffItems());
         }
         shardingItems.removeAll(executionService.getDisabledItems(shardingItems));
+        takeBack(shardingItems, JobRegistry.getInstance().getJobInstance(jobConfig.getJobName()));
         ShardingContexts result = executionContextService.getJobShardingContext(shardingItems);
         postShardingEvent(result, resharded);
         return result;
+    }
+    
+    private void takeBack(final List<Integer> shardingItems, final JobInstance jobInstance) {
+        if (null != jobInstance && !shardingItems.isEmpty()) {
+            shardingService.takeBackShardingItems(shardingItems, jobInstance.getJobInstanceId());
+        }
     }
     
 }

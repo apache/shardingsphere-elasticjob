@@ -190,9 +190,11 @@ abstract class AbstractJobFacade implements JobFacade {
         return isHeldBy(item, shardingService.getItemFence(item), jobInstanceId, serverIp);
     }
     
-    // The fence names the job instance which has the sharding item, unless a version without fences has assigned the item since it was written.
+    // The fence names the job instance which has the sharding item, unless a version without fences has assigned the item since it was written. The token is read again then,
+    // as a sharding may have replaced the fence while the other nodes were read.
     private boolean isHeldBy(final int item, final ItemFence fence, final String jobInstanceId, final String serverIp) {
-        return jobInstanceId.equals(fence.getJobInstanceId()) || shardingService.isAssignedWithoutFence(item, jobInstanceId, serverIp);
+        return jobInstanceId.equals(fence.getJobInstanceId())
+                || shardingService.isAssignedWithoutFence(item, jobInstanceId, serverIp) && fence.getFencingToken() == shardingService.getItemFence(item).getFencingToken();
     }
     
     /**
