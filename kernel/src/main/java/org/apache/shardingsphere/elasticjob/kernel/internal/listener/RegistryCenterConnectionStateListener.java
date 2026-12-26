@@ -54,6 +54,13 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     
     private final ExecutionService executionService;
     
+    private final Object stateLock = new Object();
+    
+    private final Object restorationLock = new Object();
+    
+    // Guarded by the state lock.
+    private long connectionLosses;
+    
     public RegistryCenterConnectionStateListener(final CoordinatorRegistryCenter regCenter, final String jobName) {
         this.jobName = jobName;
         configService = new ConfigurationService(regCenter, jobName);
@@ -75,24 +82,88 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
             return;
         }
         if (State.UNAVAILABLE == newState) {
-            JobRegistry.getInstance().markRegistryCenterUnavailable(jobName);
+            synchronized (stateLock) {
+                connectionLosses++;
+                JobRegistry.getInstance().markRegistryCenterUnavailable(jobName);
+            }
             jobScheduleController.pauseJob();
         } else if (State.LOST == newState) {
-            JobRegistry.getInstance().markRegistryCenterSessionLost(jobName);
+            synchronized (stateLock) {
+                connectionLosses++;
+                JobRegistry.getInstance().markRegistryCenterSessionLost(jobName);
+            }
             jobScheduleController.pauseJob();
             // The sharding items executing on this instance are interrupted, as others may take them over now that the registry center session is lost.
             jobScheduleController.interruptRunningItems();
         } else if (State.RECONNECTED == newState) {
-            instanceService.persistOnline();
-            restoreServerNode();
-            try {
-                clearRunningInfoOfIdleJob();
-            } finally {
-                // Marked after the running info is cleared, so that a run which waits for the reconnection writes its running nodes after that.
-                JobRegistry.getInstance().markRegistryCenterReconnected(jobName);
-                // The job is resumed even if the registry center fails the clearing, or the job would stay paused.
-                jobScheduleController.resumeJob();
+            long lossesBefore;
+            synchronized (stateLock) {
+                lossesBefore = connectionLosses;
             }
+            // A registry center reports its states on a thread of its own, and its calls can block for as long as it is unreachable, so the restoration runs
+            // on another thread there. Otherwise the next loss of the connection, of this job and of the others, would be reported only after it.
+            if (registryCenter.isReportingConnectionStatesOnCurrentThread()) {
+                restoreInBackground(() -> restore(jobScheduleController, lossesBefore));
+            } else {
+                // The thread which reports the state here is calling the registry center, and the job is to be restored when that call returns.
+                restore(jobScheduleController, lossesBefore);
+            }
+        }
+    }
+    
+    private void restoreInBackground(final Runnable restoration) {
+        Thread result = new Thread(() -> {
+            try {
+                // The restorations in the background run one at a time. A caller of the registry center, which may hold a lock of it, does not wait for them.
+                synchronized (restorationLock) {
+                    restoration.run();
+                }
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                log.error("Elastic Job: failed to restore job `{}` after the registry center reconnected.", jobName, ex);
+            }
+        }, "elasticjob-reconnection-" + jobName);
+        result.setDaemon(true);
+        result.start();
+    }
+    
+    // A restoration which the connection was lost again after is left to the next reconnection. One whose job has been shut down while it waited for its turn is
+    // dropped, as a job of the same name may have been registered meanwhile.
+    private void restore(final JobScheduleController jobScheduleController, final long lossesBefore) {
+        if (isLostSince(lossesBefore) || jobScheduleController != JobRegistry.getInstance().getJobScheduleController(jobName)) {
+            return;
+        }
+        instanceService.persistOnline();
+        restoreServerNode();
+        try {
+            clearRunningInfoOfIdleJob();
+        } finally {
+            // The job is resumed even if the registry center fails the clearing, or the job would stay paused.
+            resume(jobScheduleController, lossesBefore);
+        }
+    }
+    
+    // The schedule controller is not called under the state lock: a thread which holds the lock of the controller, to shut the job down for example, can find the
+    // session expired by a call to the registry center, and it then reports the loss here.
+    private void resume(final JobScheduleController jobScheduleController, final long lossesBefore) {
+        synchronized (stateLock) {
+            if (lossesBefore != connectionLosses) {
+                return;
+            }
+            // Marked after the running info is cleared, so that a run which waits for the reconnection writes its running nodes after that.
+            JobRegistry.getInstance().markRegistryCenterReconnected(jobName);
+        }
+        jobScheduleController.resumeJob();
+        // The connection may have been lost since it was marked, and the job paused for that before it was resumed here.
+        if (isLostSince(lossesBefore)) {
+            jobScheduleController.pauseJob();
+        }
+    }
+    
+    private boolean isLostSince(final long lossesBefore) {
+        synchronized (stateLock) {
+            return lossesBefore != connectionLosses;
         }
     }
     

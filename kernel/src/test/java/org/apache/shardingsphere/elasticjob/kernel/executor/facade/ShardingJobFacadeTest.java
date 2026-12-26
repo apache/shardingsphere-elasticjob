@@ -382,7 +382,8 @@ class ShardingJobFacadeTest {
     }
     
     @Test
-    @Timeout(10)
+    // The default thread mode only interrupts the test, which does not end a wait that ignores the interruption.
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void assertAwaitRegistryCenterReconnectionEndsWhenItsThreadIsInterrupted() {
         long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
@@ -392,7 +393,8 @@ class ShardingJobFacadeTest {
     }
     
     @Test
-    @Timeout(10)
+    // The default thread mode only interrupts the test, which does not end a wait that ignores the interruption.
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void assertRearmFailoverItemIfOwnedIsSkippedWhenItsThreadIsInterruptedWhileConnectionIsLost() {
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
         Thread.currentThread().interrupt();

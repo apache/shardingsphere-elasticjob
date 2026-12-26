@@ -184,4 +184,15 @@ public interface CoordinatorRegistryCenter extends RegistryCenter {
      * @param key key to be watched
      */
     void removeConnStateListener(String key);
+    
+    /**
+     * Whether the calling thread is one which the registry center reports its connection states on, so that a listener which blocks it delays the reports which
+     * follow. A registry center which also reports states on a thread which calls it, and whose call only returns once the listeners are done, answers
+     * {@code false} on such a thread.
+     *
+     * @return whether the calling thread reports connection states
+     */
+    default boolean isReportingConnectionStatesOnCurrentThread() {
+        return true;
+    }
 }

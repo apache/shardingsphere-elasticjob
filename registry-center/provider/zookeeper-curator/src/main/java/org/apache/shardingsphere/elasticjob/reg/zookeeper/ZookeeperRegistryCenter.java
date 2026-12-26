@@ -84,7 +84,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     /**
      * The part of the session timeout after which the session of an interrupted connection counts as lost. The client finds its connection interrupted once it has not
      * heard from the server for two thirds of the session timeout at the latest, and the server expires the session once it has not heard from the client for the whole
-     * of it, so a quarter of it after the interruption is before the server can expire the session.
+     * of it, so a quarter of it after the interruption is before the server can expire the session, unless its responses arrive more than a twelfth of the timeout late.
      */
     private static final int SESSION_LOSS_REPORT_DIVISOR = 4;
     

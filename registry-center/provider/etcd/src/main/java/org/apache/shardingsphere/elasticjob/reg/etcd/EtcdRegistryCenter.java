@@ -83,7 +83,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>
  * If the session lease is lost, for example because etcd is unreachable for longer than the session timeout,
  * the connection state listeners are notified of {@link State#LOST}, then of {@link State#RECONNECTED} once a new session lease is granted.
- * {@link State#LOST} is notified already once the lease has not been kept alive for three quarters of its TTL, which is before it can expire,
+ * {@link State#LOST} is notified already once the lease has not been kept alive for three quarters of its TTL, which is before it can expire unless the
+ * responses of the renewals arrive more than a quarter of the TTL late,
  * followed by {@link State#RECONNECTED} if it is kept alive again.
  * The ephemeral keys of the lost session are removed, so they have to be persisted again after {@link State#RECONNECTED}.
  * An interruption which the session lease survives is not notified, and {@link State#CONNECTED} is never notified.

@@ -27,6 +27,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobSchedule
 import org.apache.shardingsphere.elasticjob.kernel.internal.setup.SetUpFacade;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
+import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
 import org.apache.shardingsphere.elasticjob.reg.memory.MemoryConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.memory.MemoryRegistryCenter;
@@ -48,6 +49,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 
 @ExtendWith(MockitoExtension.class)
@@ -92,7 +94,7 @@ class ServerNodeRestoreTest {
     @Test
     void assertRestoreAbsentServerNodeAsEnabledOnReconnected() {
         setUpJobConfiguration(false);
-        new RegistryCenterConnectionStateListener(regCenter, JOB_NAME).onStateChanged(regCenter, State.RECONNECTED);
+        reconnect();
         assertThat(new InstanceService(regCenter, JOB_NAME).getAvailableJobInstances(), is(Collections.singletonList(LOCAL_JOB_INSTANCE)));
         assertThat(regCenter.getDirectly(SERVER_NODE_PATH), is("ENABLED"));
     }
@@ -100,7 +102,7 @@ class ServerNodeRestoreTest {
     @Test
     void assertRestoreAbsentServerNodeAsDisabledOnReconnectedIfJobIsDisabled() {
         setUpJobConfiguration(true);
-        new RegistryCenterConnectionStateListener(regCenter, JOB_NAME).onStateChanged(regCenter, State.RECONNECTED);
+        reconnect();
         assertThat(regCenter.getDirectly(SERVER_NODE_PATH), is("DISABLED"));
     }
     
@@ -108,7 +110,7 @@ class ServerNodeRestoreTest {
     void assertKeepDisabledServerNodeOnReconnected() {
         setUpJobConfiguration(false);
         regCenter.persist(SERVER_NODE_PATH, "DISABLED");
-        new RegistryCenterConnectionStateListener(regCenter, JOB_NAME).onStateChanged(regCenter, State.RECONNECTED);
+        reconnect();
         assertThat(regCenter.getDirectly(SERVER_NODE_PATH), is("DISABLED"));
     }
     
@@ -116,7 +118,7 @@ class ServerNodeRestoreTest {
     void assertKeepEnabledServerNodeOnReconnectedIfJobIsDisabled() {
         setUpJobConfiguration(true);
         regCenter.persist(SERVER_NODE_PATH, "ENABLED");
-        new RegistryCenterConnectionStateListener(regCenter, JOB_NAME).onStateChanged(regCenter, State.RECONNECTED);
+        reconnect();
         assertThat(regCenter.getDirectly(SERVER_NODE_PATH), is("ENABLED"));
     }
     
@@ -162,6 +164,11 @@ class ServerNodeRestoreTest {
         assertThat(otherServerService.removeOfflineServers(), is(1));
         assertThat(regCenter.getDirectly(SERVER_NODE_PATH), is("DISABLED"));
         assertNull(regCenter.getDirectly("/" + JOB_NAME + "/servers/127.0.0.3"));
+    }
+    
+    // The registry center given here does not report states on the calling thread, so the job is restored when this method returns.
+    private void reconnect() {
+        new RegistryCenterConnectionStateListener(regCenter, JOB_NAME).onStateChanged(mock(CoordinatorRegistryCenter.class), State.RECONNECTED);
     }
     
     private void setUpJobConfiguration(final boolean disabled) {

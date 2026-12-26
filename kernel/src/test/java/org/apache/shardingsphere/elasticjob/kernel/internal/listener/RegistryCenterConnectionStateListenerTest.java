@@ -31,23 +31,33 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingSer
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
 import java.util.Arrays;
 import java.util.OptionalLong;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.after;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -59,6 +69,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -110,6 +121,154 @@ class RegistryCenterConnectionStateListenerTest {
     }
     
     @Test
+    @Timeout(30)
+    void assertLossIsHandledWhileEarlierReconnectionIsStillBeingRestored() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        CountDownLatch restoring = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        AtomicReference<Thread> restorer = new AtomicReference<>();
+        blockFirstRestoration(restoring, released, restorer);
+        when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true);
+        try {
+            regCenterConnectionStateListener.onStateChanged(null, State.LOST);
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            assertTrue(restoring.await(10L, TimeUnit.SECONDS));
+            regCenterConnectionStateListener.onStateChanged(null, State.LOST);
+            verify(jobScheduleController, times(2)).interruptRunningItems();
+        } finally {
+            released.countDown();
+            if (null != restorer.get()) {
+                restorer.get().join(TimeUnit.SECONDS.toMillis(10L));
+            }
+        }
+        // The connection was lost again meanwhile, so the job stays paused until the next reconnection.
+        verify(jobScheduleController, never()).resumeJob();
+        assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertCallerOfRegistryCenterDoesNotWaitForRestorationInBackground() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        CountDownLatch restoring = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        AtomicReference<Thread> restorer = new AtomicReference<>();
+        blockFirstRestoration(restoring, released, restorer);
+        // The first report is made on the thread which reports the states, the second one by a call to the registry center.
+        when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true, false);
+        Thread caller = new Thread(() -> regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED));
+        try {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            assertTrue(restoring.await(10L, TimeUnit.SECONDS));
+            caller.start();
+            caller.join(TimeUnit.SECONDS.toMillis(10L));
+            assertFalse(caller.isAlive());
+            verify(jobScheduleController).resumeJob();
+        } finally {
+            released.countDown();
+            caller.join(TimeUnit.SECONDS.toMillis(10L));
+            if (null != restorer.get()) {
+                restorer.get().join(TimeUnit.SECONDS.toMillis(10L));
+            }
+        }
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertReconnectionWhichTheConnectionIsLostAfterIsNotRestored() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        CountDownLatch restoring = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        AtomicReference<Thread> restorer = new AtomicReference<>();
+        blockFirstRestoration(restoring, released, restorer);
+        when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true);
+        try {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            assertTrue(restoring.await(10L, TimeUnit.SECONDS));
+            // It waits for the one which is blocked, and the connection is lost before its turn comes.
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.LOST);
+        } finally {
+            released.countDown();
+            if (null != restorer.get()) {
+                restorer.get().join(TimeUnit.SECONDS.toMillis(10L));
+            }
+        }
+        verify(instanceService, after(500L).times(1)).persistOnline();
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertReconnectionWhichWaitedWhileItsJobWasShutDownAndRegisteredAgainIsNotRestored() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        CountDownLatch restoring = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        AtomicReference<Thread> restorer = new AtomicReference<>();
+        blockFirstRestoration(restoring, released, restorer);
+        when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true);
+        try {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            assertTrue(restoring.await(10L, TimeUnit.SECONDS));
+            // It waits for the one which is blocked, and the job is replaced before its turn comes.
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            JobRegistry.getInstance().shutdown("test_job");
+            JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+            JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+        } finally {
+            released.countDown();
+            if (null != restorer.get()) {
+                restorer.get().join(TimeUnit.SECONDS.toMillis(10L));
+            }
+        }
+        verify(instanceService, after(500L).times(1)).persistOnline();
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertLossWhichIsReportedWhileTheLockOfScheduleControllerIsHeldDoesNotWaitForResumption() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true);
+        AtomicReference<Thread> restorer = new AtomicReference<>();
+        doAnswer(invocation -> {
+            restorer.set(Thread.currentThread());
+            return null;
+        }).when(instanceService).persistOnline();
+        // The mock keeps the synchronized methods of the schedule controller, so this is the lock which its resumption takes.
+        synchronized (jobScheduleController) {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> isWaitingForMonitor(restorer.get(), jobScheduleController));
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.LOST);
+        }
+        // The loss pauses the job, and so does the resumption which it came in the middle of.
+        verify(jobScheduleController, timeout(10000L).times(2)).pauseJob();
+    }
+    
+    private boolean isWaitingForMonitor(final Thread thread, final Object monitor) {
+        ThreadInfo threadInfo = null == thread ? null : ManagementFactory.getThreadMXBean().getThreadInfo(thread.getId());
+        return null != threadInfo && Thread.State.BLOCKED == threadInfo.getThreadState() && System.identityHashCode(monitor) == threadInfo.getLockInfo().getIdentityHashCode();
+    }
+    
+    private void blockFirstRestoration(final CountDownLatch restoring, final CountDownLatch released, final AtomicReference<Thread> restorer) {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        AtomicBoolean first = new AtomicBoolean(true);
+        // Like a call to a registry center which does not answer.
+        doAnswer(invocation -> {
+            if (first.getAndSet(false)) {
+                restorer.set(Thread.currentThread());
+                restoring.countDown();
+                released.await();
+            }
+            return null;
+        }).when(instanceService).persistOnline();
+    }
+    
+    @Test
     void assertConnectionLostListenerWhenConnectionStateIsLost() {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
@@ -147,7 +306,7 @@ class RegistryCenterConnectionStateListenerTest {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@1"));
         when(shardingService.getLocalShardingItems()).thenReturn(Arrays.asList(0, 1));
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
-        regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
         InOrder inOrder = inOrder(instanceService, serverService);
         inOrder.verify(instanceService).persistOnline();
         inOrder.verify(serverService).persistOnlineIfAbsent(true);
@@ -163,7 +322,7 @@ class RegistryCenterConnectionStateListenerTest {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).disabled(true).build());
-        regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
         verify(serverService).persistOnlineIfAbsent(false);
         verify(jobScheduleController).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
@@ -176,7 +335,7 @@ class RegistryCenterConnectionStateListenerTest {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@1"));
         when(shardingService.getLocalShardingItems()).thenReturn(Arrays.asList(0, 1));
         when(configService.load(true)).thenThrow(new JobConfigurationException("JobConfiguration was not found."));
-        regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
         verify(instanceService).persistOnline();
         verify(serverService, never()).persistOnlineIfAbsent(anyBoolean());
         verify(executionService).removeRunningNodesOwnedBy(Arrays.asList(0, 1), "127.0.0.1@-@1");
@@ -193,7 +352,7 @@ class RegistryCenterConnectionStateListenerTest {
         when(shardingService.getLocalShardingItems()).thenReturn(Arrays.asList(0, 1));
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
         doThrow(new IllegalStateException("The registry center is unavailable.")).when(executionService).removeRunningNodesOwnedBy(anyList(), anyString());
-        assertThrows(IllegalStateException.class, () -> regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED));
+        assertThrows(IllegalStateException.class, () -> regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED));
         // The job is resumed all the same, or it would stay paused.
         verify(jobScheduleController).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
@@ -206,7 +365,7 @@ class RegistryCenterConnectionStateListenerTest {
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         JobRegistry.getInstance().setJobRunning("test_job", true);
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
-        regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
         verify(executionService, never()).clearRunningInfo(Arrays.asList(0, 1));
         verify(executionService, never()).removeRunningNodesOwnedBy(any(), anyString());
         verify(jobScheduleController).resumeJob();
@@ -224,7 +383,7 @@ class RegistryCenterConnectionStateListenerTest {
                 JobRegistry.getInstance().shutdown("test_job");
                 return null;
             }).when(instanceService).persistOnline();
-            regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
             verify(instanceService).persistOnline();
             verify(shardingService, never()).getLocalShardingItems();
             verify(executionService, never()).removeRunningNodesOwnedBy(any(), anyString());
@@ -235,7 +394,7 @@ class RegistryCenterConnectionStateListenerTest {
     
     @Test
     void assertConnectionLostListenerWhenConnectionStateIsReconnectedButIsShutdown() {
-        regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
         verify(jobScheduleController, times(0)).pauseJob();
         verify(jobScheduleController, times(0)).resumeJob();
     }
@@ -248,7 +407,7 @@ class RegistryCenterConnectionStateListenerTest {
         try (MockedStatic<JobRegistry> mocked = mockStatic(JobRegistry.class)) {
             mocked.when(JobRegistry::getInstance).thenReturn(jobRegistry);
             assertDoesNotThrow(() -> regCenterConnectionStateListener.onStateChanged(null, State.UNAVAILABLE));
-            assertDoesNotThrow(() -> regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED));
+            assertDoesNotThrow(() -> regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED));
         }
         verify(jobRegistry, never()).markRegistryCenterUnavailable(anyString());
         verify(jobRegistry, never()).markRegistryCenterReconnected(anyString());
@@ -275,7 +434,7 @@ class RegistryCenterConnectionStateListenerTest {
             JobRegistry.getInstance().shutdown("test_job");
             return null;
         }).when(instanceService).persistOnline();
-        regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
         verify(executionService, never()).removeRunningNodesOwnedBy(anyList(), any());
     }
 }

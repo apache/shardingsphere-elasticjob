@@ -100,6 +100,8 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     
     private ScheduledExecutorService sessionChecker;
     
+    private volatile Thread sessionCheckerThread;
+    
     // Unknown until the first check.
     private Boolean connected;
     
@@ -151,12 +153,15 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         }
         awaitConnection();
         sessions = new NacosSessions(namingService, getGroup());
-        sessionChecker = Executors.newSingleThreadScheduledExecutor(runnable -> {
-            Thread result = new Thread(runnable, "elasticjob-nacos-session");
-            result.setDaemon(true);
-            return result;
-        });
+        sessionChecker = Executors.newSingleThreadScheduledExecutor(this::createSessionCheckerThread);
         sessionChecker.scheduleWithFixedDelay(this::checkSession, SESSION_CHECK_INTERVAL_MILLISECONDS, SESSION_CHECK_INTERVAL_MILLISECONDS, TimeUnit.MILLISECONDS);
+    }
+    
+    Thread createSessionCheckerThread(final Runnable runnable) {
+        Thread result = new Thread(runnable, "elasticjob-nacos-session");
+        result.setDaemon(true);
+        sessionCheckerThread = result;
+        return result;
     }
     
     // As with ZooKeeper, init only returns once the server is connected, as changes made before that would be lost.
@@ -538,6 +543,12 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     @Override
     public void removeConnStateListener(final String key) {
         connStateListeners.remove(key);
+    }
+    
+    // The session checker reports the states. A read which finds the session expired reports them too, and only returns once the listeners are done.
+    @Override
+    public boolean isReportingConnectionStatesOnCurrentThread() {
+        return Thread.currentThread() == sessionCheckerThread;
     }
     
     // Reports changes of the connection, and removes the ephemeral nodes of expired sessions.

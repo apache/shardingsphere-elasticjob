@@ -28,6 +28,7 @@ import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedE
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.mockito.AdditionalAnswers;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
@@ -639,6 +640,18 @@ class NacosRegistryCenterTest {
         Thread.sleep(3100L);
         longSession.checkSession();
         assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.LOST)));
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertOnlySessionCheckerThreadReportsConnectionStates() throws InterruptedException {
+        assertFalse(registryCenter.isReportingConnectionStatesOnCurrentThread());
+        AtomicBoolean reportingOnSessionChecker = new AtomicBoolean();
+        Thread sessionChecker = registryCenter.createSessionCheckerThread(() -> reportingOnSessionChecker.set(registryCenter.isReportingConnectionStatesOnCurrentThread()));
+        sessionChecker.start();
+        sessionChecker.join();
+        assertTrue(reportingOnSessionChecker.get());
+        assertFalse(registryCenter.isReportingConnectionStatesOnCurrentThread());
     }
     
     @Test

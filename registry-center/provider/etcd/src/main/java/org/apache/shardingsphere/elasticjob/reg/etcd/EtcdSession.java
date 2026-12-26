@@ -191,7 +191,8 @@ final class EtcdSession {
         lossReported = false;
     }
     
-    // Three quarters of the TTL of the lease, so that its loss is reported before it can expire. etcd can grant a longer TTL than the one asked for.
+    // Three quarters of the TTL of the lease, so that its loss is reported before it can expire, as long as the responses of the renewals are not delayed by more
+    // than the remaining quarter. etcd can grant a longer TTL than the one asked for.
     private long lossDelayNanos(final long grantedTtlSeconds) {
         return TimeUnit.SECONDS.toNanos(Math.max(ttlSeconds, grantedTtlSeconds)) / 4L * 3L;
     }

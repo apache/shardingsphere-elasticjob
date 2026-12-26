@@ -386,6 +386,32 @@ class EtcdSessionTest {
     }
     
     @Test
+    void assertLossOfLeaseWhichCannotBeReplacedIsNotReportedAgainWhenItIsOverdue() {
+        stubGrant(1L, new StatusRuntimeException(Status.UNAVAILABLE));
+        stubKeepAlive(1L);
+        session.start();
+        keepAliveObserver(1L).onCompleted();
+        awaitEvents("LOST@grant1");
+        setClockMilliseconds(22500L);
+        assertEventsStay("LOST@grant1");
+    }
+    
+    @Test
+    void assertTimeWhichTheGrantOfLeaseTakesCountsAgainstItsTtl() {
+        LeaseGrantResponse response = grantResponse(1L);
+        when(leaseClient.grant(TTL_SECONDS, TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS)).thenAnswer(invocation -> {
+            grantCount.incrementAndGet();
+            // The lease may have been granted as soon as it was asked for, and its response takes long to arrive.
+            setClockMilliseconds(5000L);
+            return CompletableFuture.completedFuture(response);
+        });
+        stubKeepAlive(1L);
+        session.start();
+        setClockMilliseconds(22500L);
+        awaitEvents("LOST@grant1");
+    }
+    
+    @Test
     void assertNotificationOfReplacedLeaseIsIgnored() {
         stubGrant(1L, 2L);
         stubKeepAlive(1L);
