@@ -44,6 +44,8 @@ import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -681,6 +683,70 @@ class NacosRegistryCenterTest {
             actual = reportedOnCurrentThread.poll(1500L, TimeUnit.MILLISECONDS);
         }
         assertThat(actual, is(true));
+    }
+    
+    // While its connection is lost, the naming client asks the server for its status over HTTP, which can block for as long as the server does not answer.
+    @Test
+    @Timeout(60)
+    void assertLossIsReportedWhileStatusOfServerDoesNotAnswer() throws InterruptedException {
+        NamingService namingClient = server.createNamingClient();
+        CountDownLatch answer = new CountDownLatch(1);
+        AtomicBoolean answering = new AtomicBoolean(true);
+        Mockito.doAnswer(invocation -> {
+            if (!answering.get()) {
+                answer.await();
+            }
+            return "UP";
+        }).when(namingClient).getServerStatus();
+        NacosRegistryCenter center = createRegistryCenter(server.createClient(), namingClient);
+        List<State> states = new CopyOnWriteArrayList<>();
+        center.addConnectionStateChangedEventListener("/job", (client, state) -> states.add(state));
+        center.checkSession();
+        answering.set(false);
+        center.checkSession();
+        Thread.sleep(SESSION_TIMEOUT_MILLISECONDS);
+        center.checkSession();
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.LOST)));
+        answer.countDown();
+        for (int i = 0; i < 100 && states.size() < 3; i++) {
+            center.checkSession();
+            Thread.sleep(50L);
+        }
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.LOST, State.RECONNECTED)));
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertFailedStatusQueryDoesNotStopLaterOnes() {
+        NamingService namingClient = server.createNamingClient();
+        Mockito.doThrow(new IllegalStateException("The query fails.")).doReturn("UP").doReturn("DOWN").when(namingClient).getServerStatus();
+        NacosRegistryCenter center = createRegistryCenter(server.createClient(), namingClient);
+        List<State> states = new CopyOnWriteArrayList<>();
+        center.addConnectionStateChangedEventListener("/job", (client, state) -> states.add(state));
+        center.checkSession();
+        center.checkSession();
+        center.checkSession();
+        assertThat(states, is(Collections.singletonList(State.UNAVAILABLE)));
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertNothingIsReportedWhenCheckIsInterruptedWhileWaitingForStatus() {
+        NamingService namingClient = server.createNamingClient();
+        CountDownLatch answer = new CountDownLatch(1);
+        NacosRegistryCenter center = createRegistryCenter(server.createClient(), namingClient);
+        List<State> states = new CopyOnWriteArrayList<>();
+        center.addConnectionStateChangedEventListener("/job", (client, state) -> states.add(state));
+        center.checkSession();
+        Mockito.doAnswer(invocation -> {
+            answer.await();
+            return "UP";
+        }).when(namingClient).getServerStatus();
+        Thread.currentThread().interrupt();
+        center.checkSession();
+        assertTrue(Thread.interrupted());
+        assertThat(states, is(Collections.emptyList()));
+        answer.countDown();
     }
     
     @Test

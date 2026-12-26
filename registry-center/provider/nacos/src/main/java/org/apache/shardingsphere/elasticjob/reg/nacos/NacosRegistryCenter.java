@@ -46,11 +46,14 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
@@ -91,6 +94,13 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         return result;
     });
     
+    // The status of the server is asked on this thread, see isServerUp.
+    private final ExecutorService statusExecutor = Executors.newSingleThreadExecutor(runnable -> {
+        Thread result = new Thread(runnable, "elasticjob-nacos-status");
+        result.setDaemon(true);
+        return result;
+    });
+    
     @Getter
     private ConfigService configService;
     
@@ -107,6 +117,9 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     
     // Since when the connection has been unavailable, until the loss of the session is reported.
     private Long unavailableSince;
+    
+    // The status query which has not been read yet.
+    private Future<Boolean> serverStatus;
     
     private volatile boolean closed;
     
@@ -197,6 +210,7 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     @Override
     public void close() {
         stopSessionChecker();
+        statusExecutor.shutdownNow();
         removeOwnEphemeralNodes();
         closed = true;
         documents.values().forEach(NacosDocument::abort);
@@ -557,7 +571,7 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
             return;
         }
         try {
-            if (!"UP".equals(configService.getServerStatus()) || !"UP".equals(namingService.getServerStatus())) {
+            if (!isServerUp()) {
                 if (Boolean.TRUE.equals(connected)) {
                     fireConnectionStateChanged(State.UNAVAILABLE);
                     unavailableSince = System.currentTimeMillis();
@@ -584,10 +598,32 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
                 return;
             }
             removeNodesOfExpiredSessions();
+        } catch (final InterruptedException ex) {
+            // The registry center is closing.
+            Thread.currentThread().interrupt();
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
             log.warn("Elastic job: failed to check the nacos session.", ex);
+        }
+    }
+    
+    // While its connection is lost, the naming client asks the server for its status over HTTP, which blocks for as long as the server does not answer, for example behind
+    // a proxy which keeps the connections open. So the status is asked on another thread, and the connection counts as unavailable until the answer comes.
+    private boolean isServerUp() throws InterruptedException, ExecutionException {
+        if (null == serverStatus) {
+            serverStatus = statusExecutor.submit(() -> "UP".equals(configService.getServerStatus()) && "UP".equals(namingService.getServerStatus()));
+        } else if (!serverStatus.isDone()) {
+            return false;
+        }
+        try {
+            return serverStatus.get(SESSION_CHECK_INTERVAL_MILLISECONDS, TimeUnit.MILLISECONDS);
+        } catch (final TimeoutException ignored) {
+            return false;
+        } finally {
+            if (serverStatus.isDone()) {
+                serverStatus = null;
+            }
         }
     }
     
