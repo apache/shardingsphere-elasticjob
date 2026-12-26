@@ -33,12 +33,17 @@ import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedE
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Registry center connection state listener.
  */
 @Slf4j
 public final class RegistryCenterConnectionStateListener implements ConnectionStateChangedEventListener {
+    
+    // How long a shutdown waits for the restoration in the background. The calls of a registry center have no time limit with every provider.
+    private static final long STOP_RESTORATION_TIMEOUT_MILLISECONDS = 10_000L;
     
     private final String jobName;
     
@@ -56,7 +61,9 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     
     private final Object stateLock = new Object();
     
-    private final Object restorationLock = new Object();
+    private final ReentrantLock restorationLock = new ReentrantLock();
+    
+    private volatile boolean restorationStopped;
     
     // Guarded by the state lock.
     private long connectionLosses;
@@ -113,25 +120,49 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     
     private void restoreInBackground(final Runnable restoration) {
         Thread result = new Thread(() -> {
+            // The restorations in the background run one at a time. A caller of the registry center, which may hold a lock of it, does not wait for them.
+            restorationLock.lock();
             try {
-                // The restorations in the background run one at a time. A caller of the registry center, which may hold a lock of it, does not wait for them.
-                synchronized (restorationLock) {
-                    restoration.run();
-                }
+                restoration.run();
                 // CHECKSTYLE:OFF
             } catch (final RuntimeException ex) {
                 // CHECKSTYLE:ON
                 log.error("Elastic Job: failed to restore job `{}` after the registry center reconnected.", jobName, ex);
+            } finally {
+                restorationLock.unlock();
             }
         }, "elasticjob-reconnection-" + jobName);
         result.setDaemon(true);
         result.start();
     }
     
+    /**
+     * Stop restoring the job after reconnections, and wait for the restoration which is running in the background, so that it does not write to the registry
+     * center after the job is shut down.
+     */
+    void stopRestoration() {
+        restorationStopped = true;
+        // The shutdown may run on a thread which it has interrupted itself, as that thread was executing the job.
+        boolean interrupted = Thread.interrupted();
+        try {
+            if (restorationLock.tryLock(STOP_RESTORATION_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS)) {
+                restorationLock.unlock();
+            } else {
+                log.warn("Elastic Job: job `{}` is still being restored after the registry center reconnected, shut it down anyway.", jobName);
+            }
+        } catch (final InterruptedException ex) {
+            interrupted = true;
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+    
     // A restoration which the connection was lost again after is left to the next reconnection. One whose job has been shut down while it waited for its turn is
     // dropped, as a job of the same name may have been registered meanwhile.
     private void restore(final JobScheduleController jobScheduleController, final long lossesBefore) {
-        if (isLostSince(lossesBefore) || jobScheduleController != JobRegistry.getInstance().getJobScheduleController(jobName)) {
+        if (restorationStopped || isLostSince(lossesBefore) || jobScheduleController != JobRegistry.getInstance().getJobScheduleController(jobName)) {
             return;
         }
         instanceService.persistOnline();

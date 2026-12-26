@@ -95,6 +95,13 @@ public final class SetUpFacade {
     }
     
     /**
+     * Stop restoring the job after reconnections, and wait for the restoration which is running.
+     */
+    public void stopRestoration() {
+        listenerManager.stopRestoration();
+    }
+    
+    /**
      * Tear down.
      */
     public void tearDown() {

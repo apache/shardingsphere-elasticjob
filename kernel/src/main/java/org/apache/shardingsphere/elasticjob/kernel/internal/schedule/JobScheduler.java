@@ -397,6 +397,8 @@ public final class JobScheduler {
             jobExecutor.prepareShutdown();
             // Stop the schedule controller before tearing down the registry center.
             // The scheduler plugin writes the graceful shutdown node before the instance node is removed, see JobShutdownHookPlugin.
+            // A restoration after a reconnection may still be writing the nodes of this instance, which are removed below.
+            setUpFacade.stopRestoration();
             jobScheduleController.shutdown(false);
             setUpFacade.tearDown();
             schedulerFacade.shutdownInstance();

@@ -98,6 +98,13 @@ public final class ListenerManager {
     }
     
     /**
+     * Stop restoring the job after reconnections, and wait for the restoration which is running, when the job is shut down.
+     */
+    public void stopRestoration() {
+        regCenterConnectionStateListener.stopRestoration();
+    }
+    
+    /**
      * Stop the listeners which keep a schedule, when the job is torn down.
      */
     public void stopDependencyListeners() {

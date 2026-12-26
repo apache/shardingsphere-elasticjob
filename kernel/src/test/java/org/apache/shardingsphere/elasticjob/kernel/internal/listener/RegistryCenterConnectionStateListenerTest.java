@@ -376,6 +376,35 @@ class RegistryCenterConnectionStateListenerTest {
         verify(jobScheduleController).pauseJob();
     }
     
+    @Test
+    @Timeout(30)
+    void assertStopRestorationWaitsForRunningOneAndDropsWaitingOne() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        CountDownLatch restoring = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        AtomicReference<Thread> restorer = new AtomicReference<>();
+        blockFirstRestoration(restoring, released, restorer);
+        when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true);
+        Thread stopper = new Thread(regCenterConnectionStateListener::stopRestoration);
+        try {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            assertTrue(restoring.await(10L, TimeUnit.SECONDS));
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            stopper.start();
+            stopper.join(500L);
+            assertTrue(stopper.isAlive());
+        } finally {
+            released.countDown();
+            stopper.join(TimeUnit.SECONDS.toMillis(10L));
+            if (null != restorer.get()) {
+                restorer.get().join(TimeUnit.SECONDS.toMillis(10L));
+            }
+        }
+        assertFalse(stopper.isAlive());
+        verify(instanceService, after(500L).times(1)).persistOnline();
+    }
+    
     private boolean isWaitingForMonitor(final Thread thread, final Object monitor) {
         ThreadInfo threadInfo = null == thread ? null : ManagementFactory.getThreadMXBean().getThreadInfo(thread.getId());
         return null != threadInfo && Thread.State.BLOCKED == threadInfo.getThreadState() && System.identityHashCode(monitor) == threadInfo.getLockInfo().getIdentityHashCode();
