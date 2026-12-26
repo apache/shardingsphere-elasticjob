@@ -47,7 +47,7 @@ import java.util.function.Consumer;
  * </p>
  *
  * <p>
- * When the lease is lost, the session reports {@link State#UNAVAILABLE}, revokes the lost lease so that all of its keys are removed,
+ * When the lease is lost, the session reports {@link State#LOST}, revokes the lost lease so that all of its keys are removed,
  * grants a new lease until it succeeds, then reports {@link State#RECONNECTED}.
  * The states are reported one by one by a single thread of the session, never on a thread of the jetcd client,
  * so the listener is free to access etcd.
@@ -209,7 +209,7 @@ final class EtcdSession {
             keepAliveClient = null;
         }
         log.warn("Elastic job: etcd session lease {} is lost, grant a new one.", Long.toHexString(lostLeaseId));
-        fire(State.UNAVAILABLE);
+        fire(State.LOST);
         if (null != lostKeepAliveClient) {
             lostKeepAliveClient.close();
         }

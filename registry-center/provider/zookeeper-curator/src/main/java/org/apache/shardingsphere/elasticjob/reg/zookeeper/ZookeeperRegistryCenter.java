@@ -549,6 +549,8 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
                     state = State.CONNECTED;
                     break;
                 case LOST:
+                    state = State.LOST;
+                    break;
                 case SUSPENDED:
                     state = State.UNAVAILABLE;
                     break;

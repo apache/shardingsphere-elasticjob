@@ -197,6 +197,15 @@ public final class JobRegistry {
     }
     
     /**
+     * Mark registry center session of the job as lost, which also marks its connection as unavailable.
+     *
+     * @param jobName job name
+     */
+    public void markRegistryCenterSessionLost(final String jobName) {
+        regCenterConnectionStateMap.computeIfAbsent(jobName, key -> new RegistryCenterConnectionState()).loseSession();
+    }
+    
+    /**
      * Mark registry center connection of the job as reconnected.
      *
      * @param jobName job name
@@ -217,6 +226,32 @@ public final class JobRegistry {
     public OptionalLong findAvailableRegistryCenterConnectionVersion(final String jobName) {
         RegistryCenterConnectionState state = regCenterConnectionStateMap.get(jobName);
         return null == state ? OptionalLong.of(0L) : state.findAvailableVersion();
+    }
+    
+    /**
+     * Find version of the registry center session of the job, while its connection is available.
+     *
+     * <p>The version changes only when the session of the registry center is lost, so finding the same version twice means the ephemeral nodes of the job
+     * instance have been there in between, even if the connection has been interrupted.</p>
+     *
+     * @param jobName job name
+     * @return version of the registry center session, or empty if the registry center connection is unavailable
+     */
+    public OptionalLong findAvailableRegistryCenterSessionVersion(final String jobName) {
+        RegistryCenterConnectionState state = regCenterConnectionStateMap.get(jobName);
+        return null == state ? OptionalLong.of(0L) : state.findAvailableSessionVersion();
+    }
+    
+    /**
+     * Judge whether the registry center connection of the job is interrupted, while the session of the version is not lost.
+     *
+     * @param jobName job name
+     * @param sessionVersion version of the registry center session
+     * @return whether the connection is interrupted and the session may still be kept
+     */
+    public boolean isRegistryCenterConnectionInterrupted(final String jobName, final long sessionVersion) {
+        RegistryCenterConnectionState state = regCenterConnectionStateMap.get(jobName);
+        return null != state && state.isInterrupted(sessionVersion);
     }
     
     /**
@@ -250,6 +285,21 @@ public final class JobRegistry {
         private long version;
         
         private boolean available = true;
+        
+        private long sessionVersion;
+        
+        synchronized boolean isInterrupted(final long expectedSessionVersion) {
+            return !available && expectedSessionVersion == sessionVersion;
+        }
+        
+        synchronized void loseSession() {
+            sessionVersion++;
+            change(false);
+        }
+        
+        synchronized OptionalLong findAvailableSessionVersion() {
+            return available ? OptionalLong.of(sessionVersion) : OptionalLong.empty();
+        }
         
         synchronized void change(final boolean available) {
             version++;

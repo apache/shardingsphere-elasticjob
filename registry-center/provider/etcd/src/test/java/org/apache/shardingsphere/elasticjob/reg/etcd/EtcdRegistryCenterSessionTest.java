@@ -182,8 +182,8 @@ class EtcdRegistryCenterSessionTest {
         registryCenter.addConnectionStateChangedEventListener("/second", secondListener);
         keepAliveObserver(1L).onCompleted();
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> 2 == firstListener.getStates().size() && 2 == secondListener.getStates().size());
-        assertThat(firstListener.getStates(), is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
-        assertThat(secondListener.getStates(), is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        assertThat(firstListener.getStates(), is(Arrays.asList(State.LOST, State.RECONNECTED)));
+        assertThat(secondListener.getStates(), is(Arrays.asList(State.LOST, State.RECONNECTED)));
         assertThat(firstListener.getRegistryCenters(), is(Arrays.<CoordinatorRegistryCenter>asList(registryCenter, registryCenter)));
         stubPut();
         registryCenter.persistEphemeral(KEY, "value");
@@ -221,7 +221,7 @@ class EtcdRegistryCenterSessionTest {
         registryCenter.addConnectionStateChangedEventListener("/job", listener);
         keepAliveObserver(1L).onCompleted();
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> 2 == listener.getStates().size());
-        assertThat(listener.getStates(), is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        assertThat(listener.getStates(), is(Arrays.asList(State.LOST, State.RECONNECTED)));
     }
     
     @Test

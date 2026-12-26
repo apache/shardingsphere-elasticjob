@@ -30,6 +30,7 @@ import java.util.stream.Collectors;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionEnvironmentException;
+import org.apache.shardingsphere.elasticjob.kernel.infra.util.BlockUtils;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.context.TaskContext;
 import org.apache.shardingsphere.elasticjob.kernel.internal.context.TaskContext.MetaInfo;
@@ -37,6 +38,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.Dependenc
 import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerStatus;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ItemFence;
@@ -282,7 +284,20 @@ abstract class AbstractJobFacade implements JobFacade {
     
     @Override
     public void rearmFailoverItemIfOwned(final int item, final String jobInstanceId) {
-        failoverService.rearmFailoverItemIfOwned(item, jobInstanceId);
+        // The hand back waits for the leader latch, which cannot be acquired while the connection is lost, and a graceful shutdown waits for the running execution.
+        // So the connection is waited for here, where a shutdown ends the wait, and the sharding item is left to the instances which see this one leave.
+        while (!Thread.currentThread().isInterrupted() && !isShutdownStarted() && !isRegistryCenterAvailable()) {
+            BlockUtils.waitingShortTime();
+        }
+        if (isRegistryCenterAvailable()) {
+            failoverService.rearmFailoverItemIfOwned(item, jobInstanceId);
+        } else {
+            log.warn("The failover of sharding item {} of job '{}' is not handed back, as the registry center is unavailable and the job is shutting down.", item, jobName);
+        }
+    }
+    
+    private boolean isRegistryCenterAvailable() {
+        return JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName).isPresent();
     }
     
     /**
@@ -437,7 +452,7 @@ abstract class AbstractJobFacade implements JobFacade {
      */
     @Override
     public long getRegistryCenterConnectionVersion() {
-        OptionalLong result = JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName);
+        OptionalLong result = JobRegistry.getInstance().findAvailableRegistryCenterSessionVersion(jobName);
         return result.isPresent() ? result.getAsLong() : UNAVAILABLE_CONNECTION_VERSION;
     }
     
@@ -457,7 +472,12 @@ abstract class AbstractJobFacade implements JobFacade {
      */
     @Override
     public boolean isExecutionFenced(final long connectionVersion, final int shardingItem, final long fencingToken) {
-        if (UNAVAILABLE_CONNECTION_VERSION == connectionVersion || connectionVersion != getRegistryCenterConnectionVersion()) {
+        if (UNAVAILABLE_CONNECTION_VERSION == connectionVersion) {
+            return true;
+        }
+        // A sharding item whose turn comes while the connection is interrupted waits for it, as nothing can take the item over before the session is lost.
+        awaitRegistryCenterReconnection(connectionVersion);
+        if (connectionVersion != getRegistryCenterConnectionVersion()) {
             return true;
         }
         JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
@@ -469,6 +489,22 @@ abstract class AbstractJobFacade implements JobFacade {
         boolean fenced = fence.getFencingToken() > fencingToken || !isHeldBy(shardingItem, fence, jobInstance.getJobInstanceId(), jobInstance.getServerIp());
         // The connection may change while the fence is read, so the version is checked again after it, and a change in between fences the execution as well.
         return fenced || connectionVersion != getRegistryCenterConnectionVersion();
+    }
+    
+    @Override
+    public boolean awaitRegistryCenterReconnection(final long connectionVersion) {
+        boolean result = false;
+        while (!Thread.currentThread().isInterrupted() && JobRegistry.getInstance().isRegistryCenterConnectionInterrupted(jobName, connectionVersion) && !isShutdownStarted()) {
+            result = true;
+            BlockUtils.waitingShortTime();
+        }
+        return result;
+    }
+    
+    // A graceful shutdown, such as the one when the JVM exits, waits for the running execution, so the execution must not wait for a reconnection which may never come.
+    private boolean isShutdownStarted() {
+        JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
+        return null != jobScheduleController && jobScheduleController.isShutdownStarted();
     }
     
     /**

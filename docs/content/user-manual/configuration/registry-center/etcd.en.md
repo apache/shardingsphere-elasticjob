@@ -67,8 +67,8 @@ HTTP/2 authority header, used for some special network environment configuration
 - `close()` revokes the session lease, so the ephemeral nodes disappear immediately instead of after the session timeout.
 - If the process dies, etcd removes the ephemeral nodes of the session after the session timeout.
 - If the registry center cannot reach etcd for longer than the session timeout, the session lease expires and etcd removes the ephemeral nodes of the session.
-  The registry center notifies its connection state listeners of `UNAVAILABLE`, then grants a new session lease, retrying until etcd is reachable, and notifies `RECONNECTED`.
-  ElasticJob pauses the jobs of the instance on `UNAVAILABLE`, and registers the instance again and resumes the jobs on `RECONNECTED`.
+  The registry center notifies its connection state listeners of `LOST`, then grants a new session lease, retrying until etcd is reachable, and notifies `RECONNECTED`.
+  ElasticJob pauses the jobs of the instance and interrupts their running sharding items on `LOST`, and registers the instance again and resumes the jobs on `RECONNECTED`.
 - A leader latch, which is used by the leader election, the failover and the distributed-once job listeners, is held by a lease of its own with the same TTL.
   The lease is renewed while the latch is held, so the latch is not released while a task takes longer than the session timeout.
 

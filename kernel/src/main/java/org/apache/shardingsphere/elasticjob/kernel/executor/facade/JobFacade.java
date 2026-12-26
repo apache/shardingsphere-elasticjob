@@ -202,6 +202,14 @@ public interface JobFacade {
     long getRegistryCenterConnectionVersion();
     
     /**
+     * Wait while the registry center connection is interrupted and its session is not lost.
+     *
+     * @param connectionVersion version of the registry center connection which was available before the interruption
+     * @return whether it has waited
+     */
+    boolean awaitRegistryCenterReconnection(long connectionVersion);
+    
+    /**
      * Judge whether an execution of a sharding item is fenced, so that the sharding item must not run.
      *
      * <p>

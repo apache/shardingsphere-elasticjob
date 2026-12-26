@@ -180,7 +180,7 @@ class EtcdRegistryCenterIntegrationTest {
         registryCenter.addConnectionStateChangedEventListener("/restore", listener);
         registryCenter.persistEphemeral("/restore/node", "before");
         revokeLeaseOf(registryCenter, "/restore/node");
-        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.UNAVAILABLE, State.RECONNECTED).equals(listener.getStates()));
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.LOST, State.RECONNECTED).equals(listener.getStates()));
         registryCenter.persistEphemeral("/restore/node", "after");
         registryCenter.persistEphemeral("/restore/node", "again");
         assertTypesOf(events, "/restore/node", Arrays.asList(Type.ADDED, Type.DELETED, Type.ADDED, Type.UPDATED));
@@ -222,12 +222,12 @@ class EtcdRegistryCenterIntegrationTest {
         registryCenter.addConnectionStateChangedEventListener("/recover", listener);
         registryCenter.persistEphemeral("/recover/ephemeral", "before");
         revokeLeaseOf(registryCenter, "/recover/ephemeral");
-        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.UNAVAILABLE, State.RECONNECTED).equals(listener.getStates()));
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.LOST, State.RECONNECTED).equals(listener.getStates()));
         assertThat(registryCenter.getDirectly("/recover/ephemeral"), is(nullValue()));
         registryCenter.persistEphemeral("/recover/ephemeral", "after");
         Awaitility.await().during(SESSION_TIMEOUT_MILLISECONDS + 1500L, TimeUnit.MILLISECONDS).atMost(3L * SESSION_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS)
                 .pollInterval(500L, TimeUnit.MILLISECONDS).until(() -> "after".equals(registryCenter.getDirectly("/recover/ephemeral")));
-        assertThat(listener.getStates(), is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        assertThat(listener.getStates(), is(Arrays.asList(State.LOST, State.RECONNECTED)));
     }
     
     @Test
@@ -240,7 +240,7 @@ class EtcdRegistryCenterIntegrationTest {
         // Let the first renewal of the lease pass
         Awaitility.await().pollDelay(2L, TimeUnit.SECONDS).until(() -> true);
         revokeLeaseOf(registryCenter, "/revoke/ephemeral");
-        Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.UNAVAILABLE, State.RECONNECTED).equals(listener.getStates()));
+        Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.LOST, State.RECONNECTED).equals(listener.getStates()));
     }
     
     @Test
@@ -252,12 +252,12 @@ class EtcdRegistryCenterIntegrationTest {
         String containerId = etcdContainer.getContainerId();
         etcdContainer.getDockerClient().pauseContainerCmd(containerId).exec();
         try {
-            Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> listener.getStates().contains(State.UNAVAILABLE));
-            assertThat(listener.getStates(), is(Arrays.asList(State.UNAVAILABLE)));
+            Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> listener.getStates().contains(State.LOST));
+            assertThat(listener.getStates(), is(Arrays.asList(State.LOST)));
         } finally {
             etcdContainer.getDockerClient().unpauseContainerCmd(containerId).exec();
         }
-        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.UNAVAILABLE, State.RECONNECTED).equals(listener.getStates()));
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.LOST, State.RECONNECTED).equals(listener.getStates()));
         assertThat(registryCenter.getDirectly("/partition/ephemeral"), is(nullValue()));
         registryCenter.persistEphemeral("/partition/ephemeral", "after");
         assertThat(registryCenter.getDirectly("/partition/ephemeral"), is("after"));

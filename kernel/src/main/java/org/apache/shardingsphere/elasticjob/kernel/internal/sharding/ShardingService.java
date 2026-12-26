@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 
 import com.google.common.base.Splitter;
 import com.google.common.base.Strings;
+import com.google.common.collect.Lists;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
@@ -61,6 +62,9 @@ import java.util.stream.IntStream;
  */
 @Slf4j
 public final class ShardingService {
+    
+    // ZooKeeper limits the size of a transaction. An even number keeps the instance node and the fence marker of a sharding item in one transaction.
+    private static final int SHARDING_RESULT_TRANSACTION_SIZE = 2000;
     
     private static final int MAX_FENCING_TOKEN_CAS_ATTEMPTS = 100;
     
@@ -320,7 +324,8 @@ public final class ShardingService {
         // removed before the necessary flag is removed with the sharding result, so that an instance which sees no resharding reads no stale rotation.
         jobNodeStorage.removeJobNodeIfExisted(ShardingNode.NEXT_JOB_INSTANCE_IP);
         resetShardingInfo(shardingTotalCount);
-        if (!jobNodeStorage.executeInTransactionStrict(getShardingResultTransactionOperations(shardingResults, result))) {
+        // The sharding flag is removed by the last transaction, so that no instance reads the sharding result before all of it is written.
+        if (!Lists.partition(getShardingResultTransactionOperations(shardingResults, result), SHARDING_RESULT_TRANSACTION_SIZE).stream().allMatch(jobNodeStorage::executeInTransactionStrict)) {
             log.error("Job '{}' sharding transaction failed due to a registry center exception; clearing PROCESSING flag to avoid indefinite blocking of other instances.", jobName);
             setReshardingFlagDirectly();
             return null;

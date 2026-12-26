@@ -103,6 +103,9 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     // Unknown until the first check.
     private Boolean connected;
     
+    // Since when the connection has been unavailable, until the loss of the session is reported.
+    private Long unavailableSince;
+    
     private volatile boolean closed;
     
     public NacosRegistryCenter(final NacosConfiguration nacosConfig) {
@@ -546,12 +549,18 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
             if (!"UP".equals(configService.getServerStatus()) || !"UP".equals(namingService.getServerStatus())) {
                 if (Boolean.TRUE.equals(connected)) {
                     fireConnectionStateChanged(State.UNAVAILABLE);
+                    unavailableSince = System.currentTimeMillis();
+                } else if (null != unavailableSince && System.currentTimeMillis() - unavailableSince >= nacosConfig.getSessionTimeoutMilliseconds()) {
+                    // The others may remove the ephemeral nodes of a session which has been missing for the session timeout, so the session counts as lost by then.
+                    unavailableSince = null;
+                    fireConnectionStateChanged(State.LOST);
                 }
                 connected = false;
                 // The others may need as long as this client to connect again.
                 sessions.forgetMissingSessions();
                 return;
             }
+            unavailableSince = null;
             if (Boolean.FALSE.equals(connected)) {
                 connected = true;
                 fireConnectionStateChanged(State.RECONNECTED);
@@ -579,7 +588,7 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         log.warn("Elastic job: the nacos session expired, others removed its ephemeral nodes.");
         sessions.renew();
         // The jobs register their instances again, as after a ZooKeeper session expired.
-        fireConnectionStateChanged(State.UNAVAILABLE);
+        fireConnectionStateChanged(State.LOST);
         fireConnectionStateChanged(State.RECONNECTED);
         return true;
     }

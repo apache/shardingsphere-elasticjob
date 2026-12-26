@@ -181,7 +181,9 @@ ElasticJob keeps the tokens with the data of the job in the registry center. Aft
 
 ElasticJob checks the token before it starts an execution. It cannot stop an execution which is already running. Such an execution can still write after another instance has taken over its sharding item.
 
-When an instance loses its connection to the registry center, ElasticJob pauses the job and interrupts the sharding items which are running on that instance, as another instance may take them over once the session of the instance has expired. A job which ignores the interruption keeps running, see [Execution Timeout](#execution-timeout).
+While an instance has lost its connection to the registry center, ElasticJob pauses the job. The sharding items which are running on that instance keep running. The ones which have not started wait for the connection, and then run only if they are still assigned to the instance. They are not run if the job is shut down while they wait.
+
+Once the session of the instance is lost, another instance may take its sharding items over, so ElasticJob interrupts the running ones and does not start the waiting ones. The instance can learn of the loss later than the other instances do. A job which ignores the interruption keeps running, see [Execution Timeout](#execution-timeout).
 
 So the downstream system must do the check itself. ElasticJob cannot do it for you.
 

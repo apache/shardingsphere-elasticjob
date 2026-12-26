@@ -81,6 +81,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -525,6 +526,19 @@ class JobScheduleControllerTest {
         ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
         jobScheduleController.shutdown();
         verify(scheduler).shutdown(false);
+    }
+    
+    @Test
+    void assertShutdownIsStartedBeforeSchedulerShutsDown() throws SchedulerException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        AtomicBoolean startedBeforeSchedulerShutdown = new AtomicBoolean();
+        doAnswer(invocation -> {
+            startedBeforeSchedulerShutdown.set(jobScheduleController.isShutdownStarted());
+            return null;
+        }).when(scheduler).shutdown(true);
+        assertFalse(jobScheduleController.isShutdownStarted());
+        jobScheduleController.shutdown(true);
+        assertTrue(startedBeforeSchedulerShutdown.get());
     }
     
     @Test

@@ -38,6 +38,7 @@ import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobMisfireEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobShardingEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStateEvent;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ItemFence;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
@@ -45,6 +46,7 @@ import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobEvent;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
@@ -67,6 +69,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.doThrow;
@@ -133,6 +136,18 @@ class ShardingJobFacadeTest {
     void assertIsExecutionFencedWhenConnectionVersionIsChanged() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
         long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
+        JobRegistry.getInstance().markRegistryCenterSessionLost("test_job");
+        assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 0L));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertIsExecutionFencedWithoutWaitingForReconnectionWhenShutdownHasStarted() {
+        JobScheduleController jobScheduleController = mock(JobScheduleController.class);
+        when(jobScheduleController.isShutdownStarted()).thenReturn(true);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
         assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 0L));
         JobRegistry.getInstance().shutdown("test_job");
@@ -171,8 +186,8 @@ class ShardingJobFacadeTest {
         long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
         when(shardingService.getItemFence(0)).thenReturn(new ItemFence(0L, "127.0.0.1@-@0"));
         when(shardingService.getItemFence(0)).thenAnswer(invocation -> {
-            // The connection is reconnected after the owner has been read, so the execution is fenced all the same.
-            JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+            // The session is lost after the owner has been read, so the execution is fenced all the same.
+            JobRegistry.getInstance().markRegistryCenterSessionLost("test_job");
             return new ItemFence(0L, "127.0.0.1@-@0");
         });
         assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 0L));
@@ -275,6 +290,33 @@ class ShardingJobFacadeTest {
     void assertRearmFailoverItemIfOwned() {
         shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
         verify(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertRearmFailoverItemIfOwnedIsSkippedWhenShutdownStartsWhileConnectionIsLost() {
+        JobScheduleController jobScheduleController = mock(JobScheduleController.class);
+        when(jobScheduleController.isShutdownStarted()).thenReturn(true);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        verify(failoverService, never()).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertRearmFailoverItemIfOwnedWaitsForConnection() throws InterruptedException {
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        Thread handBack = new Thread(() -> shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0"));
+        handBack.start();
+        handBack.join(300L);
+        assertTrue(handBack.isAlive());
+        verify(failoverService, never()).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+        handBack.join();
+        verify(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test

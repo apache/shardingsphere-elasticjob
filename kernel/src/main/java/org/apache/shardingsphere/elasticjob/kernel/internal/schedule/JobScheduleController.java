@@ -59,6 +59,8 @@ public final class JobScheduleController {
     
     private boolean scheduled;
     
+    private volatile boolean shutdownStarted;
+    
     /**
      * Schedule job.
      * 
@@ -365,6 +367,7 @@ public final class JobScheduleController {
      * @param isCleanShutdown if wait jobs complete
      */
     public synchronized void shutdown(final boolean isCleanShutdown) {
+        shutdownStarted = true;
         try {
             if (!scheduler.isShutdown()) {
                 scheduler.shutdown(isCleanShutdown);
@@ -372,5 +375,14 @@ public final class JobScheduleController {
         } catch (final SchedulerException ex) {
             throw new JobSystemException(ex);
         }
+    }
+    
+    /**
+     * Judge whether the shutdown of the scheduler has started. It does not lock, as a graceful shutdown holds the lock while it waits for the running execution.
+     *
+     * @return whether the shutdown has started
+     */
+    public boolean isShutdownStarted() {
+        return shutdownStarted;
     }
 }

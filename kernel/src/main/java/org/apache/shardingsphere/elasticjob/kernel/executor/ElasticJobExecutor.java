@@ -215,6 +215,12 @@ public final class ElasticJobExecutor {
             // the next run of the job, which starts them after the thread has returned.
             ShardingContexts misfiredContexts = shardingContexts;
             while (!isShuttingDown() && findKeptItems().isEmpty() && jobFacade.isExecuteMisfired(misfiredContexts.getShardingItemParameters().keySet())) {
+                // A misfired execution is fenced by the connection of the time it starts, as the connection may have been lost and re-established since the run began.
+                // The misfire flag is left while the connection is unavailable.
+                long misfireConnectionVersion = jobFacade.getRegistryCenterConnectionVersion();
+                if (JobFacade.UNAVAILABLE_CONNECTION_VERSION == misfireConnectionVersion) {
+                    break;
+                }
                 jobFacade.clearMisfire(misfiredContexts.getShardingItemParameters().keySet());
                 // The sharding items of a dependent job are checked again, as another instance may have consumed their rounds meanwhile, so that a round is not
                 // completed twice.
@@ -223,7 +229,7 @@ public final class ElasticJobExecutor {
                 }
                 // A misfired execution carries the fencing tokens of the time it starts, as the sharding items may have been assigned again since the trigger.
                 misfiredContexts.setFencingTokens(jobFacade.getFencingTokens(misfiredContexts.getShardingItemParameters().keySet()));
-                executeItems(jobConfig, misfiredContexts, ExecutionSource.MISFIRE, connectionVersion, localJobInstanceId, runCompleted);
+                executeItems(jobConfig, misfiredContexts, ExecutionSource.MISFIRE, misfireConnectionVersion, localJobInstanceId, runCompleted);
             }
             // CHECKSTYLE:OFF
         } catch (final RuntimeException | Error cause) {
@@ -313,7 +319,10 @@ public final class ElasticJobExecutor {
         long interruptionsBeforeRun = connectionLossInterruptions.get();
         // The run is registered as begun only while the connection is the one the execution began with. The running nodes are written as each sharding item starts,
         // and the sharding item is fenced once the connection has changed.
-        if (isConnectionUnchangedSince(connectionVersion)) {
+        // A run which begins while the connection is interrupted waits for it, so that the job is marked as running and its running nodes are not cleared on reconnection.
+        boolean shutDownWhileWaiting = jobFacade.awaitRegistryCenterReconnection(connectionVersion) && isShuttingDown();
+        // The wait also ends when the job is shut down, which must not register the run as begun.
+        if (!shutDownWhileWaiting && isConnectionUnchangedSince(connectionVersion)) {
             jobFacade.registerJobBegin(shardingContexts);
             registerRunningNodesAtBegin(jobConfig, shardingContexts, jobInstanceId);
         }

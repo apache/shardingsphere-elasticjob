@@ -172,7 +172,7 @@ class EtcdSessionTest {
         stubKeepAlive(2L);
         session.start();
         keepAliveObserver(1L).onCompleted();
-        awaitEvents("UNAVAILABLE@grant1", "RECONNECTED@grant2");
+        awaitEvents("LOST@grant1", "RECONNECTED@grant2");
         assertThat(session.getLeaseId(), is(2L));
         InOrder inOrder = inOrder(keepAliveClients.get(1L), leaseClient);
         inOrder.verify(keepAliveClients.get(1L)).close();
@@ -191,7 +191,7 @@ class EtcdSessionTest {
         when(leaseClient.revoke(1L)).thenReturn(failedFuture(new StatusRuntimeException(Status.NOT_FOUND.withDescription("etcdserver: requested lease not found"))));
         session.start();
         keepAliveObserver(1L).onError(new StatusRuntimeException(Status.NOT_FOUND.withDescription("etcdserver: requested lease not found")));
-        awaitEvents("UNAVAILABLE@grant1", "RECONNECTED@grant2");
+        awaitEvents("LOST@grant1", "RECONNECTED@grant2");
         assertThat(session.getLeaseId(), is(2L));
     }
     
@@ -205,7 +205,7 @@ class EtcdSessionTest {
         when(leaseClient.timeToLive(eq(1L), any())).thenReturn(CompletableFuture.completedFuture(unknownLeaseResponse));
         lenient().when(leaseClient.timeToLive(eq(2L), any())).thenReturn(CompletableFuture.completedFuture(aliveLeaseResponse));
         session.start();
-        awaitEvents("UNAVAILABLE@grant1", "RECONNECTED@grant2");
+        awaitEvents("LOST@grant1", "RECONNECTED@grant2");
         assertThat(session.getLeaseId(), is(2L));
     }
     
@@ -231,7 +231,7 @@ class EtcdSessionTest {
         stubKeepAlive(2L);
         session.start();
         keepAliveObserver(1L).onCompleted();
-        awaitEvents("UNAVAILABLE@grant1", "RECONNECTED@grant4");
+        awaitEvents("LOST@grant1", "RECONNECTED@grant4");
         verify(leaseClient, times(4)).grant(TTL_SECONDS, TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS);
         assertThat(session.getLeaseId(), is(2L));
     }
@@ -243,7 +243,7 @@ class EtcdSessionTest {
         session.start();
         keepAliveObserver(1L).onCompleted();
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> 4 <= grantCount.get());
-        assertThat(events, is(Arrays.asList("UNAVAILABLE@grant1")));
+        assertThat(events, is(Arrays.asList("LOST@grant1")));
         assertThat(session.getLeaseId(), is(1L));
     }
     
@@ -255,7 +255,7 @@ class EtcdSessionTest {
         session.start();
         StreamObserver<LeaseKeepAliveResponse> replacedObserver = keepAliveObserver(1L);
         replacedObserver.onCompleted();
-        awaitEvents("UNAVAILABLE@grant1", "RECONNECTED@grant2");
+        awaitEvents("LOST@grant1", "RECONNECTED@grant2");
         replacedObserver.onCompleted();
         replacedObserver.onError(new StatusRuntimeException(Status.NOT_FOUND));
         Awaitility.await().during(300L, TimeUnit.MILLISECONDS).atMost(5L, TimeUnit.SECONDS).until(() -> 2 == events.size());
@@ -273,7 +273,7 @@ class EtcdSessionTest {
         lostObserver.onCompleted();
         lostObserver.onError(new StatusRuntimeException(Status.NOT_FOUND));
         lostObserver.onCompleted();
-        awaitEvents("UNAVAILABLE@grant1", "RECONNECTED@grant2");
+        awaitEvents("LOST@grant1", "RECONNECTED@grant2");
         Awaitility.await().during(300L, TimeUnit.MILLISECONDS).atMost(5L, TimeUnit.SECONDS).until(() -> 2 == events.size());
         verify(leaseClient, times(2)).grant(TTL_SECONDS, TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS);
         verify(leaseClient, times(1)).revoke(1L);
@@ -287,9 +287,9 @@ class EtcdSessionTest {
         stubKeepAlive(3L);
         session.start();
         keepAliveObserver(1L).onCompleted();
-        awaitEvents("UNAVAILABLE@grant1", "RECONNECTED@grant2");
+        awaitEvents("LOST@grant1", "RECONNECTED@grant2");
         keepAliveObserver(2L).onCompleted();
-        awaitEvents("UNAVAILABLE@grant1", "RECONNECTED@grant2", "UNAVAILABLE@grant2", "RECONNECTED@grant3");
+        awaitEvents("LOST@grant1", "RECONNECTED@grant2", "LOST@grant2", "RECONNECTED@grant3");
         assertThat(session.getLeaseId(), is(3L));
         verify(leaseClient).revoke(2L);
     }
@@ -308,7 +308,7 @@ class EtcdSessionTest {
             failingSession.start();
             keepAliveObserver(1L).onCompleted();
             Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> 2 == states.size());
-            assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+            assertThat(states, is(Arrays.asList(State.LOST, State.RECONNECTED)));
             assertThat(failingSession.getLeaseId(), is(2L));
         } finally {
             failingSession.close();
@@ -327,7 +327,7 @@ class EtcdSessionTest {
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> !sessionThread.isAlive());
         int grantsAfterClose = grantCount.get();
         Awaitility.await().during(200L, TimeUnit.MILLISECONDS).atMost(5L, TimeUnit.SECONDS).until(() -> grantsAfterClose == grantCount.get());
-        assertThat(events, is(Arrays.asList("UNAVAILABLE@grant1")));
+        assertThat(events, is(Arrays.asList("LOST@grant1")));
     }
     
     @Test

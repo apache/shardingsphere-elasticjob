@@ -329,7 +329,7 @@ class NacosRegistryCenterTest {
         });
         expire(paused, pausedNamingClient, "/job/instances/paused");
         assertTrue(paused.isExisted("/job/instances/paused"));
-        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        assertThat(states, is(Arrays.asList(State.LOST, State.RECONNECTED)));
         paused.checkSession();
         assertThat(states.size(), is(2));
         registryCenter.checkSession();
@@ -346,7 +346,7 @@ class NacosRegistryCenterTest {
         paused.addConnectionStateChangedEventListener("/job", (registryCenter, state) -> states.add(state));
         expire(paused, pausedNamingClient, "/job/instances/paused");
         paused.checkSession();
-        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        assertThat(states, is(Arrays.asList(State.LOST, State.RECONNECTED)));
         assertFalse(paused.isExisted("/job/instances/paused"));
     }
     
@@ -359,7 +359,7 @@ class NacosRegistryCenterTest {
         expire(paused, pausedNamingClient, "/job/instances/paused");
         server.setRejectingRegistrations(true);
         paused.checkSession();
-        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        assertThat(states, is(Arrays.asList(State.LOST, State.RECONNECTED)));
     }
     
     @Test
@@ -593,15 +593,35 @@ class NacosRegistryCenterTest {
     
     @Test
     void assertReportConnectionState() {
+        // The session timeout does not elapse between the checks of this test.
+        NacosConfiguration config = new NacosConfiguration("nacos://127.0.0.1:8848", GROUP);
+        config.setSessionTimeoutMilliseconds(60000L);
+        NacosRegistryCenter patient = new NacosRegistryCenter(config, server.createClient(), server.createNamingClient());
+        registryCenters.add(patient);
         List<State> states = new LinkedList<>();
-        registryCenter.addConnectionStateChangedEventListener("/job", (registryCenter, state) -> states.add(state));
+        patient.addConnectionStateChangedEventListener("/job", (center, state) -> states.add(state));
+        patient.checkSession();
+        server.setAvailable(false);
+        patient.checkSession();
+        patient.checkSession();
+        server.setAvailable(true);
+        patient.checkSession();
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+    }
+    
+    @Test
+    void assertReportSessionLossOnceWhenServerCannotBeReachedForSessionTimeout() throws InterruptedException {
+        List<State> states = new LinkedList<>();
+        registryCenter.addConnectionStateChangedEventListener("/job", (center, state) -> states.add(state));
         registryCenter.checkSession();
         server.setAvailable(false);
+        registryCenter.checkSession();
+        Thread.sleep(SESSION_TIMEOUT_MILLISECONDS);
         registryCenter.checkSession();
         registryCenter.checkSession();
         server.setAvailable(true);
         registryCenter.checkSession();
-        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.LOST, State.RECONNECTED)));
     }
     
     @Test

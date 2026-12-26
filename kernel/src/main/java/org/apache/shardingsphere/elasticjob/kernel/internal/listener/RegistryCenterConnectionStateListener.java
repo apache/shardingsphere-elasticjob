@@ -77,15 +77,19 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         if (State.UNAVAILABLE == newState) {
             JobRegistry.getInstance().markRegistryCenterUnavailable(jobName);
             jobScheduleController.pauseJob();
-            // The sharding items executing on this instance are interrupted, as they may be taken over by others once the registry center session is lost.
+        } else if (State.LOST == newState) {
+            JobRegistry.getInstance().markRegistryCenterSessionLost(jobName);
+            jobScheduleController.pauseJob();
+            // The sharding items executing on this instance are interrupted, as others may take them over now that the registry center session is lost.
             jobScheduleController.interruptRunningItems();
         } else if (State.RECONNECTED == newState) {
-            JobRegistry.getInstance().markRegistryCenterReconnected(jobName);
             instanceService.persistOnline();
             restoreServerNode();
             try {
                 clearRunningInfoOfIdleJob();
             } finally {
+                // Marked after the running info is cleared, so that a run which waits for the reconnection writes its running nodes after that.
+                JobRegistry.getInstance().markRegistryCenterReconnected(jobName);
                 // The job is resumed even if the registry center fails the clearing, or the job would stay paused.
                 jobScheduleController.resumeJob();
             }

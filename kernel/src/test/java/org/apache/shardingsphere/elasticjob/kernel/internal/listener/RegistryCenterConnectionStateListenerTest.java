@@ -113,9 +113,20 @@ class RegistryCenterConnectionStateListenerTest {
     void assertConnectionLostListenerWhenConnectionStateIsLost() {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
-        regCenterConnectionStateListener.onStateChanged(null, State.UNAVAILABLE);
+        regCenterConnectionStateListener.onStateChanged(null, State.LOST);
         verify(jobScheduleController).pauseJob();
         verify(jobScheduleController).interruptRunningItems();
+        assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertRunningItemsAreNotInterruptedWhenConnectionIsOnlyInterrupted() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        regCenterConnectionStateListener.onStateChanged(null, State.UNAVAILABLE);
+        verify(jobScheduleController).pauseJob();
+        verify(jobScheduleController, never()).interruptRunningItems();
         assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
         JobRegistry.getInstance().shutdown("test_job");
     }
