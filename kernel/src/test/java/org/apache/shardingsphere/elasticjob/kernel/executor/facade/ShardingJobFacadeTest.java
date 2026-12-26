@@ -443,6 +443,20 @@ class ShardingJobFacadeTest {
     }
     
     @Test
+    void assertGetShardingContextTakesNothingBackWithoutJobInstanceOrShardingItems() {
+        JobRegistry.getInstance().shutdown("test_job");
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(false).build());
+        when(shardingService.getLocalShardingItems()).thenReturn(Lists.newArrayList(0, 1), new ArrayList<>());
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 3, "", Collections.emptyMap());
+        when(executionContextService.getJobShardingContext(any())).thenReturn(shardingContexts);
+        assertThat(shardingJobFacade.getShardingContexts(), is(shardingContexts));
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", null, "127.0.0.1"));
+        assertThat(shardingJobFacade.getShardingContexts(), is(shardingContexts));
+        verify(shardingService, never()).takeBackShardingItems(any(), any());
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
     void assertRetainReadyShardingContextsKeepsFencingTokensOfReadyShardingItems() {
         Map<Integer, String> shardingItemParameters = new LinkedHashMap<>(2, 1);
         shardingItemParameters.put(0, "a");

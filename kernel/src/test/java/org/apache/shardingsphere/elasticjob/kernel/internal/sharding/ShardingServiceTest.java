@@ -540,6 +540,21 @@ class ShardingServiceTest {
     }
     
     @Test
+    void assertTakeBackShardingItemsSkipsShardingItemWhoseFenceIsWrittenMeanwhile() {
+        fences.put("sharding/0/fence", "3:127.0.0.2@-@0");
+        when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN)).thenReturn("3");
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/instance")).thenReturn("127.0.0.1@-@0");
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/instance/fenced")).thenReturn("3");
+        when(jobNodeStorage.getJobNodeDataDirectly("next-job-instance-ip")).thenReturn(null);
+        when(executionService.hasRunningItems(Collections.singletonList(0))).thenAnswer(invocation -> {
+            fences.put("sharding/0/fence", "4:127.0.0.3@-@0");
+            return false;
+        });
+        assertTrue(shardingService.takeBackShardingItems(Collections.singletonList(0), "127.0.0.1@-@0").isEmpty());
+        assertThat(fences.get("sharding/0/fence"), is("4:127.0.0.3@-@0"));
+    }
+    
+    @Test
     void assertIsNotAssignedWithoutFenceWhenFenceIsNotLeftBehind() {
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/instance/fenced")).thenReturn("1");
         assertFalse(shardingService.isAssignedWithoutFence(0, "127.0.0.1@-@0", "127.0.0.1"));
