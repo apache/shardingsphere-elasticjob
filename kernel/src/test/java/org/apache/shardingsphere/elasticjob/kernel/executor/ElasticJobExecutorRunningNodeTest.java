@@ -71,6 +71,7 @@ import java.util.stream.Collectors;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.hasItem;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -438,6 +439,41 @@ class ElasticJobExecutorRunningNodeTest {
         verify(jobFacade, never()).updateFailoverCompleteIfOwned(0, JOB_INSTANCE_ID);
         // The hand back waits for the registry center, which a thread with the interrupted flag set would not wait for.
         assertFalse(interruptedWhenHandingBack.get());
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertReturnedKeptFailoverItemWhoseHandBackFailsIsLogged() {
+        prepareShardingContexts(ExecutionType.FAILOVER, 0);
+        registerJobInstance();
+        ElasticJobExecutor executor = createExecutor(createJobConfiguration(true, true, 60_000L));
+        CountDownLatch taskReturned = new CountDownLatch(1);
+        replaceExecutorService(executor, new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>()) {
+            
+            @Override
+            protected void afterExecute(final Runnable task, final Throwable cause) {
+                taskReturned.countDown();
+            }
+        });
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            started.countDown();
+            Uninterruptibles.awaitUninterruptibly(released);
+            return null;
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
+        doThrow(new IllegalStateException()).when(jobFacade).rearmFailoverItemIfOwned(0, JOB_INSTANCE_ID);
+        List<String> warnings = collectWarnings(() -> assertDoesNotThrow(() -> {
+            try {
+                executeInterruptingThreadWhichWaitsForShardingItem(executor, started);
+                // The connection is lost while the thread of the kept sharding item is still executing it.
+                executor.interruptRunningItems();
+            } finally {
+                released.countDown();
+            }
+            assertTrue(taskReturned.await(30L, TimeUnit.SECONDS));
+        }));
+        assertThat(warnings, hasItem("Failed to hand back the failover of sharding item 0, which may be left behind."));
     }
     
     @Test
