@@ -357,9 +357,10 @@ public final class ElasticJobExecutor {
                         executorServiceReloader.getPoolSize(), executorServiceReloader.getWorkQueueSize(), rejectedTaskCount.get()));
             } finally {
                 // An interruption caused by the loss of the registry center connection is not restored, as it was meant for the sharding items, and the registry
-                // center calls which follow the job, such as the failover, need a thread which is not interrupted. Such an interruption is counted when it is made,
-                // so an interruption which is not counted, such as one from a shutdown of the job, is restored whatever the state of the connection is.
-                if (interrupted && interruptionsBeforeRun == connectionLossInterruptions.get()) {
+                // center calls which follow the job, such as the failover, need a thread which is not interrupted. Such an interruption is counted when it is made.
+                // The one of a shutdown of the job cannot be told apart from it by the flag, so the flag is restored once the job is shutting down, as well as when
+                // no interruption has been counted.
+                if (interrupted && (isShuttingDown() || interruptionsBeforeRun == connectionLossInterruptions.get())) {
                     Thread.currentThread().interrupt();
                 }
             }

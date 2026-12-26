@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.executor;
 
+import com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.JobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.executor.ClassedFooJobExecutor;
@@ -39,8 +40,10 @@ import org.mockito.quality.Strictness;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -219,6 +222,29 @@ class ElasticJobExecutorFencingTest {
         elasticJobExecutor.execute();
         verify(jobFacade, never()).rearmFailoverItemIfOwned(anyInt(), any());
         verify(jobFacade).registerJobCompleted(shardingContexts, jobInstanceId);
+    }
+    
+    @Test
+    void assertExecuteRestoresInterruptionOfShutdownAfterConnectionLossInterruptedTheRun() {
+        prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
+        AtomicBoolean interruptedByLoss = new AtomicBoolean();
+        doAnswer(invocation -> {
+            // The connection is lost, which interrupts the sharding item. It carries on, and then the shutdown of the job interrupts it.
+            Thread listener = new Thread(elasticJobExecutor::interruptRunningItems);
+            listener.start();
+            Uninterruptibles.joinUninterruptibly(listener);
+            interruptedByLoss.set(Thread.interrupted());
+            elasticJobExecutor.prepareShutdown();
+            Thread.currentThread().interrupt();
+            return null;
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
+        try {
+            elasticJobExecutor.execute();
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+        assertTrue(interruptedByLoss.get());
     }
     
     @Test
