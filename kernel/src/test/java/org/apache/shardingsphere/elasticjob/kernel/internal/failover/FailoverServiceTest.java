@@ -93,6 +93,16 @@ class FailoverServiceTest {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
     }
     
+    @Test
+    void assertFailoverIfNoneClaimedDoesNotTakeLeaderLatchWhenNoItemWaits() {
+        // Only the lack of a waiting item keeps the job instance from taking the latch: the job is not running, and it has no label.
+        JobRegistry.getInstance().setJobRunning("test_job", false);
+        lenient().when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 2).build());
+        when(jobNodeStorage.getJobNodeChildrenKeys("leader/failover/items")).thenReturn(Collections.emptyList());
+        failoverService.failoverIfNoneClaimed();
+        verify(jobNodeStorage, never()).executeInLeader(anyString(), any(LeaderExecutionCallback.class));
+    }
+    
     private void runLeaderCallbacksInline() {
         doAnswer(invocation -> {
             invocation.<LeaderExecutionCallback>getArgument(1).execute();

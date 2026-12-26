@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.reg.etcd;
 
+import com.google.common.util.concurrent.Uninterruptibles;
 import io.etcd.jetcd.Lease;
 import io.etcd.jetcd.lease.LeaseGrantResponse;
 import io.etcd.jetcd.lease.LeaseKeepAliveResponse;
@@ -45,6 +46,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -99,6 +101,27 @@ class EtcdSessionTest {
     @AfterEach
     void tearDown() {
         session.close();
+    }
+    
+    @Test
+    void assertReconnectionIsReportedOnceWhenLeaseIsKeptAliveTwiceBeforeItIsReported() {
+        session.close();
+        CountDownLatch release = new CountDownLatch(1);
+        session = new EtcdSession(leaseClient, TTL_SECONDS, TIMEOUT_MILLISECONDS, RETRY_INTERVAL_MILLISECONDS, nanoClock::get, state -> {
+            record(state);
+            Uninterruptibles.awaitUninterruptibly(release, 10L, TimeUnit.SECONDS);
+        });
+        stubGrant(1L);
+        stubKeepAlive(1L);
+        session.start();
+        setClockMilliseconds(23000L);
+        awaitEvents("LOST@grant1");
+        StreamObserver<LeaseKeepAliveResponse> observer = keepAliveObserver(1L);
+        // The thread which reports is still busy with the loss, so both renewals are handled before either reconnection is reported.
+        observer.onNext(keepAliveResponse(TTL_SECONDS));
+        observer.onNext(keepAliveResponse(TTL_SECONDS));
+        release.countDown();
+        assertEventsStay("LOST@grant1", "RECONNECTED@grant1");
     }
     
     private void record(final State state) {

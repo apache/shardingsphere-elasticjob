@@ -365,6 +365,48 @@ class ShardingJobFacadeTest {
         assertTrue(waitEnded.await(5L, TimeUnit.SECONDS));
     }
     
+    @Test
+    @Timeout(10)
+    void assertAwaitRegistryCenterReconnectionWaitsWhileConnectionIsInterrupted() throws InterruptedException {
+        long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
+        assertFalse(shardingJobFacade.awaitRegistryCenterReconnection(connectionVersion));
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        AtomicBoolean waited = new AtomicBoolean();
+        Thread execution = new Thread(() -> waited.set(shardingJobFacade.awaitRegistryCenterReconnection(connectionVersion)));
+        execution.start();
+        execution.join(300L);
+        assertTrue(execution.isAlive());
+        JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+        execution.join();
+        assertTrue(waited.get());
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertRearmFailoverItemIfOwnedIsSkippedWhenItsThreadIsInterruptedWhileConnectionIsLost() {
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        Thread.currentThread().interrupt();
+        shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        assertTrue(Thread.interrupted());
+        verify(failoverService, never()).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+    }
+    
+    @Test
+    @Timeout(20)
+    void assertRearmFailoverItemIfOwnedWaitsForLeaderLatchWhileJobIsRegistered() {
+        JobRegistry.getInstance().registerJob("test_job", mock(JobScheduleController.class));
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        AtomicBoolean handedBack = new AtomicBoolean();
+        // Only the wait for a job which has left the registry is bounded, and this hand back takes longer than that bound.
+        doAnswer(invocation -> {
+            Thread.sleep(3500L);
+            handedBack.set(true);
+            return null;
+        }).when(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        assertTrue(handedBack.get());
+    }
+    
     private void registerJobShutDownWhen(final AtomicBoolean shutdownStarted) {
         JobScheduleController jobScheduleController = mock(JobScheduleController.class);
         when(jobScheduleController.isShutdownStarted()).thenAnswer(invocation -> shutdownStarted.get());

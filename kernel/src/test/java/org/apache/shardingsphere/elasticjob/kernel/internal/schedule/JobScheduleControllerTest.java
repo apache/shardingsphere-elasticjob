@@ -88,6 +88,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -468,6 +469,17 @@ class JobScheduleControllerTest {
         final AtomicInteger assignmentCount = new AtomicInteger();
         jobScheduleController.assignExecution(assignmentCount::incrementAndGet);
         assertThat(assignmentCount.get(), is(0));
+    }
+    
+    @Test
+    void assertScheduleJobDoesNothingOnceShutdownHasStarted() throws SchedulerException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        jobScheduleController.shutdown();
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
+        assertFalse(jobScheduleController.hasFireTimeLeft());
+        verify(scheduler).isShutdown();
+        verify(scheduler).shutdown(false);
+        verifyNoMoreInteractions(scheduler);
     }
     
     private JobDetail createBlockingJobDetail(final AtomicInteger executionCount, final CountDownLatch executionStartedLatch, final CountDownLatch executionReleaseLatch) {

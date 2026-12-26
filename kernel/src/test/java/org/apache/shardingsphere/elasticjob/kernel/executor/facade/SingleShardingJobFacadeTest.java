@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -38,6 +39,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionEnvironmentException;
@@ -372,6 +374,44 @@ class SingleShardingJobFacadeTest {
         when(instanceService.getAvailableJobInstances()).thenReturn(new ArrayList<>());
         singleShardingJobFacade.registerRunCompleted("192.168.1.3");
         verify(jobNodeStorage, never()).fillEphemeralJobNode(anyString(), anyString());
+    }
+    
+    @Test
+    void assertRotationKeepsFenceOfRunStartWhenReshardingAssignsNoItem() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("192.168.1.2@-@0", null, "192.168.1.2"));
+        assertRotationMovesOnFromFenceOfRunStartAfterResharding(Collections.emptyList(), "4:192.168.1.2@-@0");
+    }
+    
+    @Test
+    void assertRotationKeepsFenceOfRunStartWhenReshardingNamesAnotherInstance() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("192.168.1.2@-@0", null, "192.168.1.2"));
+        assertRotationMovesOnFromFenceOfRunStartAfterResharding(Collections.singletonList(0), "4:192.168.1.3@-@0");
+    }
+    
+    @Test
+    void assertRotationKeepsFenceOfRunStartWhenLocalJobInstanceHasLeftRegistry() {
+        // The registry of the jobs is static, so a job instance which another test has left in it is removed.
+        JobRegistry.getInstance().shutdown("test_job");
+        assertRotationMovesOnFromFenceOfRunStartAfterResharding(Collections.singletonList(0), "4:192.168.1.2@-@0");
+    }
+    
+    private void assertRotationMovesOnFromFenceOfRunStartAfterResharding(final List<Integer> shardingItems, final String fenceAfterResharding) {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
+        AtomicReference<String> fence = new AtomicReference<>("3:192.168.1.3@-@0");
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/fence")).thenAnswer(invocation -> fence.get());
+        when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("192.168.1.3@-@0", null, "192.168.1.3")));
+        when(shardingService.isNeedSharding()).thenReturn(true);
+        doAnswer(invocation -> {
+            fence.set(fenceAfterResharding);
+            return null;
+        }).when(shardingService).shardingIfNecessary();
+        when(shardingService.getLocalShardingItems()).thenReturn(new ArrayList<>(shardingItems));
+        when(executionContextService.getJobShardingContext(any())).thenReturn(new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap()));
+        singleShardingJobFacade.getShardingContexts();
+        when(shardingService.increaseFencingToken()).thenReturn(5L);
+        singleShardingJobFacade.registerRunCompleted("192.168.1.2");
+        verify(jobNodeStorage).compareAndSetJobNode("sharding/0/fence", "3:192.168.1.3@-@0", "5:192.168.1.3@-@0", false);
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     private void stubRotationFence() {

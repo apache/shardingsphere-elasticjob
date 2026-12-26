@@ -47,6 +47,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.never;
@@ -135,6 +136,21 @@ class ZookeeperRegistryCenterListenerTest {
         ConnectionStateListener curatorListener = addRecordingListener(states);
         curatorListener.stateChanged(client, ConnectionState.LOST);
         assertThat(states, is(Collections.singletonList(State.LOST)));
+    }
+    
+    @Test
+    void assertConnectedStateIsReported() {
+        List<State> states = new CopyOnWriteArrayList<>();
+        addRecordingListener(states).stateChanged(client, ConnectionState.CONNECTED);
+        assertThat(states, is(Collections.singletonList(State.CONNECTED)));
+    }
+    
+    @Test
+    void assertReadOnlyStateIsRejected() {
+        List<State> states = new CopyOnWriteArrayList<>();
+        ConnectionStateListener curatorListener = addRecordingListener(states);
+        assertThrows(IllegalStateException.class, () -> curatorListener.stateChanged(client, ConnectionState.READ_ONLY));
+        assertThat(states, is(Collections.emptyList()));
     }
     
     private ConnectionStateListener addRecordingListener(final List<State> states) {

@@ -805,6 +805,25 @@ class FailoverListenerManagerTest {
         verify(failoverService, never()).failoverIfNoneClaimed();
     }
     
+    @Test
+    void assertReleasedAndOfferedFailoverItemListenersIgnoreShutDownJob() {
+        lenient().when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        lenient().when(executionService.isRunningNodePath("/test_job/sharding/0/running")).thenReturn(true);
+        failoverListenerManager.new ReleasedRunningItemListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/sharding/0/running", "127.0.0.1@-@1"));
+        failoverListenerManager.new OfferedFailoverItemListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/leader/failover/items/0", "1"));
+        verify(failoverService, never()).failoverIfNoneClaimed();
+    }
+    
+    @Test
+    void assertReleasedAndOfferedFailoverItemListenersDoNothingWithoutFailover() {
+        registerJobWithFailover();
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(false).build());
+        when(executionService.isRunningNodePath("/test_job/sharding/0/running")).thenReturn(true);
+        failoverListenerManager.new ReleasedRunningItemListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/sharding/0/running", "127.0.0.1@-@1"));
+        failoverListenerManager.new OfferedFailoverItemListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/leader/failover/items/0", "1"));
+        verify(failoverService, never()).failoverIfNoneClaimed();
+    }
+    
     private void registerJobWithFailover() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);

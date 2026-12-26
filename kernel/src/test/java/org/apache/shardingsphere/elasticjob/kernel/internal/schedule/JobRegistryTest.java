@@ -164,4 +164,16 @@ class JobRegistryTest {
         JobRegistry.getInstance().addJobInstance("test_job_for_job_not_shutdown", new JobInstance("127.0.0.1@-@0"));
         assertFalse(JobRegistry.getInstance().isShutdown("test_job_for_job_not_shutdown"));
     }
+    
+    @Test
+    void assertLostSessionIsNotReportedAsInterruptedForExecutionsOfLaterSessions() {
+        String jobName = "test_job_for_lost_session";
+        JobRegistry.getInstance().markRegistryCenterSessionLost(jobName);
+        assertTrue(JobRegistry.getInstance().isRegistryCenterConnectionInterrupted(jobName, 1L));
+        assertFalse(JobRegistry.getInstance().isRegistryCenterConnectionInterrupted(jobName, 0L));
+        assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterSessionVersion(jobName).isPresent());
+        JobRegistry.getInstance().markRegistryCenterReconnected(jobName);
+        assertThat(JobRegistry.getInstance().findAvailableRegistryCenterSessionVersion(jobName), is(OptionalLong.of(1L)));
+        JobRegistry.getInstance().shutdown(jobName);
+    }
 }

@@ -339,6 +339,18 @@ class EtcdRegistryCenterTest {
         assertThat(evictionCompleted.await(5L, TimeUnit.SECONDS), is(true));
     }
     
+    @Test
+    void assertWatchReportsValueOfPutKey() {
+        List<String> events = new LinkedList<>();
+        registryCenter.watch(CACHE_PATH, event -> events.add(event.getType() + " " + event.getKey() + "=" + event.getValue()), null);
+        ArgumentCaptor<Watch.Listener> listenerCaptor = ArgumentCaptor.forClass(Watch.Listener.class);
+        verify(watchClient).watch(eq(toByteSequence(CACHE_PATH + "/")), any(WatchOption.class), listenerCaptor.capture());
+        WatchResponse response = mockWatchResponse(WatchEvent.EventType.PUT, "value-1");
+        when(response.getEvents().get(0).getKeyValue().getVersion()).thenReturn(1L);
+        listenerCaptor.getValue().onNext(response);
+        assertThat(events, is(Collections.singletonList("ADDED " + CACHE_KEY + "=value-1")));
+    }
+    
     private GetResponse mockSnapshotResponse() {
         GetResponse result = mock(GetResponse.class);
         KeyValue keyValue = mock(KeyValue.class);

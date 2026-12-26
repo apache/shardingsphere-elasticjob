@@ -825,6 +825,39 @@ class ElasticJobExecutorRunningNodeTest {
         verify(jobFacade).failoverIfNoneClaimed();
     }
     
+    @Test
+    @Timeout(30)
+    void assertExecuteWarnsWhenRunningNodeCannotBeReleased() {
+        prepareShardingContexts(ExecutionType.READY, 0);
+        registerJobInstance();
+        ElasticJobExecutor executor = createExecutor(createJobConfiguration(false, true, 0L));
+        // The sharding item is assigned away while its running node is written, so the execution releases the node which it has written.
+        when(jobFacade.isExecutionFenced(anyLong(), eq(0), anyLong())).thenReturn(false, true);
+        doThrow(new IllegalStateException("The registry center failed.")).when(jobFacade).releaseRunningNodeIfOwned(0, JOB_INSTANCE_ID);
+        List<String> warnings = collectWarnings(executor::execute);
+        assertTrue(warnings.contains("Failed to release the running node of sharding item 0, which may be left behind."));
+    }
+    
+    @Test
+    void assertExecuteRegistersBeginOfRunWhichHasWaitedForReconnection() {
+        ShardingContexts shardingContexts = prepareShardingContexts(ExecutionType.READY, 0);
+        when(jobFacade.awaitRegistryCenterReconnection(anyLong())).thenReturn(true);
+        createExecutor(createJobConfiguration(false, true, 0L)).execute();
+        verify(jobFacade).registerJobBegin(shardingContexts);
+    }
+    
+    @Test
+    void assertExecuteDoesNotRegisterBeginOfRunWhoseWaitForReconnectionEndsWithShutdown() {
+        prepareShardingContexts(ExecutionType.READY, 0);
+        ElasticJobExecutor executor = createExecutor(createJobConfiguration(false, true, 0L));
+        when(jobFacade.awaitRegistryCenterReconnection(anyLong())).thenAnswer(invocation -> {
+            executor.prepareShutdown();
+            return true;
+        });
+        executor.execute();
+        verify(jobFacade, never()).registerJobBegin(any());
+    }
+    
     // The job facade marks the job as running as a run begins.
     private void markJobRunningAtBegin() {
         doAnswer(invocation -> {
