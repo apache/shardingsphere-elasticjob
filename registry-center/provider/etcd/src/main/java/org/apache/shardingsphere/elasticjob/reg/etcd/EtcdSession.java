@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.reg.etcd;
 import com.google.common.base.Preconditions;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import io.etcd.jetcd.Lease;
+import io.etcd.jetcd.lease.LeaseGrantResponse;
 import io.etcd.jetcd.options.LeaseOption;
 import io.etcd.jetcd.support.CloseableClient;
 import lombok.extern.slf4j.Slf4j;
@@ -30,6 +31,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
 /**
  * Session of etcd registry center.
@@ -47,8 +49,14 @@ import java.util.function.Consumer;
  * </p>
  *
  * <p>
- * When the lease is lost, the session reports {@link State#LOST}, revokes the lost lease so that all of its keys are removed,
- * grants a new lease until it succeeds, then reports {@link State#RECONNECTED}.
+ * A session which cannot reach etcd learns that its lease has expired only after the others can have seen it.
+ * So it reports {@link State#LOST} already once the lease has not been kept alive for three quarters of its TTL,
+ * and {@link State#RECONNECTED} if the lease is kept alive again.
+ * </p>
+ *
+ * <p>
+ * When the lease is lost, the session reports {@link State#LOST}, unless it has reported it for this lease already,
+ * revokes the lost lease so that all of its keys are removed, grants a new lease until it succeeds, then reports {@link State#RECONNECTED}.
  * The states are reported one by one by a single thread of the session, never on a thread of the jetcd client,
  * so the listener is free to access etcd.
  * </p>
@@ -66,29 +74,47 @@ final class EtcdSession {
     
     private final long intervalMilliseconds;
     
+    private final LongSupplier nanoClock;
+    
     private final Consumer<State> stateListener;
     
     private final ScheduledThreadPoolExecutor executor;
     
+    // Asking etcd about the lease waits for the answer, so it has a thread of its own, not to delay the report of a lease which may expire soon.
+    private final ScheduledThreadPoolExecutor leaseChecker;
+    
     private long leaseId;
     
     private long lastLostLeaseId;
+    
+    // The lease may expire soon unless it has been kept alive again by this time of the clock.
+    private long lossDeadlineNanos;
+    
+    // Whether the loss of the lease has been reported, which can be before it is lost.
+    private boolean lossReported;
     
     private CloseableClient keepAliveClient;
     
     private boolean closed;
     
     EtcdSession(final Lease leaseClient, final long ttlSeconds, final long timeoutMilliseconds, final Consumer<State> stateListener) {
-        this(leaseClient, ttlSeconds, timeoutMilliseconds, DEFAULT_INTERVAL_MILLISECONDS, stateListener);
+        this(leaseClient, ttlSeconds, timeoutMilliseconds, DEFAULT_INTERVAL_MILLISECONDS, System::nanoTime, stateListener);
     }
     
-    EtcdSession(final Lease leaseClient, final long ttlSeconds, final long timeoutMilliseconds, final long intervalMilliseconds, final Consumer<State> stateListener) {
+    EtcdSession(final Lease leaseClient, final long ttlSeconds, final long timeoutMilliseconds, final long intervalMilliseconds, final LongSupplier nanoClock,
+                final Consumer<State> stateListener) {
         this.leaseClient = leaseClient;
         this.ttlSeconds = ttlSeconds;
         this.timeoutMilliseconds = timeoutMilliseconds;
         this.intervalMilliseconds = intervalMilliseconds;
+        this.nanoClock = nanoClock;
         this.stateListener = stateListener;
-        executor = new ScheduledThreadPoolExecutor(1, new ThreadFactoryBuilder().setNameFormat("ElasticJob-Etcd-Session-%d").setDaemon(true).build());
+        executor = createExecutor("ElasticJob-Etcd-Session-%d");
+        leaseChecker = createExecutor("ElasticJob-Etcd-Lease-Check-%d");
+    }
+    
+    private static ScheduledThreadPoolExecutor createExecutor(final String threadNameFormat) {
+        return new ScheduledThreadPoolExecutor(1, new ThreadFactoryBuilder().setNameFormat(threadNameFormat).setDaemon(true).build());
     }
     
     /**
@@ -97,12 +123,16 @@ final class EtcdSession {
      * @throws RegException if the lease cannot be granted
      */
     void start() {
-        long newLeaseId = grant();
+        long askedAtNanos = nanoClock.getAsLong();
+        LeaseGrantResponse lease = grant();
         synchronized (this) {
-            leaseId = newLeaseId;
+            hold(lease, askedAtNanos);
         }
-        attachKeepAlive(newLeaseId);
-        executor.scheduleWithFixedDelay(this::checkLease, intervalMilliseconds, intervalMilliseconds, TimeUnit.MILLISECONDS);
+        attachKeepAlive(lease.getID());
+        // Often enough to report a lease which may expire soon well before it does, also if its TTL is short.
+        long keptAliveCheckMilliseconds = Math.max(1L, Math.min(intervalMilliseconds, TimeUnit.SECONDS.toMillis(ttlSeconds) / 12L));
+        executor.scheduleWithFixedDelay(this::checkKeptAlive, keptAliveCheckMilliseconds, keptAliveCheckMilliseconds, TimeUnit.MILLISECONDS);
+        leaseChecker.scheduleWithFixedDelay(this::checkLease, intervalMilliseconds, intervalMilliseconds, TimeUnit.MILLISECONDS);
     }
     
     /**
@@ -132,6 +162,7 @@ final class EtcdSession {
             leaseIdToRevoke = leaseId;
         }
         executor.shutdownNow();
+        leaseChecker.shutdownNow();
         if (null != keepAliveClientToClose) {
             keepAliveClientToClose.close();
         }
@@ -140,9 +171,9 @@ final class EtcdSession {
         }
     }
     
-    private long grant() {
+    private LeaseGrantResponse grant() {
         try {
-            return leaseClient.grant(ttlSeconds, timeoutMilliseconds, TimeUnit.MILLISECONDS).get().getID();
+            return leaseClient.grant(ttlSeconds, timeoutMilliseconds, TimeUnit.MILLISECONDS).get();
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
@@ -153,8 +184,21 @@ final class EtcdSession {
         }
     }
     
+    // Takes over a lease which was asked for at the given time, so its TTL started no earlier than that.
+    private void hold(final LeaseGrantResponse lease, final long askedAtNanos) {
+        leaseId = lease.getID();
+        lossDeadlineNanos = askedAtNanos + lossDelayNanos(lease.getTTL());
+        lossReported = false;
+    }
+    
+    // Three quarters of the TTL of the lease, so that its loss is reported before it can expire. etcd can grant a longer TTL than the one asked for.
+    private long lossDelayNanos(final long grantedTtlSeconds) {
+        return TimeUnit.SECONDS.toNanos(Math.max(ttlSeconds, grantedTtlSeconds)) / 4L * 3L;
+    }
+    
     private void attachKeepAlive(final long targetLeaseId) {
-        CloseableClient newKeepAliveClient = leaseClient.keepAlive(targetLeaseId, new EtcdKeepAliveObserver(targetLeaseId, this::onLeaseLost));
+        CloseableClient newKeepAliveClient = leaseClient.keepAlive(targetLeaseId,
+                new EtcdKeepAliveObserver(targetLeaseId, ttl -> onKeptAlive(targetLeaseId, ttl), this::onLeaseLost));
         boolean stale;
         synchronized (this) {
             stale = closed || targetLeaseId != leaseId;
@@ -167,12 +211,54 @@ final class EtcdSession {
         }
     }
     
-    private void onLeaseLost(final long lostLeaseId) {
-        try {
-            executor.execute(() -> recover(lostLeaseId));
-        } catch (final RejectedExecutionException ex) {
-            log.debug("Elastic job: etcd session is closed, ignore the lost lease {}.", Long.toHexString(lostLeaseId), ex);
+    // Runs on a thread of the jetcd client.
+    private void onKeptAlive(final long keptLeaseId, final long keptTtlSeconds) {
+        synchronized (this) {
+            if (closed || keptLeaseId != leaseId) {
+                return;
+            }
+            lossDeadlineNanos = nanoClock.getAsLong() + lossDelayNanos(keptTtlSeconds);
+            if (!lossReported) {
+                return;
+            }
         }
+        submit(() -> reportKeptAliveAgain(keptLeaseId), keptLeaseId);
+    }
+    
+    private void onLeaseLost(final long lostLeaseId) {
+        submit(() -> recover(lostLeaseId), lostLeaseId);
+    }
+    
+    private void submit(final Runnable task, final long reportedLeaseId) {
+        try {
+            executor.execute(task);
+        } catch (final RejectedExecutionException ex) {
+            log.debug("Elastic job: etcd session is closed, ignore the lease {}.", Long.toHexString(reportedLeaseId), ex);
+        }
+    }
+    
+    private void reportKeptAliveAgain(final long keptLeaseId) {
+        synchronized (this) {
+            if (closed || !lossReported || keptLeaseId != leaseId || keptLeaseId == lastLostLeaseId) {
+                return;
+            }
+            lossReported = false;
+        }
+        log.info("Elastic job: etcd session lease {} is kept alive again.", Long.toHexString(keptLeaseId));
+        fire(State.RECONNECTED);
+    }
+    
+    private void checkKeptAlive() {
+        long overdueLeaseId;
+        synchronized (this) {
+            if (closed || lossReported || leaseId == lastLostLeaseId || 0L > nanoClock.getAsLong() - lossDeadlineNanos) {
+                return;
+            }
+            lossReported = true;
+            overdueLeaseId = leaseId;
+        }
+        log.warn("Elastic job: etcd session lease {} is not kept alive for three quarters of its TTL, it may expire soon.", Long.toHexString(overdueLeaseId));
+        fire(State.LOST);
     }
     
     private void checkLease() {
@@ -186,7 +272,7 @@ final class EtcdSession {
         try {
             // The TTL of a lease which does not exist is -1
             if (0L > leaseClient.timeToLive(checkedLeaseId, LeaseOption.DEFAULT).get(timeoutMilliseconds, TimeUnit.MILLISECONDS).getTTL()) {
-                recover(checkedLeaseId);
+                onLeaseLost(checkedLeaseId);
             }
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
@@ -200,16 +286,20 @@ final class EtcdSession {
     
     private void recover(final long lostLeaseId) {
         CloseableClient lostKeepAliveClient;
+        boolean reported;
         synchronized (this) {
             if (closed || lostLeaseId != leaseId || lostLeaseId == lastLostLeaseId) {
                 return;
             }
             lastLostLeaseId = lostLeaseId;
+            reported = lossReported;
             lostKeepAliveClient = keepAliveClient;
             keepAliveClient = null;
         }
         log.warn("Elastic job: etcd session lease {} is lost, grant a new one.", Long.toHexString(lostLeaseId));
-        fire(State.LOST);
+        if (!reported) {
+            fire(State.LOST);
+        }
         if (null != lostKeepAliveClient) {
             lostKeepAliveClient.close();
         }
@@ -218,18 +308,20 @@ final class EtcdSession {
     }
     
     private void reestablish() {
-        long newLeaseId;
+        long askedAtNanos = nanoClock.getAsLong();
+        LeaseGrantResponse lease;
         try {
-            newLeaseId = grant();
+            lease = grant();
         } catch (final RegException ex) {
             retryReestablish(ex);
             return;
         }
+        long newLeaseId = lease.getID();
         boolean stale;
         synchronized (this) {
             stale = closed;
             if (!stale) {
-                leaseId = newLeaseId;
+                hold(lease, askedAtNanos);
             }
         }
         if (stale) {

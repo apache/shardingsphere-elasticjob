@@ -103,7 +103,11 @@ class EtcdRegistryCenterIntegrationTest {
     }
     
     private EtcdRegistryCenter newRegistryCenter(final long sessionTimeoutMilliseconds) {
-        EtcdConfiguration config = new EtcdConfiguration(getServerLists(), "elasticjob-etcd-integration-test");
+        return newRegistryCenter(getServerLists(), sessionTimeoutMilliseconds);
+    }
+    
+    private EtcdRegistryCenter newRegistryCenter(final String serverLists, final long sessionTimeoutMilliseconds) {
+        EtcdConfiguration config = new EtcdConfiguration(serverLists, "elasticjob-etcd-integration-test");
         config.setSessionTimeoutMilliseconds(sessionTimeoutMilliseconds);
         config.setConnectionTimeoutMilliseconds(2000L);
         EtcdRegistryCenter result = new EtcdRegistryCenter(config);
@@ -256,6 +260,8 @@ class EtcdRegistryCenterIntegrationTest {
         etcdContainer.getDockerClient().pauseContainerCmd(containerId).exec();
         try {
             Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> listener.getStates().contains(State.LOST));
+            // LOST is reported before the lease can expire, so wait until it has expired
+            sleep(SESSION_TIMEOUT_MILLISECONDS);
             assertThat(listener.getStates(), is(Arrays.asList(State.LOST)));
         } finally {
             etcdContainer.getDockerClient().unpauseContainerCmd(containerId).exec();
@@ -264,6 +270,31 @@ class EtcdRegistryCenterIntegrationTest {
         assertThat(registryCenter.getDirectly("/partition/ephemeral"), is(nullValue()));
         registryCenter.persistEphemeral("/partition/ephemeral", "after");
         assertThat(registryCenter.getDirectly("/partition/ephemeral"), is("after"));
+    }
+    
+    @Test
+    void assertSessionIsReportedLostWhileEtcdStillHoldsItsEphemeralKeys() throws Exception {
+        // The lease is renewed every 3 seconds, and is reported lost 9 seconds after the last renewal, which leaves 3 seconds until it expires
+        long sessionTimeoutMilliseconds = 12000L;
+        try (EtcdTcpProxy proxy = new EtcdTcpProxy(etcdContainer.getMappedPort(CLIENT_PORT))) {
+            EtcdRegistryCenter registryCenter = newRegistryCenter(proxy.getServerLists(), sessionTimeoutMilliseconds);
+            EtcdRegistryCenter other = newRegistryCenter(sessionTimeoutMilliseconds);
+            registryCenter.persistEphemeral("/early/ephemeral", "before");
+            List<String> seenByOtherWhenLost = new CopyOnWriteArrayList<>();
+            RecordingListener listener = new RecordingListener();
+            registryCenter.addConnectionStateChangedEventListener("/early", (ConnectionStateChangedEventListener) (center, state) -> {
+                if (State.LOST == state) {
+                    seenByOtherWhenLost.add(String.valueOf(other.getDirectly("/early/ephemeral")));
+                }
+                listener.onStateChanged(center, state);
+            });
+            proxy.dropConnections();
+            Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> listener.getStates().contains(State.LOST));
+            assertThat(seenByOtherWhenLost, is(Collections.singletonList("before")));
+            Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> null == other.getDirectly("/early/ephemeral"));
+            proxy.allowConnections();
+            Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.LOST, State.RECONNECTED).equals(listener.getStates()));
+        }
     }
     
     @Test
