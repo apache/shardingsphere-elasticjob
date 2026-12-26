@@ -203,7 +203,8 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         }
         // The shutdown writes the graceful shutdown node only while the connection is available. It is after a reconnection, also if the job has not been restored yet.
         synchronized (stateLock) {
-            if (null != reconnectedJobScheduleController) {
+            // A connection which is available keeps its version, as a change would make the reads which are being made look interrupted.
+            if (null != reconnectedJobScheduleController && !isRegistryCenterAvailable()) {
                 markReconnected(reconnectedJobScheduleController, lossesBeforeReconnection);
             }
         }

@@ -688,6 +688,18 @@ class RegistryCenterConnectionStateListenerTest {
     }
     
     @Test
+    void assertStopRestorationKeepsVersionOfAvailableConnection() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        OptionalLong connectionVersion = JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job");
+        regCenterConnectionStateListener.stopRestoration();
+        assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job"), is(connectionVersion));
+    }
+    
+    @Test
     void assertReconnectionWhileJobIsShutDownClearsRunningInfoWithoutWritingNodes() {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
