@@ -309,10 +309,11 @@ class SingleShardingJobFacadeTest {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
         JobRegistry.getInstance().shutdown("test_job");
         List<JobInstance> availJobInst = new ArrayList<>();
+        availJobInst.add(createJobInstance("192.168.1.2"));
         availJobInst.add(createJobInstance("192.168.1.3"));
         availJobInst.add(createJobInstance("192.168.1.4"));
         when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
-        // The local instance has left the registry but is still listed as available, so the rotation must not return to it.
+        // The local instance has left the registry but is still listed as available, so the rotation goes on to the one which follows it.
         stubRotationFence();
         singleShardingJobFacade.registerRunCompleted("192.168.1.3");
         verify(jobNodeStorage).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.4");
@@ -708,8 +709,8 @@ class SingleShardingJobFacadeTest {
         singleShardingJobFacade.getShardingContexts();
         when(executionService.hasRunningItems(Collections.singletonList(0))).thenReturn(true);
         singleShardingJobFacade.getShardingContexts();
-        // The fence cannot be read any more.
-        when(executionService.hasRunningItems(Collections.singletonList(0))).thenReturn(false);
+        // The fence cannot be read any more, and nothing else would stop the take over.
+        lenient().when(executionService.hasRunningItems(Collections.singletonList(0))).thenReturn(false);
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/fence")).thenReturn("3:192.168.1.3@-@0", (String) null);
         singleShardingJobFacade.getShardingContexts();
         verify(shardingService, never()).replaceFence(eq(0), anyString(), anyString());

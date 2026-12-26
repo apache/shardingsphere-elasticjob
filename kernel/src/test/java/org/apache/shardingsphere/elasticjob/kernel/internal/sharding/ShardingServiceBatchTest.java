@@ -34,7 +34,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import static org.hamcrest.CoreMatchers.is;
@@ -80,7 +82,16 @@ class ShardingServiceBatchTest {
         when(instanceService.getAvailableJobInstances()).thenReturn(Collections.singletonList(new JobInstance("127.0.0.1@-@0")));
         when(leaderService.isLeaderUntilBlock()).thenReturn(true);
         lenient().when(jobNodeStorage.isJobNodeExisted(anyString())).thenAnswer(invocation -> "leader/sharding/necessary".equals(invocation.getArgument(0)));
-        lenient().when(jobNodeStorage.compareAndSetJobNode(anyString(), any(), any(), eq(false))).thenReturn(true);
+        // The fences and the instance nodes read as they were written, or the leader would shard again.
+        Map<String, String> fences = new HashMap<>();
+        when(jobNodeStorage.compareAndSetJobNode(anyString(), any(), any(), eq(false))).thenAnswer(invocation -> {
+            fences.put(invocation.getArgument(0), String.valueOf((Object) invocation.getArgument(2)));
+            return true;
+        });
+        when(jobNodeStorage.getJobNodeDataDirectly(anyString())).thenAnswer(invocation -> {
+            String key = invocation.getArgument(0);
+            return key.endsWith("/instance") ? "127.0.0.1@-@0" : fences.get(key);
+        });
     }
     
     @AfterEach

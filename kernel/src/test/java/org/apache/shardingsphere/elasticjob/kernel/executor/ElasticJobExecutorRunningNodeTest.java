@@ -519,6 +519,34 @@ class ElasticJobExecutorRunningNodeTest {
     }
     
     @Test
+    @Timeout(30)
+    void assertLossOfConnectionDoesNotInterruptReleaseOfRunningNode() {
+        prepareShardingContexts(ExecutionType.READY, 0);
+        registerJobInstance();
+        ElasticJobExecutor executor = createExecutor(createJobConfiguration(false, true, 0L));
+        // The sharding item is assigned away while its running node is written, so the execution releases the node which it has written.
+        when(jobFacade.registerRunningNode(0, JOB_INSTANCE_ID)).thenReturn(true);
+        when(jobFacade.isExecutionFenced(anyLong(), eq(0), anyLong())).thenReturn(false, true);
+        // The node is released by the thread of the sharding item first, and again once the run completes.
+        AtomicBoolean interruptedWhenReleasing = new AtomicBoolean();
+        doAnswer(invocation -> {
+            // The registry center connection is lost while the node is released, as reported by the thread which watches the connection.
+            Thread listener = new Thread(executor::interruptRunningItems);
+            listener.start();
+            Uninterruptibles.joinUninterruptibly(listener);
+            interruptedWhenReleasing.compareAndSet(false, Thread.currentThread().isInterrupted());
+            return null;
+        }).when(jobFacade).releaseRunningNodeIfOwned(0, JOB_INSTANCE_ID);
+        try {
+            executor.execute();
+        } finally {
+            Thread.interrupted();
+        }
+        verify(jobFacade, atLeastOnce()).releaseRunningNodeIfOwned(0, JOB_INSTANCE_ID);
+        assertFalse(interruptedWhenReleasing.get());
+    }
+    
+    @Test
     void assertInterruptRunningItemsDoesNotInterruptThreadWhichCallsIt() {
         prepareShardingContexts(ExecutionType.READY, 0);
         ElasticJobExecutor executor = createExecutor(createJobConfiguration(false, true, 0L));

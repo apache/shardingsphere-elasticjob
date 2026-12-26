@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.kernel.executor.facade;
 
 import com.google.common.base.Strings;
+import com.google.common.base.Throwables;
 
 import java.util.Collection;
 import java.util.Collections;
@@ -25,7 +26,9 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
@@ -149,7 +152,7 @@ abstract class AbstractJobFacade implements JobFacade {
         if (JobRegistry.getInstance().isJobRunning(jobName)) {
             failoverService.offerFailoverItems();
         } else {
-            failoverService.failoverIfNoneClaimed();
+            runUnlessShutDownWhileUnavailable(failoverService::failoverIfNoneClaimed);
         }
     }
     
@@ -287,11 +290,34 @@ abstract class AbstractJobFacade implements JobFacade {
     public void rearmFailoverItemIfOwned(final int item, final String jobInstanceId) {
         // The hand back waits for the leader latch, which cannot be acquired while the connection is lost. When the job shuts down meanwhile, the sharding item is left
         // to the instances which see this one leave.
-        if (awaitRegistryCenterAvailable()) {
-            writeAgainAfterInterruption(() -> failoverService.rearmFailoverItemIfOwned(item, jobInstanceId));
-        } else {
-            log.warn("The failover of sharding item {} of job '{}' is not handed back, as the registry center is unavailable and the job is shutting down.", item, jobName);
+        if (!awaitRegistryCenterAvailable()
+                || !runUnlessShutDownWhileUnavailable(() -> writeAgainAfterInterruption(() -> failoverService.rearmFailoverItemIfOwned(item, jobInstanceId)))) {
+            log.warn("The failover of sharding item {} of job '{}' is not handed back, as the job is shutting down or has been interrupted while waiting for the registry center.", item, jobName);
         }
+    }
+    
+    // A graceful shutdown waits for the running execution, and the leader latch is waited for without a limit, also while the connection is lost. So such a wait is made
+    // on a thread of its own, which is interrupted, and not waited for any longer, once the job is shutting down while the registry center is unavailable, or once the
+    // current thread is interrupted. Returns whether the action has run to its end.
+    private boolean runUnlessShutDownWhileUnavailable(final Runnable action) {
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread thread = new Thread(action, "elasticjob-leader-latch-" + jobName);
+        thread.setDaemon(true);
+        thread.setUncaughtExceptionHandler((ignored, cause) -> failure.set(cause));
+        thread.start();
+        while (!Thread.currentThread().isInterrupted() && (!isShutdownStarted() || isRegistryCenterAvailable())) {
+            try {
+                thread.join(100L);
+            } catch (final InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            if (!thread.isAlive()) {
+                Optional.ofNullable(failure.get()).ifPresent(Throwables::throwIfUnchecked);
+                return true;
+            }
+        }
+        thread.interrupt();
+        return false;
     }
     
     // A registry center ignores a write which fails while the connection to it is lost. So writes which release what this job instance holds, such as its running

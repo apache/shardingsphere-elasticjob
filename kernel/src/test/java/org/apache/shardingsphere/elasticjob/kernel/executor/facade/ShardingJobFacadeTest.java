@@ -59,6 +59,9 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -299,6 +302,74 @@ class ShardingJobFacadeTest {
         handBack.join();
         verify(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertRearmFailoverItemIfOwnedGivesUpWhenShutdownStartsAndConnectionIsLostWhileItWaitsForLeaderLatch() throws InterruptedException {
+        AtomicBoolean shutdownStarted = new AtomicBoolean();
+        registerJobShutDownWhen(shutdownStarted);
+        CountDownLatch waitEnded = new CountDownLatch(1);
+        doAnswer(invocation -> waitForLeaderLatchWhileShutDown(shutdownStarted, waitEnded)).when(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        assertTrue(waitEnded.await(5L, TimeUnit.SECONDS));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertFailoverIfNoneClaimedGivesUpWhenShutdownStartsAndConnectionIsLostWhileItWaitsForLeaderLatch() throws InterruptedException {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        AtomicBoolean shutdownStarted = new AtomicBoolean();
+        registerJobShutDownWhen(shutdownStarted);
+        CountDownLatch waitEnded = new CountDownLatch(1);
+        doAnswer(invocation -> waitForLeaderLatchWhileShutDown(shutdownStarted, waitEnded)).when(failoverService).failoverIfNoneClaimed();
+        shardingJobFacade.failoverIfNoneClaimed();
+        assertTrue(waitEnded.await(5L, TimeUnit.SECONDS));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    private void registerJobShutDownWhen(final AtomicBoolean shutdownStarted) {
+        JobScheduleController jobScheduleController = mock(JobScheduleController.class);
+        when(jobScheduleController.isShutdownStarted()).thenAnswer(invocation -> shutdownStarted.get());
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+    }
+    
+    // The connection is lost, and the job is shut down, while the leader latch is waited for, so only an interruption ends the wait.
+    private Object waitForLeaderLatchWhileShutDown(final AtomicBoolean shutdownStarted, final CountDownLatch waitEnded) {
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        shutdownStarted.set(true);
+        try {
+            new CountDownLatch(1).await();
+        } catch (final InterruptedException ex) {
+            waitEnded.countDown();
+        }
+        return null;
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertRearmFailoverItemIfOwnedGivesUpWhenItsThreadIsInterruptedWhileItWaitsForLeaderLatch() throws InterruptedException {
+        Thread caller = Thread.currentThread();
+        CountDownLatch waitEnded = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            caller.interrupt();
+            try {
+                new CountDownLatch(1).await();
+            } catch (final InterruptedException ex) {
+                waitEnded.countDown();
+            }
+            return null;
+        }).when(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        assertTrue(Thread.interrupted());
+        assertTrue(waitEnded.await(5L, TimeUnit.SECONDS));
+    }
+    
+    @Test
+    void assertRearmFailoverItemIfOwnedThrowsFailureOfHandBack() {
+        doThrow(new IllegalStateException("The registry center failed.")).when(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
+        assertThrows(IllegalStateException.class, () -> shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0"));
     }
     
     @Test

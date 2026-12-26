@@ -102,6 +102,9 @@ public final class ElasticJobExecutor {
     
     private final Map<Thread, Integer> itemProcessingThreads = new ConcurrentHashMap<>();
     
+    // The threads which are releasing what their executions hold, which a loss of the registry center connection does not interrupt. Added to under startLock.
+    private final Set<Thread> releasingThreads = ConcurrentHashMap.newKeySet();
+    
     // The number of interruptions which the registry center connection loss has made, so that an interruption from it is told apart from one from a shutdown.
     private final AtomicLong connectionLossInterruptions = new AtomicLong();
     
@@ -893,15 +896,7 @@ public final class ElasticJobExecutor {
         if (ExecutionType.FAILOVER != TaskContext.from(shardingContexts.getTaskId()).getType()) {
             return;
         }
-        // The hand back waits for the registry center, which an interrupted thread would not wait for.
-        boolean interrupted = Thread.interrupted();
-        try {
-            jobFacade.rearmFailoverItemIfOwned(execution.getItem(), jobInstanceId);
-        } finally {
-            if (interrupted) {
-                Thread.currentThread().interrupt();
-            }
-        }
+        releaseUninterrupted(() -> jobFacade.rearmFailoverItemIfOwned(execution.getItem(), jobInstanceId));
     }
     
     // The running node of a sharding item which was kept while it was executing is released once it returns, as nobody runs the sharding item while the
@@ -913,18 +908,15 @@ public final class ElasticJobExecutor {
         if (null == execution.getJobInstanceId()) {
             return;
         }
-        boolean interrupted = Thread.interrupted();
-        try {
-            jobFacade.releaseRunningNodeIfOwned(execution.getItem(), execution.getJobInstanceId());
-            // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
-            // CHECKSTYLE:ON
-            log.warn("Failed to release the running node of sharding item {}, which may be left behind.", execution.getItem(), ex);
-        } finally {
-            if (interrupted) {
-                Thread.currentThread().interrupt();
+        releaseUninterrupted(() -> {
+            try {
+                jobFacade.releaseRunningNodeIfOwned(execution.getItem(), execution.getJobInstanceId());
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                log.warn("Failed to release the running node of sharding item {}, which may be left behind.", execution.getItem(), ex);
             }
-        }
+        });
     }
     
     // A sharding item which was kept while it was executing has returned, so it is finished as far as its failover is concerned, or the next run of the job would
@@ -935,16 +927,31 @@ public final class ElasticJobExecutor {
         if (null == execution.getJobInstanceId()) {
             return;
         }
+        releaseUninterrupted(() -> {
+            try {
+                jobFacade.updateFailoverCompleteIfOwned(execution.getItem(), execution.getJobInstanceId());
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                log.warn("Failed to complete the failover of sharding item {}, which may be run again.", execution.getItem(), ex);
+            }
+        });
+    }
+    
+    // The registry center is called without the interrupted flag, so that a call which waits for the reconnection does wait, and the flag is set again afterwards. A loss of
+    // the registry center connection does not interrupt the thread meanwhile, see interruptRunningItems(), or the release of what the execution holds would be given up.
+    private void releaseUninterrupted(final Runnable release) {
+        Thread currentThread = Thread.currentThread();
+        synchronized (startLock) {
+            releasingThreads.add(currentThread);
+        }
         boolean interrupted = Thread.interrupted();
         try {
-            jobFacade.updateFailoverCompleteIfOwned(execution.getItem(), execution.getJobInstanceId());
-            // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
-            // CHECKSTYLE:ON
-            log.warn("Failed to complete the failover of sharding item {}, which may be run again.", execution.getItem(), ex);
+            release.run();
         } finally {
+            releasingThreads.remove(currentThread);
             if (interrupted) {
-                Thread.currentThread().interrupt();
+                currentThread.interrupt();
             }
         }
     }
@@ -1009,15 +1016,19 @@ public final class ElasticJobExecutor {
      *
      * <p>
      * It is called when the registry center connection is lost. The sharding items which have not started are fenced, as the connection version changes,
-     * so they do not run afterwards. A sharding item whose job ignores the interruption keeps running until it returns.
+     * so they do not run afterwards. A sharding item whose job ignores the interruption keeps running until it returns. A thread which is releasing what its
+     * execution holds, such as the running node, is not interrupted, as it makes those writes again once the connection is re-established.
      * </p>
      */
     public void interruptRunningItems() {
         connectionLossInterruptions.incrementAndGet();
         Thread currentThread = Thread.currentThread();
-        for (Thread each : itemProcessingThreads.keySet()) {
-            if (each != currentThread) {
-                each.interrupt();
+        // Under the lock, so that a thread which starts to release what its execution holds is not interrupted afterwards.
+        synchronized (startLock) {
+            for (Thread each : itemProcessingThreads.keySet()) {
+                if (each != currentThread && !releasingThreads.contains(each)) {
+                    each.interrupt();
+                }
             }
         }
     }

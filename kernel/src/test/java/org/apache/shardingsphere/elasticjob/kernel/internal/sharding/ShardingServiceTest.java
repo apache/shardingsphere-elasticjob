@@ -1847,7 +1847,7 @@ class ShardingServiceTest {
     }
     
     // The registry center is modelled by its nodes, and a transaction adds its nodes over the ones which exist, as the registry centers which do not fail it do. A failover claims
-    // sharding item 1 once, when the sharding writes or removes the node claimAt, or reads it if claimAt begins with "read ": it replaces the fence which it has read, or creates one where
+    // sharding item 1 once, when the sharding writes the node claimAt, or reads it if claimAt begins with "read ": it replaces the fence which it has read, or creates one where
     // there is none, with a token which it increases,
     // as FailoverService does. The tokens of the fence of the sharding item must only grow, as the executions which carry a smaller token are the ones of assignments which are replaced.
     private void verifyFenceTokensOfShardingItem(final String claimAt, final String fenceBefore, final int transactionsOfFirstSharding, final Long... expectedTokens) {
