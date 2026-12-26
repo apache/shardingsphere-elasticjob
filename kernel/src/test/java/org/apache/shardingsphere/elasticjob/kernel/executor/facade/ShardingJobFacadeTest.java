@@ -176,6 +176,20 @@ class ShardingJobFacadeTest {
     }
     
     @Test
+    void assertIsNotExecutionFencedWhenShardingItemIsAssignedToLocalInstanceWithoutFence() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", null, "127.0.0.1"));
+        long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
+        when(shardingService.getItemFence(0)).thenReturn(new ItemFence(2L, "127.0.0.1@-@1"));
+        // A version without fences has assigned the item to this instance, and left the fence as it was.
+        when(shardingService.isAssignedWithoutFence(0, "127.0.0.1@-@0", "127.0.0.1")).thenReturn(true);
+        assertFalse(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 2L));
+        assertTrue(shardingJobFacade.isItemAssignedTo(0, "127.0.0.1@-@0"));
+        // A token which was taken after the execution read its own still fences it.
+        assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 1L));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
     void assertIsExecutionFencedWhenShardingItemIsAssignedAgainAfterTheTokenWasRead() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
         long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();

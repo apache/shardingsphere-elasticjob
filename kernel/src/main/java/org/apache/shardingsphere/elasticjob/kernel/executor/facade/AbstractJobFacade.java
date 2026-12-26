@@ -185,7 +185,14 @@ abstract class AbstractJobFacade implements JobFacade {
     
     @Override
     public boolean isItemAssignedTo(final int item, final String jobInstanceId) {
-        return jobInstanceId.equals(shardingService.getItemFence(item).getJobInstanceId());
+        JobInstance localJobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+        String serverIp = null == localJobInstance ? null : localJobInstance.getServerIp();
+        return isHeldBy(item, shardingService.getItemFence(item), jobInstanceId, serverIp);
+    }
+    
+    // The fence names the job instance which has the sharding item, unless a version without fences has assigned the item since it was written.
+    private boolean isHeldBy(final int item, final ItemFence fence, final String jobInstanceId, final String serverIp) {
+        return jobInstanceId.equals(fence.getJobInstanceId()) || shardingService.isAssignedWithoutFence(item, jobInstanceId, serverIp);
     }
     
     /**
@@ -445,7 +452,7 @@ abstract class AbstractJobFacade implements JobFacade {
         }
         // The owner and the token are read in one step, so they belong to the same assignment.
         ItemFence fence = shardingService.getItemFence(shardingItem);
-        boolean fenced = !jobInstance.getJobInstanceId().equals(fence.getJobInstanceId()) || fence.getFencingToken() > fencingToken;
+        boolean fenced = fence.getFencingToken() > fencingToken || !isHeldBy(shardingItem, fence, jobInstance.getJobInstanceId(), jobInstance.getServerIp());
         // The connection may change while the fence is read, so the version is checked again after it, and a change in between fences the execution as well.
         return fenced || connectionVersion != getRegistryCenterConnectionVersion();
     }

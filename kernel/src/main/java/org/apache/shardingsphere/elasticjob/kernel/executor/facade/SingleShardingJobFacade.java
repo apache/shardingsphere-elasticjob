@@ -154,6 +154,7 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
                     return;
                 }
                 jobNodeStorage.fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, nextServerIp);
+                shardingService.markRotation(nextServerIp);
                 if (log.isDebugEnabled()) {
                     log.debug("job name: {}, next server IP: {}, sharding total count: {}",
                             jobConfig.getJobName(), nextServerIp, jobConfig.getShardingTotalCount());
@@ -171,7 +172,19 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
             return false;
         }
         String holder = ItemFence.parse(fence).getJobInstanceId();
-        return instanceService.getAvailableJobInstances().stream().noneMatch(each -> Objects.equals(holder, each.getJobInstanceId()));
+        // A fence without a job instance has been left by a sharding which assigned the item to none.
+        return !holder.isEmpty() && instanceService.getAvailableJobInstances().stream().noneMatch(each -> Objects.equals(holder, each.getJobInstanceId()))
+                && !shardingService.isFenceLeftBehind(0);
+    }
+    
+    // The rotation writes the fence before the server IP of the next job instance, and a sharding removes the server IP before it replaces the fence, so the two can disagree when a
+    // run completes while the job is sharded. The fence decides then, as only the job instance which it names can execute the sharding item. A fence which a version without
+    // fences has left behind tells nothing, and the server IP decides, as in that version.
+    private boolean isNextJobInstance(final JobInstance jobInstance, final String nextJobInstanceServerIp) {
+        String holder = StringUtils.isBlank(fenceAtRunStart) ? "" : ItemFence.parse(fenceAtRunStart).getJobInstanceId();
+        return holder.isEmpty() || shardingService.isFenceLeftBehind(0)
+                ? nextJobInstanceServerIp.equals(jobInstance.getServerIp())
+                : holder.equals(jobInstance.getJobInstanceId());
     }
     
     private List<JobInstance> getEligibleJobInstances(final String jobLabel) {
@@ -220,8 +233,10 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
                 shardingService.shardingIfNecessary();
                 shardingItems = shardingService.getLocalShardingItems();
             } else {
+                // Read after the server IP, which the rotation writes after the fence. The rotation of this run moves on from it.
+                fenceAtRunStart = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getFenceNode(0));
                 JobInstance jobInst = JobRegistry.getInstance().getJobInstance(jobConfig.getJobName());
-                shardingItems = nextJobInstIP.equals(jobInst.getServerIp()) && jobInst.isEligibleFor(jobConfig.getLabel()) ? Collections.singletonList(0) : new ArrayList<>();
+                shardingItems = isNextJobInstance(jobInst, nextJobInstIP) && jobInst.isEligibleFor(jobConfig.getLabel()) ? new ArrayList<>(Collections.singletonList(0)) : new ArrayList<>();
             }
         }
         if (log.isDebugEnabled()) {

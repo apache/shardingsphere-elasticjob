@@ -35,6 +35,8 @@ public final class ShardingNode {
     
     private static final String FENCE = ROOT + "/%s/fence";
     
+    private static final String FENCE_MARKER = INSTANCE + "/fenced";
+    
     private static final String RUNNING_APPENDIX = "running";
     
     private static final String RUNNING = ROOT + "/%s/" + RUNNING_APPENDIX;
@@ -79,6 +81,17 @@ public final class ShardingNode {
      */
     public static String getFenceNode(final int item) {
         return String.format(FENCE, item);
+    }
+    
+    /**
+     * Get the path of fence marker node, which is below the instance node of the sharding item. It tells that a version which writes fences has written the instance node.
+     * Its value is the server IP which the rotation of a job with a single sharding item has selected last, or empty if it has selected none since the sharding.
+     *
+     * @param item sharding item
+     * @return the path of fence marker node
+     */
+    public static String getFenceMarkerNode(final int item) {
+        return String.format(FENCE_MARKER, item);
     }
     
     /**

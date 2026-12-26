@@ -27,6 +27,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStora
  *
  * <p>
  * The token and the job instance are one registry center node, so that a reader never sees the token of one assignment with the job instance of another one.
+ * A sharding item which a sharding has assigned to no job instance keeps a fence without a job instance, so that the executions of the previous one are fenced.
  * </p>
  */
 @RequiredArgsConstructor
@@ -53,7 +54,7 @@ public final class ItemFence {
      *
      * <p>
      * A job which was sharded before fences existed has no fence node, so the sharding assignment decides the job instance, with the token zero.
-     * A sharding creates the fence before the instance node, so the fence is read again after the instance node, in case the sharding has assigned
+     * A sharding writes the fence before the instance node, so the fence is read again after the instance node, in case the sharding has assigned
      * the sharding item since the fence was read.
      * </p>
      *
