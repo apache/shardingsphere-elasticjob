@@ -19,7 +19,6 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 
 import com.google.common.base.Strings;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
-import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverNode;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
@@ -28,7 +27,6 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStora
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -54,36 +52,25 @@ public final class ExecutionService {
     /**
      * Register job begin.
      * 
+     * <p>
+     * The running nodes are not written here. The executor writes the running node of a sharding item under failover as the run begins, and every sharding item
+     * writes its own running node as it starts, see {@link #registerRunningNode(int, String)}.
+     * </p>
+     * 
      * @param shardingContexts sharding contexts
      */
     public void registerJobBegin(final ShardingContexts shardingContexts) {
         JobRegistry.getInstance().setJobRunning(jobName, true);
-        JobConfiguration jobConfig = configService.load(true);
-        if (!jobConfig.isMonitorExecution()) {
-            return;
-        }
-        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
-        if (null == jobInstance) {
-            return;
-        }
-        String jobInstanceId = jobInstance.getJobInstanceId();
-        for (int each : shardingContexts.getShardingItemParameters().keySet()) {
-            if (jobConfig.isFailover()) {
-                jobNodeStorage.fillJobNode(ShardingNode.getRunningNode(each), jobInstanceId);
-            } else {
-                jobNodeStorage.fillEphemeralJobNode(ShardingNode.getRunningNode(each), jobInstanceId);
-            }
-        }
     }
     
     /**
      * Register job completed.
      * 
      * @param shardingContexts sharding contexts
-     * @param jobInstanceId job instance which executed the sharding items, whose running nodes are removed only if they still belong to it
+     * @param jobInstanceId job instance which ran the sharding items, or null if it was not registered when they began
      */
     public void registerJobCompleted(final ShardingContexts shardingContexts, final String jobInstanceId) {
-        JobRegistry.getInstance().setJobRunning(jobName, false);
+        // The running state is reset by the executor which ends the execution, as it may belong to another execution of the job in this JVM.
         removeRunningNodes(shardingContexts, jobInstanceId);
     }
     
@@ -91,25 +78,52 @@ public final class ExecutionService {
      * Register sharding items completed, while the job is still running on other sharding items, so the job stays running.
      * 
      * @param shardingContexts sharding contexts of the sharding items which have completed
-     * @param jobInstanceId job instance which executed the sharding items, whose running nodes are removed only if they still belong to it
+     * @param jobInstanceId job instance which ran the sharding items, or null if it was not registered when they began
      */
     public void registerShardingItemsCompleted(final ShardingContexts shardingContexts, final String jobInstanceId) {
         removeRunningNodes(shardingContexts, jobInstanceId);
     }
     
     /**
+     * Register the running node of a sharding item, as the sharding item starts.
+     *
+     * <p>
+     * The node is set only over the value which the registry center holds when it is written, so a node which another job instance has written since it was
+     * read is not overwritten. A node which has been left behind by an earlier execution is replaced. An ephemeral one is removed and created again, so that it
+     * belongs to the session of this job instance: a node which is written over stays with the session which created it on some registry centers, and it would go
+     * away with that session while this job instance runs the sharding item.
+     * </p>
+     *
+     * @param item sharding item
+     * @param jobInstanceId job instance which starts the sharding item
+     * @return whether the running node is registered
+     */
+    public boolean registerRunningNode(final int item, final String jobInstanceId) {
+        String runningNode = ShardingNode.getRunningNode(item);
+        String current = jobNodeStorage.getJobNodeDataDirectly(runningNode);
+        // A running node is persistent when failover is enabled, so that it survives the session of the job instance, and ephemeral otherwise.
+        boolean ephemeral = !configService.load(true).isFailover();
+        if (ephemeral && null != current) {
+            // The removal does not have to succeed. The node which another job instance has written since it was read is kept, and the node is created below only if it is
+            // absent, so it is not overwritten, and a node which is gone is created.
+            jobNodeStorage.removeJobNodeIfEquals(runningNode, current);
+            current = null;
+        }
+        return jobNodeStorage.compareAndSetJobNode(runningNode, current, jobInstanceId, ephemeral);
+    }
+    
+    /**
      * Release the running node of a sharding item, if it still belongs to the job instance.
+     * 
+     * <p>
+     * The check and the removal are one step of the registry center, so a running node which another instance has written in the meantime is not removed.
+     * </p>
      * 
      * @param item sharding item
      * @param jobInstanceId job instance which had the sharding item running
      */
     public void releaseRunningNodeIfOwned(final int item, final String jobInstanceId) {
         jobNodeStorage.removeJobNodeIfEquals(ShardingNode.getRunningNode(item), jobInstanceId);
-        // The failover nodes of an item which the instance took over, and which it returns without finishing, are left behind otherwise. The item is no longer
-        // executing, so they are cleared too, under the same ownership check as the running node.
-        for (String each : Arrays.asList(FailoverNode.getExecutingFailoverNode(item), FailoverNode.getExecutionFailoverNode(item))) {
-            jobNodeStorage.removeJobNodeIfEquals(each, jobInstanceId);
-        }
     }
     
     /**
@@ -130,13 +144,29 @@ public final class ExecutionService {
      * @param jobInstanceId job instance ID
      */
     public void removeRunningNodesOwnedBy(final Collection<Integer> items, final String jobInstanceId) {
+        RuntimeException failure = null;
         for (int each : items) {
-            jobNodeStorage.removeJobNodeIfEquals(ShardingNode.getRunningNode(each), jobInstanceId);
+            try {
+                releaseRunningNodeIfOwned(each, jobInstanceId);
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                // The other running nodes are still removed, so that a failure leaves as few of them behind as possible.
+                if (null == failure) {
+                    failure = ex;
+                } else {
+                    failure.addSuppressed(ex);
+                }
+            }
+        }
+        if (null != failure) {
+            throw failure;
         }
     }
     
+    // Without a job instance, the job was not registered when its sharding items began, so no running node of them was written by it.
     private void removeRunningNodes(final ShardingContexts shardingContexts, final String jobInstanceId) {
-        if (configService.load(true).isMonitorExecution()) {
+        if (configService.load(true).isMonitorExecution() && null != jobInstanceId) {
             removeRunningNodesOwnedBy(shardingContexts.getShardingItemParameters().keySet(), jobInstanceId);
         }
     }

@@ -66,11 +66,21 @@ final class ShardingItemExecution {
     @Setter
     private String jobInstanceId;
     
+    @Getter
+    @Setter
+    private long connectionVersion;
+    
+    @Getter
+    @Setter
+    private long fencingToken;
+    
     private State state = State.NEW;
     
     private boolean completed;
     
     private boolean keptRunningNode;
+    
+    private boolean fenced;
     
     @Getter
     private volatile long startNanos;
@@ -133,15 +143,6 @@ final class ShardingItemExecution {
     }
     
     /**
-     * Judge whether the sharding item has not started, which is the case for one refused after the graceful shutdown snapshot.
-     *
-     * @return whether the sharding item has not started
-     */
-    synchronized boolean isNotStarted() {
-        return State.NEW == state;
-    }
-    
-    /**
      * Abandon the sharding item, if it has not started yet, so that it never runs.
      *
      * @return whether the sharding item has been abandoned by this call
@@ -155,9 +156,58 @@ final class ShardingItemExecution {
     }
     
     /**
+     * Abandon the sharding item as fenced, if it has not started yet, so that it never runs.
+     *
+     * @return whether the sharding item has been abandoned as fenced by this call
+     */
+    synchronized boolean abandonAsFenced() {
+        if (!abandonIfNotStarted()) {
+            return false;
+        }
+        fenced = true;
+        return true;
+    }
+    
+    /**
+     * Judge whether the sharding item has been abandoned as fenced.
+     *
+     * @return whether the sharding item has been fenced
+     */
+    synchronized boolean isFenced() {
+        return fenced;
+    }
+    
+    /**
+     * Judge whether the job has returned for the sharding item, so that it has run and nothing executes it any more.
+     *
+     * @return whether the sharding item has returned
+     */
+    synchronized boolean isReturned() {
+        return State.RETURNED == state;
+    }
+    
+    /**
+     * Judge whether the sharding item has started and has not returned yet, so that its thread may still be executing it, even if its execution has ended.
+     *
+     * @return whether the sharding item is executing on its thread
+     */
+    synchronized boolean isExecuting() {
+        return State.STARTED == state;
+    }
+    
+    /**
+     * Judge whether the sharding item has been abandoned, so that it never runs.
+     *
+     * @return whether the sharding item is abandoned
+     */
+    synchronized boolean isAbandoned() {
+        return State.ABANDONED == state;
+    }
+    
+    /**
      * Mark that the job has returned for the sharding item, whether it succeeded or failed.
      *
-     * @return whether the running node which was kept for the sharding item has to be released now
+     * @return whether the sharding item was kept at the completion of its execution, so its running node and its failover have to be completed now
      */
     synchronized boolean markReturned() {
         state = State.RETURNED;

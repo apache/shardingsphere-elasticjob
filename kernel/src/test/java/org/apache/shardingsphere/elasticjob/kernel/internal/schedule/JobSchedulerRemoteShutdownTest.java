@@ -18,16 +18,19 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.lenient;
 
 @ExtendWith(MockitoExtension.class)
@@ -40,14 +43,29 @@ class JobSchedulerRemoteShutdownTest {
     private FooJob fooJob;
     
     @Test
-    void assertJobIsNotRunningAfterSchedulerIsShutDownByOthers() {
+    void assertJobRunningIsLeftToExecutionAfterSchedulerIsShutDownByOthers() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("remote_job", 1).build();
         lenient().when(regCenter.get("/remote_job/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
         JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, jobConfig);
         JobRegistry.getInstance().setJobRunning("remote_job", true);
         // The scheduler is shut down without JobScheduler#shutdown(), as the JVM shutdown hook does.
         jobScheduler.getJobScheduleController().shutdown();
-        assertFalse(JobRegistry.getInstance().isJobRunning("remote_job"));
+        // The running state is reset by the execution in progress when it ends, so the shutdown of the scheduler leaves it as it is.
+        assertTrue(JobRegistry.getInstance().isJobRunning("remote_job"));
+        JobRegistry.getInstance().setJobRunning("remote_job", false);
         JobRegistry.getInstance().shutdown("remote_job");
+    }
+    
+    @Test
+    void assertExecutorIsShuttingDownAfterSchedulerIsShutDownByOthers() {
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("remote_shutdown_job", 1).build();
+        lenient().when(regCenter.get("/remote_shutdown_job/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, jobConfig);
+        ElasticJobExecutor jobExecutor = (ElasticJobExecutor) ReflectionUtils.getFieldValue(jobScheduler, "jobExecutor");
+        // A sharding item which is still executing when the scheduler is shut down by others must not reset the running state of a job of the same name
+        // which is registered later, so the executor is marked as shutting down, as on shutdown().
+        jobScheduler.getJobScheduleController().shutdown();
+        assertNotNull(ReflectionUtils.getFieldValue(jobExecutor, "shuttingDownThread"));
+        JobRegistry.getInstance().shutdown("remote_shutdown_job");
     }
 }

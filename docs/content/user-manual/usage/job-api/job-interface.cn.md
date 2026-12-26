@@ -99,7 +99,7 @@ echo sharding execution context is $*
 作业运行时将输出：
 
 ```
-sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCount":10,"jobParameter":"","shardingItem":0,"shardingParameter":"A"}
+sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCount":10,"jobParameter":"","shardingItem":0,"shardingParameter":"A","fencingToken":1}
 ```
 
 ## HTTP作业（3.0.0-beta 提供）
@@ -135,13 +135,14 @@ public class HttpJobController {
 
 execute接口将输出：
 ```
-execute from source : ejob, shardingContext : {"jobName":"scriptElasticDemoJob","shardingTotalCount":3,"jobParameter":"","shardingItem":0,"shardingParameter":"Beijing"}
+execute from source : ejob, shardingContext : {"jobName":"scriptElasticDemoJob","shardingTotalCount":3,"jobParameter":"","shardingItem":0,"shardingParameter":"Beijing","fencingToken":1}
 ```
 
 ## 执行超时
 
 配置了属性 `executionTimeoutMillis` 后，分片项超过超时时间仍在执行时，执行该分片项的线程会被中断。
 Java 无法强制停止线程，因此作业需要响应中断，否则作业会继续运行并占用其线程。
+忽略中断的作业会继续运行。在线程返回之前，本实例上该作业的每次触发都会被错过，因此该作业在此之前不会再在本实例上运行。
 详情请参见[配置手册](/cn/user-manual/configuration)。
 
 `Thread.sleep()`、`Object.wait()`、`BlockingQueue.take()` 等阻塞操作会在线程被中断时抛出 `InterruptedException`，应让它向上抛出作业。
@@ -169,3 +170,26 @@ public class MyElasticJob implements SimpleJob {
 因此，`execute` 可能在上游作业开始很久之后才被调用。一次调用也可能覆盖作业等待期间上游完成的多个轮次。
 
 分片项运行失败时，这一轮不算已用过。下一次触发时，同一轮会再次运行。因此 `execute` 必须能针对同一批数据安全地再次运行。
+
+## 防护令牌（Fencing Token）
+
+`ShardingContext#getFencingToken()` 返回分片项的防护令牌。防护令牌是一个数字，分片项每次被重新分配给作业实例时都会增加。重新分片会重新分配作业的全部分片项，包括仍留在同一个作业实例上的分片项，但某个实例正在对它做失效转移的分片项除外：它保留原令牌，让失效转移继续进行；失效转移会把发生失效转移的分片项分配给接管它的作业实例；只有一个分片项且使用 `SINGLE_SHARDING_BALANCE` 分片策略的作业，则在一次运行结束后该分片项轮到下一个作业实例时被重新分配。分片时分配给某个作业实例的分片项，如果当前由别的作业实例持有，且没有实例正在对它做失效转移或运行它，该实例会在下一次触发时把它拿回来，这会重新分配该分片项；只有开启 `monitorExecution` 时才能知道是否有实例在运行它。例如静态分片的作业在失效转移完成、离开过的实例重新上线之后会这样。只有一个分片项且使用 `SINGLE_SHARDING_BALANCE` 分片策略的作业，只在轮转没有指向任何能运行该分片项的服务器时才这样做，例如记录下一个实例的实例离开之后。执行携带其分片项最近一次分配的令牌：运行在获得分片项时读取令牌，因错过而重新执行的执行则在开始时再次读取。分片项被重新分配之后读取到的令牌，大于重新分配之前读取到的令牌；同一次分配下的执行携带相同的令牌。不同分片项的令牌之间不可比较，因为一次分配可能只涉及部分分片项，例如失效转移。还没有被带防护令牌的 ElasticJob 版本分配过的分片项，其令牌为 `0`。脚本作业在最后一个参数的 JSON 中通过 `fencingToken` 字段获取该令牌，HTTP 作业则在 `shardingContext` 请求头的 JSON 中携带同名字段。
+
+只有当作业的全部实例都运行带防护令牌的版本后，令牌才能保护分片项。旧版本的实例既不传递也不检查令牌，它做出的分配（例如滚动升级期间旧版本主节点的重分片）也不会增加令牌。此时 ElasticJob 在旧版本分配到的实例上运行分片项。
+
+ElasticJob 把令牌和作业的其他数据一起保存在注册中心。这些数据被删除后（例如调用作业启动器的 `remove()` 或 `removeJobConfiguration`），同名的新作业会从 `1` 重新计数。这时需要让下游系统丢弃它为该作业保存的令牌，否则新作业的写入会被拒绝。
+
+ElasticJob 会在启动执行前检查令牌，但无法停止已经在运行的执行。这样的执行可能在其他实例接管分片项之后仍然写入下游系统。
+
+当实例与注册中心的连接丢失时，ElasticJob 会暂停该作业，并中断该实例上正在运行的分片项，因为实例的会话过期后，其他实例可能接管这些分片项。忽略中断的作业会继续运行，见[执行超时](#执行超时)。
+
+因此，下游系统必须自行检查，ElasticJob 无法代为完成。
+
+- 为每个分片项（而不是整个作业）记录已接受的最大令牌；
+- 拒绝令牌小于该值的写入。接受令牌相等的写入，因为同一次分配下的执行携带相同的令牌。
+
+例如，下游系统中的表为每个分片项保存已接受的最大令牌：
+
+1. 分片项 2 的写入携带令牌 `7`，表接受该写入，并保存 `7`。
+2. 分片项 2 的一次慢执行在该分片项被接管之前启动，它携带令牌 `6` 写入。表拒绝该写入，因为 `6` 小于 `7`。
+3. 步骤 1 所属分配下的另一次执行为分片项 2 写入，携带令牌 `7`。表接受该写入，因为 `7` 等于 `7`。

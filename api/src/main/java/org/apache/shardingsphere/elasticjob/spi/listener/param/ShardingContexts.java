@@ -24,6 +24,7 @@ import lombok.ToString;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
 
 import java.io.Serializable;
+import java.util.Collections;
 import java.util.Map;
 
 /**
@@ -54,6 +55,10 @@ public final class ShardingContexts implements Serializable {
     @Setter
     private boolean allowSendJobEvent = true;
     
+    // The fencing token of each sharding item, which is the token of the latest assignment of the sharding item at the time it was read.
+    @Setter
+    private Map<Integer, Long> fencingTokens = Collections.emptyMap();
+    
     public ShardingContexts(final String taskId, final String jobName, final int shardingTotalCount, final String jobParameter,
                             final Map<Integer, String> shardingItemParameters, final int jobEventSamplingCount) {
         this.taskId = taskId;
@@ -65,12 +70,29 @@ public final class ShardingContexts implements Serializable {
     }
     
     /**
+     * Get the fencing token of a sharding item.
+     *
+     * <p>
+     * It is the token of the latest assignment of the sharding item which was read when the run got its sharding items. A misfired execution reads the tokens
+     * again when it starts. For a job which does not depend on other jobs they replace the ones of the run, so the listeners of the run get the ones which
+     * were read last. For a job which depends on other jobs they belong to the misfired execution only, and the listeners keep the ones which were read when the
+     * run got its sharding items.
+     * </p>
+     *
+     * @param shardingItem sharding item
+     * @return fencing token of the sharding item, zero if it has none
+     */
+    public long getFencingToken(final int shardingItem) {
+        return fencingTokens.getOrDefault(shardingItem, 0L);
+    }
+    
+    /**
      * Create sharding context.
      * 
      * @param shardingItem sharding item
-     * @return sharding context
+     * @return sharding context, which carries the fencing token of the sharding item
      */
     public ShardingContext createShardingContext(final int shardingItem) {
-        return new ShardingContext(jobName, taskId, shardingTotalCount, jobParameter, shardingItem, shardingItemParameters.get(shardingItem));
+        return new ShardingContext(jobName, taskId, shardingTotalCount, jobParameter, shardingItem, shardingItemParameters.get(shardingItem), getFencingToken(shardingItem));
     }
 }

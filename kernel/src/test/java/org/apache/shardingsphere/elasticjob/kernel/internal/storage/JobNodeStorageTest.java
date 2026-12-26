@@ -180,6 +180,24 @@ class JobNodeStorageTest {
     }
     
     @Test
+    void assertCompareAndSetJobNode() {
+        when(regCenter.compareAndSet("/test_job/leader/sharding/fencing-token", "4", "5")).thenReturn(true);
+        assertTrue(jobNodeStorage.compareAndSetJobNode("leader/sharding/fencing-token", "4", 5L));
+        assertFalse(jobNodeStorage.compareAndSetJobNode("leader/sharding/fencing-token", "3", 5L));
+        verify(regCenter).compareAndSet("/test_job/leader/sharding/fencing-token", "3", "5");
+    }
+    
+    @Test
+    void assertCompareAndSetJobNodeWithEphemeral() {
+        when(regCenter.compareAndSet("/test_job/sharding/0/running", null, "127.0.0.1@-@0", true)).thenReturn(true);
+        when(regCenter.compareAndSet("/test_job/sharding/1/running", "127.0.0.1@-@1", "127.0.0.1@-@0", false)).thenReturn(true);
+        assertTrue(jobNodeStorage.compareAndSetJobNode("sharding/0/running", null, "127.0.0.1@-@0", true));
+        assertTrue(jobNodeStorage.compareAndSetJobNode("sharding/1/running", "127.0.0.1@-@1", "127.0.0.1@-@0", false));
+        assertFalse(jobNodeStorage.compareAndSetJobNode("sharding/1/running", "127.0.0.1@-@1", "127.0.0.1@-@0", true));
+        verify(regCenter).compareAndSet("/test_job/sharding/1/running", "127.0.0.1@-@1", "127.0.0.1@-@0", true);
+    }
+    
+    @Test
     void assertExecuteInTransactionSuccess() throws Exception {
         jobNodeStorage.executeInTransaction(Collections.singletonList(TransactionOperation.opAdd("/test_transaction", "")));
         verify(regCenter).executeInTransaction(any(List.class));

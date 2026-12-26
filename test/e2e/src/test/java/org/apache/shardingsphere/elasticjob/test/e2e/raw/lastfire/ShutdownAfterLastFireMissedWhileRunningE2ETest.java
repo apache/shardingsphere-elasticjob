@@ -48,6 +48,12 @@ class ShutdownAfterLastFireMissedWhileRunningE2ETest extends BaseLastFireE2ETest
         BlockingFirstExecutionJob job = (BlockingFirstExecutionJob) getElasticJob();
         assertTrue(job.awaitFirstExecutionStarted());
         final String instanceId = JobRegistry.getInstance().getJobInstance(getJobName()).getJobInstanceId();
+        // The second fire time is the fire which is missed, so the pause has to begin before it.
+        long secondFireTimeMillis = OneShotCron.getFireTimeMillis(getOneShotCron());
+        long pauseStartMillis = System.currentTimeMillis();
+        assertTrue(pauseStartMillis < secondFireTimeMillis,
+                () -> String.format("The first execution started too late: the job is paused at %d, after the second fire time %d, so the second fire is not missed.",
+                        pauseStartMillis, secondFireTimeMillis));
         ((ScheduleJobBootstrap) getJobBootstrap()).pause();
         long lastFireTimePassed = System.currentTimeMillis() + 3000L;
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> System.currentTimeMillis() > lastFireTimePassed);

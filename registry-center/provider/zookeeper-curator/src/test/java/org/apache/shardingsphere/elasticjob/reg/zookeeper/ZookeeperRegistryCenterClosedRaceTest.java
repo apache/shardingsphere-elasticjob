@@ -179,11 +179,42 @@ class ZookeeperRegistryCenterClosedRaceTest {
     }
     
     @Test
+    void assertCompareAndSetReturnsFalseWhenClosed() {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STOPPED);
+        assertFalse(newRegCenter().compareAndSet("/test", null, "1", false));
+        verify(client, never()).getData();
+        verify(client, never()).create();
+        verify(client, never()).setData();
+    }
+    
+    @Test
     void assertRemoveIfEqualsReturnsFalseWithoutAccessingClientWhenClosed() {
         when(client.getState()).thenReturn(CuratorFrameworkState.STOPPED);
         assertFalse(newRegCenter().removeIfEquals("/test", "instance-a"));
         verify(client, never()).getData();
         verify(client, never()).delete();
+    }
+    
+    @Test
+    void assertCompareAndSetReturnsFalseWhenClosedAfterCheck() throws Exception {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STARTED, CuratorFrameworkState.STOPPED);
+        mockReadData().thenThrow(new IllegalStateException("Client is not started or has been closed"));
+        assertFalse(newRegCenter().compareAndSet("/test", null, "1", false));
+    }
+    
+    @Test
+    void assertCompareAndSetStillThrowsWhenNotClosed() throws Exception {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STARTED);
+        mockReadData().thenThrow(new RuntimeException("boom"));
+        ZookeeperRegistryCenter regCenter = newRegCenter();
+        assertThrows(RegException.class, () -> regCenter.compareAndSet("/test", null, "1", false));
+    }
+    
+    @Test
+    void assertCompareAndSetIgnoresConnectionLoss() throws Exception {
+        when(client.getState()).thenReturn(CuratorFrameworkState.STARTED);
+        mockReadData().thenThrow(new KeeperException.ConnectionLossException());
+        assertFalse(newRegCenter().compareAndSet("/test", null, "1", false));
     }
     
     @Test
@@ -259,6 +290,12 @@ class ZookeeperRegistryCenterClosedRaceTest {
         ZookeeperRegistryCenter regCenter = newRegCenter();
         assertThrows(RegException.class, () -> regCenter.removeIfEquals("/test", "instance-a"));
         verify(client, never()).delete();
+    }
+    
+    private OngoingStubbing<byte[]> mockReadData() throws Exception {
+        when(client.getData()).thenReturn(getDataBuilder);
+        when(getDataBuilder.storingStatIn(any(Stat.class))).thenReturn(getDataStatBuilder);
+        return when(getDataStatBuilder.forPath("/test"));
     }
     
     private void mockGetData(final int version, final byte[] data) throws Exception {

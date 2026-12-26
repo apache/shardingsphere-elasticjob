@@ -42,7 +42,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -312,30 +311,6 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     }
     
     @Override
-    public boolean compareAndSet(final String key, final String expectedValue, final String value) {
-        String normalized = normalizeKey(key);
-        if (closed || "/".equals(normalized)) {
-            return false;
-        }
-        String jobPath = getJobPath(normalized);
-        addJob(jobPath, false);
-        // The change is applied again to newer content when it is published again, so the outcome is kept for the content which is published.
-        boolean[] matched = {false};
-        if (!findDocument(normalized).change(draft -> {
-            matched[0] = Objects.equals(expectedValue, draft.findValue(normalized));
-            if (matched[0]) {
-                draft.put(normalized, null == value ? "" : value);
-            }
-        })) {
-            throw cannotReach(normalized);
-        }
-        if (matched[0]) {
-            addJob(jobPath, true);
-        }
-        return matched[0];
-    }
-    
-    @Override
     public void persistEphemeral(final String key, final String value) {
         String normalized = normalizeKey(key);
         if (closed || "/".equals(normalized)) {
@@ -386,6 +361,32 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         }
         ephemeralKeys.add(result.get());
         addJob(jobPath, true);
+    }
+    
+    @Override
+    public boolean compareAndSet(final String key, final String expectedValue, final String value, final boolean ephemeral) {
+        String normalized = normalizeKey(key);
+        if (closed || "/".equals(normalized)) {
+            return false;
+        }
+        if (ephemeral) {
+            sessions.register();
+        }
+        String jobPath = getJobPath(normalized);
+        addJob(jobPath, false);
+        AtomicBoolean matched = new AtomicBoolean();
+        // The check runs again on newer content if the change is retried, so the result is that of the content which is published.
+        if (!findDocument(normalized).change(draft -> matched.set(draft.compareAndSet(normalized, expectedValue, null == value ? "" : value, ephemeral ? sessions.getId() : null)))) {
+            throw cannotReach(normalized);
+        }
+        if (!matched.get()) {
+            return false;
+        }
+        if (ephemeral) {
+            ephemeralKeys.add(normalized);
+        }
+        addJob(jobPath, true);
+        return true;
     }
     
     @Override

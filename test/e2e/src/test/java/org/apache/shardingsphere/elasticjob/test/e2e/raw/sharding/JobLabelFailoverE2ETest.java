@@ -74,6 +74,10 @@ class JobLabelFailoverE2ETest extends BaseJobInstanceE2ETest {
         startExecutionOfBlockingJobInstance();
         killJobInstance("gray-1");
         expireJobInstance("gray-1");
+        awaitUntil("the sharding item is flagged", this::isCrashedItemFlagged);
+        // The job instance of the test, which is the leader, shards the job while no job instance with the label is online.
+        triggerJob();
+        awaitUntil("the job is sharded to no job instance", () -> !getRegistryCenter().isExisted(getJobPath("sharding/0/instance")));
         awaitDuringStableTime("the sharding item waits for a job instance with the label", () -> isCrashedItemFlagged() && getExecutedInstanceNames().equals(Collections.singleton("gray-1")));
         startJobInstance("gray-2", "gray");
         awaitUntil("the sharding item is taken over by 'gray-2'", this::isCrashedItemTakenOverByOnlineJobInstance);

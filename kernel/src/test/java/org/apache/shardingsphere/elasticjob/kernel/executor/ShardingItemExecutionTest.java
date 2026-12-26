@@ -51,6 +51,80 @@ class ShardingItemExecutionTest {
     }
     
     @Test
+    void assertIsReturnedOnlyAfterMarkReturned() {
+        ShardingItemExecution execution = createExecution(0);
+        assertFalse(execution.isReturned());
+        execution.start(new LinkedBlockingQueue<>());
+        assertTrue(execution.markStarted());
+        // The execution may have ended by its timeout, but the thread is still executing the sharding item until it returns.
+        assertTrue(execution.complete(() -> {
+        }));
+        assertFalse(execution.isReturned());
+        execution.markReturned();
+        assertTrue(execution.isReturned());
+    }
+    
+    @Test
+    void assertAbandonedBeforeStartIsNeverStarted() {
+        ShardingItemExecution execution = createExecution(0);
+        assertTrue(execution.abandonIfNotStarted());
+        assertFalse(execution.markStarted());
+        assertFalse(execution.isReturned());
+    }
+    
+    @Test
+    void assertIsExecutingOnlyWhileStartedAndNotReturned() {
+        ShardingItemExecution execution = createExecution(0);
+        execution.start(new LinkedBlockingQueue<>());
+        assertFalse(execution.isExecuting());
+        assertTrue(execution.markStarted());
+        assertTrue(execution.isExecuting());
+        assertTrue(execution.complete(() -> {
+        }));
+        assertTrue(execution.isExecuting());
+        execution.markReturned();
+        assertFalse(execution.isExecuting());
+    }
+    
+    @Test
+    void assertAbandonedAsFencedIsNotExecuting() {
+        ShardingItemExecution execution = createExecution(0);
+        execution.start(new LinkedBlockingQueue<>());
+        assertTrue(execution.abandonAsFenced());
+        assertFalse(execution.isExecuting());
+    }
+    
+    @Test
+    void assertAbandonAsFencedSucceedsOnlyOnce() {
+        ShardingItemExecution execution = createExecution(0);
+        assertFalse(execution.isFenced());
+        assertTrue(execution.abandonAsFenced());
+        assertTrue(execution.isFenced());
+        assertTrue(execution.isAbandoned());
+        assertFalse(execution.abandonAsFenced());
+        assertTrue(execution.isFenced());
+    }
+    
+    @Test
+    void assertAbandonAsFencedFailsWhenShardingItemWasAbandonedBeforeStart() {
+        ShardingItemExecution execution = createExecution(0);
+        assertTrue(execution.abandonIfNotStarted());
+        assertFalse(execution.abandonAsFenced());
+        assertFalse(execution.isFenced());
+        assertTrue(execution.isAbandoned());
+    }
+    
+    @Test
+    void assertAbandonAsFencedFailsWhenShardingItemHasStarted() {
+        ShardingItemExecution execution = createExecution(0);
+        assertTrue(execution.markStarted());
+        assertFalse(execution.abandonAsFenced());
+        assertFalse(execution.isFenced());
+        assertFalse(execution.isAbandoned());
+        assertTrue(execution.isExecuting());
+    }
+    
+    @Test
     void assertCompleteSucceedsOnlyOnce() {
         ShardingItemExecution execution = createExecution(0);
         AtomicInteger reportCount = new AtomicInteger();

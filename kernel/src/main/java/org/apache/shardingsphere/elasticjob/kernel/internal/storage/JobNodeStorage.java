@@ -213,6 +213,19 @@ public final class JobNodeStorage {
     }
     
     /**
+     * Set job node only if its current value is the expected one, as one atomic step of the registry center.
+     * 
+     * @param node node
+     * @param expectedValue expected current value, {@code null} if the node is expected to be absent
+     * @param value data of job node
+     * @param ephemeral whether a node created by this call is removed when the session of the registry center client ends
+     * @return whether the data is set, {@code false} if the current value is not the expected one
+     */
+    public boolean compareAndSetJobNode(final String node, final String expectedValue, final Object value, final boolean ephemeral) {
+        return regCenter.compareAndSet(jobNodePath.getFullPath(node), expectedValue, value.toString(), ephemeral);
+    }
+    
+    /**
      * Replace data to root node.
      *
      * @param value to be replaced data

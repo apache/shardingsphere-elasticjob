@@ -373,6 +373,104 @@ class NacosRegistryCenterTest {
         assertNull(unreachable.getConfigService());
     }
     
+    @Test
+    void assertCompareAndSetOnlyWhenExpectedValueMatchesAcrossClients() {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        assertTrue(registryCenter.compareAndSet("/job/token", null, "1", false));
+        assertFalse(other.compareAndSet("/job/token", null, "2", false));
+        assertFalse(registryCenter.compareAndSet("/job/token", "0", "3", false));
+        assertTrue(other.compareAndSet("/job/token", "1", "2", false));
+        assertThat(registryCenter.getDirectly("/job/token"), is("2"));
+        assertThat(other.getDirectly("/job/token"), is("2"));
+    }
+    
+    @Test
+    void assertRemoveIfEqualsOnlyWhenExpectedValueMatchesAcrossClients() {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        registryCenter.persist("/job/running/0", "instance-a");
+        assertFalse(other.removeIfEquals("/job/running/0", "instance-b"));
+        assertTrue(other.removeIfEquals("/job/running/0", "instance-a"));
+        assertFalse(registryCenter.isExisted("/job/running/0"));
+        assertFalse(registryCenter.removeIfEquals("/job/running/0", "instance-a"));
+    }
+    
+    @Test
+    void assertCompareAndSetEphemeralNodeIsRemovedWhenSessionCloses() {
+        NacosRegistryCenter owner = createRegistryCenter(server.createClient());
+        assertTrue(owner.compareAndSet("/job/running/1", null, "instance-a", true));
+        assertTrue(registryCenter.isExisted("/job/running/1"));
+        owner.close();
+        assertFalse(registryCenter.isExisted("/job/running/1"));
+    }
+    
+    @Test
+    void assertEphemeralNodeIsRemovedWhenSessionClosesAfterRemoveIfEqualsFailed() {
+        NacosRegistryCenter owner = createRegistryCenter(server.createClient());
+        assertTrue(owner.compareAndSet("/job/running/1", null, "instance-a", true));
+        // The node which another client writes stays with the session which created it, as on ZooKeeper, so the owner has to remove it when its session closes.
+        assertTrue(registryCenter.compareAndSet("/job/running/1", "instance-a", "instance-b", false));
+        assertFalse(owner.removeIfEquals("/job/running/1", "instance-a"));
+        owner.close();
+        assertFalse(registryCenter.isExisted("/job/running/1"));
+    }
+    
+    @Test
+    void assertEphemeralNodeWhichAnotherClientRemovedAndCreatedAgainStaysWhenSessionOfCreatorCloses() {
+        NacosRegistryCenter owner = createRegistryCenter(server.createClient());
+        NacosRegistryCenter taker = createRegistryCenter(server.createClient());
+        assertTrue(owner.compareAndSet("/job/running/1", null, "instance-a", true));
+        assertTrue(taker.removeIfEquals("/job/running/1", "instance-a"));
+        assertTrue(taker.compareAndSet("/job/running/1", null, "instance-b", true));
+        owner.close();
+        assertThat(registryCenter.getDirectly("/job/running/1"), is("instance-b"));
+        taker.close();
+        assertFalse(registryCenter.isExisted("/job/running/1"));
+    }
+    
+    @Test
+    void assertCompareAndSetChangesNothingWhenClosed() {
+        registryCenter.persist("/job/token", "1");
+        registryCenter.close();
+        assertFalse(registryCenter.compareAndSet("/job/token", "1", "2", false));
+        assertFalse(registryCenter.compareAndSet("/job/new", null, "1", true));
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        assertThat(other.getDirectly("/job/token"), is("1"));
+        assertFalse(other.isExisted("/job/new"));
+    }
+    
+    @Test
+    void assertCompareAndSetAndRemoveIfEqualsChangeNothingOfRoot() {
+        assertFalse(registryCenter.compareAndSet("/", null, "1", false));
+        assertFalse(registryCenter.compareAndSet("", null, "1", true));
+        assertFalse(registryCenter.removeIfEquals("/", "1"));
+        assertThat(registryCenter.getChildrenKeys("/"), is(Collections.<String>emptyList()));
+    }
+    
+    @Test
+    void assertCompareAndSetWithoutValueStoresEmptyValue() {
+        assertTrue(registryCenter.compareAndSet("/job/token", null, null, false));
+        assertThat(registryCenter.getDirectly("/job/token"), is(""));
+        assertFalse(registryCenter.compareAndSet("/job/token", null, "1", false));
+        assertTrue(registryCenter.compareAndSet("/job/token", "", "1", false));
+        assertThat(registryCenter.getDirectly("/job/token"), is("1"));
+    }
+    
+    @Test
+    void assertCompareAndSetFailsWhenTheServerCannotBeReached() {
+        registryCenter.persist("/job/token", "1");
+        server.setAvailable(false);
+        // An interrupted thread gives up at once instead of waiting until the loss of the connection is reported
+        Thread.currentThread().interrupt();
+        try {
+            RegException actual = assertThrows(RegException.class, () -> registryCenter.compareAndSet("/job/token", "1", "2", false));
+            assertThat(actual.getCause().getMessage(), is("Cannot reach nacos to change key /job/token"));
+        } finally {
+            assertTrue(Thread.interrupted());
+            server.setAvailable(true);
+        }
+        assertThat(registryCenter.getDirectly("/job/token"), is("1"));
+    }
+    
     // Lets the other registry center remove the ephemeral node of one whose session went missing.
     private void expire(final NacosRegistryCenter paused, final NamingService pausedNamingClient, final String key) throws InterruptedException {
         paused.persistEphemeral(key, "");

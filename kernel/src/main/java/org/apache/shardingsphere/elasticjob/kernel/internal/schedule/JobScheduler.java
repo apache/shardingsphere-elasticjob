@@ -77,8 +77,6 @@ import java.util.stream.Collectors;
 @Slf4j
 public final class JobScheduler {
     
-    private static final String JOB_EXECUTOR_DATA_MAP_KEY = "jobExecutor";
-    
     // The node which is also used to read the time of the registry center.
     private static final String PROBE_NODE = "systemTime/current";
     
@@ -359,7 +357,7 @@ public final class JobScheduler {
     
     private JobDetail createJobDetail() {
         JobDetail result = JobBuilder.newJob(LiteJob.class).withIdentity(getJobConfig().getJobName()).build();
-        result.getJobDataMap().put(JOB_EXECUTOR_DATA_MAP_KEY, jobExecutor);
+        result.getJobDataMap().put(JobScheduleController.JOB_EXECUTOR_DATA_MAP_KEY, jobExecutor);
         return result;
     }
     
@@ -426,8 +424,10 @@ public final class JobScheduler {
             return;
         }
         // Unlike shutdown(), this does not remove the job from JobRegistry, as the scheduler is shut down without JobScheduler#shutdown(), for example by
-        // the JVM shutdown hook. So its running state is reset here, or it would stay set.
-        JobRegistry.getInstance().setJobRunning(jobConfig.getJobName(), false);
+        // the JVM shutdown hook. The running state of the job is reset by its executions as they end, so it is not reset here while one of them is in progress.
+        // The running state is reset only once no execution of the job is in progress in this JVM, so a sharding item which is still executing and returns does not
+        // reset the running state of a job of the same name which has been registered meanwhile.
+        jobExecutor.prepareShutdown();
         setUpFacade.tearDown();
         jobExecutor.shutdown();
     }

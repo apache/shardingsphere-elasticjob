@@ -99,7 +99,7 @@ echo sharding execution context is $*
 When the job runs, it will output:
 
 ```
-sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCount":10,"jobParameter":"","shardingItem":0,"shardingParameter":"A"}
+sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCount":10,"jobParameter":"","shardingItem":0,"shardingParameter":"A","fencingToken":1}
 ```
 
 ## HTTP job (Since 3.0.0-beta)
@@ -135,13 +135,14 @@ public class HttpJobController {
 
 When the job runs, it will output:
 ```
-execute from source : ejob, shardingContext : {"jobName":"scriptElasticDemoJob","shardingTotalCount":3,"jobParameter":"","shardingItem":0,"shardingParameter":"Beijing"}
+execute from source : ejob, shardingContext : {"jobName":"scriptElasticDemoJob","shardingTotalCount":3,"jobParameter":"","shardingItem":0,"shardingParameter":"Beijing","fencingToken":1}
 ```
 
 ## Execution Timeout
 
 If the property `executionTimeoutMillis` is configured, the thread executing a sharding item is interrupted when the sharding item is still running after the timeout.
 Java cannot stop a thread forcibly, so the job has to respond to the interruption, otherwise it keeps running and occupying its thread.
+Until its thread returns, every trigger of the job on this instance is missed. So a job which ignores the interruption does not run again on this instance until then.
 For details, see [Configuration](/en/user-manual/configuration).
 
 Blocking operations such as `Thread.sleep()`, `Object.wait()` and `BlockingQueue.take()` throw `InterruptedException` when the thread is interrupted. Let it propagate out of the job.
@@ -169,3 +170,26 @@ A job with `dependsOn` does not run on a schedule. It runs for the rounds of its
 So `execute` can be called long after the upstream jobs started. One call can also cover several rounds that the upstream jobs completed while your job waited.
 
 If a sharding item fails, its round is not used up. The same round runs again at the next trigger. So `execute` must be safe to run again for the same data.
+
+## Fencing Token
+
+`ShardingContext#getFencingToken()` returns the fencing token of a sharding item. The token is a number which grows each time the sharding item is assigned to a job instance again. Resharding assigns all the sharding items of the job again, also the ones which stay on the same job instance. It leaves out a sharding item which an instance is failing over, so that the failover goes on with its token. Failover assigns the sharding item which fails over to the job instance which takes it over. For a job with a single sharding item and the `SINGLE_SHARDING_BALANCE` sharding strategy, the item is assigned again when it moves on to the next job instance after a run. A job instance also takes back a sharding item which the sharding has assigned to it at its next fire, if another job instance holds the item and none is failing it over or running it, which assigns the item again. Whether one is running it is only known with `monitorExecution`. This happens, for example, once a failover has completed on a job with static sharding and the instance which was away is back. A job with a single sharding item and the `SINGLE_SHARDING_BALANCE` sharding strategy does so only when its rotation names no server which can run the item, for example after the instance which recorded the next one has left. An execution carries the token of the latest assignment of its sharding item. A run reads the token when it gets its sharding items, and a misfired execution reads it again when it starts. A token read after the sharding item was assigned again is larger than one read before that, and executions under the same assignment carry the same token. The tokens of different sharding items are not comparable, as an assignment may concern some of the sharding items only, as a failover does. The token is 0 for a sharding item which no version of ElasticJob with fencing tokens has assigned yet. A script job gets the token as the field `fencingToken` of the JSON in its last argument, and an HTTP job sends the same field in the JSON of its `shardingContext` header.
+
+The tokens protect a sharding item only once all the instances of the job run a version which has them. An instance of an older version neither passes nor checks tokens, and an assignment which it makes, such as the resharding of an older leader during a rolling upgrade, does not increase the token. ElasticJob then runs the sharding item on the instance which the older version has assigned it to.
+
+ElasticJob keeps the tokens with the data of the job in the registry center. After that data is removed, for example by `remove()` of a job bootstrap or by `removeJobConfiguration`, the tokens of a job which is set up with the same name start from 1 again. Make the downstream system forget the tokens which it has kept for the job then, or it rejects the writes of the new job.
+
+ElasticJob checks the token before it starts an execution. It cannot stop an execution which is already running. Such an execution can still write after another instance has taken over its sharding item.
+
+When an instance loses its connection to the registry center, ElasticJob pauses the job and interrupts the sharding items which are running on that instance, as another instance may take them over once the session of the instance has expired. A job which ignores the interruption keeps running, see [Execution Timeout](#execution-timeout).
+
+So the downstream system must do the check itself. ElasticJob cannot do it for you.
+
+- Keep the largest token the downstream system has accepted for each sharding item, not for the job.
+- Reject any write whose token is smaller than that. Accept a write whose token is equal, because executions under the same assignment carry the same token.
+
+For example, a table keeps the largest token it has accepted for each sharding item:
+
+1. A write for item 2 carries token 7. The table accepts it and keeps 7.
+2. A slow execution of item 2 started before the item was taken over. It writes with token 6. The table rejects it, because 6 is smaller than 7.
+3. Another execution of the assignment of step 1 writes for item 2 with token 7. The table accepts it, because 7 is equal to 7.

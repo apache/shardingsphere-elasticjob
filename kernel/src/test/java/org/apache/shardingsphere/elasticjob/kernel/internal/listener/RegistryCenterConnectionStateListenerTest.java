@@ -21,6 +21,7 @@ import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
+import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
@@ -30,6 +31,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingSer
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -45,10 +47,13 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -80,9 +85,17 @@ class RegistryCenterConnectionStateListenerTest {
     private ExecutionService executionService;
     
     @Mock
+    private FailoverService failoverService;
+    
+    @Mock
     private JobScheduleController jobScheduleController;
     
     private RegistryCenterConnectionStateListener regCenterConnectionStateListener;
+    
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().shutdown("test_job");
+    }
     
     @BeforeEach
     void setUp() {
@@ -93,6 +106,7 @@ class RegistryCenterConnectionStateListenerTest {
         ReflectionUtils.setFieldValue(regCenterConnectionStateListener, "instanceService", instanceService);
         ReflectionUtils.setFieldValue(regCenterConnectionStateListener, "shardingService", shardingService);
         ReflectionUtils.setFieldValue(regCenterConnectionStateListener, "executionService", executionService);
+        ReflectionUtils.setFieldValue(regCenterConnectionStateListener, "failoverService", failoverService);
     }
     
     @Test
@@ -101,6 +115,7 @@ class RegistryCenterConnectionStateListenerTest {
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         regCenterConnectionStateListener.onStateChanged(null, State.UNAVAILABLE);
         verify(jobScheduleController).pauseJob();
+        verify(jobScheduleController).interruptRunningItems();
         assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
         JobRegistry.getInstance().shutdown("test_job");
     }
@@ -109,6 +124,7 @@ class RegistryCenterConnectionStateListenerTest {
     void assertConnectionLostListenerWhenConnectionStateIsLostButIsShutdown() {
         regCenterConnectionStateListener.onStateChanged(null, State.UNAVAILABLE);
         verify(jobScheduleController, times(0)).pauseJob();
+        verify(jobScheduleController, times(0)).interruptRunningItems();
         verify(jobScheduleController, times(0)).resumeJob();
         assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job"), is(OptionalLong.of(0L)));
     }
@@ -126,6 +142,7 @@ class RegistryCenterConnectionStateListenerTest {
         inOrder.verify(serverService).persistOnlineIfAbsent(true);
         verify(serverService, never()).isEnableServer(anyString());
         verify(executionService).removeRunningNodesOwnedBy(Arrays.asList(0, 1), "127.0.0.1@-@1");
+        verify(executionService, never()).clearRunningInfo(anyList());
         verify(jobScheduleController).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
     }
@@ -152,8 +169,22 @@ class RegistryCenterConnectionStateListenerTest {
         verify(instanceService).persistOnline();
         verify(serverService, never()).persistOnlineIfAbsent(anyBoolean());
         verify(executionService).removeRunningNodesOwnedBy(Arrays.asList(0, 1), "127.0.0.1@-@1");
+        verify(executionService, never()).clearRunningInfo(anyList());
         verify(jobScheduleController).resumeJob();
         assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job"), is(OptionalLong.of(1L)));
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertResumeJobWhenClearingRunningInfoFails() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(shardingService.getLocalShardingItems()).thenReturn(Arrays.asList(0, 1));
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        doThrow(new IllegalStateException("The registry center is unavailable.")).when(executionService).removeRunningNodesOwnedBy(anyList(), anyString());
+        assertThrows(IllegalStateException.class, () -> regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED));
+        // The job is resumed all the same, or it would stay paused.
+        verify(jobScheduleController).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
     }
     
@@ -165,6 +196,7 @@ class RegistryCenterConnectionStateListenerTest {
         JobRegistry.getInstance().setJobRunning("test_job", true);
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
         regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        verify(executionService, never()).clearRunningInfo(Arrays.asList(0, 1));
         verify(executionService, never()).removeRunningNodesOwnedBy(any(), anyString());
         verify(jobScheduleController).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
@@ -220,5 +252,19 @@ class RegistryCenterConnectionStateListenerTest {
         verify(jobScheduleController, times(0)).pauseJob();
         verify(jobScheduleController, times(0)).resumeJob();
         JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertSkipClearingRunningInfoWhenJobIsShutdownConcurrently() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        // The job is shut down after the listener has checked it, so its job instance is gone when the running nodes are cleared.
+        doAnswer(invocation -> {
+            JobRegistry.getInstance().shutdown("test_job");
+            return null;
+        }).when(instanceService).persistOnline();
+        regCenterConnectionStateListener.onStateChanged(null, State.RECONNECTED);
+        verify(executionService, never()).removeRunningNodesOwnedBy(anyList(), any());
     }
 }

@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.reg.etcd;
 
+import io.etcd.jetcd.Client;
 import io.etcd.jetcd.KV;
 import io.etcd.jetcd.Txn;
 import io.etcd.jetcd.kv.TxnResponse;
@@ -24,40 +25,48 @@ import io.etcd.jetcd.op.Cmp;
 import io.etcd.jetcd.op.Op;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
 import org.mockito.internal.configuration.plugins.Plugins;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+@ExtendWith(MockitoExtension.class)
 class EtcdRegistryCenterCompareAndSetTest {
     
     private EtcdRegistryCenter registryCenter;
     
+    @Mock
+    private Client client;
+    
+    @Mock
     private KV kvClient;
+    
+    @Mock
+    private Txn txn;
+    
+    @Mock
+    private TxnResponse txnResponse;
     
     @BeforeEach
     void setUp() throws ReflectiveOperationException {
         registryCenter = new EtcdRegistryCenter(new EtcdConfiguration("http://localhost:2379", "test"));
-        kvClient = mock(KV.class);
+        Plugins.getMemberAccessor().set(EtcdRegistryCenter.class.getDeclaredField("client"), registryCenter, client);
         Plugins.getMemberAccessor().set(EtcdRegistryCenter.class.getDeclaredField("kvClient"), registryCenter, kvClient);
     }
     
     @Test
     void assertCompareAndSetWritesOnlyWhenTransactionSucceeds() {
-        Txn txn = mock(Txn.class);
-        TxnResponse response = mock(TxnResponse.class);
-        when(kvClient.txn()).thenReturn(txn);
-        when(txn.If(any(Cmp.class))).thenReturn(txn);
-        when(txn.Then(any(Op.class))).thenReturn(txn);
-        when(txn.commit()).thenReturn(CompletableFuture.completedFuture(response));
-        when(response.isSucceeded()).thenReturn(true, false);
+        when(txnResponse.isSucceeded()).thenReturn(true, false);
+        prepareTransaction(CompletableFuture.completedFuture(txnResponse));
         assertTrue(registryCenter.compareAndSet("/job/counter", "1", "2"));
         assertFalse(registryCenter.compareAndSet("/job/counter", "1", "3"));
         verify(txn, times(2)).If(any(Cmp.class));
@@ -66,13 +75,37 @@ class EtcdRegistryCenterCompareAndSetTest {
     
     @Test
     void assertCompareAndSetFailsWhenRegistryCenterIsUnavailable() {
-        Txn txn = mock(Txn.class);
         CompletableFuture<TxnResponse> failed = new CompletableFuture<>();
         failed.completeExceptionally(new IllegalStateException("The etcd cluster is unavailable."));
+        prepareTransaction(failed);
+        assertFalse(registryCenter.compareAndSet("/job/counter", null, "1"));
+    }
+    
+    @Test
+    void assertCompareAndSetInOneTransaction() {
+        prepareTransaction(true);
+        assertTrue(registryCenter.compareAndSet("/job/token", "1", "2", false));
+        verify(txn).If(any(Cmp.class));
+        verify(txn).Then(any(Op.class));
+    }
+    
+    @Test
+    void assertCompareAndSetFailsWhenTransactionIsNotSucceeded() {
+        prepareTransaction(false);
+        assertFalse(registryCenter.compareAndSet("/job/token", "1", "2", false));
+        verify(txn).If(any(Cmp.class));
+        verify(txn).Then(any(Op.class));
+    }
+    
+    private void prepareTransaction(final boolean succeeded) {
+        when(txnResponse.isSucceeded()).thenReturn(succeeded);
+        prepareTransaction(CompletableFuture.completedFuture(txnResponse));
+    }
+    
+    private void prepareTransaction(final CompletableFuture<TxnResponse> commitResult) {
         when(kvClient.txn()).thenReturn(txn);
         when(txn.If(any(Cmp.class))).thenReturn(txn);
         when(txn.Then(any(Op.class))).thenReturn(txn);
-        when(txn.commit()).thenReturn(failed);
-        assertFalse(registryCenter.compareAndSet("/job/counter", null, "1"));
+        when(txn.commit()).thenReturn(commitResult);
     }
 }

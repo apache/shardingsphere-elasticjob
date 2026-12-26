@@ -29,7 +29,6 @@ import io.etcd.jetcd.Lock;
 import io.etcd.jetcd.Watch;
 import io.etcd.jetcd.Watch.Watcher;
 import io.etcd.jetcd.kv.GetResponse;
-import io.etcd.jetcd.kv.TxnResponse;
 import io.etcd.jetcd.lock.LockResponse;
 import io.etcd.jetcd.op.Cmp;
 import io.etcd.jetcd.op.CmpTarget;
@@ -331,23 +330,6 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     }
     
     @Override
-    public boolean compareAndSet(final String key, final String expectedValue, final String value) {
-        try {
-            // A key which is absent has version 0, so a transaction which compares it with 0 writes only if the key is absent.
-            Cmp condition = null == expectedValue
-                    ? new Cmp(toByteSequence(key), Cmp.Op.EQUAL, CmpTarget.version(0L))
-                    : new Cmp(toByteSequence(key), Cmp.Op.EQUAL, CmpTarget.value(toByteSequence(expectedValue)));
-            TxnResponse response = kvClient.txn().If(condition).Then(Op.put(toByteSequence(key), toByteSequence(value), PutOption.DEFAULT)).commit().get();
-            return response.isSucceeded();
-            // CHECKSTYLE:OFF
-        } catch (final Exception ex) {
-            // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
-            return false;
-        }
-    }
-    
-    @Override
     public void persistEphemeral(final String key, final String value) {
         try {
             kvClient.put(toByteSequence(key), toByteSequence(value), PutOption.newBuilder().withLeaseId(session.getLeaseId()).build()).get();
@@ -384,6 +366,25 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             // CHECKSTYLE:ON
             RegExceptionHandler.handleException(ex);
         }
+    }
+    
+    @Override
+    public boolean compareAndSet(final String key, final String expectedValue, final String value, final boolean ephemeral) {
+        try {
+            ByteSequence byteKey = toByteSequence(key);
+            PutOption putOption = ephemeral ? PutOption.newBuilder().withLeaseId(session.getLeaseId()).build() : PutOption.DEFAULT;
+            return kvClient.txn().If(toComparison(byteKey, expectedValue)).Then(Op.put(byteKey, toByteSequence(value), putOption)).commit().get().isSucceeded();
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            RegExceptionHandler.handleException(ex);
+            return false;
+        }
+    }
+    
+    // The key is compared with the expected value, or with version zero, which means the key does not exist, if no value is expected.
+    private Cmp toComparison(final ByteSequence byteKey, final String expectedValue) {
+        return null == expectedValue ? new Cmp(byteKey, Cmp.Op.EQUAL, CmpTarget.version(0L)) : new Cmp(byteKey, Cmp.Op.EQUAL, CmpTarget.value(toByteSequence(expectedValue)));
     }
     
     @Override

@@ -48,7 +48,13 @@ public final class FailoverNode {
         jobNodePath = new JobNodePath(jobName);
     }
     
-    static String getItemsNode(final int item) {
+    /**
+     * Get failover items node path of a sharding item.
+     *
+     * @param item sharding item
+     * @return failover items node path
+     */
+    public static String getItemsNode(final int item) {
         return String.format(ITEMS, item);
     }
     
