@@ -36,6 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class GracefulShutdownWithFailoverE2ETest extends BaseE2ETest {
     
+    private Thread shutdown;
+    
     GracefulShutdownWithFailoverE2ETest() {
         super(TestType.ONE_OFF, new BlockingJob());
     }
@@ -51,7 +53,7 @@ class GracefulShutdownWithFailoverE2ETest extends BaseE2ETest {
         assertTrue(Uninterruptibles.awaitUninterruptibly(job.started, 10L, TimeUnit.SECONDS));
         // The sharding item which the other job instance, which has crashed, was executing.
         getRegistryCenter().persist("/" + getJobName() + "/leader/failover/items/1", "");
-        Thread shutdown = new Thread(() -> JobRegistry.getInstance().getJobScheduleController(getJobName()).shutdown(true));
+        shutdown = new Thread(() -> JobRegistry.getInstance().getJobScheduleController(getJobName()).shutdown(true));
         shutdown.setDaemon(true);
         shutdown.start();
         // The shutdown waits for the execution.
@@ -60,6 +62,15 @@ class GracefulShutdownWithFailoverE2ETest extends BaseE2ETest {
         job.released.countDown();
         shutdown.join(10000L);
         assertFalse(shutdown.isAlive(), "The graceful shutdown does not complete.");
+    }
+    
+    // A graceful shutdown which does not complete holds the lock which the shutdown of the job needs too, so the job is left as it is then, and the test fails
+    // instead of hanging.
+    @Override
+    protected void shutDownJob() {
+        if (null == shutdown || !shutdown.isAlive()) {
+            super.shutDownJob();
+        }
     }
     
     static final class BlockingJob implements SimpleJob {
