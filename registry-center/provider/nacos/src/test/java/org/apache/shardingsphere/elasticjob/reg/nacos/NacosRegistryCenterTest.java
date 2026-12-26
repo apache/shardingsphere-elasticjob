@@ -625,6 +625,23 @@ class NacosRegistryCenterTest {
     }
     
     @Test
+    void assertReportSessionLossBeforeSessionTimeoutElapses() throws InterruptedException {
+        NacosConfiguration config = new NacosConfiguration("nacos://127.0.0.1:8848", GROUP);
+        config.setSessionTimeoutMilliseconds(4000L);
+        NacosRegistryCenter longSession = new NacosRegistryCenter(config, server.createClient(), server.createNamingClient());
+        registryCenters.add(longSession);
+        List<State> states = new LinkedList<>();
+        longSession.addConnectionStateChangedEventListener("/job", (center, state) -> states.add(state));
+        longSession.checkSession();
+        server.setAvailable(false);
+        longSession.checkSession();
+        // More than three quarters of the session timeout, but less than all of it, so the others still keep the nodes of this session.
+        Thread.sleep(3100L);
+        longSession.checkSession();
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.LOST)));
+    }
+    
+    @Test
     void assertPersistSequential() {
         NacosRegistryCenter other = createRegistryCenter(server.createClient());
         String first = registryCenter.persistSequential("/job/sequence/node", "1");
