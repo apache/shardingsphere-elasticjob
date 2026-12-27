@@ -639,7 +639,7 @@ class DependencyServiceTest {
             // The count is not read as missing, which would count the round from zero, so the completion fails.
             assertThrows(JobSystemException.class, () -> upstream.registerItemSucceeded(0));
         } finally {
-            JobRegistry.getInstance().markRegistryCenterReconnected("upstream_job");
+            JobRegistry.getInstance().beginRegistryCenterRestoration("upstream_job").run();
         }
         assertThat(registry.get(UPSTREAM_COMPLETED), is("1"));
         upstream.registerItemSucceeded(0);
@@ -659,7 +659,7 @@ class DependencyServiceTest {
         try {
             assertThrows(JobSystemException.class, downstream::hasReadyShardingItem);
         } finally {
-            JobRegistry.getInstance().markRegistryCenterReconnected("downstream_job");
+            JobRegistry.getInstance().beginRegistryCenterRestoration("downstream_job").run();
         }
         assertTrue(downstream.hasReadyShardingItem());
     }

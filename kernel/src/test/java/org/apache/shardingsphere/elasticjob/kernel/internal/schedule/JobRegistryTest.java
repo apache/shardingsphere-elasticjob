@@ -119,9 +119,9 @@ class JobRegistryTest {
     }
     
     @Test
-    void assertMarkRegistryCenterReconnected() {
+    void assertBeginRegistryCenterRestoration() {
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job_for_reg_center_reconnected");
-        JobRegistry.getInstance().markRegistryCenterReconnected("test_job_for_reg_center_reconnected");
+        JobRegistry.getInstance().beginRegistryCenterRestoration("test_job_for_reg_center_reconnected").run();
         assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job_for_reg_center_reconnected"), is(OptionalLong.of(2L)));
         JobRegistry.getInstance().shutdown("test_job_for_reg_center_reconnected");
     }
@@ -205,7 +205,7 @@ class JobRegistryTest {
         assertTrue(JobRegistry.getInstance().isAwaitingRegistryCenterReconnection(jobName, 1L));
         assertFalse(JobRegistry.getInstance().isAwaitingRegistryCenterReconnection(jobName, 0L));
         assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterSessionVersion(jobName).isPresent());
-        JobRegistry.getInstance().markRegistryCenterReconnected(jobName);
+        JobRegistry.getInstance().beginRegistryCenterRestoration(jobName).run();
         assertThat(JobRegistry.getInstance().findAvailableRegistryCenterSessionVersion(jobName), is(OptionalLong.of(1L)));
         JobRegistry.getInstance().shutdown(jobName);
     }

@@ -237,15 +237,6 @@ public final class JobRegistry {
     }
     
     /**
-     * Mark registry center connection of the job as reconnected.
-     *
-     * @param jobName job name
-     */
-    public void markRegistryCenterReconnected(final String jobName) {
-        regCenterConnectionStateMap.computeIfAbsent(jobName, key -> new RegistryCenterConnectionState()).change(true);
-    }
-    
-    /**
      * Mark registry center connection of the job as reconnected, and begin restoring the job.
      *
      * <p>The connection is available from now on, while a run which waits for the reconnection goes on only once every restoration which has begun is ended.</p>

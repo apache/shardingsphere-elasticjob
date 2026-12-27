@@ -395,6 +395,7 @@ class RegistryCenterConnectionStateListenerTest {
             assertTrue(restoring.await(10L, TimeUnit.SECONDS));
             regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
             stopper.start();
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> Thread.State.TIMED_WAITING == stopper.getState());
             stopper.join(500L);
             assertTrue(stopper.isAlive());
         } finally {
@@ -590,7 +591,7 @@ class RegistryCenterConnectionStateListenerTest {
             return null;
         }).doNothing().when(jobScheduleController).resumeJob();
         doNothing().doAnswer(invocation -> {
-            JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+            JobRegistry.getInstance().beginRegistryCenterRestoration("test_job").run();
             return null;
         }).when(jobScheduleController).pauseJob();
         regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);

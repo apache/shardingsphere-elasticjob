@@ -155,6 +155,22 @@ class ElasticJobExecutorFencingTest {
     }
     
     @Test
+    void assertMisfireFlagIsLeftWhenSessionIsLostWhileMisfiredExecutionWaits() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true, false);
+        AtomicLong connectionVersion = new AtomicLong(7L);
+        when(jobFacade.getRegistryCenterConnectionVersion()).thenAnswer(invocation -> connectionVersion.get());
+        // The first wait is the one of the run, the second one the wait of the misfired execution, which the session is lost during.
+        when(jobFacade.awaitRegistryCenterReconnection(7L)).thenReturn(false).thenAnswer(invocation -> {
+            connectionVersion.set(JobFacade.UNAVAILABLE_CONNECTION_VERSION);
+            return true;
+        });
+        elasticJobExecutor.execute();
+        verify(jobFacade, never()).clearMisfire(any());
+    }
+    
+    @Test
     void assertExecuteChecksAndCarriesFencingTokenOfEachShardingItem() {
         Map<Integer, String> shardingItemParameters = new HashMap<>(2, 1);
         shardingItemParameters.put(0, "A");

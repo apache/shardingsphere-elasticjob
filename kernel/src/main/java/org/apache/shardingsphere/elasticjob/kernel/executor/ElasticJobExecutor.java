@@ -224,10 +224,10 @@ public final class ElasticJobExecutor {
                 if (JobFacade.UNAVAILABLE_CONNECTION_VERSION == misfireConnectionVersion) {
                     break;
                 }
-                // The wait for a restoration is made before the flag is cleared, so that the flag is left when a shutdown or an interruption ends the wait, or the job is
-                // shut down meanwhile.
+                // The wait for a restoration is made before the flag is cleared, so that the flag is left when a shutdown, an interruption or the loss of the session ends
+                // the wait, or the job is shut down meanwhile.
                 jobFacade.awaitRegistryCenterReconnection(misfireConnectionVersion);
-                if (isShuttingDown() || jobFacade.isAwaitingRegistryCenterReconnection(misfireConnectionVersion)) {
+                if (isShuttingDown() || !isConnectionUnchangedSince(misfireConnectionVersion) || jobFacade.isAwaitingRegistryCenterReconnection(misfireConnectionVersion)) {
                     break;
                 }
                 jobFacade.clearMisfire(misfiredContexts.getShardingItemParameters().keySet());
@@ -837,6 +837,9 @@ public final class ElasticJobExecutor {
         if (execution.isAbandoned()) {
             return false;
         }
+        // A run is not registered as begun if the connection is interrupted again right after its wait, so the job is marked as running here too, or a restoration
+        // would remove the running nodes of its sharding items. It is marked before the fence check, which waits for a restoration which is already in progress.
+        JobRegistry.getInstance().setJobRunning(jobConfig.getJobName(), true);
         if (isFenced(execution)) {
             return abandonAsFenced(shardingContexts, execution, itemErrorMessages);
         }

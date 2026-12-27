@@ -117,7 +117,7 @@ class JobShutdownHookPluginTest {
     void assertShutdownPersistsGracefulShutdownWhenRegistryCenterIsReconnected() throws SchedulerException {
         registerJob(true);
         JobRegistry.getInstance().markRegistryCenterUnavailable(JOB_NAME);
-        JobRegistry.getInstance().markRegistryCenterReconnected(JOB_NAME);
+        JobRegistry.getInstance().beginRegistryCenterRestoration(JOB_NAME).run();
         when(executor.getProcessingItems()).thenReturn(Arrays.asList(1));
         when(scheduler.getContext()).thenReturn(createSchedulerContext());
         createPlugin().shutdown();

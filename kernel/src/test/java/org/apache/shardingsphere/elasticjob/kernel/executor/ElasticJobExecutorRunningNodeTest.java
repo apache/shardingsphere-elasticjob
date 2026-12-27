@@ -858,6 +858,22 @@ class ElasticJobExecutorRunningNodeTest {
         verify(jobFacade, never()).registerJobBegin(any());
     }
     
+    @Test
+    void assertExecuteMarksJobRunningBeforeFenceCheckOfRunWhichIsNotRegisteredAsBegun() {
+        prepareShardingContexts(ExecutionType.READY, 0);
+        // The connection is interrupted again right after the wait of the run, and the fence check of the sharding item waits for the restoration.
+        when(jobFacade.isAwaitingRegistryCenterReconnection(0L)).thenReturn(true);
+        AtomicBoolean running = new AtomicBoolean();
+        when(jobFacade.isExecutionFenced(anyLong(), eq(0), anyLong())).thenAnswer(invocation -> {
+            running.set(JobRegistry.getInstance().isJobRunning(JOB_NAME));
+            return false;
+        });
+        createExecutor(createJobConfiguration(false, true, 0L)).execute();
+        assertTrue(running.get());
+        assertFalse(JobRegistry.getInstance().isJobRunning(JOB_NAME));
+        verify(jobFacade, never()).registerJobBegin(any());
+    }
+    
     // The job facade marks the job as running as a run begins.
     private void markJobRunningAtBegin() {
         doAnswer(invocation -> {

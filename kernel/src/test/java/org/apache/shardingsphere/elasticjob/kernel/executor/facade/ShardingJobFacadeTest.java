@@ -44,6 +44,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobEvent;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -319,10 +320,11 @@ class ShardingJobFacadeTest {
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
         Thread handBack = new Thread(() -> shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0"));
         handBack.start();
+        awaitSleepingInWait(handBack);
         handBack.join(300L);
         assertTrue(handBack.isAlive());
         verify(failoverService, never()).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
-        JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+        JobRegistry.getInstance().beginRegistryCenterRestoration("test_job").run();
         handBack.join();
         verify(failoverService).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
     }
@@ -401,9 +403,10 @@ class ShardingJobFacadeTest {
         AtomicBoolean waited = new AtomicBoolean();
         Thread execution = new Thread(() -> waited.set(shardingJobFacade.awaitRegistryCenterReconnection(connectionVersion)));
         execution.start();
+        awaitSleepingInWait(execution);
         execution.join(300L);
         assertTrue(execution.isAlive());
-        JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+        JobRegistry.getInstance().beginRegistryCenterRestoration("test_job").run();
         execution.join();
         assertTrue(waited.get());
     }
@@ -418,6 +421,7 @@ class ShardingJobFacadeTest {
         AtomicBoolean waited = new AtomicBoolean();
         Thread execution = new Thread(() -> waited.set(shardingJobFacade.awaitRegistryCenterReconnection(connectionVersion)));
         execution.start();
+        awaitSleepingInWait(execution);
         execution.join(300L);
         assertTrue(execution.isAlive());
         restorationEnd.run();
@@ -551,9 +555,10 @@ class ShardingJobFacadeTest {
         }).doNothing().when(executionService).releaseRunningNodeIfOwned(2, "127.0.0.1@-@0");
         Thread release = new Thread(() -> shardingJobFacade.releaseRunningNodeIfOwned(2, "127.0.0.1@-@0"));
         release.start();
+        awaitSleepingInWait(release);
         release.join(300L);
         assertTrue(release.isAlive());
-        JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+        JobRegistry.getInstance().beginRegistryCenterRestoration("test_job").run();
         release.join();
         verify(executionService, times(2)).releaseRunningNodeIfOwned(2, "127.0.0.1@-@0");
     }
@@ -573,10 +578,17 @@ class ShardingJobFacadeTest {
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
         Thread writer = new Thread(write);
         writer.start();
+        awaitSleepingInWait(writer);
         writer.join(300L);
         assertTrue(writer.isAlive());
-        JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+        JobRegistry.getInstance().beginRegistryCenterRestoration("test_job").run();
         writer.join();
+    }
+    
+    // The thread only sleeps between the checks of its wait, so it has found that it is to wait once it sleeps. A thread may start late on a busy machine, and would
+    // otherwise find the connection restored already.
+    private void awaitSleepingInWait(final Thread thread) {
+        Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> Thread.State.TIMED_WAITING == thread.getState());
     }
     
     @Test
