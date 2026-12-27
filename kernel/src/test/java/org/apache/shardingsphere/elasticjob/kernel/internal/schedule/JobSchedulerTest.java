@@ -43,10 +43,12 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 
 @ExtendWith(MockitoExtension.class)
 class JobSchedulerTest {
@@ -115,6 +117,22 @@ class JobSchedulerTest {
         inOrder.verify(setUpFacade).stopRestoration();
         inOrder.verify(setUpFacade).tearDown();
         inOrder.verify(setUpFacade).shutdownFinished();
+    }
+    
+    // A restoration which the shutdown did not wait for may still write the nodes of the instance, so they are not removed before it has ended.
+    @Test
+    void assertRemoveWaitsForRestorationBeforeItRemovesTheJobData() {
+        stubJobConfiguration("removed_job");
+        lenient().when(regCenter.isExisted("/")).thenReturn(true);
+        lenient().when(regCenter.isExisted("/removed_job/systemTime/current")).thenReturn(true);
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("removed_job"));
+        SetUpFacade setUpFacade = spy((SetUpFacade) ReflectionUtils.getFieldValue(jobScheduler, "setUpFacade"));
+        ReflectionUtils.setFieldValue(jobScheduler, "setUpFacade", setUpFacade);
+        doReturn(true).doReturn(true).doReturn(false).when(setUpFacade).isRestoring();
+        jobScheduler.remove();
+        InOrder inOrder = inOrder(setUpFacade, regCenter);
+        inOrder.verify(setUpFacade, times(3)).isRestoring();
+        inOrder.verify(regCenter).remove("/removed_job");
     }
     
     @Test

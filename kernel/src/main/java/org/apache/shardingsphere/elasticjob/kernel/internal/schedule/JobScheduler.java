@@ -445,7 +445,8 @@ public final class JobScheduler {
      * </p>
      *
      * <p>
-     * It waits for the running items at most {@code maxWaitMillis} of the job configuration, and then removes the data anyway.
+     * It waits for the running items, and for a restoration after a reconnection which is still running, at most {@code maxWaitMillis} of the job configuration,
+     * and then removes the data anyway.
      * The items of the other instances are only waited for if {@code monitorExecution} is enabled. A job may call this method from its own execution,
      * the item of the calling thread is not waited for.
      * If there are other instances, it also waits for them to shut down. An instance which is slow to do so may still write the data of the job after it is removed.
@@ -503,10 +504,12 @@ public final class JobScheduler {
     private void waitForRunningItemsFinished() {
         ExecutionService executionService = new ExecutionService(regCenter, jobConfig.getJobName());
         BoundedWaitGuard waitGuard = BoundedWaitGuard.start(jobConfig.getMaxWaitMillis());
-        // The items of this instance are tracked in memory, their running nodes cannot be removed once shutdown() has interrupted them.
-        while (jobExecutor.isProcessingItems(removingThreads) || hasRunningItemsOfOtherInstances(executionService)) {
+        // The items of this instance are tracked in memory, their running nodes cannot be removed once shutdown() has interrupted them. A restoration which shutdown()
+        // has not waited for may still write the nodes of this instance, which would create the job again if its data were removed before that.
+        while (jobExecutor.isProcessingItems(removingThreads) || setUpFacade.isRestoring() || hasRunningItemsOfOtherInstances(executionService)) {
             if (waitGuard.shouldGiveUp()) {
-                log.warn("Stop waiting for the running items of job '{}' to finish, remove it anyway. The max wait is {} ms.", jobConfig.getJobName(), jobConfig.getMaxWaitMillis());
+                log.warn("Stop waiting for job '{}' to finish its running items and restorations, remove it anyway. The max wait is {} ms.",
+                        jobConfig.getJobName(), jobConfig.getMaxWaitMillis());
                 return;
             }
             BlockUtils.waitingShortTime();

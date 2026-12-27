@@ -103,6 +103,15 @@ public final class SetUpFacade {
     }
     
     /**
+     * Judge whether the job is still being restored after a reconnection.
+     *
+     * @return whether a restoration is running, or waits for its turn, on a thread other than the calling one
+     */
+    public boolean isRestoring() {
+        return listenerManager.isRestoring();
+    }
+    
+    /**
      * Tell that the shutdown of the job is finished, so that a restoration which it did not wait for can remove what it has written since.
      */
     public void shutdownFinished() {

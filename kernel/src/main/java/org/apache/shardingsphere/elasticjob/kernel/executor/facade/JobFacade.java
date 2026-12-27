@@ -202,7 +202,7 @@ public interface JobFacade {
     long getRegistryCenterConnectionVersion();
     
     /**
-     * Wait while the registry center connection is interrupted and its session is not lost.
+     * Wait while the registry center connection is interrupted, or the job is still being restored after a reconnection, and the session is not lost.
      *
      * @param connectionVersion version of the registry center connection which was available before the interruption
      * @return whether it has waited

@@ -544,7 +544,7 @@ abstract class AbstractJobFacade implements JobFacade {
     @Override
     public boolean awaitRegistryCenterReconnection(final long connectionVersion) {
         boolean result = false;
-        while (!Thread.currentThread().isInterrupted() && JobRegistry.getInstance().isRegistryCenterConnectionInterrupted(jobName, connectionVersion) && !isShutdownStarted()) {
+        while (!Thread.currentThread().isInterrupted() && JobRegistry.getInstance().isAwaitingRegistryCenterReconnection(jobName, connectionVersion) && !isShutdownStarted()) {
             result = true;
             BlockUtils.waitingShortTime();
         }

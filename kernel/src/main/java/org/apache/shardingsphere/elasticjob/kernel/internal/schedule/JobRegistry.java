@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Job registry.
@@ -49,6 +50,9 @@ public final class JobRegistry {
     private final Map<String, String> currentLabelMap = new ConcurrentHashMap<>();
     
     private final Map<String, RegistryCenterConnectionState> regCenterConnectionStateMap = new ConcurrentHashMap<>();
+    
+    // Kept while the JVM runs, as a schedule controller which is shut down and a newer one of the same job have to use the same lock.
+    private final Map<String, Object> registrationLocks = new ConcurrentHashMap<>();
     
     /**
      * Get instance of job registry.
@@ -84,7 +88,30 @@ public final class JobRegistry {
      * @param jobScheduleController job schedule controller
      */
     public void registerJob(final String jobName, final JobScheduleController jobScheduleController) {
-        schedulerMap.put(jobName, jobScheduleController);
+        synchronized (getRegistrationLock(jobName)) {
+            schedulerMap.put(jobName, jobScheduleController);
+        }
+    }
+    
+    /**
+     * Run the action, unless another schedule controller of the job has been registered since. A registration of the job waits for the action, so what the action
+     * removes is not the data of a newer scheduler.
+     *
+     * @param jobName job name
+     * @param jobScheduleController job schedule controller which the action is run for
+     * @param action action
+     */
+    public void runUnlessRegisteredAgain(final String jobName, final JobScheduleController jobScheduleController, final Runnable action) {
+        synchronized (getRegistrationLock(jobName)) {
+            JobScheduleController registered = schedulerMap.get(jobName);
+            if (null == registered || jobScheduleController == registered) {
+                action.run();
+            }
+        }
+    }
+    
+    private Object getRegistrationLock(final String jobName) {
+        return registrationLocks.computeIfAbsent(jobName, key -> new Object());
     }
     
     /**
@@ -215,6 +242,18 @@ public final class JobRegistry {
     }
     
     /**
+     * Mark registry center connection of the job as reconnected, and begin restoring the job.
+     *
+     * <p>The connection is available from now on, while a run which waits for the reconnection goes on only once every restoration which has begun is ended.</p>
+     *
+     * @param jobName job name
+     * @return ends the restoration, which running it again does not do twice
+     */
+    public Runnable beginRegistryCenterRestoration(final String jobName) {
+        return regCenterConnectionStateMap.computeIfAbsent(jobName, key -> new RegistryCenterConnectionState()).beginRestoration();
+    }
+    
+    /**
      * Find version of the available registry center connection of the job.
      *
      * <p>The version changes every time the registry center connection of the job becomes unavailable or is re-established,
@@ -243,15 +282,16 @@ public final class JobRegistry {
     }
     
     /**
-     * Judge whether the registry center connection of the job is interrupted, while the session of the version is not lost.
+     * Judge whether a run of the job is to wait for a reconnection: the registry center connection is interrupted, or the job is still being restored after a
+     * reconnection, while the session of the version is not lost.
      *
      * @param jobName job name
      * @param sessionVersion version of the registry center session
-     * @return whether the connection is interrupted and the session may still be kept
+     * @return whether a run is to wait, and the session may still be kept
      */
-    public boolean isRegistryCenterConnectionInterrupted(final String jobName, final long sessionVersion) {
+    public boolean isAwaitingRegistryCenterReconnection(final String jobName, final long sessionVersion) {
         RegistryCenterConnectionState state = regCenterConnectionStateMap.get(jobName);
-        return null != state && state.isInterrupted(sessionVersion);
+        return null != state && state.isAwaitingReconnection(sessionVersion);
     }
     
     /**
@@ -288,8 +328,25 @@ public final class JobRegistry {
         
         private long sessionVersion;
         
-        synchronized boolean isInterrupted(final long expectedSessionVersion) {
-            return !available && expectedSessionVersion == sessionVersion;
+        private int restorations;
+        
+        synchronized boolean isAwaitingReconnection(final long expectedSessionVersion) {
+            return (!available || 0 < restorations) && expectedSessionVersion == sessionVersion;
+        }
+        
+        synchronized Runnable beginRestoration() {
+            change(true);
+            restorations++;
+            AtomicBoolean ended = new AtomicBoolean();
+            return () -> {
+                if (ended.compareAndSet(false, true)) {
+                    endRestoration();
+                }
+            };
+        }
+        
+        private synchronized void endRestoration() {
+            restorations--;
         }
         
         synchronized void loseSession() {
