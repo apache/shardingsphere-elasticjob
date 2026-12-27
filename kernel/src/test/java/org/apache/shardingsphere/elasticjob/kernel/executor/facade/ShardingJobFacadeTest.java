@@ -153,6 +153,8 @@ class ShardingJobFacadeTest {
     }
     
     @Test
+    // A wait for a reconnection which never ends must fail the test, not hang it.
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void assertIsExecutionFencedWhenConnectionVersionIsChanged() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
         long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
