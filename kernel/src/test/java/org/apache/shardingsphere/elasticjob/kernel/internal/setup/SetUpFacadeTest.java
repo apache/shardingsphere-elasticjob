@@ -35,6 +35,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Collections;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -99,5 +100,11 @@ class SetUpFacadeTest {
         verify(reconcileService).stopAsync();
         verify(regCenter).removeDataListeners("/test_job");
         verify(regCenter).removeConnStateListener("/test_job");
+    }
+    
+    @Test
+    void assertIsRestoring() {
+        when(listenerManager.isRestoring()).thenReturn(true);
+        assertTrue(setUpFacade.isRestoring());
     }
 }

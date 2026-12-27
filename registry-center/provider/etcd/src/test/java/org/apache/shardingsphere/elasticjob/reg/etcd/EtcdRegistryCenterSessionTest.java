@@ -236,7 +236,8 @@ class EtcdRegistryCenterSessionTest {
         startSession();
         AtomicBoolean executed = new AtomicBoolean();
         registryCenter.executeInLeader(LOCK_KEY, () -> {
-            verify(leaseClient).keepAlive(eq(2L), any());
+            // A renewal of the lock lease leaves the lock as it is.
+            keepAliveObserver(2L).onNext(mock(LeaseKeepAliveResponse.class));
             verify(lockKeepAliveClient, never()).close();
             verify(leaseClient, never()).revoke(2L);
             executed.set(true);

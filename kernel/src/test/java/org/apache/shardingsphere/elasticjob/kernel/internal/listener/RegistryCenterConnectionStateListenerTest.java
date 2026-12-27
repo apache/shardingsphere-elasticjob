@@ -55,6 +55,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.after;
@@ -593,6 +594,26 @@ class RegistryCenterConnectionStateListenerTest {
         restorer.join(TimeUnit.SECONDS.toMillis(10L));
         verify(instanceService, timeout(10000L)).removeInstance("127.0.0.1@-@0");
         verify(regCenter, after(300L).never()).persistEphemeral(anyString(), anyString());
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertFailureToRemoveLateInstanceNodeIsNotThrownOutOfCleanupThread() throws InterruptedException {
+        AtomicReference<Thread> cleaner = new AtomicReference<>();
+        AtomicReference<Throwable> thrown = new AtomicReference<>();
+        doAnswer(invocation -> {
+            Thread.currentThread().setUncaughtExceptionHandler((thread, ex) -> thrown.set(ex));
+            cleaner.set(Thread.currentThread());
+            throw new IllegalStateException("registry center is unavailable");
+        }).when(instanceService).removeInstance("127.0.0.1@-@0");
+        CountDownLatch released = new CountDownLatch(1);
+        final Thread restorer = abandonRestoration(released);
+        JobRegistry.getInstance().shutdown("test_job");
+        regCenterConnectionStateListener.shutdownFinished();
+        released.countDown();
+        restorer.join(TimeUnit.SECONDS.toMillis(10L));
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> null != cleaner.get() && !cleaner.get().isAlive());
+        assertNull(thrown.get());
     }
     
     // The shutdown lets the runs go on once it stops waiting, so the restoration must not remove their running nodes after that.

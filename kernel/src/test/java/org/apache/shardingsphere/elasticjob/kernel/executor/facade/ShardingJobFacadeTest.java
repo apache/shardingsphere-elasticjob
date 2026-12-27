@@ -145,6 +145,12 @@ class ShardingJobFacadeTest {
     }
     
     @Test
+    void assertRegisterRunCompletedRegistersNothing() {
+        shardingJobFacade.registerRunCompleted("127.0.0.1");
+        verifyNoInteractions(configService, shardingService, executionContextService, executionService, failoverService, jobNodeStorage);
+    }
+    
+    @Test
     void assertIsExecutionFencedWhenConnectionVersionIsChanged() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
         long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();

@@ -29,6 +29,7 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -133,6 +134,22 @@ class JobSchedulerTest {
         InOrder inOrder = inOrder(setUpFacade, regCenter);
         inOrder.verify(setUpFacade, times(3)).isRestoring();
         inOrder.verify(regCenter).remove("/removed_job");
+    }
+    
+    // remove() does not wait longer than the job is configured to, or it would not return while the registry center hangs.
+    @Test
+    @Timeout(30)
+    void assertRemoveStopsWaitingForRestorationAfterMaxWait() {
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("abandoned_job", 1).jobListenerTypes("DISTRIBUTE").maxWaitMillis(100L).build();
+        stubStoredJobConfiguration(jobConfig);
+        lenient().when(regCenter.isExisted("/")).thenReturn(true);
+        lenient().when(regCenter.isExisted("/abandoned_job/systemTime/current")).thenReturn(true);
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, jobConfig);
+        SetUpFacade setUpFacade = spy((SetUpFacade) ReflectionUtils.getFieldValue(jobScheduler, "setUpFacade"));
+        ReflectionUtils.setFieldValue(jobScheduler, "setUpFacade", setUpFacade);
+        doReturn(true).when(setUpFacade).isRestoring();
+        jobScheduler.remove();
+        inOrder(regCenter).verify(regCenter).remove("/abandoned_job");
     }
     
     @Test
