@@ -80,6 +80,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -167,6 +168,23 @@ class ShardingJobFacadeTest {
         long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
         assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 0L));
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertIsExecutionFencedWhenShutdownEndsItsWaitBeforeJobIsRestored() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobScheduleController jobScheduleController = mock(JobScheduleController.class);
+        when(jobScheduleController.isShutdownStarted()).thenReturn(true);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
+        lenient().when(shardingService.getItemFence(0)).thenReturn(new ItemFence(0L, "127.0.0.1@-@0"));
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        // The connection is available again, and the job is still being restored.
+        Runnable restorationEnd = JobRegistry.getInstance().beginRegistryCenterRestoration("test_job");
+        assertTrue(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 0L));
+        restorationEnd.run();
+        assertFalse(shardingJobFacade.isExecutionFenced(connectionVersion, 0, 0L));
     }
     
     @Test
@@ -386,6 +404,23 @@ class ShardingJobFacadeTest {
         execution.join(300L);
         assertTrue(execution.isAlive());
         JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+        execution.join();
+        assertTrue(waited.get());
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertAwaitRegistryCenterReconnectionWaitsUntilJobIsRestored() throws InterruptedException {
+        long connectionVersion = shardingJobFacade.getRegistryCenterConnectionVersion();
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        // The connection is available from the reconnection on, and the job is restored after that.
+        final Runnable restorationEnd = JobRegistry.getInstance().beginRegistryCenterRestoration("test_job");
+        AtomicBoolean waited = new AtomicBoolean();
+        Thread execution = new Thread(() -> waited.set(shardingJobFacade.awaitRegistryCenterReconnection(connectionVersion)));
+        execution.start();
+        execution.join(300L);
+        assertTrue(execution.isAlive());
+        restorationEnd.run();
         execution.join();
         assertTrue(waited.get());
     }

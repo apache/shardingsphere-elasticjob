@@ -171,6 +171,40 @@ class ElasticJobExecutorTest {
     }
     
     @Test
+    void assertExecuteDoesNotRegisterRunAsBegunWhenItsWaitEndsBeforeJobIsRestored() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        // A shutdown or an interruption has ended the wait of the run, and the job is still being restored.
+        when(jobFacade.isAwaitingRegistryCenterReconnection(0L)).thenReturn(true);
+        elasticJobExecutor.execute();
+        verify(jobFacade, never()).registerJobBegin(any());
+    }
+    
+    @Test
+    void assertExecuteLeavesMisfireFlagWhenItsWaitEndsBeforeJobIsRestored() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        lenient().when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true, false);
+        when(jobFacade.isAwaitingRegistryCenterReconnection(0L)).thenReturn(true);
+        elasticJobExecutor.execute();
+        verify(jobFacade, never()).clearMisfire(any());
+    }
+    
+    @Test
+    void assertExecuteLeavesMisfireFlagWhenJobIsShutDownWhileItWaits() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        lenient().when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true, false);
+        // The first wait is the one of the run, the second one the wait of the misfired execution, which the job is shut down during.
+        when(jobFacade.awaitRegistryCenterReconnection(0L)).thenReturn(false).thenAnswer(invocation -> {
+            elasticJobExecutor.prepareShutdown();
+            return true;
+        });
+        elasticJobExecutor.execute();
+        verify(jobFacade, never()).clearMisfire(any());
+    }
+    
+    @Test
     @Timeout(10)
     void assertExecuteDoesNotRestoreInterruptedStatusWhenConnectionChanged() throws InterruptedException {
         ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
@@ -757,6 +791,16 @@ class ElasticJobExecutorTest {
         } finally {
             JobRegistry.getInstance().shutdown("test_job");
         }
+    }
+    
+    @Test
+    void assertExecuteLeavesNoKeptExecutionsOfJobWhichHasKeptNone() throws ReflectiveOperationException {
+        prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
+        elasticJobExecutor.execute();
+        Field field = ElasticJobExecutor.class.getDeclaredField("KEPT_EXECUTIONS");
+        field.setAccessible(true);
+        // A job name which stays in the static map is never removed again, so every job name which has run would take memory until the JVM exits.
+        assertFalse(((Map<?, ?>) field.get(null)).containsKey("test_job"));
     }
     
     @Test

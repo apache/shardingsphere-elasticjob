@@ -17,6 +17,9 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
+import com.google.common.cache.CacheBuilder;
+import com.google.common.cache.CacheLoader;
+import com.google.common.cache.LoadingCache;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
@@ -51,8 +54,9 @@ public final class JobRegistry {
     
     private final Map<String, RegistryCenterConnectionState> regCenterConnectionStateMap = new ConcurrentHashMap<>();
     
-    // Kept while the JVM runs, as a schedule controller which is shut down and a newer one of the same job have to use the same lock.
-    private final Map<String, Object> registrationLocks = new ConcurrentHashMap<>();
+    // A schedule controller which is shut down and a newer one of the same job have to use the same lock. A thread keeps the lock referenced while it holds or waits
+    // for it, so the locks are held weakly, and a job name which nothing locks takes no memory.
+    private final LoadingCache<String, Object> registrationLocks = CacheBuilder.newBuilder().weakValues().build(CacheLoader.from(key -> new Object()));
     
     /**
      * Get instance of job registry.
@@ -111,7 +115,7 @@ public final class JobRegistry {
     }
     
     private Object getRegistrationLock(final String jobName) {
-        return registrationLocks.computeIfAbsent(jobName, key -> new Object());
+        return registrationLocks.getUnchecked(jobName);
     }
     
     /**
@@ -295,6 +299,17 @@ public final class JobRegistry {
     }
     
     /**
+     * Judge whether a restoration of the job which has begun is not ended yet.
+     *
+     * @param jobName job name
+     * @return whether the job is being restored
+     */
+    public boolean isRegistryCenterRestoring(final String jobName) {
+        RegistryCenterConnectionState state = regCenterConnectionStateMap.get(jobName);
+        return null != state && state.isRestoring();
+    }
+    
+    /**
      * Shutdown job schedule.
      * 
      * @param jobName job name
@@ -332,6 +347,10 @@ public final class JobRegistry {
         
         synchronized boolean isAwaitingReconnection(final long expectedSessionVersion) {
             return (!available || 0 < restorations) && expectedSessionVersion == sessionVersion;
+        }
+        
+        synchronized boolean isRestoring() {
+            return 0 < restorations;
         }
         
         synchronized Runnable beginRestoration() {

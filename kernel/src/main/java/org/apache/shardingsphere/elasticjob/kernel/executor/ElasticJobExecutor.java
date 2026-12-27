@@ -224,6 +224,12 @@ public final class ElasticJobExecutor {
                 if (JobFacade.UNAVAILABLE_CONNECTION_VERSION == misfireConnectionVersion) {
                     break;
                 }
+                // The wait for a restoration is made before the flag is cleared, so that the flag is left when a shutdown or an interruption ends the wait, or the job is
+                // shut down meanwhile.
+                jobFacade.awaitRegistryCenterReconnection(misfireConnectionVersion);
+                if (isShuttingDown() || jobFacade.isAwaitingRegistryCenterReconnection(misfireConnectionVersion)) {
+                    break;
+                }
                 jobFacade.clearMisfire(misfiredContexts.getShardingItemParameters().keySet());
                 // The sharding items of a dependent job are checked again, as another instance may have consumed their rounds meanwhile, so that a round is not
                 // completed twice.
@@ -324,8 +330,9 @@ public final class ElasticJobExecutor {
         // and the sharding item is fenced once the connection has changed.
         // A run which begins while the connection is interrupted waits for it, so that the job is marked as running and its running nodes are not cleared on reconnection.
         boolean shutDownWhileWaiting = jobFacade.awaitRegistryCenterReconnection(connectionVersion) && isShuttingDown();
-        // The wait also ends when the job is shut down, which must not register the run as begun.
-        if (!shutDownWhileWaiting && isConnectionUnchangedSince(connectionVersion)) {
+        // The wait also ends when the job is shut down or the thread is interrupted, which must not register the run as begun. The job may not be restored then, and
+        // the restoration would remove the running nodes which are written for the run.
+        if (!shutDownWhileWaiting && isConnectionUnchangedSince(connectionVersion) && !jobFacade.isAwaitingRegistryCenterReconnection(connectionVersion)) {
             jobFacade.registerJobBegin(shardingContexts);
             registerRunningNodesAtBegin(jobConfig, shardingContexts, jobInstanceId);
         }
@@ -391,7 +398,7 @@ public final class ElasticJobExecutor {
             } else {
                 if (ShardingItemExecution.Outcome.KEPT == outcome) {
                     // The thread of the sharding item still runs it, so the sharding item is kept as one which timed out, see findKeptItems().
-                    getKeptExecutions().add(each);
+                    keepExecution(each);
                 }
                 final boolean fenced = each.isFenced();
                 if (fenced || interruptedFailover) {
@@ -682,7 +689,7 @@ public final class ElasticJobExecutor {
         // An execution which is still executing on its thread is kept until the thread returns, see findKeptItems(). An execution which was abandoned as fenced
         // before its timeout never starts, and its thread does not return it, so it is not kept.
         if (execution.isExecuting()) {
-            getKeptExecutions().add(execution);
+            keepExecution(execution);
         }
         execution.getFuture().cancel(true);
         reportFailure(execution, cause, itemErrorMessages);
@@ -691,23 +698,29 @@ public final class ElasticJobExecutor {
     // The sharding items whose threads still execute them after their timeouts. An execution is removed once it is no longer executing, as its thread has returned,
     // or it was abandoned before it started.
     private Set<Integer> findKeptItems() {
-        Set<ShardingItemExecution> keptExecutions = getKeptExecutions();
-        keptExecutions.removeIf(each -> !each.isExecuting());
-        return keptExecutions.stream().map(ShardingItemExecution::getItem).collect(Collectors.toSet());
+        return findKeptExecutions(executorJobName).stream().map(ShardingItemExecution::getItem).collect(Collectors.toSet());
     }
     
-    private Set<ShardingItemExecution> getKeptExecutions() {
-        return KEPT_EXECUTIONS.computeIfAbsent(executorJobName, each -> ConcurrentHashMap.newKeySet());
+    // A job has an entry only while it has kept sharding items, so that the job names which have run take no memory.
+    private void keepExecution(final ShardingItemExecution execution) {
+        KEPT_EXECUTIONS.compute(executorJobName, (key, keptExecutions) -> {
+            Set<ShardingItemExecution> result = null == keptExecutions ? ConcurrentHashMap.newKeySet() : keptExecutions;
+            result.add(execution);
+            return result;
+        });
     }
     
-    // Whether a sharding item of the job which an executor of the job in this JVM kept is still executing.
+    // The sharding items of the job which executors of the job in this JVM kept and which are still executing.
+    private static Set<ShardingItemExecution> findKeptExecutions(final String jobName) {
+        Set<ShardingItemExecution> result = KEPT_EXECUTIONS.computeIfPresent(jobName, (key, keptExecutions) -> {
+            keptExecutions.removeIf(each -> !each.isExecuting());
+            return keptExecutions.isEmpty() ? null : keptExecutions;
+        });
+        return null == result ? Collections.emptySet() : result;
+    }
+    
     private static boolean hasKeptExecution(final String jobName) {
-        Set<ShardingItemExecution> keptExecutions = KEPT_EXECUTIONS.get(jobName);
-        if (null == keptExecutions) {
-            return false;
-        }
-        keptExecutions.removeIf(each -> !each.isExecuting());
-        return !keptExecutions.isEmpty();
+        return !findKeptExecutions(jobName).isEmpty();
     }
     
     private void cancelUnfinished(final JobConfiguration jobConfig, final List<ShardingItemExecution> executions, final Map<Integer, String> itemErrorMessages) {
@@ -791,7 +804,10 @@ public final class ElasticJobExecutor {
                     keptItemReturned = true;
                 }
                 // The thread has returned, so the execution is no longer kept, see findKeptItems().
-                getKeptExecutions().remove(execution);
+                KEPT_EXECUTIONS.computeIfPresent(executorJobName, (key, keptExecutions) -> {
+                    keptExecutions.remove(execution);
+                    return keptExecutions.isEmpty() ? null : keptExecutions;
+                });
             }
         } finally {
             leaveProcessingItems(jobConfig.getJobName(), keptItemReturned);

@@ -527,7 +527,8 @@ abstract class AbstractJobFacade implements JobFacade {
         }
         // A sharding item whose turn comes while the connection is interrupted waits for it, as nothing can take the item over before the session is lost.
         awaitRegistryCenterReconnection(connectionVersion);
-        if (connectionVersion != getRegistryCenterConnectionVersion()) {
+        // A shutdown or an interruption ends the wait early. The job may not be restored then, and the restoration would remove the running node of the sharding item.
+        if (connectionVersion != getRegistryCenterConnectionVersion() || isAwaitingRegistryCenterReconnection(connectionVersion)) {
             return true;
         }
         JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
@@ -544,11 +545,16 @@ abstract class AbstractJobFacade implements JobFacade {
     @Override
     public boolean awaitRegistryCenterReconnection(final long connectionVersion) {
         boolean result = false;
-        while (!Thread.currentThread().isInterrupted() && JobRegistry.getInstance().isAwaitingRegistryCenterReconnection(jobName, connectionVersion) && !isShutdownStarted()) {
+        while (!Thread.currentThread().isInterrupted() && isAwaitingRegistryCenterReconnection(connectionVersion) && !isShutdownStarted()) {
             result = true;
             BlockUtils.waitingShortTime();
         }
         return result;
+    }
+    
+    @Override
+    public boolean isAwaitingRegistryCenterReconnection(final long connectionVersion) {
+        return JobRegistry.getInstance().isAwaitingRegistryCenterReconnection(jobName, connectionVersion);
     }
     
     // A graceful shutdown, such as the one when the JVM exits, waits for the running execution, so the execution must not wait for a reconnection which may never come.

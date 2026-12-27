@@ -43,6 +43,8 @@ public final class ExecutionService {
     
     private final ConfigurationService configService;
     
+    private volatile boolean runningNodesRemovalStopped;
+    
     public ExecutionService(final CoordinatorRegistryCenter regCenter, final String jobName) {
         this.jobName = jobName;
         jobNodeStorage = new JobNodeStorage(regCenter, jobName);
@@ -156,6 +158,9 @@ public final class ExecutionService {
     public void removeRunningNodesOwnedBy(final Collection<Integer> items, final String jobInstanceId) {
         RuntimeException failure = null;
         for (int each : items) {
+            if (runningNodesRemovalStopped) {
+                break;
+            }
             try {
                 releaseRunningNodeIfOwned(each, jobInstanceId);
                 // CHECKSTYLE:OFF
@@ -172,6 +177,13 @@ public final class ExecutionService {
         if (null != failure) {
             throw failure;
         }
+    }
+    
+    /**
+     * Stop removing running nodes with {@link #removeRunningNodesOwnedBy(Collection, String)}, including the ones which a call of it has not come to yet.
+     */
+    public void stopRemovingRunningNodes() {
+        runningNodesRemovalStopped = true;
     }
     
     // Without a job instance, the job was not registered when its sharding items began, so no running node of them was written by it.

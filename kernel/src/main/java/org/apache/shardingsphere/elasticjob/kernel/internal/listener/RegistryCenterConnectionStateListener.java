@@ -75,6 +75,9 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     // Guarded by the state lock.
     private long connectionLosses;
     
+    // Guarded by the state lock: the connection losses as of the latest reconnection which the job has been restored and resumed for.
+    private long restoredConnectionLosses;
+    
     // Guarded by the state lock: the threads which restore the job, in the background or as they report a reconnection, once for each of their restorations.
     private final List<Thread> restoringThreads = new ArrayList<>();
     
@@ -130,7 +133,7 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
             // A registry center reports its states on a thread of its own, and its calls can block for as long as it is unreachable, so the restoration runs
             // on another thread there. Otherwise the next loss of the connection, of this job and of the others, would be reported only after it.
             if (registryCenter.isReportingConnectionStatesOnCurrentThread()) {
-                restoreInBackground(restoration);
+                restoreInBackground(restoration, restorationEnd);
             } else {
                 // The thread which reports the state here is calling the registry center, and the job is to be restored when that call returns.
                 restoreOnReportingThread(restoration);
@@ -138,7 +141,7 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         }
     }
     
-    private void restoreInBackground(final Runnable restoration) {
+    private void restoreInBackground(final Runnable restoration, final Runnable restorationEnd) {
         Thread result = new Thread(() -> {
             // The restorations in the background run one at a time. A caller of the registry center, which may hold a lock of it, does not wait for them.
             restorationLock.lock();
@@ -150,13 +153,23 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
                 log.error("Elastic Job: failed to restore job `{}` after the registry center reconnected.", jobName, ex);
             } finally {
                 restorationLock.unlock();
-                unregisterRestoringThread();
+                unregisterRestoringThread(Thread.currentThread());
             }
         }, "elasticjob-reconnection-" + jobName);
         result.setDaemon(true);
         // Registered before it starts, so that a shutdown waits for it also while it waits for its turn.
         registerRestoringThread(result);
-        result.start();
+        boolean started = false;
+        try {
+            result.start();
+            started = true;
+        } finally {
+            // A thread which fails to start, for example as no native thread can be created, never ends the restoration, and the runs would wait for it for good.
+            if (!started) {
+                unregisterRestoringThread(result);
+                restorationEnd.run();
+            }
+        }
     }
     
     // These restorations do not wait for the ones in the background, as their thread may hold a lock of the registry center.
@@ -165,7 +178,7 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         try {
             restoration.run();
         } finally {
-            unregisterRestoringThread();
+            unregisterRestoringThread(Thread.currentThread());
         }
     }
     
@@ -175,9 +188,9 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         }
     }
     
-    private void unregisterRestoringThread() {
+    private void unregisterRestoringThread(final Thread thread) {
         synchronized (stateLock) {
-            restoringThreads.remove(Thread.currentThread());
+            restoringThreads.remove(thread);
             stateLock.notifyAll();
         }
     }
@@ -193,17 +206,23 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         boolean interrupted = Thread.interrupted();
         try {
             if (!awaitRestorations()) {
-                restorationAbandoned = true;
+                abandonRestorations();
                 log.warn("Elastic Job: job `{}` is still being restored after the registry center reconnected, shut it down anyway.", jobName);
             }
         } catch (final InterruptedException ex) {
-            restorationAbandoned = true;
+            abandonRestorations();
             interrupted = true;
         } finally {
             if (interrupted) {
                 Thread.currentThread().interrupt();
             }
         }
+    }
+    
+    // A newer scheduler of the job in this JVM writes running nodes with the same job instance ID, which a restoration that goes on must not remove.
+    private void abandonRestorations() {
+        restorationAbandoned = true;
+        executionService.stopRemovingRunningNodes();
     }
     
     private boolean awaitRestorations() throws InterruptedException {
@@ -293,23 +312,31 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     // The schedule controller is not called under the state lock: a thread which holds the lock of the controller, to shut the job down for example, can find the
     // session expired by a call to the registry center, and it then reports the loss here.
     private void resume(final JobScheduleController jobScheduleController, final long lossesBefore) {
-        if (isSuperseded(jobScheduleController, lossesBefore)) {
-            return;
+        synchronized (stateLock) {
+            if (isSuperseded(jobScheduleController, lossesBefore)) {
+                return;
+            }
+            restoredConnectionLosses = lossesBefore;
         }
         jobScheduleController.resumeJob();
         // The connection may have been lost since that check, and the job paused for that before it was resumed here. It is paused only while the connection is
-        // lost, as a newer restoration may have resumed it meanwhile, and it is resumed again if one does so while it is paused here.
-        while (!isRegistryCenterAvailable()) {
+        // lost or a newer restoration is still to resume it, as a newer one may have resumed it meanwhile, and it is resumed again if one does so while it is
+        // paused here.
+        while (isToStayPaused()) {
             jobScheduleController.pauseJob();
-            if (!isRegistryCenterAvailable()) {
+            if (isToStayPaused()) {
                 return;
             }
             jobScheduleController.resumeJob();
         }
     }
     
-    private boolean isRegistryCenterAvailable() {
-        return JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName).isPresent();
+    // The connection is available from a reconnection on, while the job is to stay paused until it is restored for that reconnection.
+    private boolean isToStayPaused() {
+        synchronized (stateLock) {
+            return !JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName).isPresent()
+                    || restoredConnectionLosses != connectionLosses && JobRegistry.getInstance().isRegistryCenterRestoring(jobName);
+        }
     }
     
     // The job may have been shut down meanwhile, and a job of the same name registered, which is not to be restored or resumed by this.
@@ -329,7 +356,7 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
             List<Integer> items = new ArrayList<>(shardingService.getLocalShardingItems());
             // A sharding item which is failing over to this instance is not assigned to it by sharding, but its running node may belong to this instance.
             items.addAll(failoverService.getFailoveringItems(jobInstanceId));
-            // A shutdown which has stopped waiting lets the runs which wait for the reconnection go on, so their running nodes are not removed any more.
+            // A shutdown which has stopped waiting may be followed by a newer scheduler of the job, whose running nodes carry the same job instance ID.
             if (!restorationAbandoned) {
                 executionService.removeRunningNodesOwnedBy(items, jobInstanceId);
             }

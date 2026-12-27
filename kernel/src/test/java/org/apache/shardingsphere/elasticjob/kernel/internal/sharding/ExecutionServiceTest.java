@@ -137,6 +137,16 @@ class ExecutionServiceTest {
     }
     
     @Test
+    void assertRemoveRunningNodesOwnedByRemovesNoMoreOnceRemovalIsStopped() {
+        when(jobNodeStorage.removeJobNodeIfEquals("sharding/0/running", "127.0.0.1@-@0")).thenAnswer(invocation -> {
+            executionService.stopRemovingRunningNodes();
+            return true;
+        });
+        executionService.removeRunningNodesOwnedBy(Arrays.asList(0, 1), "127.0.0.1@-@0");
+        verify(jobNodeStorage, never()).removeJobNodeIfEquals("sharding/1/running", "127.0.0.1@-@0");
+    }
+    
+    @Test
     void assertRegisterRunningNodeFailsWhenNodeChanged() {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(true).build());
         // Another instance has written the running node since it was read, so the node is not overwritten.

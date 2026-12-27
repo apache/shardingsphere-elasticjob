@@ -505,6 +505,79 @@ class RegistryCenterConnectionStateListenerTest {
         verify(instanceService, timeout(10000L)).removeInstance("127.0.0.1@-@0");
     }
     
+    // The connection is available from a reconnection on, so a restoration which resumes the job late must look for a newer restoration which is still running too.
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertJobStaysPausedForNewerRestorationWhenOlderOneResumesItAfterALoss() throws InterruptedException {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true);
+        AtomicReference<Thread> restorer = new AtomicReference<>();
+        CountDownLatch newerRestoring = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        AtomicBoolean first = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            if (first.getAndSet(false)) {
+                restorer.set(Thread.currentThread());
+            } else {
+                newerRestoring.countDown();
+                released.await();
+            }
+            return null;
+        }).when(instanceService).persistOnline();
+        AtomicBoolean paused = new AtomicBoolean();
+        doAnswer(invocation -> {
+            paused.set(true);
+            return null;
+        }).when(jobScheduleController).pauseJob();
+        doAnswer(invocation -> {
+            paused.set(false);
+            return null;
+        }).when(jobScheduleController).resumeJob();
+        // The mock keeps the synchronized methods of the schedule controller, so this is the lock which its resumption takes.
+        synchronized (jobScheduleController) {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> isWaitingForMonitor(restorer.get(), jobScheduleController));
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        }
+        try {
+            // The newer restoration runs once the older one, which has resumed the job by then, is done.
+            assertTrue(newerRestoring.await(10L, TimeUnit.SECONDS));
+            assertTrue(paused.get());
+        } finally {
+            released.countDown();
+        }
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> !regCenterConnectionStateListener.isRestoring());
+        assertFalse(paused.get());
+    }
+    
+    // A registry center which reports a loss on the thread of a restoration runs a newer one within it, which resumes the job while the older one is not ended.
+    @Test
+    void assertJobIsResumedWhenNewerRestorationRunsWithinOlderOne() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+        AtomicBoolean paused = new AtomicBoolean();
+        doAnswer(invocation -> {
+            paused.set(true);
+            return null;
+        }).when(jobScheduleController).pauseJob();
+        doAnswer(invocation -> {
+            paused.set(false);
+            return null;
+        }).when(jobScheduleController).resumeJob();
+        doAnswer(invocation -> {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            return null;
+        }).doNothing().when(instanceService).persistOnline();
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        verify(jobScheduleController).resumeJob();
+        assertFalse(paused.get());
+    }
+    
     @Test
     @Timeout(30)
     void assertJobIsResumedAgainWhenNewerRestorationResumesItWhileItIsPausedForALoss() {
@@ -593,7 +666,7 @@ class RegistryCenterConnectionStateListenerTest {
         released.countDown();
         restorer.join(TimeUnit.SECONDS.toMillis(10L));
         verify(instanceService, timeout(10000L)).removeInstance("127.0.0.1@-@0");
-        verify(regCenter, after(300L).never()).persistEphemeral(anyString(), anyString());
+        verify(serverService, never()).persistOnlineIfAbsent(anyBoolean());
     }
     
     @Test
@@ -616,7 +689,7 @@ class RegistryCenterConnectionStateListenerTest {
         assertNull(thrown.get());
     }
     
-    // The shutdown lets the runs go on once it stops waiting, so the restoration must not remove their running nodes after that.
+    // A scheduler of the job which is started after the shutdown writes running nodes with the same job instance ID, so the restoration must not remove any after that.
     @Test
     @Timeout(30)
     void assertRestorationWhichShutdownStoppedWaitingForKeepsRunningNodes() throws InterruptedException {
@@ -645,6 +718,8 @@ class RegistryCenterConnectionStateListenerTest {
         JobRegistry.getInstance().shutdown("test_job");
         regCenterConnectionStateListener.shutdownFinished();
         verify(executionService, never()).removeRunningNodesOwnedBy(any(), anyString());
+        // A removal which is already under way when the shutdown stops waiting is stopped too.
+        verify(executionService).stopRemovingRunningNodes();
     }
     
     // A restoration which blocks in its write of the instance node, and which a shutdown stops waiting for, at once as its thread is interrupted.

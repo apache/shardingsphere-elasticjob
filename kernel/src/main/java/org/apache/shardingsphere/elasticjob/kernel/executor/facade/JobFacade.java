@@ -210,6 +210,15 @@ public interface JobFacade {
     boolean awaitRegistryCenterReconnection(long connectionVersion);
     
     /**
+     * Judge whether an execution is still to wait: the registry center connection is interrupted, or the job is still being restored after a reconnection, and the
+     * session is not lost. A wait which a shutdown or an interruption has ended early leaves it so.
+     *
+     * @param connectionVersion version of the registry center connection which was available before the interruption
+     * @return whether the execution is still to wait
+     */
+    boolean isAwaitingRegistryCenterReconnection(long connectionVersion);
+    
+    /**
      * Judge whether an execution of a sharding item is fenced, so that the sharding item must not run.
      *
      * <p>
