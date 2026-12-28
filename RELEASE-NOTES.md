@@ -39,6 +39,7 @@
 1. Registry Center: `ZookeeperRegistryCenter` connects to a Zookeeper Server with DIGEST-MD5 SASL authentication enabled under GraalVM Native Image, with the JAAS configuration in code or in a JAAS file. Since Zookeeper client 3.9.4, DIGEST-MD5 needs the system property `zookeeper.fips-mode` set to `false`, on the JVM as well - [#2457](https://github.com/apache/shardingsphere-elasticjob/issues/2457)
 1. Doc: Fixes the Spring Boot Starter pages about the tracing job names, the dataflow job and `overwrite` - [#2577](https://github.com/apache/shardingsphere-elasticjob/pull/2577)
 1. Doc: Documents how a Spring Boot 2.7 application gets the SnakeYAML 2.0 or above that ElasticJob needs, as Spring Boot 2.7 manages SnakeYAML 1.30, see [SnakeYAML and Spring Boot 2](https://github.com/apache/shardingsphere-elasticjob/blob/master/docs/content/user-manual/configuration/spring-boot-starter.en.md#snakeyaml-and-spring-boot-2) - [#2425](https://github.com/apache/shardingsphere-elasticjob/issues/2425)
+1. Build: Bumps `graalvm/setup-graalvm` to v1.6.11, as the ASF no longer allows the version which the native test workflow used - [#2849](https://github.com/apache/shardingsphere-elasticjob/pull/2849)
 
 ### Bug Fixes
 

@@ -40,7 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Set up GraalVM CE ${{ matrix.java }}
-        uses: graalvm/setup-graalvm@0426e2e191540e8514dff98dc52a5f5146a2a276  # v1.6.6
+        uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37  # v1.6.11
         with:
           java-version: ${{ matrix.java }}
           distribution: 'graalvm-community'
