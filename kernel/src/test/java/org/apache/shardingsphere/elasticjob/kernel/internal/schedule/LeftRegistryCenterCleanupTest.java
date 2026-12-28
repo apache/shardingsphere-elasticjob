@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Timeout;
 
 import java.util.Collections;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -129,8 +130,15 @@ class LeftRegistryCenterCleanupTest {
     void assertSchedulerRegisteredDuringRemovalWritesItsNodesAgain() {
         JobScheduleController newer = mock(JobScheduleController.class);
         registerDuringRemoval(newer);
+        AtomicBoolean removingWhileRepaired = new AtomicBoolean();
+        doAnswer(invocation -> {
+            removingWhileRepaired.set(LeftRegistryCenterCleanup.isRemovingNodesOfOtherThan(jobName, newer));
+            return null;
+        }).when(newer).reassertRegistration(false);
         createCleanup().run();
         verify(newer).reassertRegistration(false);
+        assertTrue(removingWhileRepaired.get());
+        assertFalse(LeftRegistryCenterCleanup.isRemovingNodesOfOtherThan(jobName, newer));
     }
     
     @Test
