@@ -53,6 +53,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -1029,6 +1030,85 @@ class NacosRegistryCenterTest {
         if (checker.getChildrenKeys("/").contains("job")) {
             assertFalse(checker.getChildrenKeys("/job").isEmpty());
         }
+    }
+    
+    @Test
+    void assertNoJobWithoutNodesWhenRemovedWhileItIsBeingRegistered() throws NacosException {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        ConfigService delegate = server.createClient();
+        ConfigService client = Mockito.mock(ConfigService.class, AdditionalAnswers.delegatesTo(delegate));
+        AtomicInteger jobsPublishes = new AtomicInteger();
+        AtomicBoolean removedBeforeNodesWritten = new AtomicBoolean();
+        Mockito.doAnswer(invocation -> {
+            boolean jobs = "elasticjob.jobs".equals(invocation.getArgument(0));
+            // The job is removed before the nodes are written, and again between the check of the nodes and the registration of the job.
+            if (jobs ? 2 == jobsPublishes.incrementAndGet() : removedBeforeNodesWritten.compareAndSet(false, true)) {
+                other.remove("/job");
+            }
+            return delegate.publishConfigCas(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3));
+        }).when(client).publishConfigCas(anyString(), anyString(), anyString(), anyString());
+        createRegistryCenter(client).persist("/job/config", "yaml");
+        NacosRegistryCenter checker = createRegistryCenter(server.createClient());
+        assertThat(checker.getChildrenKeys("/"), is(Collections.<String>emptyList()));
+        assertThat(checker.getChildrenKeys("/job"), is(Collections.<String>emptyList()));
+    }
+    
+    @Test
+    void assertKeepJobRegisteredWhenItIsPersistedWhileBeingRemoved() throws NacosException {
+        registryCenter.persist("/job/config", "yaml");
+        ConfigService delegate = server.createClient();
+        ConfigService client = Mockito.mock(ConfigService.class, AdditionalAnswers.delegatesTo(delegate));
+        AtomicBoolean persisted = new AtomicBoolean();
+        Mockito.doAnswer(invocation -> {
+            // The nodes are removed already, and the job is about to be removed.
+            if ("elasticjob.jobs".equals(invocation.getArgument(0)) && persisted.compareAndSet(false, true)) {
+                registryCenter.persist("/job/config", "changed");
+            }
+            return delegate.publishConfigCas(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3));
+        }).when(client).publishConfigCas(anyString(), anyString(), anyString(), anyString());
+        createRegistryCenter(client).remove("/job");
+        NacosRegistryCenter checker = createRegistryCenter(server.createClient());
+        assertThat(checker.get("/job/config"), is("changed"));
+        assertThat(checker.getChildrenKeys("/"), is(Collections.singletonList("job")));
+    }
+    
+    @Test
+    void assertRegisterRemovedJobAgainWhenItsRemovalIsNotNotifiedYet() throws NacosException {
+        ConfigService delegate = server.createClient();
+        ConfigService client = Mockito.mock(ConfigService.class, AdditionalAnswers.delegatesTo(delegate));
+        NacosRegistryCenter lagging = createRegistryCenter(client);
+        lagging.persist("/job/config", "yaml");
+        server.pauseNotifications(delegate);
+        // Neither a notification nor a read tells the client that the job has been removed until it changes the list of jobs.
+        AtomicBoolean stale = new AtomicBoolean(true);
+        Mockito.doAnswer(invocation -> stale.get() && "elasticjob.jobs".equals(invocation.getArgument(0)) ? null
+                : delegate.getConfig(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2))).when(client).getConfig(anyString(), anyString(), Mockito.anyLong());
+        Mockito.doAnswer(invocation -> {
+            if ("elasticjob.jobs".equals(invocation.getArgument(0))) {
+                stale.set(false);
+            }
+            return delegate.publishConfigCas(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3));
+        }).when(client).publishConfigCas(anyString(), anyString(), anyString(), anyString());
+        registryCenter.remove("/job");
+        lagging.persist("/job/config", "changed");
+        assertThat(createRegistryCenter(server.createClient()).getChildrenKeys("/"), is(Collections.singletonList("job")));
+    }
+    
+    @Test
+    void assertNotRegisterRemovedJobWhenComparedValueIsGone() {
+        registryCenter.persist("/job/counter", "1");
+        registryCenter.remove("/job");
+        assertFalse(registryCenter.compareAndSet("/job/counter", "1", "2"));
+        assertThat(registryCenter.getChildrenKeys("/"), is(Collections.<String>emptyList()));
+    }
+    
+    @Test
+    void assertNotRegisterRemovedJobWhenTransactionCheckFails() {
+        registryCenter.persist("/job/config", "yaml");
+        registryCenter.remove("/job");
+        assertThrows(RegException.class, () -> registryCenter.executeInTransaction(
+                Arrays.asList(TransactionOperation.opCheckExists("/job/config"), TransactionOperation.opAdd("/job/sharding/0/instance", "a"))));
+        assertThat(registryCenter.getChildrenKeys("/"), is(Collections.<String>emptyList()));
     }
     
     @Test

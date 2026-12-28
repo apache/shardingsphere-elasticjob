@@ -50,6 +50,10 @@ final class NacosDocumentDraft {
         sequence = base.getSequence();
     }
     
+    boolean isEmpty() {
+        return nodes.isEmpty();
+    }
+    
     boolean contains(final String key) {
         return nodes.containsKey(key);
     }
