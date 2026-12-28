@@ -239,6 +239,7 @@ public final class SetUpFacade {
         CoordinatorRegistryCenter registeredIn = JobRegistry.getInstance().getConnectionStateListenerRegistryCenter(jobName);
         (null == registeredIn ? regCenter : registeredIn).removeConnStateListener("/" + jobName);
         JobRegistry.getInstance().unmarkConnectionStateListenerRegistered(jobName);
+        listenerManager.retireConnectionStateListeners();
     }
     
     private void rollbackStep(final Runnable step, final String description) {

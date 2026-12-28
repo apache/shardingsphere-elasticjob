@@ -43,6 +43,10 @@ public final class ReconnectionRestorations {
     // Guarded by the state lock: the connection losses as of the latest reconnection which the job has been restored and resumed for.
     private long restoredConnectionLosses;
     
+    // Guarded by the state lock: replaced when the connection state listeners of the job are moved or removed. A listener of another generation is not registered
+    // any more, and what it still reports is dropped.
+    private Object listenerGeneration = new Object();
+    
     // Guarded by the state lock: the restorations which are running or wait for their turn.
     private final List<Restoration> restorations = new ArrayList<>();
     
@@ -73,9 +77,26 @@ public final class ReconnectionRestorations {
         this.restoredConnectionLosses = restoredConnectionLosses;
     }
     
-    // The job is not to stay paused for the losses which have been counted so far.
-    void forgetConnectionLosses() {
+    Object getListenerGeneration() {
+        return listenerGeneration;
+    }
+    
+    void newListenerGeneration() {
+        listenerGeneration = new Object();
+    }
+    
+    // Forget what the registered listener has reported, for one which is to be registered in its place, so the job is not to stay paused for the losses which have
+    // been counted so far. The result, which is run under the state lock as well, takes that back if the other listener cannot be registered.
+    Runnable replaceListener() {
+        Object generationBefore = listenerGeneration;
+        long lossesBefore = connectionLosses;
+        long restoredLossesBefore = restoredConnectionLosses;
+        newListenerGeneration();
         restoredConnectionLosses = connectionLosses;
+        return () -> {
+            listenerGeneration = generationBefore;
+            restoredConnectionLosses = restoredLossesBefore == lossesBefore ? connectionLosses : restoredLossesBefore;
+        };
     }
     
     boolean isRestoredSinceLatestLoss() {

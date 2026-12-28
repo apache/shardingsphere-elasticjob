@@ -206,6 +206,7 @@ class ListenerManagerTest {
     
     @Test
     void assertMoveConnectionStateListenerKeepsDisconnectionWhichIsReportedOnceItIsAdded() {
+        useRealConnectionStateListener();
         JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job", mock(CoordinatorRegistryCenter.class));
         doAnswer(invocation -> {
             JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
@@ -216,18 +217,21 @@ class ListenerManagerTest {
     }
     
     @Test
-    void assertKeepConnectionStateWhenConnectionStateListenerCannotBeMoved() {
-        JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job", mock(CoordinatorRegistryCenter.class));
+    void assertKeepConnectionStateAndListenerWhenConnectionStateListenerCannotBeMoved() {
+        useRealConnectionStateListener();
+        CoordinatorRegistryCenter otherRegCenter = mock(CoordinatorRegistryCenter.class);
+        JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job", otherRegCenter);
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
         doThrow(new IllegalStateException("The listener cannot be added.")).when(jobNodeStorage).addConnectionStateListener(any());
         assertThrows(IllegalStateException.class, () -> listenerManager.moveConnectionStateListener());
         assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
-        // The restored scheduler registers its listener again.
-        assertThat(JobRegistry.getInstance().getConnectionStateListenerRegistryCenter("test_job"), is((CoordinatorRegistryCenter) null));
+        verify(otherRegCenter, never()).removeConnStateListener("/test_job");
+        assertThat(JobRegistry.getInstance().getConnectionStateListenerRegistryCenter("test_job"), is(otherRegCenter));
     }
     
     @Test
     void assertMoveConnectionStateListenerToRegistryCenterOfScheduler() {
+        final RegistryCenterConnectionStateListener connectionStateListener = useRealConnectionStateListener();
         CoordinatorRegistryCenter otherRegCenter = mock(CoordinatorRegistryCenter.class);
         JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job", otherRegCenter);
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
@@ -237,8 +241,8 @@ class ListenerManagerTest {
         verify(jobNodeStorage, never()).addConnectionStateListener(any());
         listenerManager.moveConnectionStateListener();
         verify(otherRegCenter).removeConnStateListener("/test_job");
-        verify(regCenterConnectionStateListener).forgetConnectionLosses();
-        verify(jobNodeStorage).addConnectionStateListener(regCenterConnectionStateListener);
+        verify(otherRegCenter).removeDataListeners("/test_job");
+        verify(jobNodeStorage).addConnectionStateListener(connectionStateListener);
         assertThat(JobRegistry.getInstance().getConnectionStateListenerRegistryCenter("test_job"), is(regCenter));
         // The connection state which the other registry center reported does not apply to this one.
         assertTrue(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
@@ -276,5 +280,11 @@ class ListenerManagerTest {
     void assertIsRestoring() {
         when(regCenterConnectionStateListener.isRestoring()).thenReturn(true);
         assertTrue(listenerManager.isRestoring());
+    }
+    
+    private RegistryCenterConnectionStateListener useRealConnectionStateListener() {
+        RegistryCenterConnectionStateListener result = new RegistryCenterConnectionStateListener(regCenter, "test_job");
+        ReflectionUtils.setFieldValue(listenerManager, "regCenterConnectionStateListener", result);
+        return result;
     }
 }

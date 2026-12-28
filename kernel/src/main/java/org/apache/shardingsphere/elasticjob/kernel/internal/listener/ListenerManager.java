@@ -147,7 +147,8 @@ public final class ListenerManager {
     }
     
     /**
-     * Move the connection state listener of the job to the registry center of this scheduler, if it is registered in another one.
+     * Move the connection state listener of the job to the registry center of this scheduler, if it is registered in another one, and remove the data listeners
+     * which are left in that one.
      *
      * <p>It is done only once the scheduler has started, as the scheduler which it replaces is restored if it fails to, and that one needs the listener and the
      * connection state of its own registry center.</p>
@@ -157,30 +158,42 @@ public final class ListenerManager {
         if (null == registeredIn || registeredIn == regCenter) {
             return;
         }
-        try {
-            registeredIn.removeConnStateListener("/" + jobName);
-            // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
-            // CHECKSTYLE:ON
-            log.warn("Failed to remove the connection state listener of job '{}' from the registry center which it does not use any more.", jobName, ex);
-        }
-        JobRegistry.getInstance().unmarkConnectionStateListenerRegistered(jobName);
-        // What the other registry center reported does not apply to this one. It is cleared before the listener is added, so that what this one reports is kept.
-        Runnable restoreConnectionState = JobRegistry.getInstance().clearRegistryCenterConnectionState(jobName);
-        regCenterConnectionStateListener.forgetConnectionLosses();
+        // The listener which is registered so far is removed only once the other one is added, so that it stays when the other one cannot be added.
+        Runnable takeBack = regCenterConnectionStateListener.replaceRegisteredListener();
         boolean added = false;
         try {
             addConnectionStateListener();
             added = true;
         } finally {
-            // The scheduler fails to start then, and the replaced one is restored, which needs the state of its own registry center.
+            // The scheduler fails to start then, and the replaced one is restored, which needs its listener and the state of its own registry center.
             if (!added) {
-                restoreConnectionState.run();
+                takeBack.run();
             }
+        }
+        removeFromUnusedRegistryCenter(() -> registeredIn.removeConnStateListener("/" + jobName), "connection state listener");
+        // The replaced scheduler leaves its data listeners to the one which replaces it, which takes them over in its own registry center only.
+        removeFromUnusedRegistryCenter(() -> registeredIn.removeDataListeners("/" + jobName), "data listeners");
+    }
+    
+    private void removeFromUnusedRegistryCenter(final Runnable removal, final String description) {
+        try {
+            removal.run();
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to remove the {} of job '{}' from the registry center which it does not use any more.", description, jobName, ex);
         }
     }
     
+    /**
+     * Drop what the connection state listeners of the job still report, once they have been removed from the registry center.
+     */
+    public void retireConnectionStateListeners() {
+        regCenterConnectionStateListener.retireListeners();
+    }
+    
     private void addConnectionStateListener() {
+        regCenterConnectionStateListener.joinCurrentGeneration();
         jobNodeStorage.addConnectionStateListener(regCenterConnectionStateListener);
         JobRegistry.getInstance().markConnectionStateListenerRegistered(jobName, regCenter);
     }

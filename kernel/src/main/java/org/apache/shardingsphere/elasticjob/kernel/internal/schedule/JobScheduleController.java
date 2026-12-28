@@ -194,8 +194,11 @@ public final class JobScheduleController {
         fireVetoed.set(true);
     }
     
-    boolean takeFireVetoed() {
-        return fireVetoed.getAndSet(false);
+    // Taking the vetoed execution and triggering it are atomic for shutdownIfIdle, which would otherwise find nothing to run in between.
+    synchronized void triggerVetoedExecution() {
+        if (fireVetoed.getAndSet(false)) {
+            triggerJob();
+        }
     }
     
     // Schedule the job if it was asked for while the scheduler was superseded, see scheduleJob.
@@ -516,6 +519,10 @@ public final class JobScheduleController {
     }
     
     private boolean hasPendingExecution() {
+        // What was asked of a scheduler while it was superseded is carried out if it is restored, so it must not be shut down as idle before.
+        if (fireVetoed.get() || null != pendingJobConfig) {
+            return true;
+        }
         try {
             if (!scheduler.getCurrentlyExecutingJobs().isEmpty()) {
                 return true;

@@ -66,7 +66,8 @@ public final class JobRegistry {
     // The registry center which the connection state listener of each job is registered in.
     private final Map<String, CoordinatorRegistryCenter> connectionStateListenerRegistryCenters = new ConcurrentHashMap<>();
     
-    private final Map<String, ReconnectionRestorations> reconnectionRestorationsMap = new ConcurrentHashMap<>();
+    // Held weakly, as the connection state listeners which use the state of a job hold it, so none is left of a scheduler which fails before it is registered.
+    private final LoadingCache<String, ReconnectionRestorations> reconnectionRestorationsMap = CacheBuilder.newBuilder().weakValues().build(CacheLoader.from(key -> new ReconnectionRestorations()));
     
     private final Map<String, JobLock> jobLocks = new ConcurrentHashMap<>();
     
@@ -252,7 +253,7 @@ public final class JobRegistry {
             releasedRegCenter = regCenterMap.remove(jobName);
             ListenerNotifierManager.getInstance().removeJobNotifyExecutor(jobName);
             regCenterConnectionStateMap.remove(jobName);
-            reconnectionRestorationsMap.remove(jobName);
+            reconnectionRestorationsMap.invalidate(jobName);
         } else {
             regCenterMap.put(jobName, previousStartUpState.regCenter);
         }
@@ -454,7 +455,7 @@ public final class JobRegistry {
      * @return state of the restorations
      */
     public ReconnectionRestorations getReconnectionRestorations(final String jobName) {
-        return reconnectionRestorationsMap.computeIfAbsent(jobName, key -> new ReconnectionRestorations());
+        return reconnectionRestorationsMap.getUnchecked(jobName);
     }
     
     /**
@@ -592,7 +593,7 @@ public final class JobRegistry {
             currentLabelMap.remove(jobName);
             regCenterConnectionStateMap.remove(jobName);
             connectionStateListenerRegistryCenters.remove(jobName);
-            reconnectionRestorationsMap.remove(jobName);
+            reconnectionRestorationsMap.invalidate(jobName);
         }
     }
     

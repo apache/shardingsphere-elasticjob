@@ -1640,7 +1640,7 @@ class JobSchedulerTest {
             assertThat(actual.getMessage(), is("Registry center is unavailable."));
             assertThat(actual.getSuppressed().length, is(0));
             verify(unavailableQuartzScheduler, atLeastOnce()).isShutdown();
-            assertFalse(oldController.takeFireVetoed());
+            assertFalse(((AtomicBoolean) ReflectionUtils.getFieldValue(oldController, "fireVetoed")).get());
             assertSame(oldController, JobRegistry.getInstance().getJobScheduleController("trigger_again_job"));
         } finally {
             ReflectionUtils.setFieldValue(oldController, "scheduler", quartzScheduler);

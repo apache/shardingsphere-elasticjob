@@ -38,9 +38,11 @@ public final class JobTriggerListener extends TriggerListenerSupport {
     
     private final Runnable vetoedExecutionHandler;
     
+    private final BooleanSupplier isSchedulerBeingReplaced;
+    
     public JobTriggerListener(final ExecutionService executionService, final ShardingService shardingService, final BooleanSupplier isCurrentScheduler) {
         this(executionService, shardingService, isCurrentScheduler, () -> {
-        });
+        }, () -> false);
     }
     
     /**
@@ -50,13 +52,15 @@ public final class JobTriggerListener extends TriggerListenerSupport {
      * @param shardingService sharding service
      * @param isCurrentScheduler tells whether the scheduler of the listener is still the current one of the job
      * @param vetoedExecutionHandler handles a vetoed execution, which is run again if the scheduler becomes the current one
+     * @param isSchedulerBeingReplaced tells whether a newer scheduler of the job, which may still fail to start, is replacing the one of the listener
      */
     public JobTriggerListener(final ExecutionService executionService, final ShardingService shardingService, final BooleanSupplier isCurrentScheduler,
-                              final Runnable vetoedExecutionHandler) {
+                              final Runnable vetoedExecutionHandler, final BooleanSupplier isSchedulerBeingReplaced) {
         this.executionService = executionService;
         this.shardingService = shardingService;
         this.isCurrentScheduler = isCurrentScheduler;
         this.vetoedExecutionHandler = vetoedExecutionHandler;
+        this.isSchedulerBeingReplaced = isSchedulerBeingReplaced;
     }
     
     @Override
@@ -76,10 +80,11 @@ public final class JobTriggerListener extends TriggerListenerSupport {
         return true;
     }
     
-    // A replaced scheduler does not report the misfires of the job, as the newer scheduler of the job is the one which runs it and reports them.
+    // A replaced scheduler does not report the misfires of the job, as the newer scheduler of the job is the one which runs it and reports them. While the newer one
+    // is still starting, it is reported, as that one may fail.
     @Override
     public void triggerMisfired(final Trigger trigger) {
-        if (isCurrentScheduler.getAsBoolean() && null != trigger.getPreviousFireTime()) {
+        if (null != trigger.getPreviousFireTime() && (isCurrentScheduler.getAsBoolean() || isSchedulerBeingReplaced.getAsBoolean())) {
             executionService.setMisfire(shardingService.getLocalShardingItems());
         }
     }

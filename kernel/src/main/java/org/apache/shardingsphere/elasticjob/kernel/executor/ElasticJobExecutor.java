@@ -17,6 +17,9 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.executor;
 
+import com.google.common.cache.CacheBuilder;
+import com.google.common.cache.CacheLoader;
+import com.google.common.cache.LoadingCache;
 import com.google.common.base.Throwables;
 import com.google.common.collect.Lists;
 import com.google.common.util.concurrent.Uninterruptibles;
@@ -93,9 +96,9 @@ public final class ElasticJobExecutor {
     // shut down while its execution may still go on, so what concerns the running sharding items of the job concerns the ones of its executor too.
     private static final Map<String, Set<ElasticJobExecutor>> ACTIVE_EXECUTORS = new ConcurrentHashMap<>();
     
-    // How many times each job has been shut down or has listed its processing items for a graceful shutdown, guarded by RUNNING_LOCK. A retired executor does not
-    // start an execution once the number has changed since it was retired.
-    private static final Map<String, Integer> JOB_STOPS = new HashMap<>();
+    // How many times each job has been shut down or has listed its processing items for a graceful shutdown. A retired executor does not start an execution once the
+    // number has changed since it was retired. The executors of a job hold its counter, so it is kept as long as one of them is.
+    private static final LoadingCache<String, AtomicLong> JOB_STOPS = CacheBuilder.newBuilder().weakValues().build(CacheLoader.from(key -> new AtomicLong()));
     
     private final ElasticJob elasticJob;
     
@@ -141,7 +144,9 @@ public final class ElasticJobExecutor {
     private boolean terminated;
     
     // The number of JOB_STOPS when the executor was retired, guarded by resourceLock.
-    private int jobStopsWhenRetired;
+    private long jobStopsWhenRetired;
+    
+    private final AtomicLong jobStops;
     
     // Starting a sharding item and taking the shutdown into account are atomic, so that the graceful shutdown node lists every item which starts.
     private final Object startLock = new Object();
@@ -163,6 +168,7 @@ public final class ElasticJobExecutor {
         this.jobItemExecutor = jobItemExecutor;
         JobConfiguration loadedJobConfig = jobFacade.loadJobConfiguration(true);
         executorJobName = loadedJobConfig.getJobName();
+        jobStops = JOB_STOPS.getUnchecked(executorJobName);
         executorServiceReloader = new ExecutorServiceReloader(loadedJobConfig);
         jobErrorHandlerReloader = new JobErrorHandlerReloader(loadedJobConfig);
     }
@@ -301,7 +307,7 @@ public final class ElasticJobExecutor {
     private boolean beginExecution() {
         synchronized (resourceLock) {
             synchronized (RUNNING_LOCK) {
-                if (retired && (terminated || jobStopsWhenRetired != getJobStops())) {
+                if (retired && (terminated || jobStopsWhenRetired != jobStops.get())) {
                     return false;
                 }
                 EXECUTIONS_IN_PROGRESS.merge(executorJobName, 1, Integer::sum);
@@ -336,16 +342,6 @@ public final class ElasticJobExecutor {
                 }
             }
             closed = false;
-        }
-    }
-    
-    private int getJobStops() {
-        return JOB_STOPS.getOrDefault(executorJobName, 0);
-    }
-    
-    private void recordJobStop() {
-        synchronized (RUNNING_LOCK) {
-            JOB_STOPS.merge(executorJobName, 1, Integer::sum);
         }
     }
     
@@ -1211,7 +1207,7 @@ public final class ElasticJobExecutor {
      * @return sharding items which are being processed
      */
     public Collection<Integer> getProcessingItems() {
-        recordJobStop();
+        jobStops.incrementAndGet();
         return findExecutorsOfJob().stream().flatMap(each -> each.takeProcessingItemsSnapshot().stream()).collect(Collectors.toSet());
     }
     
@@ -1244,7 +1240,7 @@ public final class ElasticJobExecutor {
      * Shutdown executor, and the ones of the replaced schedulers of the job which are still executing, as the job is shut down.
      */
     public void shutdown() {
-        recordJobStop();
+        jobStops.incrementAndGet();
         for (ElasticJobExecutor each : findExecutorsOfJob()) {
             if (each != this && each.retired) {
                 each.prepareShutdown();
@@ -1275,9 +1271,7 @@ public final class ElasticJobExecutor {
                 return;
             }
             retired = true;
-            synchronized (RUNNING_LOCK) {
-                jobStopsWhenRetired = getJobStops();
-            }
+            jobStopsWhenRetired = jobStops.get();
             closeIfRetiredAndIdle();
         }
     }

@@ -72,6 +72,9 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     // Counted down once the shutdown of the scheduler of this listener is finished.
     private final CountDownLatch shutdownFinished = new CountDownLatch(1);
     
+    // The generation of the listeners of the job when this one was registered.
+    private volatile Object generation;
+    
     public RegistryCenterConnectionStateListener(final CoordinatorRegistryCenter regCenter, final String jobName) {
         this.jobName = jobName;
         this.regCenter = regCenter;
@@ -82,6 +85,7 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         shardingService = new ShardingService(regCenter, jobName);
         failoverService = new FailoverService(regCenter, jobName);
         executionService = new ExecutionService(regCenter, jobName);
+        joinCurrentGeneration();
     }
     
     @Override
@@ -96,22 +100,32 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         }
         if (State.UNAVAILABLE == newState) {
             synchronized (restorations.getStateLock()) {
+                if (isStale()) {
+                    return;
+                }
                 restorations.addConnectionLoss();
                 JobRegistry.getInstance().markRegistryCenterUnavailable(jobName);
             }
             pauseOutsideJobLock();
         } else if (State.LOST == newState) {
             synchronized (restorations.getStateLock()) {
+                if (isStale()) {
+                    return;
+                }
                 restorations.addConnectionLoss();
                 JobRegistry.getInstance().markRegistryCenterSessionLost(jobName);
+                // The sharding items executing on this instance are interrupted, as others may take them over now that the registry center session is lost. It is done
+                // under the state lock, so that a listener which has been moved meanwhile does not interrupt what runs with the other registry center.
+                jobScheduleController.interruptRunningItems();
             }
             pauseOutsideJobLock();
-            // The sharding items executing on this instance are interrupted, as others may take them over now that the registry center session is lost.
-            jobScheduleController.interruptRunningItems();
         } else if (State.RECONNECTED == newState) {
             long lossesBefore;
             Runnable restorationEnd;
             synchronized (restorations.getStateLock()) {
+                if (isStale()) {
+                    return;
+                }
                 lossesBefore = restorations.getConnectionLosses();
                 // The connection is available from now on, while a run which waits for the reconnection goes on only once the job is restored.
                 restorationEnd = JobRegistry.getInstance().beginRegistryCenterRestoration(jobName);
@@ -283,12 +297,45 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     }
     
     /**
-     * Forget the losses of the connection which have been reported, as they are of a registry center which the job does not use any more.
+     * Take what the listeners of this generation report from now on, as this one is about to be registered.
      */
-    void forgetConnectionLosses() {
+    void joinCurrentGeneration() {
         synchronized (restorations.getStateLock()) {
-            restorations.forgetConnectionLosses();
+            generation = restorations.getListenerGeneration();
         }
+    }
+    
+    /**
+     * Drop what the listeners which have been registered so far still report, as they have been removed.
+     */
+    void retireListeners() {
+        synchronized (restorations.getStateLock()) {
+            restorations.newListenerGeneration();
+        }
+    }
+    
+    /**
+     * Take the place of the listener which is registered in another registry center, before this one is registered. What that one has reported does not apply to the
+     * registry center of this one.
+     *
+     * @return takes this back, if this listener cannot be registered
+     */
+    Runnable replaceRegisteredListener() {
+        synchronized (restorations.getStateLock()) {
+            Runnable restoreLosses = restorations.replaceListener();
+            Runnable restoreConnectionState = JobRegistry.getInstance().clearRegistryCenterConnectionState(jobName);
+            return () -> {
+                synchronized (restorations.getStateLock()) {
+                    restoreLosses.run();
+                    restoreConnectionState.run();
+                }
+            };
+        }
+    }
+    
+    // The caller holds the state lock.
+    private boolean isStale() {
+        return generation != restorations.getListenerGeneration();
     }
     
     /**
@@ -365,7 +412,7 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     private JobScheduleController findSchedulerToRestore(final JobScheduleController reportedFor, final long lossesBefore) {
         JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobName);
         synchronized (restorations.getStateLock()) {
-            if (lossesBefore != restorations.getConnectionLosses()) {
+            if (isStale() || lossesBefore != restorations.getConnectionLosses()) {
                 return null;
             }
         }

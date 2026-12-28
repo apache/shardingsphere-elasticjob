@@ -39,6 +39,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
@@ -251,5 +252,50 @@ class ElasticJobExecutorReplacementTest {
         replacedExecutor.retire();
         replacedExecutor.execute();
         verify(jobItemExecutor, never()).process(any(), any(), any(), any());
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertShutDownExecutorDoesNotCreateResourcesAgain() {
+        released.countDown();
+        ExecutorServiceReloader executorServiceReloader = spy((ExecutorServiceReloader) ReflectionUtils.getFieldValue(replacedExecutor, "executorServiceReloader"));
+        ReflectionUtils.setFieldValue(replacedExecutor, "executorServiceReloader", executorServiceReloader);
+        replacedExecutor.shutdown();
+        replacedExecutor.execute();
+        verify(executorServiceReloader, never()).reloadIfNecessary(any());
+    }
+    
+    // The interruption of an execution which can still submit sharding items to its thread pool would be consumed, and the items dropped.
+    @Test
+    @Timeout(30)
+    void assertShutdownClosesThreadPoolOfReplacedExecutorBeforeItInterrupts() throws InterruptedException {
+        ExecutorServiceReloader executorServiceReloader = spy((ExecutorServiceReloader) ReflectionUtils.getFieldValue(replacedExecutor, "executorServiceReloader"));
+        ReflectionUtils.setFieldValue(replacedExecutor, "executorServiceReloader", executorServiceReloader);
+        // The execution consumes its interruption at once, so the call is recorded rather than the flag of the thread.
+        AtomicBoolean executionInterrupted = new AtomicBoolean();
+        Thread executingThread = new Thread(replacedExecutor::execute) {
+            
+            @Override
+            public void interrupt() {
+                executionInterrupted.set(true);
+                super.interrupt();
+            }
+        };
+        AtomicBoolean interruptedBeforeClose = new AtomicBoolean();
+        doAnswer(invocation -> {
+            interruptedBeforeClose.set(executionInterrupted.get());
+            return invocation.callRealMethod();
+        }).when(executorServiceReloader).close();
+        executingThread.start();
+        try {
+            assertTrue(started.await(10L, TimeUnit.SECONDS));
+            replacedExecutor.retire();
+            newerExecutor.shutdown();
+            assertTrue(executionInterrupted.get());
+            assertFalse(interruptedBeforeClose.get());
+        } finally {
+            released.countDown();
+        }
+        executingThread.join(TimeUnit.SECONDS.toMillis(10L));
     }
 }

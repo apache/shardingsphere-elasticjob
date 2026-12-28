@@ -72,7 +72,7 @@ public final class SchedulerFacade {
      */
     public JobTriggerListener newJobTriggerListener(final BooleanSupplier isCurrentScheduler) {
         return newJobTriggerListener(isCurrentScheduler, () -> {
-        });
+        }, () -> false);
     }
     
     /**
@@ -80,10 +80,12 @@ public final class SchedulerFacade {
      *
      * @param isCurrentScheduler tells whether the scheduler of the listener is still the current one of the job
      * @param vetoedExecutionHandler handles an execution which is vetoed because the scheduler is not the current one
+     * @param isSchedulerBeingReplaced tells whether a newer scheduler of the job, which may still fail to start, is replacing the one of the listener
      * @return job trigger listener
      */
-    public JobTriggerListener newJobTriggerListener(final BooleanSupplier isCurrentScheduler, final Runnable vetoedExecutionHandler) {
-        return new JobTriggerListener(executionService, shardingService, isCurrentScheduler, vetoedExecutionHandler);
+    public JobTriggerListener newJobTriggerListener(final BooleanSupplier isCurrentScheduler, final Runnable vetoedExecutionHandler,
+                                                    final BooleanSupplier isSchedulerBeingReplaced) {
+        return new JobTriggerListener(executionService, shardingService, isCurrentScheduler, vetoedExecutionHandler, isSchedulerBeingReplaced);
     }
     
     /**

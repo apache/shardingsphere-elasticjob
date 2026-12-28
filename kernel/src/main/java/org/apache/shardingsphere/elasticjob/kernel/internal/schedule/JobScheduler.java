@@ -333,6 +333,12 @@ public final class JobScheduler {
         return null != self && JobRegistry.getInstance().getJobScheduleController(jobConfig.getJobName()) == self;
     }
     
+    // Whether a newer scheduler of the job, which may still fail to start, is registered over this one.
+    private boolean isBeingReplaced() {
+        JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobConfig.getJobName());
+        return null != registered && registered != getCurrentController() && registered.isStarting();
+    }
+    
     // An execution vetoed because this scheduler is not the current one is handed over to the scheduler, which fires it again if it is restored.
     private void recordVetoedExecution() {
         JobScheduleController self = getCurrentController();
@@ -341,7 +347,7 @@ public final class JobScheduler {
         }
         self.markFireVetoed();
         // The scheduler may have been restored since the execution was vetoed, and then the rollback may have looked for a vetoed execution already.
-        if (isCurrent() && self.takeFireVetoed()) {
+        if (isCurrent()) {
             triggerAgain(jobConfig.getJobName(), self);
         }
     }
@@ -451,9 +457,7 @@ public final class JobScheduler {
             }
             schedulePendingJobOf(jobName, restored);
             replayListenersStateOf(jobName, restored);
-            if (restored.takeFireVetoed()) {
-                triggerAgain(jobName, restored);
-            }
+            triggerAgain(jobName, restored);
         });
     }
     
@@ -496,7 +500,7 @@ public final class JobScheduler {
     // The execution which was vetoed while the failed scheduler was starting is not lost, as the restored scheduler runs the job again.
     private void triggerAgain(final String jobName, final JobScheduleController alive) {
         try {
-            alive.triggerJob();
+            alive.triggerVetoedExecution();
             // CHECKSTYLE:OFF
         } catch (final RuntimeException ex) {
             // CHECKSTYLE:ON
@@ -599,7 +603,7 @@ public final class JobScheduler {
         scheduler.getContext().put(JobShutdownHookPlugin.JOB_NAME_CONTEXT_KEY, getJobConfig().getJobName());
         // The plugin reads the executor of this scheduler to write the graceful shutdown node of the job instance.
         scheduler.getContext().put(JobShutdownHookPlugin.EXECUTOR_CONTEXT_KEY, jobExecutor);
-        scheduler.getListenerManager().addTriggerListener(schedulerFacade.newJobTriggerListener(this::isCurrent, this::recordVetoedExecution));
+        scheduler.getListenerManager().addTriggerListener(schedulerFacade.newJobTriggerListener(this::isCurrent, this::recordVetoedExecution, this::isBeingReplaced));
         scheduler.getListenerManager().addSchedulerListener(new LastFireShutdownListener(getJobConfig().getJobName(), this::isShutdownAfterLastFire, this::shutdownAfterLastFire));
         scheduler.getListenerManager().addSchedulerListener(new SchedulerListenerSupport() {
             

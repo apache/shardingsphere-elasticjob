@@ -947,11 +947,10 @@ class RegistryCenterConnectionStateListenerTest {
     }
     
     @Test
-    void assertForgetConnectionLosses() {
+    void assertForgetConnectionLossesOfReplacedListener() {
         registerJobWithConfiguration();
         regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
-        JobRegistry.getInstance().clearRegistryCenterConnectionState("test_job");
-        regCenterConnectionStateListener.forgetConnectionLosses();
+        regCenterConnectionStateListener.replaceRegisteredListener();
         regCenterConnectionStateListener.alignWithConnectionState(jobScheduleController);
         verify(jobScheduleController).resumeJob();
     }
@@ -980,8 +979,7 @@ class RegistryCenterConnectionStateListenerTest {
         registerJobWithConfiguration();
         try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock("test_job")) {
             regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
-            regCenterConnectionStateListener.forgetConnectionLosses();
-            JobRegistry.getInstance().clearRegistryCenterConnectionState("test_job");
+            regCenterConnectionStateListener.replaceRegisteredListener();
         }
         verify(jobScheduleController, never()).pauseJob();
     }
@@ -1270,5 +1268,16 @@ class RegistryCenterConnectionStateListenerTest {
         }).when(instanceService).persistOnline();
         regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
         verify(executionService, never()).removeRunningNodesOwnedBy(anyList(), any());
+    }
+    
+    @Test
+    void assertDeferredRestorationOfReplacedListenerDoesNotRun() {
+        registerJobWithConfiguration();
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock("test_job")) {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            regCenterConnectionStateListener.replaceRegisteredListener();
+        }
+        verify(instanceService, never()).persistOnline();
+        verify(jobScheduleController, never()).resumeJob();
     }
 }
