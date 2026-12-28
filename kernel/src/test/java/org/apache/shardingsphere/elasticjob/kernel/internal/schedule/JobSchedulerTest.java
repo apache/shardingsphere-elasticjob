@@ -1311,12 +1311,12 @@ class JobSchedulerTest {
     void assertRollbackReplaysRegistryStateWithoutHoldingJobLock() {
         String jobName = "rollback_replay_job";
         stubJobConfiguration(jobName);
-        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration(jobName));
         AtomicBoolean replaying = new AtomicBoolean();
         AtomicBoolean jobLockAvailable = new AtomicBoolean();
+        AtomicBoolean unavailable = new AtomicBoolean();
         AtomicBoolean failed = new AtomicBoolean();
         doAnswer(invocation -> {
-            if (failed.compareAndSet(false, true)) {
+            if (unavailable.get() && failed.compareAndSet(false, true)) {
                 throw new IllegalStateException("Registry center is unavailable.");
             }
             return null;
@@ -1330,6 +1330,9 @@ class JobSchedulerTest {
             }
             return false;
         }).when(regCenter).isExisted("/" + jobName + "/leader/election/instance");
+        // Stubbed before the scheduler is created, as its reconcile thread calls the registry center.
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration(jobName));
+        unavailable.set(true);
         try {
             assertThrows(RuntimeException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration(jobName)));
             assertTrue(replaying.get());

@@ -24,6 +24,7 @@ import org.apache.shardingsphere.elasticjob.kernel.fixture.executor.ClassedFooJo
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -165,6 +166,7 @@ class ElasticJobExecutorReplacementTest {
             released.countDown();
         }
         executingThread.join(TimeUnit.SECONDS.toMillis(10L));
-        assertFalse(newerExecutor.hasRetiredExecutions());
+        // The interrupted execution does not wait for the threads of its sharding items, which return on their own.
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> !newerExecutor.hasRetiredExecutions());
     }
 }

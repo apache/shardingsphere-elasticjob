@@ -86,7 +86,7 @@ class JobSchedulerReplacementTest {
         JobConfiguration jobConfig = JobConfiguration.newBuilder(jobName, 2)
                 .jobExecutorThreadPoolSizeProviderType("SINGLE_THREAD").failover(failover).monitorExecution(true).overwrite(true).build();
         JobScheduler oldScheduler = new JobScheduler(regCenter, createBlockingJob(), jobConfig);
-        oldScheduler.getJobScheduleController().triggerJob();
+        triggerOnceShardingIsNecessary(oldScheduler, jobName);
         assertTrue(started.await(10L, TimeUnit.SECONDS));
         JobScheduler newScheduler = new JobScheduler(regCenter, mock(FooJob.class), jobConfig);
         try {
@@ -105,7 +105,7 @@ class JobSchedulerReplacementTest {
     void assertShutdownOfNewerSchedulerInterruptsItemOfReplacedOne() throws InterruptedException {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("interrupted_item_job", 1).overwrite(true).build();
         JobScheduler oldScheduler = new JobScheduler(regCenter, createBlockingJob(), jobConfig);
-        oldScheduler.getJobScheduleController().triggerJob();
+        triggerOnceShardingIsNecessary(oldScheduler, "interrupted_item_job");
         assertTrue(started.await(10L, TimeUnit.SECONDS));
         JobScheduler newScheduler = new JobScheduler(regCenter, mock(FooJob.class), jobConfig);
         assertFalse(interrupted.await(500L, TimeUnit.MILLISECONDS));
@@ -120,7 +120,7 @@ class JobSchedulerReplacementTest {
     void assertShutdownAfterLastFireWaitsForItemOfReplacedScheduler() throws InterruptedException {
         String jobName = "last_fire_job";
         JobScheduler oldScheduler = new JobScheduler(regCenter, createBlockingJob(), JobConfiguration.newBuilder(jobName, 1).overwrite(true).build());
-        oldScheduler.getJobScheduleController().triggerJob();
+        triggerOnceShardingIsNecessary(oldScheduler, jobName);
         assertTrue(started.await(10L, TimeUnit.SECONDS));
         String lastFire = ZonedDateTime.now().plusSeconds(3L).format(DateTimeFormatter.ofPattern("s m H d M ? yyyy"));
         JobScheduler newScheduler = new JobScheduler(regCenter, mock(FooJob.class),
@@ -132,6 +132,12 @@ class JobSchedulerReplacementTest {
         assertThat(completedItems, containsInAnyOrder(0));
         oldScheduler.shutdown();
         newScheduler.shutdown();
+    }
+    
+    // The job is marked to be sharded by a listener, which is notified asynchronously. An execution which is triggered before that has no sharding item to run.
+    private void triggerOnceShardingIsNecessary(final JobScheduler scheduler, final String jobName) {
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> regCenter.isExisted("/" + jobName + "/leader/sharding/necessary"));
+        scheduler.getJobScheduleController().triggerJob();
     }
     
     private FooJob createBlockingJob() {
