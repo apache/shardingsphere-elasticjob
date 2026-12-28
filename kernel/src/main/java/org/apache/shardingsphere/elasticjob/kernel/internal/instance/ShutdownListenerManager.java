@@ -118,9 +118,13 @@ public final class ShutdownListenerManager extends AbstractListenerManager {
                     log.info("Elastic job: instance of job '{}' was removed, but another scheduler of the job is running, keep it running.", jobName);
                     return;
                 }
-                // The node is read again after that, as such a cleanup writes the node again before it is over.
-                if (LeftRegistryCenterCleanup.isRemovingNodesOfOtherThan(jobName, owner) || !isLocalInstanceRemovalConfirmed(connectionVersion)) {
-                    log.info("Elastic job: instance of job '{}' was removed by the cleanup of an earlier scheduler, keep it running.", jobName);
+                if (LeftRegistryCenterCleanup.isRemovingNodesOfOtherThan(jobName, owner)) {
+                    log.info("Elastic job: instance of job '{}' may have been removed by the cleanup of an earlier scheduler, check again later.", jobName);
+                    scheduleShutdownConfirmation(connectionVersion);
+                    return;
+                }
+                // The node is read again, as such a cleanup writes the node again before it is over.
+                if (!isLocalInstanceRemovalConfirmed(connectionVersion)) {
                     return;
                 }
                 log.info("Elastic job: instance of job '{}' was removed from registry center, shutting it down.", jobName);

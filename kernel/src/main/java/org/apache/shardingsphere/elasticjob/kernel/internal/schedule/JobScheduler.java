@@ -369,7 +369,7 @@ public final class JobScheduler {
         JobScheduleController result = new JobScheduleController(createScheduler(), createJobDetail(), jobName);
         result.setListenersStarter(setUpFacade::restartListeners);
         result.setStateReplayer(setUpFacade::replayRegistryState);
-        result.setRegistrationReasserter(setUpFacade::reassertRegistration);
+        result.setRegistrationReasserter(setUpFacade::rewriteRegistration, setUpFacade::electLeaderIfAbsent);
         result.setOwnerShutdown(this::shutdown);
         result.setJobListeners(jobListeners);
         result.setStarting(true);
@@ -623,7 +623,7 @@ public final class JobScheduler {
             // The shutdown lock of the schedule controller is held here, which shutdown() takes while holding the lock of this object, so this must not lock this object.
             @Override
             public void schedulerShuttingdown() {
-                releaseDistributeOnceListeners();
+                prepareShutdownPlugins();
             }
             
             @Override
@@ -636,6 +636,15 @@ public final class JobScheduler {
                 releaseResourcesOfRemoteShutdown();
             }
         });
+    }
+    
+    // Quartz calls this before the shutdown plugin, which also runs when the JVM is terminated, writes and removes the nodes. A Quartz scheduler which fails to be
+    // configured has no schedule controller.
+    private void prepareShutdownPlugins() {
+        if (null != jobScheduleController) {
+            jobScheduleController.stopReassertingRegistration();
+        }
+        releaseDistributeOnceListeners();
     }
     
     private void recordFinalizedTrigger(final Trigger trigger) {

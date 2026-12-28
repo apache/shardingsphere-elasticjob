@@ -134,9 +134,9 @@ class LeftRegistryCenterCleanupTest {
         doAnswer(invocation -> {
             removingWhileRepaired.set(LeftRegistryCenterCleanup.isRemovingNodesOfOtherThan(jobName, newer));
             return null;
-        }).when(newer).reassertRegistration(false);
+        }).when(newer).reassertRegistration(true, false);
         createCleanup().run();
-        verify(newer).reassertRegistration(false);
+        verify(newer).reassertRegistration(true, false);
         assertTrue(removingWhileRepaired.get());
         assertFalse(LeftRegistryCenterCleanup.isRemovingNodesOfOtherThan(jobName, newer));
     }
@@ -149,15 +149,18 @@ class LeftRegistryCenterCleanupTest {
         doAnswer(invocation -> {
             JobRegistry.getInstance().registerJob(jobName, newest);
             return null;
-        }).when(newer).reassertRegistration(false);
+        }).when(newer).reassertRegistration(true, false);
         createCleanup().run();
-        verify(newest).reassertRegistration(false);
+        verify(newest).reassertRegistration(true, false);
     }
     
     private void registerDuringRemoval(final JobScheduleController scheduler) {
         AtomicInteger removals = new AtomicInteger();
         doAnswer(invocation -> {
             if (1 == removals.incrementAndGet()) {
+                // It uses the data through another object.
+                MemoryRegistryCenter sameData = createRegistryCenter("left_" + jobName);
+                JobRegistry.getInstance().registerRegistryCenter(jobName, sameData);
                 JobRegistry.getInstance().registerJob(jobName, scheduler);
             }
             return invocation.callRealMethod();

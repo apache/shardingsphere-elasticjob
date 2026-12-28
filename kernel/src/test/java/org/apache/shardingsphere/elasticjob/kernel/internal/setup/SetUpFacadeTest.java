@@ -335,19 +335,29 @@ class SetUpFacadeTest {
     }
     
     @Test
-    void assertReassertRegistrationWritesNodesAndElectsLeader() {
-        setUpFacade.reassertRegistration(true);
+    void assertRewriteRegistration() {
+        setUpFacade.rewriteRegistration(true, true);
         verify(instanceService).persistOnline();
         verify(instanceService).removeGracefulShutdownNode();
+    }
+    
+    @Test
+    void assertRewriteRegistrationKeepsNodesWhichWereNotRemoved() {
+        setUpFacade.rewriteRegistration(false, false);
+        verify(instanceService, never()).persistOnline();
+        verify(instanceService, never()).removeGracefulShutdownNode();
+    }
+    
+    @Test
+    void assertElectLeaderIfAbsent() {
+        setUpFacade.electLeaderIfAbsent();
         verify(leaderService).electLeader();
     }
     
     @Test
-    void assertReassertRegistrationKeepsLeaderAndGracefulShutdownNode() {
+    void assertElectLeaderIfAbsentKeepsLeader() {
         when(leaderService.hasLeader()).thenReturn(true);
-        setUpFacade.reassertRegistration(false);
-        verify(instanceService).persistOnline();
-        verify(instanceService, never()).removeGracefulShutdownNode();
+        setUpFacade.electLeaderIfAbsent();
         verify(leaderService, never()).electLeader();
     }
 }

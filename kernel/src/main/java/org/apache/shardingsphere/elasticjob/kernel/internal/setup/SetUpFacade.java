@@ -158,15 +158,24 @@ public final class SetUpFacade {
     }
     
     /**
-     * Write the instance node of this JVM again, and elect a leader if there is none, for nodes which may have been removed although this scheduler uses them.
+     * Write what this scheduler has registered again, after nodes which it uses may have been removed.
      *
+     * @param writeInstanceNode whether the instance node may have been removed
      * @param removeGracefulShutdownNode whether a graceful shutdown node may have been written for this job instance, which is removed then
      */
-    public void reassertRegistration(final boolean removeGracefulShutdownNode) {
-        instanceService.persistOnline();
+    public void rewriteRegistration(final boolean writeInstanceNode, final boolean removeGracefulShutdownNode) {
+        if (writeInstanceNode) {
+            instanceService.persistOnline();
+        }
         if (removeGracefulShutdownNode) {
             instanceService.removeGracefulShutdownNode();
         }
+    }
+    
+    /**
+     * Elect a leader if there is none, for a leader node which may have been removed although this scheduler uses it.
+     */
+    public void electLeaderIfAbsent() {
         if (!leaderService.hasLeader()) {
             leaderService.electLeader();
         }
