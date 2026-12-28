@@ -343,12 +343,10 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
             return;
         }
         sessions.register();
-        if (!changeNodes(getJobPath(normalized), draft -> draft.put(normalized, null == value ? "" : value, sessions.getId()))) {
+        if (!changeNodes(getJobPath(normalized), draft -> draft.put(normalized, null == value ? "" : value, sessions.getId()), () -> ephemeralKeys.add(normalized))) {
             // The job registers its instance again when the connection is back.
             log.warn("Elastic job: cannot reach nacos to change key {}.", normalized);
-            return;
         }
-        ephemeralKeys.add(normalized);
     }
     
     @Override
@@ -372,12 +370,11 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         }
         sessions.register();
         AtomicReference<String> result = new AtomicReference<>();
-        if (!changeNodes(getJobPath(normalized), draft -> result.set(draft.putSequential(normalized, "", sessions.getId()))) || null == result.get()) {
+        if (!changeNodes(getJobPath(normalized), draft -> result.set(draft.putSequential(normalized, "", sessions.getId())), () -> ephemeralKeys.add(result.get()))
+                || null == result.get()) {
             // The job registers its instance again when the connection is back.
             log.warn("Elastic job: cannot reach nacos to change key {}.", normalized);
-            return;
         }
-        ephemeralKeys.add(result.get());
     }
     
     @Override
@@ -391,16 +388,14 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         }
         AtomicBoolean matched = new AtomicBoolean();
         // The check runs again on newer content if the change is retried, so the result is that of the content which is published.
-        if (!changeNodes(getJobPath(normalized), draft -> matched.set(draft.compareAndSet(normalized, expectedValue, null == value ? "" : value, ephemeral ? sessions.getId() : null)))) {
+        if (!changeNodes(getJobPath(normalized), draft -> matched.set(draft.compareAndSet(normalized, expectedValue, null == value ? "" : value, ephemeral ? sessions.getId() : null)), () -> {
+            if (ephemeral && matched.get()) {
+                ephemeralKeys.add(normalized);
+            }
+        })) {
             throw cannotReach(normalized);
         }
-        if (!matched.get()) {
-            return false;
-        }
-        if (ephemeral) {
-            ephemeralKeys.add(normalized);
-        }
-        return true;
+        return matched.get();
     }
     
     @Override
@@ -657,8 +652,14 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         }));
     }
     
-    // The job is added before its nodes are written, so that its nodes are never without it. It may be removed meanwhile, so it is checked again once they are written.
     private boolean changeNodes(final String jobPath, final Consumer<NacosDocumentDraft> change) {
+        return changeNodes(jobPath, change, () -> {
+        });
+    }
+    
+    // The job is added before its nodes are written, so that its nodes are never without it. It may be removed meanwhile, so it is checked again once they are written.
+    // What has to be known about written nodes is recorded before that check, which may fail.
+    private boolean changeNodes(final String jobPath, final Consumer<NacosDocumentDraft> change, final Runnable written) {
         NacosDocument jobs = findDocument("/");
         if (!jobs.getLatestContent().getNodes().containsKey(jobPath)) {
             jobs.change(draft -> draft.put(jobPath, ""));
@@ -676,6 +677,9 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
                 syncJob(jobPath);
             }
             throw ex;
+        }
+        if (result) {
+            written.run();
         }
         // The list of jobs may not tell yet that the job has been removed, so it is not trusted if the job had no nodes.
         if (result && (hadNoNodes.get() || !jobs.getLatestContent().getNodes().containsKey(jobPath))) {

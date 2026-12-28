@@ -54,6 +54,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -1109,6 +1110,44 @@ class NacosRegistryCenterTest {
         assertThrows(RegException.class, () -> registryCenter.executeInTransaction(
                 Arrays.asList(TransactionOperation.opCheckExists("/job/config"), TransactionOperation.opAdd("/job/sharding/0/instance", "a"))));
         assertThat(registryCenter.getChildrenKeys("/"), is(Collections.<String>emptyList()));
+    }
+    
+    @Test
+    void assertRemoveEphemeralNodeWhenItsJobCannotBeListed() throws NacosException {
+        assertRemoveNodeOnCloseWhenItsJobCannotBeListed(each -> each.persistEphemeral("/job/instances/a", ""));
+    }
+    
+    @Test
+    void assertRemoveEphemeralSequentialNodeWhenItsJobCannotBeListed() throws NacosException {
+        assertRemoveNodeOnCloseWhenItsJobCannotBeListed(each -> each.persistEphemeralSequential("/job/instances/a"));
+    }
+    
+    @Test
+    void assertRemoveEphemeralNodeOfComparisonWhenItsJobCannotBeListed() throws NacosException {
+        assertRemoveNodeOnCloseWhenItsJobCannotBeListed(each -> each.compareAndSet("/job/instances/a", null, "", true));
+    }
+    
+    // The node is written, and the thread is interrupted while the list of jobs, which is read again after it, cannot be changed.
+    private void assertRemoveNodeOnCloseWhenItsJobCannotBeListed(final Consumer<NacosRegistryCenter> write) throws NacosException {
+        ConfigService delegate = server.createClient();
+        ConfigService client = Mockito.mock(ConfigService.class, AdditionalAnswers.delegatesTo(delegate));
+        AtomicInteger jobsPublishes = new AtomicInteger();
+        Mockito.doAnswer(invocation -> {
+            if ("elasticjob.jobs".equals(invocation.getArgument(0)) && 2 == jobsPublishes.incrementAndGet()) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+            return delegate.publishConfigCas(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3));
+        }).when(client).publishConfigCas(anyString(), anyString(), anyString(), anyString());
+        NacosRegistryCenter writer = createRegistryCenter(client);
+        try {
+            assertThrows(RegException.class, () -> write.accept(writer));
+        } finally {
+            Thread.interrupted();
+        }
+        assertThat(registryCenter.getChildrenKeys("/job/instances").size(), is(1));
+        writer.close();
+        assertThat(createRegistryCenter(server.createClient()).getChildrenKeys("/job/instances"), is(Collections.<String>emptyList()));
     }
     
     @Test
