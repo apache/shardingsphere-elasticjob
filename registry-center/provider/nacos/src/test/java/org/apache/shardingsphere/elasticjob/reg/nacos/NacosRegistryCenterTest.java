@@ -1151,6 +1151,100 @@ class NacosRegistryCenterTest {
     }
     
     @Test
+    void assertKeepJobRegisteredWhenRemovalReadsOutdatedNodes() throws NacosException {
+        registryCenter.persist("/job/config", "yaml");
+        ConfigService delegate = server.createClient();
+        ConfigService client = Mockito.mock(ConfigService.class, AdditionalAnswers.delegatesTo(delegate));
+        String jobDataId = NacosRegistryCenter.toDataId("/job");
+        AtomicBoolean persisted = new AtomicBoolean();
+        AtomicBoolean outdated = new AtomicBoolean();
+        String[] removed = new String[1];
+        Mockito.doAnswer(invocation -> outdated.get() && jobDataId.equals(invocation.getArgument(0)) && outdated.compareAndSet(true, false) ? removed[0]
+                : delegate.getConfig(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2))).when(client).getConfig(anyString(), anyString(), Mockito.anyLong());
+        Mockito.doAnswer(invocation -> {
+            // The server already returns the new list of jobs, but still the nodes from before the job was persisted again.
+            if ("elasticjob.jobs".equals(invocation.getArgument(0)) && persisted.compareAndSet(false, true)) {
+                removed[0] = delegate.getConfig(jobDataId, GROUP, 1000L);
+                server.pauseNotifications(delegate);
+                registryCenter.persist("/job/config", "changed");
+                outdated.set(true);
+            }
+            return delegate.publishConfigCas(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3));
+        }).when(client).publishConfigCas(anyString(), anyString(), anyString(), anyString());
+        createRegistryCenter(client).remove("/job");
+        assertThat(createRegistryCenter(server.createClient()).getChildrenKeys("/"), is(Collections.singletonList("job")));
+    }
+    
+    @Test
+    void assertNotListRemovedJobWhenItsWriterReadsOutdatedNodes() throws NacosException {
+        ConfigService delegate = server.createClient();
+        ConfigService client = Mockito.mock(ConfigService.class, AdditionalAnswers.delegatesTo(delegate));
+        String jobDataId = NacosRegistryCenter.toDataId("/job");
+        AtomicInteger jobsPublishes = new AtomicInteger();
+        AtomicBoolean outdated = new AtomicBoolean();
+        String[] written = new String[1];
+        Mockito.doAnswer(invocation -> jobDataId.equals(invocation.getArgument(0)) && outdated.compareAndSet(true, false) ? written[0]
+                : delegate.getConfig(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2))).when(client).getConfig(anyString(), anyString(), Mockito.anyLong());
+        Mockito.doAnswer(invocation -> {
+            // The job is removed before it is listed, and the writer still reads its nodes.
+            if ("elasticjob.jobs".equals(invocation.getArgument(0)) && 2 == jobsPublishes.incrementAndGet()) {
+                written[0] = delegate.getConfig(jobDataId, GROUP, 1000L);
+                server.pauseNotifications(delegate);
+                registryCenter.remove("/job");
+                outdated.set(true);
+            }
+            return delegate.publishConfigCas(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3));
+        }).when(client).publishConfigCas(anyString(), anyString(), anyString(), anyString());
+        createRegistryCenter(client).persist("/job/config", "yaml");
+        assertThat(createRegistryCenter(server.createClient()).getChildrenKeys("/"), is(Collections.<String>emptyList()));
+    }
+    
+    @Test
+    void assertNotListRemovedJobWhenTransactionCheckFailsOnOutdatedNodes() throws Exception {
+        registryCenter.persist("/job/config", "yaml");
+        ConfigService delegate = server.createClient();
+        ConfigService client = Mockito.mock(ConfigService.class, AdditionalAnswers.delegatesTo(delegate));
+        NacosRegistryCenter lagging = createRegistryCenter(client);
+        lagging.addCacheData("/job");
+        server.pauseNotifications(delegate);
+        String jobDataId = NacosRegistryCenter.toDataId("/job");
+        String outdated = delegate.getConfig(jobDataId, GROUP, 1000L);
+        Mockito.doAnswer(invocation -> jobDataId.equals(invocation.getArgument(0)) ? outdated
+                : delegate.getConfig(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2))).when(client).getConfig(anyString(), anyString(), Mockito.anyLong());
+        registryCenter.remove("/job");
+        assertThrows(RegException.class, () -> lagging.executeInTransaction(
+                Arrays.asList(TransactionOperation.opCheckExists("/job/missing"), TransactionOperation.opAdd("/job/sharding/0/instance", "a"))));
+        assertThat(registryCenter.getChildrenKeys("/"), is(Collections.<String>emptyList()));
+    }
+    
+    @Test
+    void assertNotCreateConfigWhenTransactionCheckFailsForUnknownJob() {
+        assertThrows(RegException.class, () -> registryCenter.executeInTransaction(
+                Arrays.asList(TransactionOperation.opCheckExists("/job/config"), TransactionOperation.opAdd("/job/sharding/0/instance", "a"))));
+        assertNull(server.read(NacosRegistryCenter.toDataId("/job"), GROUP));
+        assertThat(registryCenter.getChildrenKeys("/"), is(Collections.<String>emptyList()));
+    }
+    
+    @Test
+    void assertNotRestoreConfigWhichIsDeletedBeforeItsJobIsListed() throws NacosException {
+        ConfigService delegate = server.createClient();
+        ConfigService client = Mockito.mock(ConfigService.class, AdditionalAnswers.delegatesTo(delegate));
+        String jobDataId = NacosRegistryCenter.toDataId("/job");
+        AtomicInteger jobsPublishes = new AtomicInteger();
+        Mockito.doAnswer(invocation -> {
+            // The config is deleted before the list of jobs is changed, which has to be tried again.
+            if ("elasticjob.jobs".equals(invocation.getArgument(0)) && 2 == jobsPublishes.incrementAndGet()) {
+                delegate.removeConfig(jobDataId, GROUP);
+                return false;
+            }
+            return delegate.publishConfigCas(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3));
+        }).when(client).publishConfigCas(anyString(), anyString(), anyString(), anyString());
+        createRegistryCenter(client).persist("/job/config", "yaml");
+        assertNull(server.read(jobDataId, GROUP));
+        assertThat(registryCenter.getChildrenKeys("/"), is(Collections.<String>emptyList()));
+    }
+    
+    @Test
     void assertExecuteInTransaction() throws Exception {
         registryCenter.persist("/job/leader/sharding/necessary", "");
         registryCenter.executeInTransaction(Arrays.asList(TransactionOperation.opCheckExists("/"), TransactionOperation.opAdd("/job/sharding/0/instance", "a"),

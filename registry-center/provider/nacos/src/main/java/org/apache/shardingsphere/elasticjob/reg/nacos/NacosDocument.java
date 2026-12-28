@@ -195,7 +195,7 @@ final class NacosDocument {
     }
     
     // The content from the server, however recently it was read.
-    synchronized NacosDocumentContent readContent() {
+    private synchronized NacosDocumentContent readContent() {
         read(0L);
         return content;
     }
