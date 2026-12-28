@@ -49,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -185,11 +186,32 @@ class ListenerManagerTest {
     }
     
     @Test
+    void assertMoveConnectionStateListenerWhenItCannotBeRemovedFromOtherRegistryCenter() {
+        CoordinatorRegistryCenter otherRegCenter = mock(CoordinatorRegistryCenter.class);
+        doThrow(new IllegalStateException("Registry center is unavailable.")).when(otherRegCenter).removeConnStateListener("/test_job");
+        JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job", otherRegCenter);
+        listenerManager.moveConnectionStateListener();
+        assertThat(JobRegistry.getInstance().getConnectionStateListenerRegistryCenter("test_job"), is(regCenter));
+    }
+    
+    @Test
+    void assertMoveConnectionStateListenerWhenItIsNotRegisteredElsewhere() {
+        listenerManager.moveConnectionStateListener();
+        JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job", regCenter);
+        listenerManager.moveConnectionStateListener();
+        verify(jobNodeStorage, never()).addConnectionStateListener(any());
+    }
+    
+    @Test
     void assertMoveConnectionStateListenerToRegistryCenterOfScheduler() {
         CoordinatorRegistryCenter otherRegCenter = mock(CoordinatorRegistryCenter.class);
         JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job", otherRegCenter);
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
         listenerManager.startAllListeners();
+        // The listener stays where it is until the scheduler has started.
+        verify(otherRegCenter, never()).removeConnStateListener("/test_job");
+        verify(jobNodeStorage, never()).addConnectionStateListener(any());
+        listenerManager.moveConnectionStateListener();
         verify(otherRegCenter).removeConnStateListener("/test_job");
         verify(regCenterConnectionStateListener).forgetConnectionLosses();
         verify(jobNodeStorage).addConnectionStateListener(regCenterConnectionStateListener);

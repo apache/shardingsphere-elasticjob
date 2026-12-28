@@ -39,11 +39,16 @@ import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 // A scheduler which another one of the same job has replaced has its own executor, whose sharding items may still be running.
@@ -110,5 +115,56 @@ class ElasticJobExecutorReplacementTest {
         executingThread.join(TimeUnit.SECONDS.toMillis(10L));
         assertFalse(newerExecutor.isProcessingItems(Collections.emptySet()));
         assertTrue(newerExecutor.getProcessingItems().isEmpty());
+    }
+    
+    // The graceful shutdown of the newer scheduler lists the items which are being processed, and no item may start afterwards.
+    @Test
+    @Timeout(30)
+    void assertNoItemOfReplacedExecutorStartsAfterSnapshotWhichDidNotListIt() throws InterruptedException {
+        CountDownLatch inListener = new CountDownLatch(1);
+        CountDownLatch go = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            inListener.countDown();
+            go.await();
+            return null;
+        }).when(jobFacade).beforeJobExecuted(any());
+        released.countDown();
+        Thread executingThread = new Thread(replacedExecutor::execute);
+        executingThread.start();
+        assertTrue(inListener.await(10L, TimeUnit.SECONDS));
+        assertTrue(newerExecutor.getProcessingItems().isEmpty());
+        go.countDown();
+        executingThread.join(TimeUnit.SECONDS.toMillis(10L));
+        verify(jobItemExecutor, never()).process(any(), any(), any(), any());
+    }
+    
+    // An execution which was fired before its scheduler was replaced may begin after the executor has been closed as idle.
+    @Test
+    @Timeout(30)
+    void assertExecutionWhichBeginsAfterReplacedExecutorIsClosedRunsItsItems() {
+        released.countDown();
+        replacedExecutor.retire();
+        replacedExecutor.execute();
+        verify(jobItemExecutor, times(2)).process(any(), any(), any(), any());
+        assertFalse(newerExecutor.hasRetiredExecutions());
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertShutdownStopsExecutionOfReplacedExecutor() throws InterruptedException {
+        Thread executingThread = new Thread(replacedExecutor::execute);
+        executingThread.start();
+        try {
+            assertTrue(started.await(10L, TimeUnit.SECONDS));
+            replacedExecutor.retire();
+            assertTrue(newerExecutor.hasRetiredExecutions());
+            assertThat(interrupted.getCount(), is(2L));
+            newerExecutor.shutdown();
+            assertTrue(interrupted.await(10L, TimeUnit.SECONDS));
+        } finally {
+            released.countDown();
+        }
+        executingThread.join(TimeUnit.SECONDS.toMillis(10L));
+        assertFalse(newerExecutor.hasRetiredExecutions());
     }
 }

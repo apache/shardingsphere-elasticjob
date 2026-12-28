@@ -1278,6 +1278,88 @@ class JobSchedulerTest {
         assertThat(new ArrayList<>(instanceChanges), is(Arrays.asList("written", "removed")));
     }
     
+    // The shutdown of the replaced scheduler holds its monitor and waits for the job lock, while the rollback of the newer one shuts it down.
+    @Test
+    @Timeout(30)
+    void assertRollbackShutsReplacedSchedulerDownWithoutHoldingJobLock() throws InterruptedException {
+        String jobName = "rollback_shutdown_job";
+        stubJobConfiguration(jobName);
+        AtomicBoolean unavailable = new AtomicBoolean();
+        AtomicReference<JobScheduler> oldScheduler = new AtomicReference<>();
+        AtomicReference<Thread> shutdownThread = new AtomicReference<>();
+        doAnswer(invocation -> {
+            if (unavailable.get()) {
+                if (null == shutdownThread.get()) {
+                    shutdownThread.set(startDaemonAndAwaitWaiting(() -> oldScheduler.get().shutdown()));
+                }
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        oldScheduler.set(new JobScheduler(regCenter, fooJob, createJobConfiguration(jobName)));
+        unavailable.set(true);
+        Thread constructor = startDaemon(() -> assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration(jobName))));
+        constructor.join(10000L);
+        assertFalse(constructor.isAlive());
+        shutdownThread.get().join(10000L);
+        assertFalse(shutdownThread.get().isAlive());
+    }
+    
+    // The JVM shutdown hook holds the shutdown lock of the schedule controller and waits for the job lock, while the failed scheduler is shut down.
+    @Test
+    @Timeout(30)
+    void assertFailedSchedulerIsShutDownWithoutHoldingJobLock() throws InterruptedException {
+        String jobName = "failed_shutdown_job";
+        stubJobConfiguration(jobName);
+        AtomicReference<Thread> hookThread = new AtomicReference<>();
+        doAnswer(invocation -> {
+            if (null == hookThread.get()) {
+                JobScheduleController controller = JobRegistry.getInstance().getJobScheduleController(jobName);
+                hookThread.set(startDaemonAndAwaitWaiting(() -> controller.shutdown(false)));
+            }
+            throw new IllegalStateException("Registry center is unavailable.");
+        }).when(regCenter).watch(anyString(), any(), any());
+        Thread constructor = startDaemon(() -> assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration(jobName))));
+        constructor.join(10000L);
+        assertFalse(constructor.isAlive());
+        hookThread.get().join(10000L);
+        assertFalse(hookThread.get().isAlive());
+    }
+    
+    // The scheduler which is restored needs the connection state listener and the recorded state of its own registry center.
+    @Test
+    void assertKeepConnectionStateOfReplacedSchedulerWhenSchedulerOfAnotherRegistryCenterFailsToStart() {
+        String jobName = "other_reg_center_job";
+        stubJobConfiguration(jobName);
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration(jobName));
+        ConnectionStateChangedEventListener listener = captureConnectionStateListener(jobName);
+        CoordinatorRegistryCenter otherRegCenter = mock(CoordinatorRegistryCenter.class);
+        when(otherRegCenter.get("/" + jobName + "/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(createJobConfiguration(jobName))));
+        listener.onStateChanged(regCenter, State.UNAVAILABLE);
+        try {
+            // The new scheduler fails after its listeners are started, as the mock keeps changing the server status.
+            assertThrows(JobSystemException.class, () -> new JobScheduler(otherRegCenter, fooJob, createJobConfiguration(jobName)));
+            assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName).isPresent());
+            verify(regCenter, never()).removeConnStateListener("/" + jobName);
+            verify(otherRegCenter, never()).addConnectionStateChangedEventListener(anyString(), any());
+        } finally {
+            oldScheduler.shutdown();
+        }
+    }
+    
+    private Thread startDaemon(final Runnable runnable) {
+        Thread result = new Thread(runnable);
+        result.setDaemon(true);
+        result.start();
+        return result;
+    }
+    
+    private Thread startDaemonAndAwaitWaiting(final Runnable runnable) {
+        Thread result = startDaemon(runnable);
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> Thread.State.WAITING == result.getState());
+        return result;
+    }
+    
     private ConnectionStateChangedEventListener captureConnectionStateListener(final String jobName) {
         ArgumentCaptor<ConnectionStateChangedEventListener> result = ArgumentCaptor.forClass(ConnectionStateChangedEventListener.class);
         verify(regCenter).addConnectionStateChangedEventListener(eq("/" + jobName), result.capture());

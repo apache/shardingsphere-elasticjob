@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.listener;
 
+import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.RescheduleListenerManager;
@@ -40,6 +41,7 @@ import java.util.function.Supplier;
 /**
  * Listener manager facade.
  */
+@Slf4j
 public final class ListenerManager {
     
     private final String jobName;
@@ -136,18 +138,39 @@ public final class ListenerManager {
     
     // The connection state listener is registered once for the job, and it is not registered again by a scheduler which replaces another one, as the registered one
     // reads the state of the job from the job registry, not from the scheduler which registered it. Keeping it registered also keeps what the registry center knows
-    // of an interrupted connection, such as when the session is to be reported lost. A scheduler with another registry center moves the listener to its own one.
+    // of an interrupted connection, such as when the session is to be reported lost. A listener which is registered in another registry center is left there, until
+    // the scheduler has started, see moveConnectionStateListener().
     private void startConnectionStateListener() {
+        if (null == JobRegistry.getInstance().getConnectionStateListenerRegistryCenter(jobName)) {
+            addConnectionStateListener();
+        }
+    }
+    
+    /**
+     * Move the connection state listener of the job to the registry center of this scheduler, if it is registered in another one.
+     *
+     * <p>It is done only once the scheduler has started, as the scheduler which it replaces is restored if it fails to, and that one needs the listener and the
+     * connection state of its own registry center.</p>
+     */
+    public void moveConnectionStateListener() {
         CoordinatorRegistryCenter registeredIn = JobRegistry.getInstance().getConnectionStateListenerRegistryCenter(jobName);
-        if (registeredIn == regCenter) {
+        if (null == registeredIn || registeredIn == regCenter) {
             return;
         }
-        if (null != registeredIn) {
+        addConnectionStateListener();
+        try {
             registeredIn.removeConnStateListener("/" + jobName);
-            // What the other registry center reported does not apply to this one.
-            JobRegistry.getInstance().clearRegistryCenterConnectionState(jobName);
-            regCenterConnectionStateListener.forgetConnectionLosses();
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to remove the connection state listener of job '{}' from the registry center which it does not use any more.", jobName, ex);
         }
+        // What the other registry center reported does not apply to this one.
+        JobRegistry.getInstance().clearRegistryCenterConnectionState(jobName);
+        regCenterConnectionStateListener.forgetConnectionLosses();
+    }
+    
+    private void addConnectionStateListener() {
         jobNodeStorage.addConnectionStateListener(regCenterConnectionStateListener);
         JobRegistry.getInstance().markConnectionStateListenerRegistered(jobName, regCenter);
     }

@@ -114,6 +114,10 @@ public final class SetUpFacade {
                 reconcileService.startAsync();
             }
             serverService.removeOfflineServers();
+            // The last step, as a scheduler which fails to start must leave the connection state listener where the replaced one needs it.
+            if (isCurrentScheduler.getAsBoolean()) {
+                listenerManager.moveConnectionStateListener();
+            }
             started = true;
         } finally {
             if (!started) {
