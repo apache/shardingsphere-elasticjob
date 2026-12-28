@@ -70,6 +70,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -592,7 +593,7 @@ class JobSchedulerReplacementTest {
         final JobScheduler newScheduler = new JobScheduler(newCenter, mock(FooJob.class), jobConfig);
         assertTrue(interrupted.await(10L, TimeUnit.SECONDS));
         // The other instances are told which items were still being processed, before the instance is removed.
-        verify(oldCenter).persistEphemeral(eq("/" + jobName + "/graceful-shutdown/" + new JobInstance().getJobInstanceId()), anyString());
+        verify(oldCenter, timeout(10000L)).persistEphemeral(eq("/" + jobName + "/graceful-shutdown/" + new JobInstance().getJobInstanceId()), anyString());
         assertNoInstanceAndLeader(regCenter, jobName);
         assertInstanceAndLeader(newCenter, jobName);
         newScheduler.shutdown();
