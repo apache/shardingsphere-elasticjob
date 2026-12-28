@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.kernel.executor.facade;
 
 import java.util.Collection;
+import java.util.Map;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionEnvironmentException;
@@ -34,6 +35,11 @@ import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEven
  * Job facade.
  */
 public interface JobFacade {
+    
+    /**
+     * Version of the registry center connection while it is unavailable. An execution which began with this version is fenced.
+     */
+    long UNAVAILABLE_CONNECTION_VERSION = -1L;
     
     /**
      * Load job configuration.
@@ -56,6 +62,12 @@ public interface JobFacade {
     void failoverIfNecessary();
     
     /**
+     * Failover if necessary, unless this job instance has claimed a sharding item which it has not run. While the job is running on this job instance, which cannot
+     * claim then, the flagged sharding items are offered to the other job instances instead.
+     */
+    void failoverIfNoneClaimed();
+    
+    /**
      * Register job begin.
      *
      * @param shardingContexts sharding contexts
@@ -66,7 +78,7 @@ public interface JobFacade {
      * Register job completed.
      *
      * @param shardingContexts sharding contexts
-     * @param jobInstanceId job instance which executed the sharding items, whose running nodes are removed only if they still belong to it
+     * @param jobInstanceId job instance which ran the sharding items, or null if it was not registered when they began
      */
     void registerJobCompleted(ShardingContexts shardingContexts, String jobInstanceId);
     
@@ -74,9 +86,56 @@ public interface JobFacade {
      * Register sharding items completed, while the job is still running on other sharding items, so the job stays running.
      *
      * @param shardingContexts sharding contexts of the sharding items which have completed
-     * @param jobInstanceId job instance which executed the sharding items, whose running nodes are removed only if they still belong to it
+     * @param jobInstanceId job instance which ran the sharding items, or null if it was not registered when they began
      */
     void registerShardingItemsCompleted(ShardingContexts shardingContexts, String jobInstanceId);
+    
+    /**
+     * Register the running node of a sharding item, as the run begins under failover, or as the sharding item starts.
+     *
+     * @param item sharding item
+     * @param jobInstanceId job instance which starts the sharding item
+     * @return whether the running node is registered
+     */
+    boolean registerRunningNode(int item, String jobInstanceId);
+    
+    /**
+     * Judge whether a sharding item is still assigned to the job instance by its latest sharding.
+     *
+     * <p>
+     * It reads the fence of the sharding item only, so it holds after the job instance has been removed from the local registry, as it is when a job is shut down.
+     * </p>
+     *
+     * @param item sharding item
+     * @param jobInstanceId job instance which the sharding item was assigned to when its run began
+     * @return whether the sharding item is still assigned to the job instance
+     */
+    boolean isItemAssignedTo(int item, String jobInstanceId);
+    
+    /**
+     * Get the fencing tokens of sharding items, which the executions of the sharding items carry from now on.
+     *
+     * <p>
+     * The token of a sharding item is the one of its latest assignment, which is read from the fence of the sharding item.
+     * </p>
+     *
+     * @param shardingItems sharding items
+     * @return fencing tokens of the sharding items, by sharding item
+     */
+    Map<Integer, Long> getFencingTokens(Collection<Integer> shardingItems);
+    
+    /**
+     * Register the run completed, once the misfired executions of the run have completed too.
+     *
+     * <p>
+     * Nothing is registered by default. A single sharding job moves on to the next job instance here, so the misfired executions of the run still run on the
+     * instance which the run was started on.
+     * </p>
+     *
+     * @param localServerIp server IP of the local job instance, read when the run started, or null if it was not registered then
+     */
+    default void registerRunCompleted(final String localServerIp) {
+    }
     
     /**
      * Release the running node of a sharding item, if it still belongs to the job instance.
@@ -85,6 +144,22 @@ public interface JobFacade {
      * @param jobInstanceId job instance which had the sharding item running
      */
     void releaseRunningNodeIfOwned(int item, String jobInstanceId);
+    
+    /**
+     * Complete the failover of a sharding item, if its failover nodes still belong to the job instance.
+     *
+     * @param item sharding item
+     * @param jobInstanceId job instance which had the sharding item running
+     */
+    void updateFailoverCompleteIfOwned(int item, String jobInstanceId);
+    
+    /**
+     * Hand the failover of a fenced sharding item back to the failover items, if its failover node still names the job instance.
+     *
+     * @param item fenced sharding item
+     * @param jobInstanceId job instance which ran the fenced execution
+     */
+    void rearmFailoverItemIfOwned(int item, String jobInstanceId);
     
     /**
      * Register that a sharding item has completed successfully, so that the jobs which depend on this job are notified of it.
@@ -120,12 +195,58 @@ public interface JobFacade {
     }
     
     /**
+     * Get the version of the registry center connection of the job.
+     *
+     * @return version of the available registry center connection, or -1 if the registry center connection is unavailable
+     */
+    long getRegistryCenterConnectionVersion();
+    
+    /**
+     * Wait while the registry center connection is interrupted, or the job is still being restored after a reconnection, and the session is not lost.
+     *
+     * @param connectionVersion version of the registry center connection which was available before the interruption
+     * @return whether it has waited
+     */
+    boolean awaitRegistryCenterReconnection(long connectionVersion);
+    
+    /**
+     * Judge whether an execution is still to wait: the registry center connection is interrupted, or the job is still being restored after a reconnection, and the
+     * session is not lost. A wait which a shutdown or an interruption has ended early leaves it so.
+     *
+     * @param connectionVersion version of the registry center connection which was available before the interruption
+     * @return whether the execution is still to wait
+     */
+    boolean isAwaitingRegistryCenterReconnection(long connectionVersion);
+    
+    /**
+     * Judge whether an execution of a sharding item is fenced, so that the sharding item must not run.
+     *
+     * <p>
+     * The execution is fenced if the registry center connection has changed since the execution began, if the sharding item is no longer assigned to the
+     * local job instance, or if it has been assigned again since the fencing token of the execution was read.
+     * </p>
+     *
+     * @param connectionVersion version of the registry center connection when the execution began
+     * @param shardingItem sharding item
+     * @param fencingToken fencing token which the execution carries
+     * @return whether the execution of the sharding item is fenced
+     */
+    boolean isExecutionFenced(long connectionVersion, int shardingItem, long fencingToken);
+    
+    /**
      * Set task misfire flag.
      *
      * @param shardingItems sharding items to be set misfire flag
      * @return whether satisfy misfire condition
      */
     boolean misfireIfRunning(Collection<Integer> shardingItems);
+    
+    /**
+     * Set misfire flag, whether or not the running nodes of the sharding items are written.
+     *
+     * @param shardingItems sharding items to be set misfire flag
+     */
+    void setMisfire(Collection<Integer> shardingItems);
     
     /**
      * Clear misfire flag.

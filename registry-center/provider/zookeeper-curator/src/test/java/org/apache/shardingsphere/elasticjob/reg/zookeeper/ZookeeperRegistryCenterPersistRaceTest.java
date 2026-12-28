@@ -40,6 +40,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -49,6 +51,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -139,12 +142,33 @@ class ZookeeperRegistryCenterPersistRaceTest {
     }
     
     @Test
-    void assertPersistEphemeralWhenNodeOfOtherSessionExpiresBeforeItIsRemoved() throws Exception {
+    void assertPersistEphemeralKeepsNodePresentWhileReplacingIt() throws Exception {
+        regCenter.persistEphemeral(KEY, "old");
+        CountDownLatch reading = new CountDownLatch(1);
+        AtomicBoolean written = new AtomicBoolean();
+        final CompletableFuture<Boolean> absent = CompletableFuture.supplyAsync(() -> {
+            boolean result = false;
+            while (!result && !written.get()) {
+                result = isAbsent(observer);
+                reading.countDown();
+            }
+            return result;
+        });
+        assertTrue(reading.await(10L, TimeUnit.SECONDS));
+        for (int i = 0; i < 200; i++) {
+            regCenter.persistEphemeral(KEY, "new-" + i);
+        }
+        written.set(true);
+        assertFalse(absent.get(10L, TimeUnit.SECONDS));
+    }
+    
+    @Test
+    void assertPersistEphemeralWhenNodeOfOtherSessionExpiresBeforeItIsReplaced() throws Exception {
         CuratorFramework otherSession = newSession();
         createEphemeral(otherSession, "old");
         AtomicBoolean expired = new AtomicBoolean();
         interposeOnRegistryCenterClient(call -> {
-            if ("delete".equals(call) && expired.compareAndSet(false, true)) {
+            if ("transaction".equals(call) && expired.compareAndSet(false, true)) {
                 otherSession.close();
             }
         });
@@ -154,16 +178,16 @@ class ZookeeperRegistryCenterPersistRaceTest {
     }
     
     @Test
-    void assertPersistEphemeralWhenOtherSessionCreatesNodeAfterItIsRemoved() throws Exception {
+    void assertPersistEphemeralWhenOtherSessionCreatesNodeAfterItExpires() throws Exception {
         CuratorFramework otherSession = newSession();
         createEphemeral(otherSession, "old");
         CuratorFramework racingSession = newSession();
-        AtomicBoolean removed = new AtomicBoolean();
+        AtomicBoolean expired = new AtomicBoolean();
         AtomicBoolean racing = new AtomicBoolean();
         interposeOnRegistryCenterClient(call -> {
-            if ("delete".equals(call)) {
-                removed.set(true);
-            } else if ("create".equals(call) && removed.get() && racing.compareAndSet(false, true)) {
+            if ("transaction".equals(call) && expired.compareAndSet(false, true)) {
+                otherSession.close();
+            } else if ("create".equals(call) && expired.get() && racing.compareAndSet(false, true)) {
                 createEphemeral(racingSession, "racing");
             }
         });
@@ -187,19 +211,20 @@ class ZookeeperRegistryCenterPersistRaceTest {
     }
     
     @Test
-    void assertPersistEphemeralFailsWhenOtherSessionCreatesNodeAgainAndAgain() throws Exception {
+    void assertPersistEphemeralFailsWhenOtherSessionChangesNodeAgainAndAgain() {
         CuratorFramework racingSession = newSession();
         AtomicInteger creations = new AtomicInteger();
         interposeOnRegistryCenterClient(call -> {
             if ("create".equals(call)) {
                 creations.incrementAndGet();
-                createEphemeralIfAbsent(racingSession, "racing");
+                createEphemeral(racingSession, "racing");
+            } else if ("transaction".equals(call)) {
+                removeNode(racingSession);
             }
         });
         RegException actual = assertThrows(RegException.class, () -> regCenter.persistEphemeral(KEY, "new"));
         assertTrue(actual.getMessage().contains(KEY));
         assertTrue(creations.get() > 1);
-        assertThat(new String(observer.getData().forPath(KEY), StandardCharsets.UTF_8), is("racing"));
     }
     
     @Test
@@ -305,11 +330,9 @@ class ZookeeperRegistryCenterPersistRaceTest {
         }
     }
     
-    private void createEphemeralIfAbsent(final CuratorFramework session, final String value) {
+    private void createPersistent(final CuratorFramework session, final String value) {
         try {
-            if (null == session.checkExists().forPath(KEY)) {
-                createEphemeral(session, value);
-            }
+            session.create().creatingParentsIfNeeded().forPath(KEY, value.getBytes(StandardCharsets.UTF_8));
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
@@ -317,9 +340,9 @@ class ZookeeperRegistryCenterPersistRaceTest {
         }
     }
     
-    private void createPersistent(final CuratorFramework session, final String value) {
+    private boolean isAbsent(final CuratorFramework session) {
         try {
-            session.create().creatingParentsIfNeeded().forPath(KEY, value.getBytes(StandardCharsets.UTF_8));
+            return null == session.checkExists().forPath(KEY);
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON

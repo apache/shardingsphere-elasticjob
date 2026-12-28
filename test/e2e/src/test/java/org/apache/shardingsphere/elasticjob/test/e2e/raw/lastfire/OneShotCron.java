@@ -21,6 +21,7 @@ import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 /**
  * One shot cron.
@@ -48,17 +49,35 @@ final class OneShotCron {
     }
     
     /**
-     * Create a cron expression that fires twice, at the given time and two seconds later.
+     * Create a cron expression that fires twice, at the given time and ten seconds later.
      *
      * @param firstFireTime the first fire time
      * @return cron expression, or null if the second fire time is in another minute
      */
     static String createFiringTwice(final LocalDateTime firstFireTime) {
-        LocalDateTime secondFireTime = firstFireTime.plusSeconds(2L);
+        LocalDateTime secondFireTime = firstFireTime.plusSeconds(10L);
         if (firstFireTime.getMinute() != secondFireTime.getMinute()) {
             return null;
         }
         return String.format("%d,%d %d %d %d %d ? %d", firstFireTime.getSecond(), secondFireTime.getSecond(),
                 firstFireTime.getMinute(), firstFireTime.getHour(), firstFireTime.getDayOfMonth(), firstFireTime.getMonthValue(), firstFireTime.getYear());
+    }
+    
+    /**
+     * Get the time at which a cron expression fires.
+     *
+     * <p>
+     * The seconds field may list several seconds of the same minute, such as {@code 5,7}. The time of the last of them is returned.
+     * </p>
+     *
+     * @param cron cron expression created by {@link #createFiringAt(LocalDateTime)} or {@link #createFiringTwice(LocalDateTime)}
+     * @return fire time in milliseconds since the epoch
+     */
+    static long getFireTimeMillis(final String cron) {
+        String[] fields = cron.split(" ");
+        String[] seconds = fields[0].split(",");
+        LocalDateTime fireTime = LocalDateTime.of(Integer.parseInt(fields[6]), Integer.parseInt(fields[4]), Integer.parseInt(fields[3]),
+                Integer.parseInt(fields[2]), Integer.parseInt(fields[1]), Integer.parseInt(seconds[seconds.length - 1]));
+        return fireTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
     }
 }

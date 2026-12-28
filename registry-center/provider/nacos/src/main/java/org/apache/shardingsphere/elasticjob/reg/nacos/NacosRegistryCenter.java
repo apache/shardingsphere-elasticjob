@@ -42,16 +42,18 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
@@ -92,6 +94,13 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         return result;
     });
     
+    // The status of the server is asked on this thread, see isServerUp.
+    private final ExecutorService statusExecutor = Executors.newSingleThreadExecutor(runnable -> {
+        Thread result = new Thread(runnable, "elasticjob-nacos-status");
+        result.setDaemon(true);
+        return result;
+    });
+    
     @Getter
     private ConfigService configService;
     
@@ -101,8 +110,16 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     
     private ScheduledExecutorService sessionChecker;
     
-    // Unknown until the first check.
+    private volatile Thread sessionCheckerThread;
+    
+    // Whether the server answered at the last check, or when init() connected to it.
     private Boolean connected;
+    
+    // Since when the connection has been unavailable, until the loss of the session is reported.
+    private Long unavailableSince;
+    
+    // The status query which has not been read yet.
+    private Future<Boolean> serverStatus;
     
     private volatile boolean closed;
     
@@ -148,13 +165,18 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
             throw new RegException(ex);
         }
         awaitConnection();
+        // So that a loss before the first check is reported.
+        connected = true;
         sessions = new NacosSessions(namingService, getGroup());
-        sessionChecker = Executors.newSingleThreadScheduledExecutor(runnable -> {
-            Thread result = new Thread(runnable, "elasticjob-nacos-session");
-            result.setDaemon(true);
-            return result;
-        });
+        sessionChecker = Executors.newSingleThreadScheduledExecutor(this::createSessionCheckerThread);
         sessionChecker.scheduleWithFixedDelay(this::checkSession, SESSION_CHECK_INTERVAL_MILLISECONDS, SESSION_CHECK_INTERVAL_MILLISECONDS, TimeUnit.MILLISECONDS);
+    }
+    
+    Thread createSessionCheckerThread(final Runnable runnable) {
+        Thread result = new Thread(runnable, "elasticjob-nacos-session");
+        result.setDaemon(true);
+        sessionCheckerThread = result;
+        return result;
     }
     
     // As with ZooKeeper, init only returns once the server is connected, as changes made before that would be lost.
@@ -189,7 +211,13 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     
     @Override
     public void close() {
+        // There is nothing to release when init() has failed or has not been called, and init() can still be tried afterwards.
+        if (null == configService) {
+            closed = true;
+            return;
+        }
         stopSessionChecker();
+        statusExecutor.shutdownNow();
         removeOwnEphemeralNodes();
         closed = true;
         documents.values().forEach(NacosDocument::abort);
@@ -312,30 +340,6 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     }
     
     @Override
-    public boolean compareAndSet(final String key, final String expectedValue, final String value) {
-        String normalized = normalizeKey(key);
-        if (closed || "/".equals(normalized)) {
-            return false;
-        }
-        String jobPath = getJobPath(normalized);
-        addJob(jobPath, false);
-        // The change is applied again to newer content when it is published again, so the outcome is kept for the content which is published.
-        boolean[] matched = {false};
-        if (!findDocument(normalized).change(draft -> {
-            matched[0] = Objects.equals(expectedValue, draft.findValue(normalized));
-            if (matched[0]) {
-                draft.put(normalized, null == value ? "" : value);
-            }
-        })) {
-            throw cannotReach(normalized);
-        }
-        if (matched[0]) {
-            addJob(jobPath, true);
-        }
-        return matched[0];
-    }
-    
-    @Override
     public void persistEphemeral(final String key, final String value) {
         String normalized = normalizeKey(key);
         if (closed || "/".equals(normalized)) {
@@ -386,6 +390,32 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         }
         ephemeralKeys.add(result.get());
         addJob(jobPath, true);
+    }
+    
+    @Override
+    public boolean compareAndSet(final String key, final String expectedValue, final String value, final boolean ephemeral) {
+        String normalized = normalizeKey(key);
+        if (closed || "/".equals(normalized)) {
+            return false;
+        }
+        if (ephemeral) {
+            sessions.register();
+        }
+        String jobPath = getJobPath(normalized);
+        addJob(jobPath, false);
+        AtomicBoolean matched = new AtomicBoolean();
+        // The check runs again on newer content if the change is retried, so the result is that of the content which is published.
+        if (!findDocument(normalized).change(draft -> matched.set(draft.compareAndSet(normalized, expectedValue, null == value ? "" : value, ephemeral ? sessions.getId() : null)))) {
+            throw cannotReach(normalized);
+        }
+        if (!matched.get()) {
+            return false;
+        }
+        if (ephemeral) {
+            ephemeralKeys.add(normalized);
+        }
+        addJob(jobPath, true);
+        return true;
     }
     
     @Override
@@ -536,21 +566,33 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         connStateListeners.remove(key);
     }
     
+    // The session checker reports the states. A read which finds the session expired reports them too, and only returns once the listeners are done.
+    @Override
+    public boolean isReportingConnectionStatesOnCurrentThread() {
+        return Thread.currentThread() == sessionCheckerThread;
+    }
+    
     // Reports changes of the connection, and removes the ephemeral nodes of expired sessions.
     void checkSession() {
         if (closed) {
             return;
         }
         try {
-            if (!"UP".equals(configService.getServerStatus()) || !"UP".equals(namingService.getServerStatus())) {
+            if (!isServerUp()) {
                 if (Boolean.TRUE.equals(connected)) {
                     fireConnectionStateChanged(State.UNAVAILABLE);
+                    unavailableSince = System.currentTimeMillis();
+                } else if (null != unavailableSince && System.currentTimeMillis() - unavailableSince >= nacosConfig.getSessionTimeoutMilliseconds() * 3L / 4L) {
+                    // The others remove the ephemeral nodes of a session which they have seen missing for the session timeout, so the session counts as lost before.
+                    unavailableSince = null;
+                    fireConnectionStateChanged(State.LOST);
                 }
                 connected = false;
                 // The others may need as long as this client to connect again.
                 sessions.forgetMissingSessions();
                 return;
             }
+            unavailableSince = null;
             if (Boolean.FALSE.equals(connected)) {
                 connected = true;
                 fireConnectionStateChanged(State.RECONNECTED);
@@ -563,10 +605,34 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
                 return;
             }
             removeNodesOfExpiredSessions();
+        } catch (final InterruptedException ex) {
+            // The registry center is closing.
+            Thread.currentThread().interrupt();
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
             log.warn("Elastic job: failed to check the nacos session.", ex);
+        }
+    }
+    
+    // While its connection is lost, the naming client asks the server for its status over HTTP, which blocks for as long as the server does not answer, for example behind
+    // a proxy which keeps the connections open. So the status is asked on another thread, and the connection counts as unavailable until the answer comes.
+    private boolean isServerUp() throws InterruptedException, ExecutionException {
+        if (null == serverStatus) {
+            // The config client, which only reads a flag, is asked again after the naming client, which may answer late, as its connection may be lost meanwhile.
+            serverStatus = statusExecutor.submit(
+                    () -> "UP".equals(configService.getServerStatus()) && "UP".equals(namingService.getServerStatus()) && "UP".equals(configService.getServerStatus()));
+        } else if (!serverStatus.isDone()) {
+            return false;
+        }
+        try {
+            return serverStatus.get(SESSION_CHECK_INTERVAL_MILLISECONDS, TimeUnit.MILLISECONDS);
+        } catch (final TimeoutException ignored) {
+            return false;
+        } finally {
+            if (serverStatus.isDone()) {
+                serverStatus = null;
+            }
         }
     }
     
@@ -578,7 +644,7 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         log.warn("Elastic job: the nacos session expired, others removed its ephemeral nodes.");
         sessions.renew();
         // The jobs register their instances again, as after a ZooKeeper session expired.
-        fireConnectionStateChanged(State.UNAVAILABLE);
+        fireConnectionStateChanged(State.LOST);
         fireConnectionStateChanged(State.RECONNECTED);
         return true;
     }

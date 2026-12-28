@@ -330,9 +330,11 @@ ElasticJob defines the `elasticjob-test-native` Maven Module to provide a small 
 which avoids the use of third-party libraries such as Mockito that cannot be used under native Test.
 
 ElasticJob defines the `nativeTestInElasticJob` Maven profile to execute nativeTest for the `elasticjob-test-native` module.
+The profile also executes nativeTest for the `elasticjob-test-native-without-script-executor` module, whose native image has no script executor,
+to verify that the HTTP job type does not depend on it. The `generateMetadata` profile does not generate GraalVM Reachability Metadata from this module.
 
 Assuming the contributor is on a fresh Ubuntu 22.04.4 LTS instance, he can use SDKMAN! to manage JDK and toolchains with the following bash command,
-and execute nativeTest for the `elasticjob-test-native` submodule.
+and execute nativeTest for the `elasticjob-test-native` and `elasticjob-test-native-without-script-executor` submodules.
 
 Contributors must install Docker Engine to execute the `testcontainers-java` related unit tests.
 

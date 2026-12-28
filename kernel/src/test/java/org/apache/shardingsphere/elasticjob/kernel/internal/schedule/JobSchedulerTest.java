@@ -17,6 +17,8 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
+import java.util.Collection;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
@@ -25,16 +27,22 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.setup.SetUpFacade;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.TestDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.base.LeaderExecutionCallback;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
+import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
+import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedConstruction;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -88,7 +96,9 @@ import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
@@ -186,6 +196,52 @@ class JobSchedulerTest {
         } finally {
             jobScheduler.shutdown();
         }
+    }
+    
+    // A restoration which the shutdown stopped waiting for waits for this before it removes what it has written late.
+    @Test
+    void assertShutdownTellsThatItIsFinished() {
+        stubJobConfiguration("finished_job");
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("finished_job"));
+        SetUpFacade setUpFacade = spy((SetUpFacade) ReflectionUtils.getFieldValue(jobScheduler, "setUpFacade"));
+        ReflectionUtils.setFieldValue(jobScheduler, "setUpFacade", setUpFacade);
+        jobScheduler.shutdown();
+        InOrder inOrder = inOrder(setUpFacade);
+        inOrder.verify(setUpFacade).stopRestoration();
+        inOrder.verify(setUpFacade).tearDown(true);
+        inOrder.verify(setUpFacade).shutdownFinished();
+    }
+    
+    // A restoration which the shutdown did not wait for may still write the nodes of the instance, so they are not removed before it has ended.
+    @Test
+    void assertRemoveWaitsForRestorationBeforeItRemovesTheJobData() {
+        stubJobConfiguration("removed_job");
+        lenient().when(regCenter.isExisted("/")).thenReturn(true);
+        lenient().when(regCenter.isExisted("/removed_job/systemTime/current")).thenReturn(true);
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("removed_job"));
+        SetUpFacade setUpFacade = spy((SetUpFacade) ReflectionUtils.getFieldValue(jobScheduler, "setUpFacade"));
+        ReflectionUtils.setFieldValue(jobScheduler, "setUpFacade", setUpFacade);
+        doReturn(true).doReturn(true).doReturn(false).when(setUpFacade).isRestoring();
+        jobScheduler.remove();
+        InOrder inOrder = inOrder(setUpFacade, regCenter);
+        inOrder.verify(setUpFacade, times(3)).isRestoring();
+        inOrder.verify(regCenter).remove("/removed_job");
+    }
+    
+    // remove() does not wait longer than the job is configured to, or it would not return while the registry center hangs.
+    @Test
+    @Timeout(30)
+    void assertRemoveStopsWaitingForRestorationAfterMaxWait() {
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("abandoned_job", 1).jobListenerTypes("DISTRIBUTE").maxWaitMillis(100L).build();
+        stubStoredJobConfiguration(jobConfig);
+        lenient().when(regCenter.isExisted("/")).thenReturn(true);
+        lenient().when(regCenter.isExisted("/abandoned_job/systemTime/current")).thenReturn(true);
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, jobConfig);
+        SetUpFacade setUpFacade = spy((SetUpFacade) ReflectionUtils.getFieldValue(jobScheduler, "setUpFacade"));
+        ReflectionUtils.setFieldValue(jobScheduler, "setUpFacade", setUpFacade);
+        doReturn(true).when(setUpFacade).isRestoring();
+        jobScheduler.remove();
+        inOrder(regCenter).verify(regCenter).remove("/abandoned_job");
     }
     
     @Test
@@ -611,7 +667,7 @@ class JobSchedulerTest {
         assertEquals(OptionalLong.of(0L), JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("released_connection_job"));
         // The connection state listener is removed as well, as nothing of the job is left to use it.
         verify(regCenter).removeConnStateListener("/released_connection_job");
-        assertFalse(JobRegistry.getInstance().isConnectionStateListenerRegistered("released_connection_job"));
+        assertNull(JobRegistry.getInstance().getConnectionStateListenerRegistryCenter("released_connection_job"));
     }
     
     @Test
@@ -1118,27 +1174,114 @@ class JobSchedulerTest {
     }
     
     @Test
-    void assertDeliverReconnectionToRestoredSchedulerWhenNewerSchedulerFails() {
+    void assertResumeRestoredSchedulerWhenConnectionIsReconnectedAfterNewerSchedulerFails() throws SchedulerException {
         stubJobConfiguration("reconnect_job");
-        lenient().when(regCenter.isExisted("/reconnect_job")).thenReturn(true);
+        AtomicReference<ConnectionStateChangedEventListener> connectionStateListener = new AtomicReference<>();
         AtomicBoolean failNextWatch = new AtomicBoolean();
         doAnswer(invocation -> {
             if (failNextWatch.getAndSet(false)) {
-                // The registry center is lost while the newer scheduler starts, and the reconnection is missed by the restored scheduler.
-                JobRegistry.getInstance().markRegistryCenterUnavailable("reconnect_job");
+                // The registry center is lost while the newer scheduler starts, so it fails.
+                connectionStateListener.get().onStateChanged(regCenter, State.LOST);
                 throw new IllegalStateException("Registry center is unavailable.");
             }
             return null;
         }).when(regCenter).watch(anyString(), any(), any());
         JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("reconnect_job"));
+        connectionStateListener.set(captureConnectionStateListener("reconnect_job"));
+        Scheduler quartzScheduler = quartzSchedulersOf("reconnect_job").get(0);
         failNextWatch.set(true);
         try {
             assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("reconnect_job")));
-            // The job node is reachable, so the reconnection is delivered to the restored scheduler, and the connection is available again.
-            assertTrue(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("reconnect_job").isPresent());
+            assertTrue(quartzScheduler.getPausedTriggerGroups().contains(Scheduler.DEFAULT_GROUP));
+            connectionStateListener.get().onStateChanged(regCenter, State.RECONNECTED);
+            assertTrue(quartzScheduler.getPausedTriggerGroups().isEmpty());
         } finally {
             oldScheduler.shutdown();
         }
+    }
+    
+    @Test
+    void assertResumeRestoredSchedulerWhenConnectionIsReconnectedWhileNewerSchedulerStarts() throws SchedulerException {
+        stubJobConfiguration("resume_job");
+        AtomicReference<ConnectionStateChangedEventListener> connectionStateListener = new AtomicReference<>();
+        AtomicBoolean failNextWatch = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (failNextWatch.getAndSet(false)) {
+                // The reconnection resumes the newer scheduler, which is the registered one, and it fails afterwards.
+                connectionStateListener.get().onStateChanged(regCenter, State.RECONNECTED);
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            return null;
+        }).when(regCenter).watch(anyString(), any(), any());
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("resume_job"));
+        connectionStateListener.set(captureConnectionStateListener("resume_job"));
+        Scheduler quartzScheduler = quartzSchedulersOf("resume_job").get(0);
+        connectionStateListener.get().onStateChanged(regCenter, State.UNAVAILABLE);
+        assertTrue(quartzScheduler.getPausedTriggerGroups().contains(Scheduler.DEFAULT_GROUP));
+        failNextWatch.set(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("resume_job")));
+            assertTrue(quartzScheduler.getPausedTriggerGroups().isEmpty());
+        } finally {
+            oldScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertReplacedSchedulerDoesNotStopRestorationsWhenItIsShutDown() {
+        stubJobConfiguration("replaced_restoration_job");
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("replaced_restoration_job"));
+        SetUpFacade setUpFacade = spy((SetUpFacade) ReflectionUtils.getFieldValue(oldScheduler, "setUpFacade"));
+        ReflectionUtils.setFieldValue(oldScheduler, "setUpFacade", setUpFacade);
+        JobScheduler newScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("replaced_restoration_job"));
+        try {
+            verify(setUpFacade).tearDown(false);
+            verify(setUpFacade, never()).stopRestoration();
+        } finally {
+            newScheduler.shutdown();
+            oldScheduler.shutdown();
+        }
+    }
+    
+    // A restoration which is running when a scheduler fails to start must not write the instance again after the failed scheduler has removed it.
+    @Test
+    @Timeout(30)
+    void assertFailedSchedulerWaitsForRestorationBeforeItRemovesItsInstance() throws InterruptedException {
+        stubJobConfiguration("restored_failure_job");
+        when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true);
+        Collection<String> instanceChanges = new ConcurrentLinkedQueue<>();
+        CountDownLatch restorationWrites = new CountDownLatch(1);
+        AtomicInteger instanceWrites = new AtomicInteger();
+        doAnswer(invocation -> {
+            if (!invocation.<String>getArgument(0).startsWith("/restored_failure_job/instances/")) {
+                return null;
+            }
+            if (1 == instanceWrites.incrementAndGet()) {
+                captureConnectionStateListener("restored_failure_job").onStateChanged(regCenter, State.RECONNECTED);
+                assertTrue(restorationWrites.await(10L, TimeUnit.SECONDS));
+                throw new IllegalStateException("Registry center is unavailable.");
+            }
+            restorationWrites.countDown();
+            // Like a write which the registry center answers late.
+            Thread.sleep(500L);
+            instanceChanges.add("written");
+            return null;
+        }).when(regCenter).persistEphemeral(anyString(), anyString());
+        doAnswer(invocation -> {
+            if (invocation.<String>getArgument(0).startsWith("/restored_failure_job/instances/")) {
+                instanceChanges.add("removed");
+            }
+            return null;
+        }).when(regCenter).remove(anyString());
+        lenient().when(regCenter.isExisted(anyString())).thenAnswer(invocation -> invocation.<String>getArgument(0).contains("/instances/"));
+        assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("restored_failure_job")));
+        assertThat(new ArrayList<>(instanceChanges), is(Arrays.asList("written", "removed")));
+    }
+    
+    private ConnectionStateChangedEventListener captureConnectionStateListener(final String jobName) {
+        ArgumentCaptor<ConnectionStateChangedEventListener> result = ArgumentCaptor.forClass(ConnectionStateChangedEventListener.class);
+        verify(regCenter).addConnectionStateChangedEventListener(eq("/" + jobName), result.capture());
+        return result.getValue();
     }
     
     private static boolean isInstanceOrLeaderPath(final String path, final String jobName) {

@@ -48,7 +48,13 @@ public final class FailoverNode {
         jobNodePath = new JobNodePath(jobName);
     }
     
-    static String getItemsNode(final int item) {
+    /**
+     * Get failover items node path of a sharding item.
+     *
+     * @param item sharding item
+     * @return failover items node path
+     */
+    public static String getItemsNode(final int item) {
         return String.format(ITEMS, item);
     }
     
@@ -83,6 +89,16 @@ public final class FailoverNode {
             return null;
         }
         return Integer.parseInt(path.substring(jobNodePath.getFullPath(ShardingNode.ROOT).length() + 1, path.lastIndexOf(FailoverNode.FAILOVER) - 1));
+    }
+    
+    /**
+     * Judge whether the path is the one of a failover items node.
+     *
+     * @param path full path of a node
+     * @return whether the path is the one of a failover items node
+     */
+    public boolean isItemsPath(final String path) {
+        return path.startsWith(jobNodePath.getFullPath(ITEMS_ROOT) + "/");
     }
     
     private boolean isFailoverPath(final String path) {

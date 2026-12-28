@@ -26,12 +26,15 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 
+import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.startsWith;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -95,6 +98,25 @@ class ZookeeperRegistryCenterWatchTest {
         }, null);
         zkRegCenter.persist(key + "/config", "yaml");
         assertTrue(configCreated.await(10000L, TimeUnit.MILLISECONDS));
+        zkRegCenter.removeDataListeners(key);
+        zkRegCenter.remove(key);
+    }
+    
+    @Test
+    @Timeout(value = 20000L, unit = TimeUnit.MILLISECONDS)
+    void assertWatchSeesReplacedEphemeralNodeRemovedAndAdded() throws InterruptedException {
+        String key = "/test-watch-replaced";
+        BlockingQueue<DataChangedEvent.Type> actual = new LinkedBlockingQueue<>();
+        zkRegCenter.watch(key, event -> {
+            if ((key + "/node").equals(event.getKey())) {
+                actual.add(event.getType());
+            }
+        }, null);
+        zkRegCenter.persistEphemeral(key + "/node", "old");
+        assertThat(actual.take(), is(DataChangedEvent.Type.ADDED));
+        zkRegCenter.persistEphemeral(key + "/node", "new");
+        assertThat(actual.take(), is(DataChangedEvent.Type.DELETED));
+        assertThat(actual.take(), is(DataChangedEvent.Type.ADDED));
         zkRegCenter.removeDataListeners(key);
         zkRegCenter.remove(key);
     }

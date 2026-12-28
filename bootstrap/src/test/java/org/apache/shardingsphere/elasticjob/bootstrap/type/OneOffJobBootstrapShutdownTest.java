@@ -45,6 +45,7 @@ import org.quartz.listeners.JobListenerSupport;
 import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.hamcrest.CoreMatchers.is;
@@ -134,7 +135,8 @@ class OneOffJobBootstrapShutdownTest {
             if ("addConnectionStateChangedEventListener".equals(invocation.getMethod().getName())) {
                 connectionStateListener.set(invocation.getArgument(1));
             }
-            return delegate.answer(invocation);
+            // The listener restores the job before it returns, so that the running nodes are checked after the restoration.
+            return "isReportingConnectionStatesOnCurrentThread".equals(invocation.getMethod().getName()) ? Boolean.FALSE : delegate.answer(invocation);
         });
         OneOffJobBootstrap bootstrap = new OneOffJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
             started.countDown();
@@ -155,6 +157,43 @@ class OneOffJobBootstrapShutdownTest {
         } finally {
             release.countDown();
         }
+    }
+    
+    @Test
+    void assertShutdownWaitsForRestorationWhichIsWritingNodesOfJob() throws InterruptedException {
+        String jobName = "test_one_off_job_shutdown_during_restoration";
+        CountDownLatch restoring = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean slow = new AtomicBoolean();
+        AtomicReference<ConnectionStateChangedEventListener> connectionStateListener = new AtomicReference<>();
+        Answer<Object> delegate = AdditionalAnswers.delegatesTo(zkRegCenter);
+        CoordinatorRegistryCenter regCenter = mock(CoordinatorRegistryCenter.class, invocation -> {
+            if ("addConnectionStateChangedEventListener".equals(invocation.getMethod().getName())) {
+                connectionStateListener.set(invocation.getArgument(1));
+            }
+            // The restoration writes the instance node slowly, as by a call which is retried.
+            if ("persistEphemeral".equals(invocation.getMethod().getName()) && invocation.<String>getArgument(0).contains("/instances/") && slow.compareAndSet(true, false)) {
+                restoring.countDown();
+                Uninterruptibles.awaitUninterruptibly(release);
+            }
+            return delegate.answer(invocation);
+        });
+        final OneOffJobBootstrap bootstrap = new OneOffJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder(jobName, 1).build());
+        slow.set(true);
+        connectionStateListener.get().onStateChanged(regCenter, ConnectionStateChangedEventListener.State.RECONNECTED);
+        assertTrue(restoring.await(30L, TimeUnit.SECONDS));
+        Thread shutdown = new Thread(bootstrap::shutdown);
+        shutdown.start();
+        shutdown.join(1000L);
+        try {
+            assertTrue(shutdown.isAlive(), "the shutdown has to wait for the restoration, which is still writing");
+        } finally {
+            release.countDown();
+            shutdown.join(TimeUnit.SECONDS.toMillis(30L));
+        }
+        assertFalse(shutdown.isAlive());
+        assertThat(zkRegCenter.getChildrenKeys("/" + jobName + "/instances").size(), is(0));
     }
     
     @Test

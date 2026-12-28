@@ -86,6 +86,12 @@ class ZookeeperRegistryCenterClosedTest {
     }
     
     @Test
+    void assertCompareAndSetReturnsFalse() {
+        assertFalse(zkRegCenter.compareAndSet("/test", "test", "other", false));
+        assertFalse(zkRegCenter.compareAndSet("/new", null, "other", true));
+    }
+    
+    @Test
     void assertRemoveIfEqualsReturnsFalse() {
         assertFalse(zkRegCenter.removeIfEquals("/test", "test"));
     }

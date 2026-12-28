@@ -25,10 +25,12 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverLis
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.ShutdownListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.MonitorExecutionListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.kernel.internal.trigger.TriggerListenerManager;
+import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -44,12 +46,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class ListenerManagerTest {
@@ -87,7 +91,9 @@ class ListenerManagerTest {
     @Mock
     private RegistryCenterConnectionStateListener regCenterConnectionStateListener;
     
-    private final ListenerManager listenerManager = new ListenerManager(null, "test_job", Collections.emptyList());
+    private final CoordinatorRegistryCenter regCenter = mock(CoordinatorRegistryCenter.class);
+    
+    private final ListenerManager listenerManager = new ListenerManager(regCenter, "test_job", Collections.emptyList());
     
     @BeforeEach
     void setUp() {
@@ -172,10 +178,40 @@ class ListenerManagerTest {
     
     @Test
     void assertNotAddConnectionStateListenerWhenItIsRegisteredByAnotherScheduler() {
-        JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job");
+        JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job", regCenter);
         listenerManager.startAllListeners();
         // The connection state listener of the job is registered once, so the scheduler which starts after another one does not register it again.
         verify(jobNodeStorage, never()).addConnectionStateListener(any());
+    }
+    
+    @Test
+    void assertMoveConnectionStateListenerToRegistryCenterOfScheduler() {
+        CoordinatorRegistryCenter otherRegCenter = mock(CoordinatorRegistryCenter.class);
+        JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job", otherRegCenter);
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        listenerManager.startAllListeners();
+        verify(otherRegCenter).removeConnStateListener("/test_job");
+        verify(regCenterConnectionStateListener).forgetConnectionLosses();
+        verify(jobNodeStorage).addConnectionStateListener(regCenterConnectionStateListener);
+        assertThat(JobRegistry.getInstance().getConnectionStateListenerRegistryCenter("test_job"), is(regCenter));
+        // The connection state which the other registry center reported does not apply to this one.
+        assertTrue(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
+    }
+    
+    @Test
+    void assertStopRestorationStopsSchedulerOfManager() {
+        JobScheduleController jobScheduleController = mock(JobScheduleController.class);
+        ListenerManager target = new ListenerManager(regCenter, "test_job", Collections.emptyList(), () -> true, () -> jobScheduleController);
+        injectMocks(target);
+        target.stopRestoration();
+        verify(regCenterConnectionStateListener).stopRestoration(jobScheduleController);
+    }
+    
+    @Test
+    void assertAlignWithConnectionState() {
+        JobScheduleController jobScheduleController = mock(JobScheduleController.class);
+        listenerManager.alignWithConnectionState(jobScheduleController);
+        verify(regCenterConnectionStateListener).alignWithConnectionState(jobScheduleController);
     }
     
     @Test
@@ -188,5 +224,11 @@ class ListenerManagerTest {
     @AfterEach
     void tearDown() {
         JobRegistry.getInstance().unmarkConnectionStateListenerRegistered("test_job");
+    }
+    
+    @Test
+    void assertIsRestoring() {
+        when(regCenterConnectionStateListener.isRestoring()).thenReturn(true);
+        assertTrue(listenerManager.isRestoring());
     }
 }

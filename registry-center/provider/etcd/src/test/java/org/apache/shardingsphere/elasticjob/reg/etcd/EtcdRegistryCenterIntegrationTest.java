@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.reg.etcd;
 import io.etcd.jetcd.ByteSequence;
 import io.etcd.jetcd.Client;
 import io.etcd.jetcd.KeyValue;
+import io.etcd.jetcd.options.LeaseOption;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
@@ -40,6 +41,7 @@ import org.testcontainers.utility.DockerImageName;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -52,6 +54,7 @@ import java.util.stream.Collectors;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.greaterThan;
 
 /**
  * Integration test of {@link EtcdRegistryCenter} against a real etcd.
@@ -102,7 +105,11 @@ class EtcdRegistryCenterIntegrationTest {
     }
     
     private EtcdRegistryCenter newRegistryCenter(final long sessionTimeoutMilliseconds) {
-        EtcdConfiguration config = new EtcdConfiguration(getServerLists(), "elasticjob-etcd-integration-test");
+        return newRegistryCenter(getServerLists(), sessionTimeoutMilliseconds);
+    }
+    
+    private EtcdRegistryCenter newRegistryCenter(final String serverLists, final long sessionTimeoutMilliseconds) {
+        EtcdConfiguration config = new EtcdConfiguration(serverLists, "elasticjob-etcd-integration-test");
         config.setSessionTimeoutMilliseconds(sessionTimeoutMilliseconds);
         config.setConnectionTimeoutMilliseconds(2000L);
         EtcdRegistryCenter result = new EtcdRegistryCenter(config);
@@ -157,6 +164,8 @@ class EtcdRegistryCenterIntegrationTest {
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertThat(
                 events.stream().filter(each -> each.getKey().endsWith("/watch/node")).map(DataChangedEvent::getType).collect(Collectors.toList()),
                 is(Arrays.asList(Type.ADDED, Type.UPDATED, Type.UPDATED, Type.DELETED))));
+        // The deletion carries the value which the key had, as with the other registry centers.
+        assertThat(events.stream().filter(each -> Type.DELETED == each.getType()).map(DataChangedEvent::getValue).collect(Collectors.toList()), is(Collections.singletonList("changed")));
     }
     
     @Test
@@ -180,7 +189,7 @@ class EtcdRegistryCenterIntegrationTest {
         registryCenter.addConnectionStateChangedEventListener("/restore", listener);
         registryCenter.persistEphemeral("/restore/node", "before");
         revokeLeaseOf(registryCenter, "/restore/node");
-        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.UNAVAILABLE, State.RECONNECTED).equals(listener.getStates()));
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.LOST, State.RECONNECTED).equals(listener.getStates()));
         registryCenter.persistEphemeral("/restore/node", "after");
         registryCenter.persistEphemeral("/restore/node", "again");
         assertTypesOf(events, "/restore/node", Arrays.asList(Type.ADDED, Type.DELETED, Type.ADDED, Type.UPDATED));
@@ -222,12 +231,12 @@ class EtcdRegistryCenterIntegrationTest {
         registryCenter.addConnectionStateChangedEventListener("/recover", listener);
         registryCenter.persistEphemeral("/recover/ephemeral", "before");
         revokeLeaseOf(registryCenter, "/recover/ephemeral");
-        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.UNAVAILABLE, State.RECONNECTED).equals(listener.getStates()));
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.LOST, State.RECONNECTED).equals(listener.getStates()));
         assertThat(registryCenter.getDirectly("/recover/ephemeral"), is(nullValue()));
         registryCenter.persistEphemeral("/recover/ephemeral", "after");
         Awaitility.await().during(SESSION_TIMEOUT_MILLISECONDS + 1500L, TimeUnit.MILLISECONDS).atMost(3L * SESSION_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS)
                 .pollInterval(500L, TimeUnit.MILLISECONDS).until(() -> "after".equals(registryCenter.getDirectly("/recover/ephemeral")));
-        assertThat(listener.getStates(), is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        assertThat(listener.getStates(), is(Arrays.asList(State.LOST, State.RECONNECTED)));
     }
     
     @Test
@@ -240,7 +249,7 @@ class EtcdRegistryCenterIntegrationTest {
         // Let the first renewal of the lease pass
         Awaitility.await().pollDelay(2L, TimeUnit.SECONDS).until(() -> true);
         revokeLeaseOf(registryCenter, "/revoke/ephemeral");
-        Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.UNAVAILABLE, State.RECONNECTED).equals(listener.getStates()));
+        Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.LOST, State.RECONNECTED).equals(listener.getStates()));
     }
     
     @Test
@@ -252,15 +261,50 @@ class EtcdRegistryCenterIntegrationTest {
         String containerId = etcdContainer.getContainerId();
         etcdContainer.getDockerClient().pauseContainerCmd(containerId).exec();
         try {
-            Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> listener.getStates().contains(State.UNAVAILABLE));
-            assertThat(listener.getStates(), is(Arrays.asList(State.UNAVAILABLE)));
+            Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> listener.getStates().contains(State.LOST));
+            // LOST is reported before the lease can expire, so wait until it has expired
+            sleep(SESSION_TIMEOUT_MILLISECONDS);
+            assertThat(listener.getStates(), is(Arrays.asList(State.LOST)));
         } finally {
             etcdContainer.getDockerClient().unpauseContainerCmd(containerId).exec();
         }
-        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.UNAVAILABLE, State.RECONNECTED).equals(listener.getStates()));
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.LOST, State.RECONNECTED).equals(listener.getStates()));
         assertThat(registryCenter.getDirectly("/partition/ephemeral"), is(nullValue()));
         registryCenter.persistEphemeral("/partition/ephemeral", "after");
         assertThat(registryCenter.getDirectly("/partition/ephemeral"), is("after"));
+    }
+    
+    @Test
+    void assertSessionIsReportedLostBeforeItsLeaseExpires() throws Exception {
+        // The lease is renewed every 4 seconds, and is reported lost 9 seconds after the last renewal, which leaves 3 seconds until it expires
+        long sessionTimeoutMilliseconds = 12000L;
+        try (
+                EtcdTcpProxy proxy = new EtcdTcpProxy(etcdContainer.getMappedPort(CLIENT_PORT));
+                Client otherClient = Client.builder().endpoints(getServerLists()).build()) {
+            EtcdRegistryCenter registryCenter = newRegistryCenter(proxy.getServerLists(), sessionTimeoutMilliseconds);
+            EtcdRegistryCenter other = newRegistryCenter(sessionTimeoutMilliseconds);
+            registryCenter.persistEphemeral("/early/ephemeral", "before");
+            long leaseId = leaseIdOf(registryCenter, "/early/ephemeral");
+            List<String> valuesWhenLost = new CopyOnWriteArrayList<>();
+            List<Long> remainingSecondsWhenLost = new CopyOnWriteArrayList<>();
+            RecordingListener listener = new RecordingListener();
+            registryCenter.addConnectionStateChangedEventListener("/early", (ConnectionStateChangedEventListener) (center, state) -> {
+                if (State.LOST == state) {
+                    remainingSecondsWhenLost.add(remainingSeconds(otherClient, leaseId));
+                    valuesWhenLost.add(String.valueOf(other.getDirectly("/early/ephemeral")));
+                }
+                listener.onStateChanged(center, state);
+            });
+            // jetcd gives up on a lease whose first renewal is not answered within 10 seconds, which would report the loss by itself, so a renewal is awaited first.
+            sleep(5000L);
+            proxy.dropConnections();
+            Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> listener.getStates().contains(State.LOST));
+            assertThat(remainingSecondsWhenLost.get(0), greaterThan(0L));
+            assertThat(valuesWhenLost, is(Collections.singletonList("before")));
+            Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> null == other.getDirectly("/early/ephemeral"));
+            proxy.allowConnections();
+            Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> Arrays.asList(State.LOST, State.RECONNECTED).equals(listener.getStates()));
+        }
     }
     
     @Test
@@ -303,13 +347,27 @@ class EtcdRegistryCenterIntegrationTest {
     }
     
     private void revokeLeaseOf(final EtcdRegistryCenter registryCenter, final String key) throws Exception {
-        Client client = registryCenter.getClient();
-        List<KeyValue> keyValues = client.getKVClient().get(ByteSequence.from(key, StandardCharsets.UTF_8)).get().getKvs();
-        assertThat(keyValues.size(), is(1));
-        long leaseId = keyValues.get(0).getLease();
-        assertThat(leaseId != 0L, is(true));
+        long leaseId = leaseIdOf(registryCenter, key);
         try (Client otherClient = Client.builder().endpoints(getServerLists()).build()) {
             otherClient.getLeaseClient().revoke(leaseId).get(10L, TimeUnit.SECONDS);
+        }
+    }
+    
+    private long leaseIdOf(final EtcdRegistryCenter registryCenter, final String key) throws Exception {
+        List<KeyValue> keyValues = registryCenter.getClient().getKVClient().get(ByteSequence.from(key, StandardCharsets.UTF_8)).get().getKvs();
+        assertThat(keyValues.size(), is(1));
+        long result = keyValues.get(0).getLease();
+        assertThat(result != 0L, is(true));
+        return result;
+    }
+    
+    private static long remainingSeconds(final Client client, final long leaseId) {
+        try {
+            return client.getLeaseClient().timeToLive(leaseId, LeaseOption.DEFAULT).get(5L, TimeUnit.SECONDS).getTTL();
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            throw new IllegalStateException(ex);
         }
     }
     

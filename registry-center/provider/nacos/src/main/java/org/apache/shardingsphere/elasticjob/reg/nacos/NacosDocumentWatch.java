@@ -51,7 +51,7 @@ final class NacosDocumentWatch {
         for (Entry<String, NacosNode> entry : findWatchedNodes(previous).entrySet()) {
             NacosNode node = current.getNodes().get(entry.getKey());
             if (null == node || isCreatedAgain(entry.getValue(), node, sameConfig)) {
-                dispatch(new DataChangedEvent(Type.DELETED, entry.getKey(), ""));
+                dispatch(new DataChangedEvent(Type.DELETED, entry.getKey(), entry.getValue().getValue()));
             }
         }
         for (Entry<String, NacosNode> entry : findWatchedNodes(current).entrySet()) {

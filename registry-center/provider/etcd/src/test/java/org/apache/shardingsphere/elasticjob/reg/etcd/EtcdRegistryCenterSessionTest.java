@@ -21,12 +21,16 @@ import io.etcd.jetcd.ByteSequence;
 import io.etcd.jetcd.KV;
 import io.etcd.jetcd.Lease;
 import io.etcd.jetcd.Lock;
+import io.etcd.jetcd.Txn;
 import io.etcd.jetcd.kv.PutResponse;
+import io.etcd.jetcd.kv.TxnResponse;
 import io.etcd.jetcd.lease.LeaseGrantResponse;
 import io.etcd.jetcd.lease.LeaseKeepAliveResponse;
 import io.etcd.jetcd.lease.LeaseRevokeResponse;
 import io.etcd.jetcd.lock.LockResponse;
 import io.etcd.jetcd.lock.UnlockResponse;
+import io.etcd.jetcd.op.Cmp;
+import io.etcd.jetcd.op.Op;
 import io.etcd.jetcd.options.PutOption;
 import io.etcd.jetcd.support.CloseableClient;
 import io.grpc.stub.StreamObserver;
@@ -35,6 +39,7 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -128,6 +133,33 @@ class EtcdRegistryCenterSessionTest {
     }
     
     @Test
+    void assertCompareAndSetEphemeralAttachesKeyToSessionLease() throws ReflectiveOperationException {
+        stubGrant(1L);
+        stubSessionKeepAlive(1L);
+        startSession();
+        Txn txn = stubTransaction();
+        assertThat(registryCenter.compareAndSet(KEY, null, "value", true), is(true));
+        assertThat(getLeaseIdOfPut(txn), is(1L));
+    }
+    
+    @Test
+    void assertCompareAndSetWhichIsNotEphemeralDoesNotAttachKeyToSessionLease() {
+        Txn txn = stubTransaction();
+        assertThat(registryCenter.compareAndSet(KEY, "old", "value", false), is(true));
+        assertThat(getLeaseIdOfPut(txn), is(0L));
+    }
+    
+    @Test
+    void assertCompareAndSetEphemeralFailsAfterClose() throws ReflectiveOperationException {
+        stubGrant(1L);
+        stubSessionKeepAlive(1L);
+        startSession();
+        registryCenter.close();
+        assertThrows(RegException.class, () -> registryCenter.compareAndSet(KEY, null, "value", true));
+        verify(kvClient, never()).txn();
+    }
+    
+    @Test
     void assertEphemeralKeysAreNotPersistedAfterClose() throws ReflectiveOperationException {
         stubGrant(1L);
         stubSessionKeepAlive(1L);
@@ -150,8 +182,8 @@ class EtcdRegistryCenterSessionTest {
         registryCenter.addConnectionStateChangedEventListener("/second", secondListener);
         keepAliveObserver(1L).onCompleted();
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> 2 == firstListener.getStates().size() && 2 == secondListener.getStates().size());
-        assertThat(firstListener.getStates(), is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
-        assertThat(secondListener.getStates(), is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        assertThat(firstListener.getStates(), is(Arrays.asList(State.LOST, State.RECONNECTED)));
+        assertThat(secondListener.getStates(), is(Arrays.asList(State.LOST, State.RECONNECTED)));
         assertThat(firstListener.getRegistryCenters(), is(Arrays.<CoordinatorRegistryCenter>asList(registryCenter, registryCenter)));
         stubPut();
         registryCenter.persistEphemeral(KEY, "value");
@@ -189,7 +221,7 @@ class EtcdRegistryCenterSessionTest {
         registryCenter.addConnectionStateChangedEventListener("/job", listener);
         keepAliveObserver(1L).onCompleted();
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> 2 == listener.getStates().size());
-        assertThat(listener.getStates(), is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        assertThat(listener.getStates(), is(Arrays.asList(State.LOST, State.RECONNECTED)));
     }
     
     @Test
@@ -204,7 +236,8 @@ class EtcdRegistryCenterSessionTest {
         startSession();
         AtomicBoolean executed = new AtomicBoolean();
         registryCenter.executeInLeader(LOCK_KEY, () -> {
-            verify(leaseClient).keepAlive(eq(2L), any());
+            // A renewal of the lock lease leaves the lock as it is.
+            keepAliveObserver(2L).onNext(mock(LeaseKeepAliveResponse.class));
             verify(lockKeepAliveClient, never()).close();
             verify(leaseClient, never()).revoke(2L);
             executed.set(true);
@@ -306,6 +339,23 @@ class EtcdRegistryCenterSessionTest {
     
     private void stubSessionKeepAlive(final long leaseId) {
         when(leaseClient.keepAlive(eq(leaseId), any())).thenReturn(sessionKeepAliveClient);
+    }
+    
+    private Txn stubTransaction() {
+        Txn result = mock(Txn.class);
+        TxnResponse response = mock(TxnResponse.class);
+        when(response.isSucceeded()).thenReturn(true);
+        when(kvClient.txn()).thenReturn(result);
+        when(result.If(any(Cmp.class))).thenReturn(result);
+        when(result.Then(any(Op.class))).thenReturn(result);
+        when(result.commit()).thenReturn(CompletableFuture.completedFuture(response));
+        return result;
+    }
+    
+    private long getLeaseIdOfPut(final Txn txn) {
+        ArgumentCaptor<Op> captor = ArgumentCaptor.forClass(Op.class);
+        verify(txn).Then(captor.capture());
+        return ((PutOption) ReflectionUtils.getFieldValue(captor.getValue(), "option")).getLeaseId();
     }
     
     private void stubPut() {

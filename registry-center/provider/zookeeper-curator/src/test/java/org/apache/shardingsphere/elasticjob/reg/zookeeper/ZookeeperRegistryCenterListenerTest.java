@@ -17,24 +17,38 @@
 
 package org.apache.shardingsphere.elasticjob.reg.zookeeper;
 
+import com.google.common.util.concurrent.Uninterruptibles;
+import org.apache.curator.CuratorZookeeperClient;
 import org.apache.curator.framework.CuratorFramework;
 import org.apache.curator.framework.listen.Listenable;
 import org.apache.curator.framework.recipes.cache.CuratorCache;
 import org.apache.curator.framework.recipes.cache.CuratorCacheListener;
+import org.apache.curator.framework.state.ConnectionState;
 import org.apache.curator.framework.state.ConnectionStateListener;
+import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -52,6 +66,9 @@ class ZookeeperRegistryCenterListenerTest {
     
     @Mock
     private CuratorCache cache;
+    
+    @Mock
+    private CuratorZookeeperClient zookeeperClient;
     
     @Mock
     private Listenable<ConnectionStateListener> connStateListenable;
@@ -76,6 +93,77 @@ class ZookeeperRegistryCenterListenerTest {
         regCenter.addConnectionStateChangedEventListener(jobPath, null);
         verify(client.getConnectionStateListenable()).addListener(any());
         assertEquals(1, getConnStateListeners().get(jobPath).size());
+    }
+    
+    @Test
+    void assertSessionIsReportedLostWhileConnectionStaysInterrupted() {
+        List<State> states = new CopyOnWriteArrayList<>();
+        ConnectionStateListener curatorListener = addRecordingListener(states);
+        givenNegotiatedSessionTimeout(2000);
+        long start = System.nanoTime();
+        curatorListener.stateChanged(client, ConnectionState.SUSPENDED);
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> states.contains(State.LOST));
+        // A quarter of the session timeout after the interruption.
+        assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) >= 450L);
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.LOST)));
+    }
+    
+    @Test
+    void assertSessionIsNotReportedLostWhenConnectionIsRestoredBeforehand() {
+        List<State> states = new CopyOnWriteArrayList<>();
+        ConnectionStateListener curatorListener = addRecordingListener(states);
+        givenNegotiatedSessionTimeout(2000);
+        curatorListener.stateChanged(client, ConnectionState.SUSPENDED);
+        curatorListener.stateChanged(client, ConnectionState.RECONNECTED);
+        Uninterruptibles.sleepUninterruptibly(1L, TimeUnit.SECONDS);
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+    }
+    
+    @Test
+    void assertSessionIsNotReportedLostOnceListenerIsRemoved() {
+        List<State> states = new CopyOnWriteArrayList<>();
+        ConnectionStateListener curatorListener = addRecordingListener(states);
+        givenNegotiatedSessionTimeout(2000);
+        curatorListener.stateChanged(client, ConnectionState.SUSPENDED);
+        regCenter.removeConnStateListener(jobPath);
+        Uninterruptibles.sleepUninterruptibly(1L, TimeUnit.SECONDS);
+        assertThat(states, is(Collections.singletonList(State.UNAVAILABLE)));
+    }
+    
+    @Test
+    void assertLostSessionIsReportedAtOnce() {
+        List<State> states = new CopyOnWriteArrayList<>();
+        ConnectionStateListener curatorListener = addRecordingListener(states);
+        curatorListener.stateChanged(client, ConnectionState.LOST);
+        assertThat(states, is(Collections.singletonList(State.LOST)));
+    }
+    
+    @Test
+    void assertConnectedStateIsReported() {
+        List<State> states = new CopyOnWriteArrayList<>();
+        addRecordingListener(states).stateChanged(client, ConnectionState.CONNECTED);
+        assertThat(states, is(Collections.singletonList(State.CONNECTED)));
+    }
+    
+    @Test
+    void assertReadOnlyStateIsRejected() {
+        List<State> states = new CopyOnWriteArrayList<>();
+        ConnectionStateListener curatorListener = addRecordingListener(states);
+        assertThrows(IllegalStateException.class, () -> curatorListener.stateChanged(client, ConnectionState.READ_ONLY));
+        assertThat(states, is(Collections.emptyList()));
+    }
+    
+    private ConnectionStateListener addRecordingListener(final List<State> states) {
+        when(client.getConnectionStateListenable()).thenReturn(connStateListenable);
+        regCenter.addConnectionStateChangedEventListener(jobPath, (registryCenter, newState) -> states.add(newState));
+        ArgumentCaptor<ConnectionStateListener> result = ArgumentCaptor.forClass(ConnectionStateListener.class);
+        verify(connStateListenable).addListener(result.capture());
+        return result.getValue();
+    }
+    
+    private void givenNegotiatedSessionTimeout(final int sessionTimeoutMilliseconds) {
+        when(client.getZookeeperClient()).thenReturn(zookeeperClient);
+        when(zookeeperClient.getLastNegotiatedSessionTimeoutMs()).thenReturn(sessionTimeoutMilliseconds);
     }
     
     @Test

@@ -44,9 +44,10 @@ import java.util.function.BooleanSupplier;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
@@ -121,6 +122,7 @@ class SetUpFacadeTest {
         InOrder inOrder = inOrder(serverService, instanceService);
         inOrder.verify(serverService).persistOnline(false);
         inOrder.verify(instanceService).persistOnline();
+        inOrder.verify(instanceService).removeGracefulShutdownNode();
         inOrder.verify(serverService).persistOnlineIfAbsent(false);
         inOrder.verify(serverService).removeOfflineServers();
     }
@@ -189,12 +191,13 @@ class SetUpFacadeTest {
     @Test
     void assertRegisterStartUpInfoDoesNotStartReconcileServiceWhenSchedulerIsReplacedAfterNodesAreWritten() {
         AtomicInteger checks = new AtomicInteger();
-        SetUpFacade replacedSetUpFacade = createSetUpFacade(() -> checks.incrementAndGet() <= 4);
+        SetUpFacade replacedSetUpFacade = createSetUpFacade(() -> checks.incrementAndGet() <= 5);
         assertThrows(JobSystemException.class, () -> replacedSetUpFacade.registerStartUpInfo(false));
         InOrder inOrder = inOrder(leaderService, serverService, instanceService);
         inOrder.verify(leaderService).electLeader();
         inOrder.verify(serverService).persistOnline(false);
         inOrder.verify(instanceService).persistOnline();
+        inOrder.verify(instanceService).removeGracefulShutdownNode();
         inOrder.verify(serverService).persistOnlineIfAbsent(false);
         verify(reconcileService, never()).startAsync();
         verify(serverService, never()).removeOfflineServers();
@@ -226,56 +229,20 @@ class SetUpFacadeTest {
     }
     
     @Test
-    void assertReplayRegistryStateWhenRegistryCenterConnectionIsAvailable() {
-        setUpFacade.replayRegistryState();
-        verify(listenerManager).replayChanges();
-        verify(listenerManager, never()).replayRegistryCenterReconnected(any());
-        verify(regCenter, never()).isExisted(anyString());
-    }
-    
-    @Test
-    void assertReplayRegistryStateDeliversReconnectionWhenRegistryCenterIsReachable() {
+    void assertReplayRegistryStateAlignsRestoredSchedulerWithConnectionState() {
         JobScheduleController jobScheduleController = mock(JobScheduleController.class);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
-        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
-        when(regCenter.isExisted("/test_job")).thenReturn(true);
         setUpFacade.replayRegistryState();
-        verify(listenerManager).replayRegistryCenterReconnected(regCenter);
-        verify(listenerManager).replayChanges();
-        verify(jobScheduleController, never()).pauseJob();
-    }
-    
-    @Test
-    void assertReplayRegistryStatePausesRestoredSchedulerWhenRegistryCenterIsNotReachable() {
-        JobScheduleController jobScheduleController = mock(JobScheduleController.class);
-        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
-        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
-        when(regCenter.isExisted("/test_job")).thenReturn(false);
-        setUpFacade.replayRegistryState();
-        verify(jobScheduleController).pauseJob();
-        verify(listenerManager, never()).replayRegistryCenterReconnected(any());
-        verify(listenerManager).replayChanges();
-    }
-    
-    @Test
-    void assertReplayRegistryStatePausesRestoredSchedulerWhenRegistryCenterFails() {
-        JobScheduleController jobScheduleController = mock(JobScheduleController.class);
-        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
-        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
-        when(regCenter.isExisted("/test_job")).thenThrow(new RegException(new IllegalStateException("Registry center is unavailable.")));
-        setUpFacade.replayRegistryState();
-        verify(jobScheduleController).pauseJob();
-        verify(listenerManager, never()).replayRegistryCenterReconnected(any());
-        verify(listenerManager).replayChanges();
+        InOrder inOrder = inOrder(listenerManager);
+        inOrder.verify(listenerManager).alignWithConnectionState(jobScheduleController);
+        inOrder.verify(listenerManager).replayChanges();
     }
     
     @Test
     void assertReplayRegistryStateWithoutRestoredScheduler() {
-        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
-        when(regCenter.isExisted("/test_job")).thenReturn(false);
         assertDoesNotThrow(setUpFacade::replayRegistryState);
         verify(listenerManager).replayChanges();
-        verify(listenerManager, never()).replayRegistryCenterReconnected(any());
+        verify(listenerManager, never()).alignWithConnectionState(any());
     }
     
     @Test
@@ -343,12 +310,18 @@ class SetUpFacadeTest {
     
     @Test
     void assertTearDownKeepsDataListenersWhenSchedulerIsReplacedWhileConnectionStateListenerIsRemoved() {
-        JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job");
+        JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job", regCenter);
         AtomicInteger checks = new AtomicInteger();
         // The registry center can call back into the application while the connection state listener is removed, and create a new scheduler of the job.
         createSetUpFacade(() -> 1 == checks.incrementAndGet()).tearDown(true);
         verify(regCenter).removeConnStateListener("/test_job");
-        assertFalse(JobRegistry.getInstance().isConnectionStateListenerRegistered("test_job"));
+        assertNull(JobRegistry.getInstance().getConnectionStateListenerRegistryCenter("test_job"));
         verify(regCenter, never()).removeDataListeners(anyString());
+    }
+    
+    @Test
+    void assertIsRestoring() {
+        when(listenerManager.isRestoring()).thenReturn(true);
+        assertTrue(setUpFacade.isRestoring());
     }
 }

@@ -44,6 +44,8 @@ import java.lang.management.ThreadInfo;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -55,6 +57,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.lessThan;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -126,6 +129,22 @@ class EtcdRegistryCenterTest {
         when(directResponse.getKvs()).thenReturn(Collections.emptyList());
         when(kvClient.get(toByteSequence(CACHE_KEY))).thenReturn(CompletableFuture.completedFuture(directResponse));
         assertNull(registryCenter.get(CACHE_KEY));
+    }
+    
+    @Test
+    void assertWatchReportsValueOfDeletedKey() {
+        List<String> events = new LinkedList<>();
+        registryCenter.watch(CACHE_PATH, event -> events.add(event.getType() + " " + event.getKey() + "=" + event.getValue()), null);
+        ArgumentCaptor<WatchOption> optionCaptor = ArgumentCaptor.forClass(WatchOption.class);
+        ArgumentCaptor<Watch.Listener> listenerCaptor = ArgumentCaptor.forClass(Watch.Listener.class);
+        verify(watchClient).watch(eq(toByteSequence(CACHE_PATH + "/")), optionCaptor.capture(), listenerCaptor.capture());
+        assertTrue(optionCaptor.getValue().isPrevKV());
+        WatchResponse response = mockWatchResponse(WatchEvent.EventType.DELETE, "");
+        KeyValue previous = mock(KeyValue.class);
+        when(previous.getValue()).thenReturn(toByteSequence("value-1"));
+        when(response.getEvents().get(0).getPrevKV()).thenReturn(previous);
+        listenerCaptor.getValue().onNext(response);
+        assertThat(events, is(Collections.singletonList("DELETED " + CACHE_KEY + "=value-1")));
     }
     
     @Test
@@ -318,6 +337,18 @@ class EtcdRegistryCenterTest {
         continueErrorCallback.complete(null);
         assertThat(errorCallbackCompleted.await(5L, TimeUnit.SECONDS), is(true));
         assertThat(evictionCompleted.await(5L, TimeUnit.SECONDS), is(true));
+    }
+    
+    @Test
+    void assertWatchReportsValueOfPutKey() {
+        List<String> events = new LinkedList<>();
+        registryCenter.watch(CACHE_PATH, event -> events.add(event.getType() + " " + event.getKey() + "=" + event.getValue()), null);
+        ArgumentCaptor<Watch.Listener> listenerCaptor = ArgumentCaptor.forClass(Watch.Listener.class);
+        verify(watchClient).watch(eq(toByteSequence(CACHE_PATH + "/")), any(WatchOption.class), listenerCaptor.capture());
+        WatchResponse response = mockWatchResponse(WatchEvent.EventType.PUT, "value-1");
+        when(response.getEvents().get(0).getKeyValue().getVersion()).thenReturn(1L);
+        listenerCaptor.getValue().onNext(response);
+        assertThat(events, is(Collections.singletonList("ADDED " + CACHE_KEY + "=value-1")));
     }
     
     private GetResponse mockSnapshotResponse() {

@@ -17,12 +17,16 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
+import com.google.common.cache.CacheBuilder;
+import com.google.common.cache.CacheLoader;
+import com.google.common.cache.LoadingCache;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerNotifierManager;
+import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ReconnectionRestorations;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 
 import java.util.ArrayDeque;
@@ -32,9 +36,9 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Job registry.
@@ -59,9 +63,16 @@ public final class JobRegistry {
     
     private final Map<String, RegistryCenterConnectionState> regCenterConnectionStateMap = new ConcurrentHashMap<>();
     
-    private final Set<String> connectionStateListenerJobs = ConcurrentHashMap.newKeySet();
+    // The registry center which the connection state listener of each job is registered in.
+    private final Map<String, CoordinatorRegistryCenter> connectionStateListenerRegistryCenters = new ConcurrentHashMap<>();
+    
+    private final Map<String, ReconnectionRestorations> reconnectionRestorationsMap = new ConcurrentHashMap<>();
     
     private final Map<String, JobLock> jobLocks = new ConcurrentHashMap<>();
+    
+    // A schedule controller which is shut down and a newer one of the same job have to use the same lock. A thread keeps the lock referenced while it holds or waits
+    // for it, so the locks are held weakly, and a job name which nothing locks takes no memory.
+    private final LoadingCache<String, Object> registrationLocks = CacheBuilder.newBuilder().weakValues().build(CacheLoader.from(key -> new Object()));
     
     /**
      * Get instance of job registry.
@@ -152,11 +163,34 @@ public final class JobRegistry {
      * @param jobScheduleController job schedule controller
      */
     public void registerJob(final String jobName, final JobScheduleController jobScheduleController) {
-        JobScheduleController replaced = schedulerMap.put(jobName, jobScheduleController);
-        // The replaced scheduler is no longer the current one of the job, so it must not run the job or release the resources which the job shares.
-        if (null != replaced && replaced != jobScheduleController) {
-            replaced.markSuperseded();
+        synchronized (getRegistrationLock(jobName)) {
+            JobScheduleController replaced = schedulerMap.put(jobName, jobScheduleController);
+            // The replaced scheduler is no longer the current one of the job, so it must not run the job or release the resources which the job shares.
+            if (null != replaced && replaced != jobScheduleController) {
+                replaced.markSuperseded();
+            }
         }
+    }
+    
+    /**
+     * Run the action, unless another schedule controller of the job has been registered since. A registration of the job waits for the action, so what the action
+     * removes is not the data of a newer scheduler.
+     *
+     * @param jobName job name
+     * @param jobScheduleController job schedule controller which the action is run for
+     * @param action action
+     */
+    public void runUnlessRegisteredAgain(final String jobName, final JobScheduleController jobScheduleController, final Runnable action) {
+        synchronized (getRegistrationLock(jobName)) {
+            JobScheduleController registered = schedulerMap.get(jobName);
+            if (null == registered || jobScheduleController == registered) {
+                action.run();
+            }
+        }
+    }
+    
+    private Object getRegistrationLock(final String jobName) {
+        return registrationLocks.getUnchecked(jobName);
     }
     
     /**
@@ -197,11 +231,13 @@ public final class JobRegistry {
                 return;
             }
             if (failedJobScheduleController == registered) {
-                if (null == previousJobScheduleController) {
-                    schedulerMap.remove(jobName);
-                } else {
-                    schedulerMap.put(jobName, previousJobScheduleController);
-                    previousJobScheduleController.clearSuperseded();
+                synchronized (getRegistrationLock(jobName)) {
+                    if (null == previousJobScheduleController) {
+                        schedulerMap.remove(jobName);
+                    } else {
+                        previousJobScheduleController.clearSuperseded();
+                        schedulerMap.put(jobName, previousJobScheduleController);
+                    }
                 }
             }
             restoreStartUpState(jobName, previousStartUpState);
@@ -216,6 +252,7 @@ public final class JobRegistry {
             releasedRegCenter = regCenterMap.remove(jobName);
             ListenerNotifierManager.getInstance().removeJobNotifyExecutor(jobName);
             regCenterConnectionStateMap.remove(jobName);
+            reconnectionRestorationsMap.remove(jobName);
         } else {
             regCenterMap.put(jobName, previousStartUpState.regCenter);
         }
@@ -346,31 +383,44 @@ public final class JobRegistry {
     }
     
     /**
-     * Mark registry center connection of the job as reconnected.
+     * Mark registry center session of the job as lost, which also marks its connection as unavailable.
      *
      * @param jobName job name
      */
-    public void markRegistryCenterReconnected(final String jobName) {
-        regCenterConnectionStateMap.computeIfAbsent(jobName, key -> new RegistryCenterConnectionState()).change(true);
+    public void markRegistryCenterSessionLost(final String jobName) {
+        regCenterConnectionStateMap.computeIfAbsent(jobName, key -> new RegistryCenterConnectionState()).loseSession();
     }
     
     /**
-     * Judge whether the connection state listener of the job is registered in the registry center.
+     * Mark registry center connection of the job as reconnected, and begin restoring the job.
+     *
+     * <p>The connection is available from now on, while a run which waits for the reconnection goes on only once every restoration which has begun is ended.</p>
      *
      * @param jobName job name
-     * @return whether the connection state listener of the job is registered
+     * @return ends the restoration, which running it again does not do twice
      */
-    public boolean isConnectionStateListenerRegistered(final String jobName) {
-        return connectionStateListenerJobs.contains(jobName);
+    public Runnable beginRegistryCenterRestoration(final String jobName) {
+        return regCenterConnectionStateMap.computeIfAbsent(jobName, key -> new RegistryCenterConnectionState()).beginRestoration();
+    }
+    
+    /**
+     * Get the registry center which the connection state listener of the job is registered in.
+     *
+     * @param jobName job name
+     * @return registry center, or null if the connection state listener of the job is not registered
+     */
+    public CoordinatorRegistryCenter getConnectionStateListenerRegistryCenter(final String jobName) {
+        return connectionStateListenerRegistryCenters.get(jobName);
     }
     
     /**
      * Mark the connection state listener of the job as registered in the registry center.
      *
      * @param jobName job name
+     * @param regCenter registry center
      */
-    public void markConnectionStateListenerRegistered(final String jobName) {
-        connectionStateListenerJobs.add(jobName);
+    public void markConnectionStateListenerRegistered(final String jobName, final CoordinatorRegistryCenter regCenter) {
+        connectionStateListenerRegistryCenters.put(jobName, regCenter);
     }
     
     /**
@@ -379,7 +429,26 @@ public final class JobRegistry {
      * @param jobName job name
      */
     public void unmarkConnectionStateListenerRegistered(final String jobName) {
-        connectionStateListenerJobs.remove(jobName);
+        connectionStateListenerRegistryCenters.remove(jobName);
+    }
+    
+    /**
+     * Forget the registry center connection state of the job, when the job moves to another registry center.
+     *
+     * @param jobName job name
+     */
+    public void clearRegistryCenterConnectionState(final String jobName) {
+        regCenterConnectionStateMap.remove(jobName);
+    }
+    
+    /**
+     * Get the state of the restorations of the job after reconnections, which is kept while the job is registered.
+     *
+     * @param jobName job name
+     * @return state of the restorations
+     */
+    public ReconnectionRestorations getReconnectionRestorations(final String jobName) {
+        return reconnectionRestorationsMap.computeIfAbsent(jobName, key -> new ReconnectionRestorations());
     }
     
     /**
@@ -394,6 +463,44 @@ public final class JobRegistry {
     public OptionalLong findAvailableRegistryCenterConnectionVersion(final String jobName) {
         RegistryCenterConnectionState state = regCenterConnectionStateMap.get(jobName);
         return null == state ? OptionalLong.of(0L) : state.findAvailableVersion();
+    }
+    
+    /**
+     * Find version of the registry center session of the job, while its connection is available.
+     *
+     * <p>The version changes only when the session of the registry center is lost, so finding the same version twice means the ephemeral nodes of the job
+     * instance have been there in between, even if the connection has been interrupted.</p>
+     *
+     * @param jobName job name
+     * @return version of the registry center session, or empty if the registry center connection is unavailable
+     */
+    public OptionalLong findAvailableRegistryCenterSessionVersion(final String jobName) {
+        RegistryCenterConnectionState state = regCenterConnectionStateMap.get(jobName);
+        return null == state ? OptionalLong.of(0L) : state.findAvailableSessionVersion();
+    }
+    
+    /**
+     * Judge whether a run of the job is to wait for a reconnection: the registry center connection is interrupted, or the job is still being restored after a
+     * reconnection, while the session of the version is not lost.
+     *
+     * @param jobName job name
+     * @param sessionVersion version of the registry center session
+     * @return whether a run is to wait, and the session may still be kept
+     */
+    public boolean isAwaitingRegistryCenterReconnection(final String jobName, final long sessionVersion) {
+        RegistryCenterConnectionState state = regCenterConnectionStateMap.get(jobName);
+        return null != state && state.isAwaitingReconnection(sessionVersion);
+    }
+    
+    /**
+     * Judge whether a restoration of the job which has begun is not ended yet.
+     *
+     * @param jobName job name
+     * @return whether the job is being restored
+     */
+    public boolean isRegistryCenterRestoring(final String jobName) {
+        RegistryCenterConnectionState state = regCenterConnectionStateMap.get(jobName);
+        return null != state && state.isRestoring();
     }
     
     /**
@@ -478,7 +585,8 @@ public final class JobRegistry {
             currentShardingTotalCountMap.remove(jobName);
             currentLabelMap.remove(jobName);
             regCenterConnectionStateMap.remove(jobName);
-            connectionStateListenerJobs.remove(jobName);
+            connectionStateListenerRegistryCenters.remove(jobName);
+            reconnectionRestorationsMap.remove(jobName);
         }
     }
     
@@ -558,6 +666,42 @@ public final class JobRegistry {
         private long version;
         
         private boolean available = true;
+        
+        private long sessionVersion;
+        
+        private int restorations;
+        
+        synchronized boolean isAwaitingReconnection(final long expectedSessionVersion) {
+            return (!available || 0 < restorations) && expectedSessionVersion == sessionVersion;
+        }
+        
+        synchronized boolean isRestoring() {
+            return 0 < restorations;
+        }
+        
+        synchronized Runnable beginRestoration() {
+            change(true);
+            restorations++;
+            AtomicBoolean ended = new AtomicBoolean();
+            return () -> {
+                if (ended.compareAndSet(false, true)) {
+                    endRestoration();
+                }
+            };
+        }
+        
+        private synchronized void endRestoration() {
+            restorations--;
+        }
+        
+        synchronized void loseSession() {
+            sessionVersion++;
+            change(false);
+        }
+        
+        synchronized OptionalLong findAvailableSessionVersion() {
+            return available ? OptionalLong.of(sessionVersion) : OptionalLong.empty();
+        }
         
         synchronized void change(final boolean available) {
             version++;

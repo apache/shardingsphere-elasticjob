@@ -29,7 +29,6 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobSchedule
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService.ServerStatusReplacement;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
-import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 
 import java.util.Collection;
 import java.util.function.BooleanSupplier;
@@ -106,6 +105,8 @@ public final class SetUpFacade {
             ensureCurrent();
             instanceService.persistOnline();
             ensureCurrent();
+            instanceService.removeGracefulShutdownNode();
+            ensureCurrent();
             // Other instances may have removed the server node as an offline one before the instance node was persisted
             serverService.persistOnlineIfAbsent(enabled);
             ensureCurrent();
@@ -140,35 +141,15 @@ public final class SetUpFacade {
     /**
      * Deliver the registry state to the listeners which have been started again, which may have missed the events of the registry center while they were removed.
      *
-     * <p>When the job recorded the connection as unavailable, the connection state is delivered as reconnected if the job node is reachable now, and the restored
-     * scheduler is paused if it is not, as the connection was lost and is still lost. The instance, the server status and the configuration are delivered as well.</p>
+     * <p>The connection state listener stays registered, but it pauses and resumes the scheduler which is registered at the time, so the restored scheduler is paused
+     * or resumed by the state which the job has recorded. The instance, the server status and the configuration are delivered as well.</p>
      */
     public void replayRegistryState() {
-        if (!JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName).isPresent()) {
-            replayUnavailableConnection();
-        }
-        listenerManager.replayChanges();
-    }
-    
-    // The connection was recorded as unavailable while the listeners were removed, so it is delivered as reconnected if the job node is reachable now, and the
-    // restored scheduler is paused if it is not.
-    private void replayUnavailableConnection() {
-        if (isRegistryCenterReachable()) {
-            listenerManager.replayRegistryCenterReconnected(regCenter);
-            return;
-        }
         JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
         if (null != jobScheduleController) {
-            jobScheduleController.pauseJob();
+            listenerManager.alignWithConnectionState(jobScheduleController);
         }
-    }
-    
-    private boolean isRegistryCenterReachable() {
-        try {
-            return regCenter.isExisted("/" + jobName);
-        } catch (final RegException ex) {
-            return false;
-        }
+        listenerManager.replayChanges();
     }
     
     // The listener which was registered after a newer scheduler took the listeners over is removed. The listeners of the job are removed by the path, so the
@@ -251,7 +232,8 @@ public final class SetUpFacade {
     }
     
     private void removeConnectionStateListener() {
-        regCenter.removeConnStateListener("/" + jobName);
+        CoordinatorRegistryCenter registeredIn = JobRegistry.getInstance().getConnectionStateListenerRegistryCenter(jobName);
+        (null == registeredIn ? regCenter : registeredIn).removeConnStateListener("/" + jobName);
         JobRegistry.getInstance().unmarkConnectionStateListenerRegistered(jobName);
     }
     
@@ -278,6 +260,29 @@ public final class SetUpFacade {
      */
     public void stopDependencyListeners() {
         listenerManager.stopDependencyListeners();
+    }
+    
+    /**
+     * Stop restoring the job after reconnections, and wait for the restoration which is running.
+     */
+    public void stopRestoration() {
+        listenerManager.stopRestoration();
+    }
+    
+    /**
+     * Judge whether the job is still being restored after a reconnection.
+     *
+     * @return whether a restoration is running, or waits for its turn, on a thread other than the calling one
+     */
+    public boolean isRestoring() {
+        return listenerManager.isRestoring();
+    }
+    
+    /**
+     * Tell that the shutdown of the job is finished, so that a restoration which it did not wait for can remove what it has written since.
+     */
+    public void shutdownFinished() {
+        listenerManager.shutdownFinished();
     }
     
     /**

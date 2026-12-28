@@ -21,7 +21,9 @@ import org.junit.jupiter.api.Test;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FailoverNodeTest {
     
@@ -45,6 +47,13 @@ class FailoverNodeTest {
     @Test
     void assertGetItemByExecutionFailoverPath() {
         assertThat(failoverNode.getItemByExecutionFailoverPath("/test_job/sharding/0/failover"), is(0));
+    }
+    
+    @Test
+    void assertIsItemsPath() {
+        assertTrue(failoverNode.isItemsPath("/test_job/leader/failover/items/0"));
+        assertFalse(failoverNode.isItemsPath("/test_job/leader/failover/items"));
+        assertFalse(failoverNode.isItemsPath("/test_job/leader/failover/latch"));
     }
     
     @Test

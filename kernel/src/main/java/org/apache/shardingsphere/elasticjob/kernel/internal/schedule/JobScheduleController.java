@@ -22,6 +22,7 @@ import com.google.common.base.Strings;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.quartz.CronScheduleBuilder;
@@ -41,6 +42,8 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Job schedule controller.
@@ -49,7 +52,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequiredArgsConstructor
 public final class JobScheduleController {
     
+    static final String JOB_EXECUTOR_DATA_MAP_KEY = "jobExecutor";
+    
     private final Object assignmentLock = new Object();
+    
+    private final Lock shutdownLock = new ReentrantLock();
     
     private final Scheduler scheduler;
     
@@ -70,6 +77,9 @@ public final class JobScheduleController {
     
     // Set when the shutdown of this scheduler starts. A scheduler which is shut down is not restored, and its listeners are not started again.
     private volatile boolean shutdownStarted;
+    
+    // Set while an idle scheduler is shut down, see shutdownIfIdle.
+    private volatile boolean idleShutdownStarted;
     
     // Set while this scheduler starts. A scheduler which is starting finishes or fails its own start, so a newer scheduler which fails does not restore it.
     private volatile boolean starting;
@@ -108,12 +118,13 @@ public final class JobScheduleController {
         superseded = false;
     }
     
-    boolean isSuperseded() {
+    /**
+     * Judge whether another scheduler of the job has replaced this one, or this one has failed to start.
+     *
+     * @return whether this scheduler is superseded
+     */
+    public boolean isSuperseded() {
         return superseded;
-    }
-    
-    boolean isShutdownStarted() {
-        return shutdownStarted;
     }
     
     void markShutdownStarted() {
@@ -198,6 +209,9 @@ public final class JobScheduleController {
             log.warn("Job '{}' is not scheduled by this scheduler, which has been replaced by a newer scheduler of the job.", jobConfig.getJobName());
             return;
         }
+        if (isShutdownStarted()) {
+            return;
+        }
         try {
             if (!scheduler.checkExists(TriggerKey.triggerKey(triggerIdentity))) {
                 // A manual trigger may keep the job, which Quartz removes as soon as that execution completes, so add the job and the trigger in one step.
@@ -228,7 +242,7 @@ public final class JobScheduleController {
      */
     public synchronized void rescheduleJob(final JobConfiguration jobConfig) {
         try {
-            if (scheduler.isShutdown()) {
+            if (isShutdownStarted() || scheduler.isShutdown()) {
                 return;
             }
             TriggerKey triggerKey = TriggerKey.triggerKey(triggerIdentity);
@@ -334,7 +348,7 @@ public final class JobScheduleController {
      */
     public synchronized void pauseJob() {
         try {
-            if (!scheduler.isShutdown()) {
+            if (!isShutdownStarted() && !scheduler.isShutdown()) {
                 scheduler.pauseAll();
                 // Pausing all only pauses the groups of existing triggers, and the job has no trigger while it has no schedule.
                 scheduler.pauseTriggers(GroupMatcher.triggerGroupEquals(Scheduler.DEFAULT_GROUP));
@@ -349,7 +363,7 @@ public final class JobScheduleController {
      */
     public synchronized void resumeJob() {
         try {
-            if (!scheduler.isShutdown()) {
+            if (!isShutdownStarted() && !scheduler.isShutdown()) {
                 scheduler.resumeAll();
             }
         } catch (final SchedulerException ex) {
@@ -358,11 +372,26 @@ public final class JobScheduleController {
     }
     
     /**
+     * Interrupt the sharding items executing on the local job instance, as the registry center connection has been lost.
+     *
+     * <p>
+     * The sharding items which have not started are fenced once the connection version changes, so they do not run afterwards. A job which ignores the
+     * interruption keeps running until it returns.
+     * </p>
+     */
+    public void interruptRunningItems() {
+        Object jobExecutor = jobDetail.getJobDataMap().get(JOB_EXECUTOR_DATA_MAP_KEY);
+        if (jobExecutor instanceof ElasticJobExecutor) {
+            ((ElasticJobExecutor) jobExecutor).interruptRunningItems();
+        }
+    }
+    
+    /**
      * Trigger job.
      */
     public synchronized void triggerJob() {
         try {
-            if (scheduler.isShutdown()) {
+            if (isShutdownStarted() || scheduler.isShutdown()) {
                 return;
             }
             // A manual trigger never takes the identity of the schedule trigger, so that it is neither mistaken for the schedule nor replaced by it.
@@ -386,7 +415,7 @@ public final class JobScheduleController {
     }
     
     /**
-     * Run the task which assigns an execution to this instance and triggers it, unless the scheduler is shut down.
+     * Run the task which assigns an execution to this instance and triggers it, unless the scheduler is shut down or is being shut down.
      * 
      * <p>
      * {@link #shutdownIfIdle(Runnable)} waits while the task runs, so it never shuts the scheduler down between the assignment and the trigger.
@@ -396,7 +425,7 @@ public final class JobScheduleController {
      */
     public void assignExecution(final Runnable assignment) {
         synchronized (assignmentLock) {
-            if (!isSchedulerShutdown()) {
+            if (!isShutdownStarted() && !isSchedulerShutdown()) {
                 assignment.run();
             }
         }
@@ -409,7 +438,7 @@ public final class JobScheduleController {
      */
     public synchronized boolean hasFireTimeLeft() {
         try {
-            if (scheduler.isShutdown()) {
+            if (isShutdownStarted() || scheduler.isShutdown()) {
                 return false;
             }
             Trigger trigger = scheduler.getTrigger(TriggerKey.triggerKey(triggerIdentity));
@@ -427,21 +456,39 @@ public final class JobScheduleController {
     /**
      * Shut down the scheduler, unless an execution of the job is queued or running.
      * 
-     * @param beforeShutdown task to run right before shutting down
+     * @param beforeShutdown task to run right before shutting down, the scheduler is not shut down if it fails
      * @return whether the scheduler is shut down
      */
     public boolean shutdownIfIdle(final Runnable beforeShutdown) {
         synchronized (assignmentLock) {
-            synchronized (this) {
-                if (isSchedulerShutdown()) {
-                    return true;
+            // Held until the scheduler is shut down, so that a concurrent shutdown returns only after the task. It is not waited for here, as a shutdown which holds it may
+            // wait for an execution which needs the assignment lock.
+            if (!shutdownLock.tryLock()) {
+                return false;
+            }
+            try {
+                synchronized (this) {
+                    if (isSchedulerShutdown()) {
+                        return true;
+                    }
+                    if (hasPendingExecution()) {
+                        return false;
+                    }
+                    // Triggering, rescheduling, pausing and resuming have no effect from now on, so no execution is added once the lock of the controller is released.
+                    idleShutdownStarted = true;
                 }
-                if (hasPendingExecution()) {
-                    return false;
+                // The lock of the controller is released, as the task and the shutdown call the registry center, which may report a connection state which pauses the job.
+                boolean prepared = false;
+                try {
+                    beforeShutdown.run();
+                    prepared = true;
+                } finally {
+                    idleShutdownStarted = prepared;
                 }
-                beforeShutdown.run();
                 shutdown(false);
                 return true;
+            } finally {
+                shutdownLock.unlock();
             }
         }
     }
@@ -474,22 +521,43 @@ public final class JobScheduleController {
     /**
      * Shutdown scheduler.
      */
-    public synchronized void shutdown() {
+    public void shutdown() {
         shutdown(false);
     }
     
     /**
      * Shutdown scheduler graceful.
+     *
+     * <p>
+     * The lock of the controller is not held while the running executions are waited for, as they may call the controller, for example to trigger the job after they have
+     * taken over a failed sharding item. Those calls have no effect once the shutdown has started. Concurrent calls of this method wait for each other, and for a
+     * shutdown of the idle scheduler which is in progress, see {@link #shutdownIfIdle(Runnable)}.
+     * </p>
+     *
      * @param isCleanShutdown if wait jobs complete
      */
-    public synchronized void shutdown(final boolean isCleanShutdown) {
-        shutdownStarted = true;
+    public void shutdown(final boolean isCleanShutdown) {
+        synchronized (this) {
+            shutdownStarted = true;
+        }
+        shutdownLock.lock();
         try {
             if (!scheduler.isShutdown()) {
                 scheduler.shutdown(isCleanShutdown);
             }
         } catch (final SchedulerException ex) {
             throw new JobSystemException(ex);
+        } finally {
+            shutdownLock.unlock();
         }
+    }
+    
+    /**
+     * Judge whether the shutdown of the scheduler has started.
+     *
+     * @return whether the shutdown has started
+     */
+    public boolean isShutdownStarted() {
+        return shutdownStarted || idleShutdownStarted;
     }
 }

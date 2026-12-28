@@ -18,7 +18,6 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.listener;
 
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
-import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.RescheduleListenerManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyListenerManager;
@@ -44,6 +43,10 @@ import java.util.function.Supplier;
 public final class ListenerManager {
     
     private final String jobName;
+    
+    private final CoordinatorRegistryCenter regCenter;
+    
+    private final Supplier<JobScheduleController> currentController;
     
     private final JobNodeStorage jobNodeStorage;
     
@@ -84,6 +87,8 @@ public final class ListenerManager {
     public ListenerManager(final CoordinatorRegistryCenter regCenter, final String jobName, final Collection<ElasticJobListener> elasticJobListeners,
                            final BooleanSupplier isCurrentScheduler, final Supplier<JobScheduleController> currentController) {
         this.jobName = jobName;
+        this.regCenter = regCenter;
+        this.currentController = currentController;
         jobNodeStorage = new JobNodeStorage(regCenter, jobName);
         ListenerNotifierManager.getInstance().registerJobNotifyExecutor(jobName);
         electionListenerManager = new ElectionListenerManager(regCenter, jobName);
@@ -130,12 +135,21 @@ public final class ListenerManager {
     }
     
     // The connection state listener is registered once for the job, and it is not registered again by a scheduler which replaces another one, as the registered one
-    // reads the state of the job from the job registry, not from the scheduler which registered it.
+    // reads the state of the job from the job registry, not from the scheduler which registered it. Keeping it registered also keeps what the registry center knows
+    // of an interrupted connection, such as when the session is to be reported lost. A scheduler with another registry center moves the listener to its own one.
     private void startConnectionStateListener() {
-        if (!JobRegistry.getInstance().isConnectionStateListenerRegistered(jobName)) {
-            jobNodeStorage.addConnectionStateListener(regCenterConnectionStateListener);
-            JobRegistry.getInstance().markConnectionStateListenerRegistered(jobName);
+        CoordinatorRegistryCenter registeredIn = JobRegistry.getInstance().getConnectionStateListenerRegistryCenter(jobName);
+        if (registeredIn == regCenter) {
+            return;
         }
+        if (null != registeredIn) {
+            registeredIn.removeConnStateListener("/" + jobName);
+            // What the other registry center reported does not apply to this one.
+            JobRegistry.getInstance().clearRegistryCenterConnectionState(jobName);
+            regCenterConnectionStateListener.forgetConnectionLosses();
+        }
+        jobNodeStorage.addConnectionStateListener(regCenterConnectionStateListener);
+        JobRegistry.getInstance().markConnectionStateListenerRegistered(jobName, regCenter);
     }
     
     private void startListener(final Runnable listenerStarter) {
@@ -173,12 +187,12 @@ public final class ListenerManager {
     }
     
     /**
-     * Deliver a reconnection of the registry center to the connection state listener, as the reconnection may have happened while the listener was removed.
+     * Pause or resume a scheduler of the job which is restored, as the connection state may have changed while another scheduler was registered.
      *
-     * @param regCenter registry center
+     * @param jobScheduleController job schedule controller of the restored scheduler
      */
-    public void replayRegistryCenterReconnected(final CoordinatorRegistryCenter regCenter) {
-        regCenterConnectionStateListener.onStateChanged(regCenter, ConnectionStateChangedEventListener.State.RECONNECTED);
+    public void alignWithConnectionState(final JobScheduleController jobScheduleController) {
+        regCenterConnectionStateListener.alignWithConnectionState(jobScheduleController);
     }
     
     /**
@@ -186,6 +200,29 @@ public final class ListenerManager {
      */
     public void checkReadyShardingItems() {
         dependencyListenerManager.checkReadyShardingItems();
+    }
+    
+    /**
+     * Stop restoring the job after reconnections, and wait for the restoration which is running, when the job is shut down.
+     */
+    public void stopRestoration() {
+        regCenterConnectionStateListener.stopRestoration(currentController.get());
+    }
+    
+    /**
+     * Judge whether the job is still being restored after a reconnection.
+     *
+     * @return whether a restoration is running, or waits for its turn, on a thread other than the calling one
+     */
+    public boolean isRestoring() {
+        return regCenterConnectionStateListener.isRestoring();
+    }
+    
+    /**
+     * Tell that the shutdown of the job is finished, so that a restoration which it did not wait for can remove what it has written since.
+     */
+    public void shutdownFinished() {
+        regCenterConnectionStateListener.shutdownFinished();
     }
     
     /**

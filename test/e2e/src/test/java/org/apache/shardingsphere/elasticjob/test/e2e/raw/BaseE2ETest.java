@@ -95,8 +95,12 @@ public abstract class BaseE2ETest {
     
     @AfterEach
     void tearDown() {
-        jobBootstrap.shutdown();
+        shutDownJob();
         ReflectionUtils.setFieldValue(JobRegistry.getInstance(), "instance", null);
+    }
+    
+    protected void shutDownJob() {
+        jobBootstrap.shutdown();
     }
     
     public enum TestType {

@@ -198,7 +198,7 @@ class ShutdownListenerManagerTest {
     void assertRemoveLocalInstancePathAfterRegistryCenterReconnected() {
         registerJob();
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
-        JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+        JobRegistry.getInstance().beginRegistryCenterRestoration("test_job").run();
         removeLocalInstance();
         getShutdownConfirmation().run();
         verify(schedulerFacade).shutdownInstance(ArgumentMatchers.any());
@@ -219,7 +219,7 @@ class ShutdownListenerManagerTest {
         registerJob();
         removeLocalInstance();
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
-        JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+        JobRegistry.getInstance().beginRegistryCenterRestoration("test_job").run();
         getShutdownConfirmation().run();
         verify(instanceService, times(0)).isLocalJobInstanceExisted();
         verify(schedulerFacade, times(0)).shutdownInstance();

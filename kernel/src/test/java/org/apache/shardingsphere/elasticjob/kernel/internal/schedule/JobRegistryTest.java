@@ -123,9 +123,9 @@ class JobRegistryTest {
     }
     
     @Test
-    void assertMarkRegistryCenterReconnected() {
+    void assertBeginRegistryCenterRestoration() {
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job_for_reg_center_reconnected");
-        JobRegistry.getInstance().markRegistryCenterReconnected("test_job_for_reg_center_reconnected");
+        JobRegistry.getInstance().beginRegistryCenterRestoration("test_job_for_reg_center_reconnected").run();
         assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job_for_reg_center_reconnected"), is(OptionalLong.of(2L)));
         JobRegistry.getInstance().shutdown("test_job_for_reg_center_reconnected");
     }
@@ -306,7 +306,7 @@ class JobRegistryTest {
         JobRegistry.getInstance().registerJob(jobName, oldController);
         JobRegistry.getInstance().addJobInstance(jobName, jobInstance);
         JobRegistry.getInstance().setCurrentShardingTotalCount(jobName, 4);
-        JobRegistry.getInstance().markConnectionStateListenerRegistered(jobName);
+        JobRegistry.getInstance().markConnectionStateListenerRegistered(jobName, regCenter);
         // The controller is shut down outside the job lock, so a new scheduler of the job can register while it is shut down.
         doAnswer(invocation -> {
             JobRegistry.getInstance().registerJob(jobName, newController);
@@ -316,9 +316,51 @@ class JobRegistryTest {
         assertThat(JobRegistry.getInstance().getJobScheduleController(jobName), is(newController));
         assertThat(JobRegistry.getInstance().getJobInstance(jobName), is(jobInstance));
         assertThat(JobRegistry.getInstance().getCurrentShardingTotalCount(jobName), is(4));
-        assertTrue(JobRegistry.getInstance().isConnectionStateListenerRegistered(jobName));
+        assertThat(JobRegistry.getInstance().getConnectionStateListenerRegistryCenter(jobName), is(regCenter));
         verify(regCenter, never()).evictCacheData("/" + jobName);
         verify(newController, never()).shutdown();
+        JobRegistry.getInstance().shutdown(jobName);
+    }
+    
+    @Test
+    void assertRunsAwaitReconnectionUntilEveryRestorationIsEnded() {
+        String jobName = "test_job_for_restorations";
+        JobRegistry.getInstance().markRegistryCenterUnavailable(jobName);
+        List<Runnable> restorations = Arrays.asList(JobRegistry.getInstance().beginRegistryCenterRestoration(jobName), JobRegistry.getInstance().beginRegistryCenterRestoration(jobName));
+        restorations.get(0).run();
+        // Ending a restoration again does not end another one.
+        restorations.get(0).run();
+        assertTrue(JobRegistry.getInstance().isAwaitingRegistryCenterReconnection(jobName, 0L));
+        assertTrue(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName).isPresent());
+        restorations.get(1).run();
+        assertFalse(JobRegistry.getInstance().isAwaitingRegistryCenterReconnection(jobName, 0L));
+        JobRegistry.getInstance().shutdown(jobName);
+    }
+    
+    @Test
+    void assertRunUnlessRegisteredAgain() {
+        String jobName = "test_job_for_registered_again";
+        JobScheduleController jobScheduleController = mock(JobScheduleController.class);
+        AtomicInteger runs = new AtomicInteger();
+        JobRegistry.getInstance().runUnlessRegisteredAgain(jobName, jobScheduleController, runs::incrementAndGet);
+        JobRegistry.getInstance().registerJob(jobName, jobScheduleController);
+        JobRegistry.getInstance().runUnlessRegisteredAgain(jobName, jobScheduleController, runs::incrementAndGet);
+        assertThat(runs.get(), is(2));
+        JobRegistry.getInstance().registerJob(jobName, mock(JobScheduleController.class));
+        JobRegistry.getInstance().runUnlessRegisteredAgain(jobName, jobScheduleController, runs::incrementAndGet);
+        assertThat(runs.get(), is(2));
+        JobRegistry.getInstance().shutdown(jobName);
+    }
+    
+    @Test
+    void assertExecutionOfLostSessionIsNotReportedAsInterrupted() {
+        String jobName = "test_job_for_lost_session";
+        JobRegistry.getInstance().markRegistryCenterSessionLost(jobName);
+        assertTrue(JobRegistry.getInstance().isAwaitingRegistryCenterReconnection(jobName, 1L));
+        assertFalse(JobRegistry.getInstance().isAwaitingRegistryCenterReconnection(jobName, 0L));
+        assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterSessionVersion(jobName).isPresent());
+        JobRegistry.getInstance().beginRegistryCenterRestoration(jobName).run();
+        assertThat(JobRegistry.getInstance().findAvailableRegistryCenterSessionVersion(jobName), is(OptionalLong.of(1L)));
         JobRegistry.getInstance().shutdown(jobName);
     }
 }

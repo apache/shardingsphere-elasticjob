@@ -65,6 +65,8 @@ public final class FailoverListenerManager extends AbstractListenerManager {
     
     private final InstanceNode instanceNode;
     
+    private final FailoverNode failoverNode;
+    
     public FailoverListenerManager(final CoordinatorRegistryCenter regCenter, final String jobName) {
         super(regCenter, jobName);
         this.jobName = jobName;
@@ -75,6 +77,7 @@ public final class FailoverListenerManager extends AbstractListenerManager {
         instanceService = new InstanceService(regCenter, jobName);
         configNode = new ConfigurationNode(jobName);
         instanceNode = new InstanceNode(jobName);
+        failoverNode = new FailoverNode(jobName);
     }
     
     @Override
@@ -83,6 +86,8 @@ public final class FailoverListenerManager extends AbstractListenerManager {
         addDataListener(new FailoverSettingsChangedJobListener());
         addDataListener(new LegacyCrashedRunningItemListener());
         addDataListener(new GracefulShutdownJobListener());
+        addDataListener(new ReleasedRunningItemListener());
+        addDataListener(new OfferedFailoverItemListener());
     }
     
     private boolean isFailoverEnabled() {
@@ -127,13 +132,34 @@ public final class FailoverListenerManager extends AbstractListenerManager {
             return;
         }
         Set<String> registeredJobInstanceIds = instanceService.getRegisteredJobInstanceIds();
-        for (String each : failoverService.getOwnerJobInstanceIds()) {
+        Map<Integer, JobInstance> runningItems = executionService.getAllRunningItems();
+        Set<String> ownerJobInstanceIds = new HashSet<>(failoverService.getOwnerJobInstanceIds());
+        // The running node of an instance whose sharding items have been assigned again is left to the listener of the graceful shutdown node, which may have been
+        // removed while the listeners were.
+        runningItems.values().forEach(each -> ownerJobInstanceIds.add(each.getJobInstanceId()));
+        for (String each : ownerJobInstanceIds) {
             // A job instance may come online after the registered ones were read, while the others are looked at. So it is looked at again before it is failed over,
             // as the listener does.
             if (!each.equals(localJobInstance.getJobInstanceId()) && !registeredJobInstanceIds.contains(each) && !instanceService.isJobInstanceOnline(each)) {
                 failoverCrashedInstance(each);
+                failoverRunningItems(each, runningItems);
             }
         }
+        // The running node of a flagged sharding item may have been removed, or the item offered, while the listeners were removed.
+        failoverService.failoverIfNoneClaimed();
+    }
+    
+    // The running nodes which the job instance holds of sharding items which are not assigned to it. The assigned ones are dealt with as the listener of a crashed
+    // instance does, which leaves the ones of a disabled server alone.
+    private void failoverRunningItems(final String jobInstanceId, final Map<Integer, JobInstance> runningItems) {
+        Collection<Integer> executingItems = instanceService.getGracefulShutdownItems(jobInstanceId);
+        runningItems.forEach((item, owner) -> {
+            if (jobInstanceId.equals(owner.getJobInstanceId()) && !executingItems.contains(item) && !shardingService.isAssignedTo(item, jobInstanceId)
+                    && executionService.isRunningOwnedBy(item, jobInstanceId)) {
+                failoverService.setCrashedFailoverFlag(item, jobInstanceId);
+                failoverService.failoverIfNecessary();
+            }
+        });
     }
     
     // The sharding items which the job instance still executes when it shuts down gracefully are not taken over by either branch below.
@@ -149,6 +175,8 @@ public final class FailoverListenerManager extends AbstractListenerManager {
         }
         // Every item of the job instance which is gone may be skipped because it is still executed, and then nothing above has taken the flagged items of others over.
         failoverIfNecessaryForLabelledJob();
+        // Nor has ReleasedRunningItemListener, if it took the instance for online by a cache which had not applied the removal yet, as may happen after a reconnect.
+        failoverService.failoverIfNoneClaimed();
     }
     
     private void failoverFailoveringItems(final List<Integer> failoverItems, final Collection<Integer> executingItems, final String jobInstanceId) {
@@ -229,6 +257,33 @@ public final class FailoverListenerManager extends AbstractListenerManager {
             }
             // A job instance which cannot run the job may have flagged the items before this one looked at them, and then no running node of them is left here.
             failoverIfNecessaryForLabelledJob();
+        }
+    }
+    
+    // A claim skips the flagged sharding items which are running. An instance which shuts down claims nothing once such a sharding item has returned, so the others
+    // check the flagged items again when the running node of an instance which is not online is removed. An instance which is online checks them itself.
+    class ReleasedRunningItemListener implements DataChangedEventListener {
+        
+        @Override
+        public void onChange(final DataChangedEvent event) {
+            // A running node which an earlier version has written has no value, and then its owner is not known.
+            if (Type.DELETED == event.getType() && !event.getValue().isEmpty() && !JobRegistry.getInstance().isShutdown(jobName) && executionService.isRunningNodePath(event.getKey())
+                    && !instanceService.isJobInstanceOnlineAsCached(event.getValue()) && isFailoverEnabled()) {
+                failoverService.failoverIfNoneClaimed();
+            }
+        }
+    }
+    
+    // A job instance on which the job is running cannot claim, so it writes data to the flag of a sharding item which has become free again, for the others to
+    // claim it. A flag is created without data. A registry center may report its creation and that write as one, so the data counts and not the type of the event.
+    class OfferedFailoverItemListener implements DataChangedEventListener {
+        
+        @Override
+        public void onChange(final DataChangedEvent event) {
+            if ((Type.ADDED == event.getType() || Type.UPDATED == event.getType()) && failoverNode.isItemsPath(event.getKey()) && !event.getValue().isEmpty()
+                    && !JobRegistry.getInstance().isShutdown(jobName) && isFailoverEnabled()) {
+                failoverService.failoverIfNoneClaimed();
+            }
         }
     }
     

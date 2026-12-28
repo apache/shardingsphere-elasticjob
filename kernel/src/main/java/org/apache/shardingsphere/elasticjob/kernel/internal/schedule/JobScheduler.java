@@ -80,8 +80,6 @@ import java.util.stream.Collectors;
 @Slf4j
 public final class JobScheduler {
     
-    private static final String JOB_EXECUTOR_DATA_MAP_KEY = "jobExecutor";
-    
     // The node which is also used to read the time of the registry center.
     private static final String PROBE_NODE = "systemTime/current";
     
@@ -396,7 +394,11 @@ public final class JobScheduler {
             alive = replacedByNewer || null == registered || null == candidate || candidate.isShutdownStarted() ? null : candidate;
             JobRegistry.StartUpState restoredStartUpState = null == alive ? JobRegistry.StartUpState.empty() : candidateStartUpState;
             if (null == alive && !replacedByNewer) {
+                // As in a shutdown, a restoration after a reconnection must not write the instance again after it has been removed.
+                failed.markShutdownStarted();
+                setUpFacade.stopRestoration();
                 setUpFacade.removeInstanceAndLeader();
+                setUpFacade.shutdownFinished();
                 // The connection state listener is kept while a replaced scheduler is alive, and released here when nothing of the job is left to use it.
                 setUpFacade.removeConnectionStateListenerOfUnusedJob();
             }
@@ -556,7 +558,7 @@ public final class JobScheduler {
             
             // The scheduler is also shut down without shutdown(), for example when the instance of the job is removed from the registry center.
             // Quartz calls this before it shuts the plugins down, which can fail if the registry center fails.
-            // The lock of the schedule controller is held here, which shutdown() takes while holding the lock of this object, so this must not lock this object.
+            // The shutdown lock of the schedule controller is held here, which shutdown() takes while holding the lock of this object, so this must not lock this object.
             @Override
             public void schedulerShuttingdown() {
                 releaseDistributeOnceListeners();
@@ -622,7 +624,7 @@ public final class JobScheduler {
     
     private JobDetail createJobDetail() {
         JobDetail result = JobBuilder.newJob(LiteJob.class).withIdentity(getJobConfig().getJobName()).build();
-        result.getJobDataMap().put(JOB_EXECUTOR_DATA_MAP_KEY, jobExecutor);
+        result.getJobDataMap().put(JobScheduleController.JOB_EXECUTOR_DATA_MAP_KEY, jobExecutor);
         return result;
     }
     
@@ -668,6 +670,11 @@ public final class JobScheduler {
             // The schedule controller is shut down before the job lock is taken, as its shutdown waits for the Quartz shutdown plugins, which take the job lock
             // while the controller lock is held. Taking the job lock first would reverse that order and could deadlock.
             // The plugin writes the graceful shutdown node before it removes the instance node, see JobShutdownHookPlugin.
+            // A restoration after a reconnection may still be writing the nodes of this instance, which are removed below. A replaced scheduler removes none of
+            // them, and the restorations are those of the scheduler which replaced it.
+            if (isCurrent()) {
+                setUpFacade.stopRestoration();
+            }
             jobScheduleController.shutdown(false);
             try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobConfig.getJobName())) {
                 // Tear down the registry center after the schedule controller is stopped.
@@ -681,6 +688,7 @@ public final class JobScheduler {
             // them again.
             setUpFacade.stopDependencyListeners();
             releaseDistributeOnceListeners();
+            setUpFacade.shutdownFinished();
         }
     }
     
@@ -693,7 +701,7 @@ public final class JobScheduler {
      * </p>
      */
     private void releaseResourcesOfRemoteShutdown() {
-        // This runs while the lock of the schedule controller is held, which shutdown() acquires while holding the lock of this object,
+        // This runs while the shutdown lock of the schedule controller is held, which shutdown() acquires while holding the lock of this object,
         // so it must not lock this object.
         if (shutdownStarted || shuttingDownAfterLastFire) {
             return;
@@ -703,10 +711,10 @@ public final class JobScheduler {
                 return;
             }
             // Unlike shutdown(), this does not remove the job from JobRegistry, as the scheduler is shut down without JobScheduler#shutdown(), for example by
-            // the JVM shutdown hook. So its running state is reset here, or it would stay set. A newer scheduler of the job keeps its own running state.
-            if (isCurrent()) {
-                JobRegistry.getInstance().setJobRunning(jobConfig.getJobName(), false);
-            }
+            // the JVM shutdown hook. The running state of the job is reset by its executions as they end, so it is not reset here while one of them is in progress.
+            // The running state is reset only once no execution of the job is in progress in this JVM, so a sharding item which is still executing and returns does not
+            // reset the running state of a job of the same name which has been registered meanwhile.
+            jobExecutor.prepareShutdown();
             setUpFacade.tearDown(isCurrent());
             jobExecutor.shutdown();
         }
@@ -722,7 +730,8 @@ public final class JobScheduler {
      * </p>
      *
      * <p>
-     * It waits for the running items at most {@code maxWaitMillis} of the job configuration, and then removes the data anyway.
+     * It waits for the running items, and for a restoration after a reconnection which is still running, at most {@code maxWaitMillis} of the job configuration,
+     * and then removes the data anyway.
      * The items of the other instances are only waited for if {@code monitorExecution} is enabled. A job may call this method from its own execution,
      * the item of the calling thread is not waited for.
      * If there are other instances, it also waits for them to shut down. An instance which is slow to do so may still write the data of the job after it is removed.
@@ -780,10 +789,12 @@ public final class JobScheduler {
     private void waitForRunningItemsFinished() {
         ExecutionService executionService = new ExecutionService(regCenter, jobConfig.getJobName());
         BoundedWaitGuard waitGuard = BoundedWaitGuard.start(jobConfig.getMaxWaitMillis());
-        // The items of this instance are tracked in memory, their running nodes cannot be removed once shutdown() has interrupted them.
-        while (jobExecutor.isProcessingItems(removingThreads) || hasRunningItemsOfOtherInstances(executionService)) {
+        // The items of this instance are tracked in memory, their running nodes cannot be removed once shutdown() has interrupted them. A restoration which shutdown()
+        // has not waited for may still write the nodes of this instance, which would create the job again if its data were removed before that.
+        while (jobExecutor.isProcessingItems(removingThreads) || setUpFacade.isRestoring() || hasRunningItemsOfOtherInstances(executionService)) {
             if (waitGuard.shouldGiveUp()) {
-                log.warn("Stop waiting for the running items of job '{}' to finish, remove it anyway. The max wait is {} ms.", jobConfig.getJobName(), jobConfig.getMaxWaitMillis());
+                log.warn("Stop waiting for job '{}' to finish its running items and restorations, remove it anyway. The max wait is {} ms.",
+                        jobConfig.getJobName(), jobConfig.getMaxWaitMillis());
                 return;
             }
             BlockUtils.waitingShortTime();
