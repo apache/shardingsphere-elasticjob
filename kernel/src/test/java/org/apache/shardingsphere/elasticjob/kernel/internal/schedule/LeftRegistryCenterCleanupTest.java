@@ -37,7 +37,9 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
@@ -143,6 +145,21 @@ class LeftRegistryCenterCleanupTest {
         createCleanup(Collections.singletonList(0)).run();
         assertThat(left.getDirectly(path), is("2"));
         assertRemoved();
+    }
+    
+    @Test
+    void assertOwnGracefulShutdownNodeIsRemovedWhenSchedulerOfSameDataRegistersAfterItIsWritten() {
+        String path = "/" + jobName + "/graceful-shutdown/" + jobInstanceId;
+        MemoryRegistryCenter sameData = createRegistryCenter("left_" + jobName);
+        doAnswer(invocation -> {
+            Object result = invocation.callRealMethod();
+            JobRegistry.getInstance().registerRegistryCenter(jobName, sameData);
+            JobRegistry.getInstance().registerJob(jobName, mock(JobScheduleController.class));
+            return result;
+        }).when(left).compareAndSet(eq(path), any(), anyString(), anyBoolean());
+        createCleanup(Collections.singletonList(0)).run();
+        assertFalse(sameData.isExisted(path));
+        sameData.close();
     }
     
     private LeftRegistryCenterCleanup createCleanup() {
