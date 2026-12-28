@@ -127,9 +127,19 @@ public final class LeaderService {
      * @param jobInstanceId job instance ID
      */
     public void removeLeaderOfInstance(final String jobInstanceId) {
-        if (jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(LeaderNode.INSTANCE))) {
+        if (isLeaderInstance(jobInstanceId)) {
             removeLeader();
         }
+    }
+    
+    /**
+     * Judge whether the job instance is the leader, as the registry center holds it, not the cache.
+     *
+     * @param jobInstanceId job instance ID
+     * @return whether the job instance is the leader
+     */
+    public boolean isLeaderInstance(final String jobInstanceId) {
+        return jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(LeaderNode.INSTANCE));
     }
     
     /**

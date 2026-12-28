@@ -124,6 +124,16 @@ public final class InstanceService {
     }
     
     /**
+     * Judge whether the instance node of a job instance is existed.
+     *
+     * @param jobInstanceId job instance ID
+     * @return instance node is existed or not
+     */
+    public boolean isInstanceExisted(final String jobInstanceId) {
+        return jobNodeStorage.isJobNodeExisted(instanceNode.getInstancePath(jobInstanceId));
+    }
+    
+    /**
      * Persist the graceful shutdown of the local instance, with the sharding items it is still executing.
      *
      * <p>
@@ -135,11 +145,21 @@ public final class InstanceService {
      * @param executingItems sharding items which are still executed by the local instance
      */
     public void persistGracefulShutdown(final Collection<Integer> executingItems) {
+        persistGracefulShutdown(instanceNode.getLocalInstanceId(), executingItems);
+    }
+    
+    /**
+     * Persist the graceful shutdown of a job instance, also after the job registry has no job instance of the job any more.
+     *
+     * @param jobInstanceId job instance ID
+     * @param executingItems sharding items which are still executed by the instance
+     */
+    public void persistGracefulShutdown(final String jobInstanceId, final Collection<Integer> executingItems) {
         if (!jobNodeStorage.isJobRootNodeExisted()) {
             return;
         }
         String data = executingItems.stream().map(String::valueOf).collect(Collectors.joining(","));
-        jobNodeStorage.fillEphemeralJobNode(gracefulShutdownNode.getNodePath(instanceNode.getLocalInstanceId()), data);
+        jobNodeStorage.fillEphemeralJobNode(gracefulShutdownNode.getNodePath(jobInstanceId), data);
     }
     
     /**

@@ -90,8 +90,6 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     
     @Override
     public void onStateChanged(final CoordinatorRegistryCenter registryCenter, final State newState) {
-        // What was missed happened before this.
-        deliverMissedStates();
         if (JobRegistry.getInstance().isShutdown(jobName)) {
             return;
         }
@@ -100,57 +98,61 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         if (null == jobScheduleController) {
             return;
         }
+        List<Runnable> followUps = new ArrayList<>(1);
+        synchronized (restorations.getStateLock()) {
+            if (isStale()) {
+                restorations.recordMissed(generation, newState);
+                return;
+            }
+            // What was missed happened before this, so it is applied first, in the same step, so that nothing which is reported meanwhile gets in between.
+            restorations.takeMissed().forEach(each -> followUps.add(apply(registryCenter, jobScheduleController, each)));
+            followUps.add(apply(registryCenter, jobScheduleController, newState));
+        }
+        followUps.forEach(Runnable::run);
+    }
+    
+    // Record the state, under the state lock which the caller holds, and return what is left to do without it.
+    private Runnable apply(final CoordinatorRegistryCenter registryCenter, final JobScheduleController jobScheduleController, final State newState) {
         if (State.UNAVAILABLE == newState) {
-            synchronized (restorations.getStateLock()) {
-                if (isStale()) {
-                    restorations.recordMissed(generation, () -> onStateChanged(registryCenter, newState));
-                    return;
-                }
-                restorations.addConnectionLoss();
-                JobRegistry.getInstance().markRegistryCenterUnavailable(jobName);
-            }
-            pauseOutsideJobLock();
-        } else if (State.LOST == newState) {
-            synchronized (restorations.getStateLock()) {
-                if (isStale()) {
-                    restorations.recordMissed(generation, () -> onStateChanged(registryCenter, newState));
-                    return;
-                }
-                restorations.addConnectionLoss();
-                JobRegistry.getInstance().markRegistryCenterSessionLost(jobName);
-                // The sharding items executing on this instance are interrupted, as others may take them over now that the registry center session is lost. It is done
-                // under the state lock, so that a listener which has been moved meanwhile does not interrupt what runs with the other registry center.
-                jobScheduleController.interruptRunningItems();
-            }
-            pauseOutsideJobLock();
-        } else if (State.RECONNECTED == newState) {
-            long lossesBefore;
-            Runnable restorationEnd;
-            synchronized (restorations.getStateLock()) {
-                if (isStale()) {
-                    restorations.recordMissed(generation, () -> onStateChanged(registryCenter, newState));
-                    return;
-                }
-                lossesBefore = restorations.getConnectionLosses();
-                // The connection is available from now on, while a run which waits for the reconnection goes on only once the job is restored.
-                restorationEnd = JobRegistry.getInstance().beginRegistryCenterRestoration(jobName);
-            }
-            Consumer<Restoration> restoration = each -> {
-                try {
-                    restore(jobScheduleController, lossesBefore, each, restorationEnd);
-                } finally {
-                    restorationEnd.run();
-                }
+            restorations.addConnectionLoss();
+            JobRegistry.getInstance().markRegistryCenterUnavailable(jobName);
+            return this::pauseOutsideJobLock;
+        }
+        if (State.LOST == newState) {
+            restorations.addConnectionLoss();
+            JobRegistry.getInstance().markRegistryCenterSessionLost(jobName);
+            // The sharding items executing on this instance are interrupted, as others may take them over now that the registry center session is lost. It is done
+            // under the state lock, so that a listener which has been moved meanwhile does not interrupt what runs with the other registry center.
+            jobScheduleController.interruptRunningItems();
+            return this::pauseOutsideJobLock;
+        }
+        if (State.RECONNECTED != newState) {
+            return () -> {
             };
-            // A registry center reports its states on a thread of its own, and its calls can block for as long as it is unreachable, so the restoration runs
-            // on another thread there. Otherwise the next loss of the connection, of this job and of the others, would be reported only after it.
-            if (registryCenter.isReportingConnectionStatesOnCurrentThread()) {
-                restoreInBackground(restoration, restorationEnd);
-            } else {
-                // The thread which reports the state here is calling the registry center, and the job is to be restored when that call returns. If the job lock is held,
-                // it is restored once the lock is released, see JobRegistry#deliverWhenJobLockReleased.
-                JobRegistry.getInstance().deliverWhenJobLockReleased(jobName, () -> restoreOnReportingThread(restoration));
+        }
+        long lossesBefore = restorations.getConnectionLosses();
+        // The connection is available from now on, while a run which waits for the reconnection goes on only once the job is restored.
+        Runnable restorationEnd = JobRegistry.getInstance().beginRegistryCenterRestoration(jobName);
+        return () -> startRestoration(registryCenter, jobScheduleController, lossesBefore, restorationEnd);
+    }
+    
+    private void startRestoration(final CoordinatorRegistryCenter registryCenter, final JobScheduleController jobScheduleController, final long lossesBefore,
+                                  final Runnable restorationEnd) {
+        Consumer<Restoration> restoration = each -> {
+            try {
+                restore(jobScheduleController, lossesBefore, each, restorationEnd);
+            } finally {
+                restorationEnd.run();
             }
+        };
+        // A registry center reports its states on a thread of its own, and its calls can block for as long as it is unreachable, so the restoration runs
+        // on another thread there. Otherwise the next loss of the connection, of this job and of the others, would be reported only after it.
+        if (registryCenter.isReportingConnectionStatesOnCurrentThread()) {
+            restoreInBackground(restoration, restorationEnd);
+        } else {
+            // The thread which reports the state here is calling the registry center, and the job is to be restored when that call returns. If the job lock is held,
+            // it is restored once the lock is released, see JobRegistry#deliverWhenJobLockReleased.
+            JobRegistry.getInstance().deliverWhenJobLockReleased(jobName, () -> restoreOnReportingThread(restoration));
         }
     }
     
@@ -350,11 +352,17 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
      * Deliver the connection states which this registry center reported while another listener was about to take the place of the registered one, and failed to.
      */
     void deliverMissedStates() {
-        List<Runnable> missed;
-        synchronized (restorations.getStateLock()) {
-            missed = restorations.takeMissed();
+        JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
+        if (null == jobScheduleController) {
+            return;
         }
-        missed.forEach(Runnable::run);
+        List<Runnable> followUps = new ArrayList<>(1);
+        synchronized (restorations.getStateLock()) {
+            if (!isStale()) {
+                restorations.takeMissed().forEach(each -> followUps.add(apply(regCenter, jobScheduleController, each)));
+            }
+        }
+        followUps.forEach(Runnable::run);
     }
     
     // The caller holds the state lock.
@@ -439,7 +447,7 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
             if (isStale()) {
                 // A restoration which was in flight is run again if this listener stays, unless what was reported since says more.
                 if (!restorations.hasMissed()) {
-                    restorations.recordMissed(generation, () -> onStateChanged(regCenter, State.RECONNECTED));
+                    restorations.recordMissed(generation, State.RECONNECTED);
                 }
                 return null;
             }

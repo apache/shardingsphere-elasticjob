@@ -132,9 +132,19 @@ public final class ShardingService {
      * @param cron CRON expression whose last fire is executed
      */
     public void setFinishedFlag(final String cron) {
+        setFinishedFlag(JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId(), cron);
+    }
+    
+    /**
+     * Set the finished flag of a job instance, also after the job registry has no job instance of the job any more.
+     *
+     * @param jobInstanceId job instance ID
+     * @param cron CRON expression whose last fire has been executed
+     */
+    public void setFinishedFlag(final String jobInstanceId, final String cron) {
         // Do not create the job again if it has been removed.
         if (jobNodeStorage.isJobRootNodeExisted()) {
-            jobNodeStorage.fillJobNode(ShardingNode.getFinishedNode(JobRegistry.getInstance().getJobInstance(jobName).getJobInstanceId()), cron);
+            jobNodeStorage.fillJobNode(ShardingNode.getFinishedNode(jobInstanceId), cron);
         }
     }
     

@@ -19,6 +19,8 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.listener;
 
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 
+import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -52,7 +54,7 @@ public final class ReconnectionRestorations {
     // Guarded by the state lock: the generation which is being replaced, null otherwise, and what its listener has reported meanwhile.
     private Object replacedGeneration;
     
-    private final List<Runnable> missedDeliveries = new ArrayList<>();
+    private final List<State> missedStates = new ArrayList<>();
     
     // Guarded by the state lock: the restorations which are running or wait for their turn.
     private final List<Restoration> restorations = new ArrayList<>();
@@ -89,7 +91,7 @@ public final class ReconnectionRestorations {
     }
     
     void newListenerGeneration() {
-        missedDeliveries.clear();
+        missedStates.clear();
         listenerGeneration = new Object();
     }
     
@@ -106,7 +108,7 @@ public final class ReconnectionRestorations {
         return registered -> {
             replacedGeneration = null;
             if (registered) {
-                missedDeliveries.clear();
+                missedStates.clear();
                 return;
             }
             listenerGeneration = generationBefore;
@@ -115,22 +117,22 @@ public final class ReconnectionRestorations {
     }
     
     // Keep what a listener reports while another one is about to take its place.
-    void recordMissed(final Object generation, final Runnable delivery) {
+    void recordMissed(final Object generation, final State state) {
         if (generation == replacedGeneration) {
-            missedDeliveries.add(delivery);
+            missedStates.add(state);
         }
     }
     
     boolean hasMissed() {
-        return !missedDeliveries.isEmpty();
+        return !missedStates.isEmpty();
     }
     
-    List<Runnable> takeMissed() {
-        if (null != replacedGeneration || missedDeliveries.isEmpty()) {
+    List<State> takeMissed() {
+        if (null != replacedGeneration || missedStates.isEmpty()) {
             return Collections.emptyList();
         }
-        List<Runnable> result = new ArrayList<>(missedDeliveries);
-        missedDeliveries.clear();
+        List<State> result = new ArrayList<>(missedStates);
+        missedStates.clear();
         return result;
     }
     

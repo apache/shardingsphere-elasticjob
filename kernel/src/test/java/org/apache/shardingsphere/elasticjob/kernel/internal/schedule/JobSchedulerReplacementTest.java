@@ -711,9 +711,10 @@ class JobSchedulerReplacementTest {
         assertTrue(center.isExisted("/" + jobName + "/leader/election/instance"));
     }
     
+    // A registry center which the job has left is cleaned up on a thread of its own.
     private void assertNoInstanceAndLeader(final MemoryRegistryCenter center, final String jobName) {
-        assertTrue(center.getChildrenKeys("/" + jobName + "/instances").isEmpty());
-        assertFalse(center.isExisted("/" + jobName + "/leader/election/instance"));
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS)
+                .until(() -> center.getChildrenKeys("/" + jobName + "/instances").isEmpty() && !center.isExisted("/" + jobName + "/leader/election/instance"));
     }
     
     @Test

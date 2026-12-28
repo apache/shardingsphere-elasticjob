@@ -1300,4 +1300,24 @@ class RegistryCenterConnectionStateListenerTest {
         verify(instanceService).persistOnline();
         verify(jobScheduleController).resumeJob();
     }
+    
+    // A newer state is reported while the ones which were kept are being delivered.
+    @Test
+    void assertStateReportedWhileKeptStatesAreDeliveredIsAppliedAfterThem() {
+        registerJobWithConfiguration();
+        assertThrows(IllegalStateException.class, () -> regCenterConnectionStateListener.replaceRegisteredListener(() -> {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.LOST);
+            throw new IllegalStateException("The listener cannot be added.");
+        }));
+        AtomicBoolean reported = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (reported.compareAndSet(false, true)) {
+                regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            }
+            return null;
+        }).when(jobScheduleController).pauseJob();
+        regCenterConnectionStateListener.deliverMissedStates();
+        assertTrue(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
+    }
 }
