@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 
 import com.google.common.base.CharMatcher;
 import com.google.common.base.Splitter;
+import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -58,6 +59,10 @@ public final class JobInstance {
     
     private static volatile String localInstanceSuffix;
     
+    // Tells the registrations of this JVM apart, which have the same job instance ID. It is not a property of the job instance, so it is not marshalled.
+    @Getter(AccessLevel.NONE)
+    private final transient String registration = UUID.randomUUID().toString();
+    
     private String jobInstanceId;
     
     private String labels;
@@ -80,6 +85,15 @@ public final class JobInstance {
     
     public JobInstance(final String jobInstanceId, final String labels) {
         this(jobInstanceId, labels, IpUtils.getIp());
+    }
+    
+    /**
+     * Get the ID which tells this object apart from the other job instances of this JVM.
+     *
+     * @return registration ID
+     */
+    public String registrationId() {
+        return registration;
     }
     
     /**

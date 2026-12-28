@@ -37,7 +37,6 @@ import org.quartz.TriggerBuilder;
 import org.quartz.TriggerKey;
 import org.quartz.impl.matchers.GroupMatcher;
 
-import java.util.function.BiConsumer;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
@@ -95,17 +94,6 @@ public final class JobScheduleController {
     private volatile JobRegistry.StartUpState replacedStartUpState;
     
     // Replays the registry state which the listeners of this scheduler may have missed while they were removed, once they are started again.
-    private Runnable leaderReasserter = () -> {
-    };
-    
-    // Held while the nodes of this scheduler are written again, and taken by a shutdown before it writes or removes them.
-    private final Lock registrationLock = new ReentrantLock();
-    
-    private volatile boolean reassertionStopped;
-    
-    private BiConsumer<Boolean, Boolean> registrationReasserter = (writeInstanceNode, removeGracefulShutdownNode) -> {
-    };
-    
     private volatile Runnable listenersStateReplayer = () -> {
     };
     
@@ -155,41 +143,6 @@ public final class JobScheduleController {
      */
     public void startListeners() {
         listenersStarter.run();
-    }
-    
-    void setRegistrationReasserter(final BiConsumer<Boolean, Boolean> registrationReasserter, final Runnable leaderReasserter) {
-        this.registrationReasserter = registrationReasserter;
-        this.leaderReasserter = leaderReasserter;
-    }
-    
-    // Write the nodes of this scheduler again, unless it is being shut down. The election is not waited for by a shutdown, as it waits for other instances.
-    void reassertRegistration(final boolean writeInstanceNode, final boolean removeGracefulShutdownNode) {
-        registrationLock.lock();
-        try {
-            if (reassertionStopped || isShutdownStarted()) {
-                return;
-            }
-            registrationReasserter.accept(writeInstanceNode, removeGracefulShutdownNode);
-        } finally {
-            registrationLock.unlock();
-        }
-        if (!reassertionStopped && !isShutdownStarted()) {
-            leaderReasserter.run();
-        }
-    }
-    
-    // Called before the nodes of this scheduler are written or removed by a shutdown, without the job lock and the lock of this object. It waits for a rewriting
-    // which is in progress, after which there is none. The rewriting takes none of those locks, so it cannot wait for the caller.
-    void stopReassertingRegistration() {
-        if (reassertionStopped) {
-            return;
-        }
-        registrationLock.lock();
-        try {
-            reassertionStopped = true;
-        } finally {
-            registrationLock.unlock();
-        }
     }
     
     void setStateReplayer(final Runnable listenersStateReplayer) {
@@ -623,7 +576,6 @@ public final class JobScheduleController {
         synchronized (this) {
             shutdownStarted = true;
         }
-        stopReassertingRegistration();
         shutdownLock.lock();
         try {
             if (!scheduler.isShutdown()) {

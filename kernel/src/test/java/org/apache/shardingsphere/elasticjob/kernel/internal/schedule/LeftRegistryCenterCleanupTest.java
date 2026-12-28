@@ -26,11 +26,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -89,7 +92,7 @@ class LeftRegistryCenterCleanupTest {
     @Test
     void assertTriedAgainWhenRemovalDoesNothing() {
         AtomicInteger removals = new AtomicInteger();
-        doAnswer(invocation -> 1 == removals.incrementAndGet() ? null : invocation.callRealMethod()).when(left).remove(instancePath);
+        doAnswer(invocation -> 1 == removals.incrementAndGet() ? false : invocation.callRealMethod()).when(left).removeIfEquals(instancePath, "");
         createCleanup().run();
         assertRemoved();
     }
@@ -125,51 +128,30 @@ class LeftRegistryCenterCleanupTest {
         assertFalse(left.isExisted("/" + jobName));
     }
     
-    // A scheduler which registers while the nodes are removed may use the same data.
     @Test
-    void assertSchedulerRegisteredDuringRemovalWritesItsNodesAgain() {
-        JobScheduleController newer = mock(JobScheduleController.class);
-        registerDuringRemoval(newer);
-        AtomicBoolean removingWhileRepaired = new AtomicBoolean();
-        doAnswer(invocation -> {
-            removingWhileRepaired.set(LeftRegistryCenterCleanup.isRemovingNodesOfOtherThan(jobName, newer));
-            return null;
-        }).when(newer).reassertRegistration(true, false);
-        createCleanup().run();
-        verify(newer).reassertRegistration(true, false);
-        assertTrue(removingWhileRepaired.get());
-        assertFalse(LeftRegistryCenterCleanup.isRemovingNodesOfOtherThan(jobName, newer));
+    void assertItemsFoundLaterAreAddedToGracefulShutdownNodeOfEarlierRound() {
+        String path = "/" + jobName + "/graceful-shutdown/" + jobInstanceId;
+        left.persistEphemeral(path, "0,");
+        createCleanup(Arrays.asList(0, 1)).run();
+        assertThat(left.getDirectly(path), is("0,1,"));
     }
     
     @Test
-    void assertStartsOverWhenSchedulerIsReplacedWhileItWritesItsNodesAgain() {
-        JobScheduleController newer = mock(JobScheduleController.class);
-        JobScheduleController newest = mock(JobScheduleController.class);
-        registerDuringRemoval(newer);
-        doAnswer(invocation -> {
-            JobRegistry.getInstance().registerJob(jobName, newest);
-            return null;
-        }).when(newer).reassertRegistration(true, false);
-        createCleanup().run();
-        verify(newest).reassertRegistration(true, false);
-    }
-    
-    private void registerDuringRemoval(final JobScheduleController scheduler) {
-        AtomicInteger removals = new AtomicInteger();
-        doAnswer(invocation -> {
-            if (1 == removals.incrementAndGet()) {
-                // It uses the data through another object.
-                MemoryRegistryCenter sameData = createRegistryCenter("left_" + jobName);
-                JobRegistry.getInstance().registerRegistryCenter(jobName, sameData);
-                JobRegistry.getInstance().registerJob(jobName, scheduler);
-            }
-            return invocation.callRealMethod();
-        }).when(left).remove(instancePath);
+    void assertGracefulShutdownNodeOfSchedulerIsNotReplaced() {
+        String path = "/" + jobName + "/graceful-shutdown/" + jobInstanceId;
+        left.persistEphemeral(path, "2");
+        createCleanup(Collections.singletonList(0)).run();
+        assertThat(left.getDirectly(path), is("2"));
+        assertRemoved();
     }
     
     private LeftRegistryCenterCleanup createCleanup() {
+        return createCleanup(Collections.emptyList());
+    }
+    
+    private LeftRegistryCenterCleanup createCleanup(final Collection<Integer> processingItems) {
         return new LeftRegistryCenterCleanup(jobName, left, executor, each -> {
-        }, Collections.emptyList());
+        }, processingItems);
     }
     
     private void assertRemoved() {

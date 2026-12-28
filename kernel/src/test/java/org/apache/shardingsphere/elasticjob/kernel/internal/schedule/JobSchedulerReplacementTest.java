@@ -66,6 +66,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -593,7 +594,7 @@ class JobSchedulerReplacementTest {
         final JobScheduler newScheduler = new JobScheduler(newCenter, mock(FooJob.class), jobConfig);
         assertTrue(interrupted.await(10L, TimeUnit.SECONDS));
         // The other instances are told which items were still being processed, before the instance is removed.
-        verify(oldCenter, timeout(10000L)).persistEphemeral(eq("/" + jobName + "/graceful-shutdown/" + new JobInstance().getJobInstanceId()), anyString());
+        verify(oldCenter, timeout(10000L)).compareAndSet(eq("/" + jobName + "/graceful-shutdown/" + new JobInstance().getJobInstanceId()), isNull(), eq("0,"), eq(true));
         assertNoInstanceAndLeader(regCenter, jobName);
         assertInstanceAndLeader(newCenter, jobName);
         newScheduler.shutdown();

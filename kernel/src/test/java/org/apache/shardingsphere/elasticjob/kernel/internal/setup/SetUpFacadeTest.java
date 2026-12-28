@@ -333,31 +333,4 @@ class SetUpFacadeTest {
         assertThrows(IllegalStateException.class, () -> setUpFacade.registerStartUpInfo(true));
         verify(reconcileService).stopAsync();
     }
-    
-    @Test
-    void assertRewriteRegistration() {
-        setUpFacade.rewriteRegistration(true, true);
-        verify(instanceService).persistOnline();
-        verify(instanceService).removeGracefulShutdownNode();
-    }
-    
-    @Test
-    void assertRewriteRegistrationKeepsNodesWhichWereNotRemoved() {
-        setUpFacade.rewriteRegistration(false, false);
-        verify(instanceService, never()).persistOnline();
-        verify(instanceService, never()).removeGracefulShutdownNode();
-    }
-    
-    @Test
-    void assertElectLeaderIfAbsent() {
-        setUpFacade.electLeaderIfAbsent();
-        verify(leaderService).electLeader();
-    }
-    
-    @Test
-    void assertElectLeaderIfAbsentKeepsLeader() {
-        when(leaderService.hasLeader()).thenReturn(true);
-        setUpFacade.electLeaderIfAbsent();
-        verify(leaderService, never()).electLeader();
-    }
 }

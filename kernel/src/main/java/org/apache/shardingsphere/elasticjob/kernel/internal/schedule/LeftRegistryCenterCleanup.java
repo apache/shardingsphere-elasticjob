@@ -19,8 +19,9 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
-import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
-import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderNode;
+import org.apache.shardingsphere.elasticjob.kernel.internal.instance.GracefulShutdownNode;
+import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
@@ -31,9 +32,9 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 /**
  * Cleanup of a registry center object which a scheduler has used and the job does not use any more.
@@ -43,16 +44,13 @@ import java.util.function.Consumer;
  * job is starting, and it is idempotent: it is tried again until it has either removed everything or found that the job still uses the data.</p>
  *
  * <p>The job lock is never held while a registry center is called, apart from releasing the cache of the left one, as such a call can block for as long as the
- * registry center is unreachable, and nothing of the job could be shut down then. So a scheduler may register while the nodes are removed, and use the same data,
- * which cannot be excluded beforehand. If it does, and its instance node may have been removed, it writes the node again, mutually exclusive with its shutdown.
- * A scheduler whose data is apart from the left one is not written to. Until it is known to be apart, a removal of its instance node is not yet taken as a request
- * to shut down, see {@link #isRemovingNodesOfOtherThan(String, JobScheduleController)}, but checked again later.</p>
+ * registry center is unreachable, and nothing of the job could be shut down then. So a scheduler which uses the same data may register at any time. It is not to
+ * lose what it writes, so only what is known to be left is removed, and only conditionally: a node is read first, it is checked then that no scheduler has
+ * registered, and it is removed only if it still holds what has been read. Every scheduler writes an instance node with a value of its own, and the graceful
+ * shutdown node which is written here differs from the ones which schedulers write.</p>
  */
 @Slf4j
 public final class LeftRegistryCenterCleanup implements Runnable {
-    
-    // The cleanups which are removing nodes, each with the scheduler which was registered when it started to.
-    private static final Set<LeftRegistryCenterCleanup> REMOVING = ConcurrentHashMap.newKeySet();
     
     private static final long FIRST_RETRY_MILLISECONDS = 500L;
     
@@ -70,17 +68,6 @@ public final class LeftRegistryCenterCleanup implements Runnable {
     private final Consumer<String> finishedFlagWriter;
     
     private final Collection<Integer> processingItems;
-    
-    // Whether nodes may have been removed, and the scheduler which was registered before the first one was, null if none. Only the thread of the cleanup writes them.
-    private volatile boolean removalStarted;
-    
-    private volatile JobScheduleController registeredBeforeRemoval;
-    
-    // The latest scheduler which has been found to use data apart from the left one.
-    private volatile JobScheduleController apartScheduler;
-    
-    // Whether an instance node has been removed while a scheduler which had registered since the removal started might have written it.
-    private boolean instanceNodeOfNewerSchedulerRemoved;
     
     LeftRegistryCenterCleanup(final String jobName, final CoordinatorRegistryCenter left, final ElasticJobExecutor executor, final Consumer<String> finishedFlagWriter,
                               final Collection<Integer> processingItems) {
@@ -104,7 +91,6 @@ public final class LeftRegistryCenterCleanup implements Runnable {
         while (!tryCleanUp()) {
             if (System.nanoTime() - startedAt > GIVE_UP_NANOSECONDS) {
                 log.warn("Give up removing what has been left of job '{}' in a registry center which it does not use any more.", jobName);
-                REMOVING.remove(this);
                 return;
             }
             try {
@@ -117,40 +103,15 @@ public final class LeftRegistryCenterCleanup implements Runnable {
         }
     }
     
-    /**
-     * Judge whether the nodes of the job are being removed by a cleanup which started before a scheduler registered, and which has not found that scheduler to use
-     * data apart from the one it removes. The removal of the instance node of that scheduler may not be a request to shut it down then.
-     *
-     * @param jobName job name
-     * @param scheduler scheduler
-     * @return whether the nodes of the job are being removed by such a cleanup
-     */
-    public static boolean isRemovingNodesOfOtherThan(final String jobName, final JobScheduleController scheduler) {
-        return REMOVING.stream().anyMatch(each -> each.jobName.equals(jobName) && each.registeredBeforeRemoval != scheduler && each.apartScheduler != scheduler);
-    }
-    
-    // Whether nothing is left to do. A scheduler which has registered while nodes were removed is repaired in any case, also when the removal has failed.
     private boolean tryCleanUp() {
-        boolean result = false;
         try {
-            result = cleanUp();
+            return cleanUp();
             // CHECKSTYLE:OFF
         } catch (final RuntimeException ex) {
             // CHECKSTYLE:ON
             log.warn("Failed to remove what has been left of job '{}' in a registry center which it does not use any more, try again.", jobName, ex);
-        }
-        try {
-            if (!repairSchedulerRegisteredSinceRemoval()) {
-                return false;
-            }
-            // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
-            // CHECKSTYLE:ON
-            log.warn("Failed to write the nodes of job '{}' again, try again.", jobName, ex);
             return false;
         }
-        REMOVING.remove(this);
-        return result;
     }
     
     // Whether nothing is left to do.
@@ -173,10 +134,11 @@ public final class LeftRegistryCenterCleanup implements Runnable {
                 return false;
             }
             if (Store.SHARED == store) {
+                // An earlier round may have written it, before it was known that the data is shared.
+                removeGracefulShutdownNode();
                 evictLeftCacheData();
                 return true;
             }
-            apartScheduler = registered;
         }
         if (!isAnswering(left) || !release(registered, used)) {
             return false;
@@ -207,41 +169,65 @@ public final class LeftRegistryCenterCleanup implements Runnable {
             processingItems.addAll(executor.takeProcessingItemsOfLeftRegistryCenters(apart::contains));
             executor.shutdownExecutionsOfLeftRegistryCenters(apart::contains);
         }
-        if (!removalStarted) {
-            registeredBeforeRemoval = registered;
-            removalStarted = true;
-        }
-        REMOVING.add(this);
         String jobInstanceId = new JobInstance().getJobInstanceId();
-        InstanceService instanceService = new InstanceService(left, jobName);
         // Nothing is written to a job whose configuration has been removed, so that the job is not created again.
         if (left.isExisted(new JobNodePath(jobName).getConfigNodePath())) {
             finishedFlagWriter.accept(jobInstanceId);
-            if (!processingItems.isEmpty()) {
-                instanceService.persistGracefulShutdown(jobInstanceId, processingItems);
+            if (!processingItems.isEmpty() && !writeGracefulShutdownNode(registered, jobInstanceId)) {
+                return false;
             }
         }
-        LeaderService leaderService = new LeaderService(left, jobName);
-        leaderService.removeLeaderOfInstance(jobInstanceId);
-        removeInstanceNode(instanceService, jobInstanceId);
-        // The calls of an unreachable registry center may do nothing without failing, and then its job is not found either.
-        return !leaderService.isLeaderInstance(jobInstanceId) && !instanceService.isInstanceExisted(jobInstanceId) && isAnswering(left);
+        // The leader is removed only while no scheduler writes to the left data: its instance node is gone.
+        return removeNode(registered, new JobNodePath(jobName).getFullPath(new InstanceNode(jobName).getInstancePath(jobInstanceId)), null)
+                && removeNode(registered, new JobNodePath(jobName).getFullPath(LeaderNode.INSTANCE), jobInstanceId) && isAnswering(left);
     }
     
-    // Only a node which is there is removed, so that a scheduler is not written a node again which someone else has removed to shut it down.
-    private void removeInstanceNode(final InstanceService instanceService, final String jobInstanceId) {
-        if (!instanceService.isInstanceExisted(jobInstanceId)) {
-            return;
+    // A scheduler which registers writes its instance node first, so it is seen here if the value read is one of its values. Returns whether the node is gone, or
+    // holds another value than the expected one.
+    private boolean removeNode(final JobScheduleController registered, final String path, final String expected) {
+        String value = left.getDirectly(path);
+        if (null == value || null != expected && !expected.equals(value)) {
+            return true;
         }
-        try {
-            instanceService.removeInstance(jobInstanceId);
-        } finally {
-            // A scheduler which registers after this writes its node after the removal.
-            JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobName);
-            if (null != registered && registered != registeredBeforeRemoval) {
-                instanceNodeOfNewerSchedulerRemoved = true;
-            }
+        if (registered != JobRegistry.getInstance().getJobScheduleController(jobName)) {
+            return false;
         }
+        return left.removeIfEquals(path, value);
+    }
+    
+    // It never replaces one which a scheduler has written. A scheduler which registers removes it, and if one has registered before it was written, it is removed
+    // here. Returns whether no scheduler has registered and the items are listed.
+    private boolean writeGracefulShutdownNode(final JobScheduleController registered, final String jobInstanceId) {
+        String path = getGracefulShutdownPath(jobInstanceId);
+        String value = left.getDirectly(path);
+        // More items may have been found since an earlier round wrote it.
+        boolean written = null != value && !isWrittenByCleanup(value) || left.compareAndSet(path, value, getGracefulShutdownValue(), true);
+        if (registered != JobRegistry.getInstance().getJobScheduleController(jobName)) {
+            removeGracefulShutdownNode();
+            return false;
+        }
+        return written;
+    }
+    
+    private void removeGracefulShutdownNode() {
+        String path = getGracefulShutdownPath(new JobInstance().getJobInstanceId());
+        String value = left.getDirectly(path);
+        if (null != value && isWrittenByCleanup(value)) {
+            left.removeIfEquals(path, value);
+        }
+    }
+    
+    private String getGracefulShutdownPath(final String jobInstanceId) {
+        return new JobNodePath(jobName).getFullPath(new GracefulShutdownNode().getNodePath(jobInstanceId));
+    }
+    
+    private boolean isWrittenByCleanup(final String gracefulShutdownValue) {
+        return gracefulShutdownValue.endsWith(",");
+    }
+    
+    // The trailing delimiter, which readers ignore, tells it apart from the nodes which schedulers write.
+    private String getGracefulShutdownValue() {
+        return processingItems.stream().sorted().map(String::valueOf).collect(Collectors.joining(",", "", ","));
     }
     
     // The registry center objects of the executions of the job whose data is apart from the one which the job uses, including the left one.
@@ -256,58 +242,34 @@ public final class LeftRegistryCenterCleanup implements Runnable {
         return result;
     }
     
-    // A scheduler which registered after the removal started may use the same data, and then what it has written may have been removed. Returns whether no scheduler
-    // is left to repair.
-    private boolean repairSchedulerRegisteredSinceRemoval() {
-        if (!removalStarted) {
-            return true;
-        }
-        JobScheduleController registered;
-        CoordinatorRegistryCenter used;
-        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobName)) {
-            registered = JobRegistry.getInstance().getJobScheduleController(jobName);
-            if (null == registered || registered == registeredBeforeRemoval) {
-                return true;
-            }
-            if (registered.isStarting()) {
-                return false;
-            }
-            used = JobRegistry.getInstance().getRegCenter(jobName);
-        }
-        if (null == used) {
-            return true;
-        }
-        if (used != left) {
-            Store store = compare(used, left);
-            if (Store.UNKNOWN == store) {
-                return false;
-            }
-            if (Store.APART == store) {
-                apartScheduler = registered;
-                return true;
-            }
-        }
-        registered.reassertRegistration(instanceNodeOfNewerSchedulerRemoved, !processingItems.isEmpty());
-        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobName)) {
-            if (registered != JobRegistry.getInstance().getJobScheduleController(jobName)) {
-                return false;
-            }
-        }
-        instanceNodeOfNewerSchedulerRemoved = false;
-        return true;
+    private boolean isAnswering(final CoordinatorRegistryCenter registryCenter) {
+        return !findJobNames(registryCenter).isEmpty();
     }
     
-    // A registry center which holds a job lists none while it is unreachable or closed. Some answer then that any root exists, and fail no read.
-    private boolean isAnswering(final CoordinatorRegistryCenter registryCenter) {
-        return !registryCenter.getChildrenKeys("/").isEmpty();
+    // A registry center lists no job while it is unreachable or closed, but also when the only one it had has been removed. A write, which an unavailable registry
+    // center does not make, tells them apart: the node written is listed with the jobs, so the list is not empty when the registry center answers.
+    private Collection<String> findJobNames(final CoordinatorRegistryCenter registryCenter) {
+        Collection<String> result = registryCenter.getChildrenKeys("/");
+        if (!result.isEmpty()) {
+            return result;
+        }
+        String probe = "/elasticjob-probe-" + UUID.randomUUID();
+        if (!registryCenter.compareAndSet(probe, null, probe, true)) {
+            return result;
+        }
+        try {
+            return registryCenter.getChildrenKeys("/");
+        } finally {
+            registryCenter.remove(probe);
+        }
     }
     
     // Two registry center objects may read and write the same data, and then what is written through one of them belongs to the scheduler which uses the other. A node
     // which is written through one can be created through the other only if their data is apart, and creating it is one atomic step of the registry center, so a
     // stale read does not take shared data as apart. Nothing is decided while a registry center does not answer.
     private Store compare(final CoordinatorRegistryCenter used, final CoordinatorRegistryCenter other) {
-        // Nothing is decided while the other one lists no job, as it may be unreachable or closed. If it lists other jobs only, this one has been removed from it.
-        Collection<String> jobNames = other.getChildrenKeys("/");
+        // Nothing is decided while the other one does not answer. If it answers without listing the job, the job has been removed from it.
+        Collection<String> jobNames = findJobNames(other);
         if (!jobNames.contains(jobName)) {
             return jobNames.isEmpty() ? Store.UNKNOWN : Store.APART;
         }

@@ -157,30 +157,6 @@ public final class SetUpFacade {
         listenerManager.replayChanges();
     }
     
-    /**
-     * Write what this scheduler has registered again, after nodes which it uses may have been removed.
-     *
-     * @param writeInstanceNode whether the instance node may have been removed
-     * @param removeGracefulShutdownNode whether a graceful shutdown node may have been written for this job instance, which is removed then
-     */
-    public void rewriteRegistration(final boolean writeInstanceNode, final boolean removeGracefulShutdownNode) {
-        if (writeInstanceNode) {
-            instanceService.persistOnline();
-        }
-        if (removeGracefulShutdownNode) {
-            instanceService.removeGracefulShutdownNode();
-        }
-    }
-    
-    /**
-     * Elect a leader if there is none, for a leader node which may have been removed although this scheduler uses it.
-     */
-    public void electLeaderIfAbsent() {
-        if (!leaderService.hasLeader()) {
-            leaderService.electLeader();
-        }
-    }
-    
     // The listener which was registered after a newer scheduler took the listeners over is removed. The listeners of the job are removed by the path, so the
     // listeners of the scheduler which is registered now are started again, as they are removed as well. Nothing is left when no scheduler is registered.
     // This runs under the job lock of the caller, and a failure is only logged, as the caller reports the takeover. Each step is tried on its own, so that a failing

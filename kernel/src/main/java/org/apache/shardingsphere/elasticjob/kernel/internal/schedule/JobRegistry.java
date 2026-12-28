@@ -555,11 +555,6 @@ public final class JobRegistry {
     void shutdown(final String jobName, final JobScheduleController expectedJobScheduleController, final Runnable beforeShutdown, final boolean shutdownController) {
         JobScheduleController jobScheduleController;
         CoordinatorRegistryCenter regCenter;
-        // The task before the shutdown removes the nodes of the scheduler, which must not be written again after that.
-        JobScheduleController stopped = null == expectedJobScheduleController ? schedulerMap.get(jobName) : expectedJobScheduleController;
-        if (null != stopped && schedulerMap.get(jobName) == stopped) {
-            stopped.stopReassertingRegistration();
-        }
         try (JobLock ignored = acquireJobLock(jobName)) {
             if (null != expectedJobScheduleController && schedulerMap.get(jobName) != expectedJobScheduleController) {
                 return;

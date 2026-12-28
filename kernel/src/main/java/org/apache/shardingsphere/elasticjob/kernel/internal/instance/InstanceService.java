@@ -70,7 +70,8 @@ public final class InstanceService {
         if (null == jobInstance) {
             return;
         }
-        jobNodeStorage.fillEphemeralJobNode(instanceNode.getInstancePath(jobInstance.getJobInstanceId()), YamlEngine.marshal(jobInstance));
+        // The comment, which readers ignore, gives each registration a value of its own, so that a removal of what another one has written does not remove it.
+        jobNodeStorage.fillEphemeralJobNode(instanceNode.getInstancePath(jobInstance.getJobInstanceId()), YamlEngine.marshal(jobInstance) + "# registration: " + jobInstance.registrationId() + "\n");
     }
     
     /**

@@ -189,7 +189,7 @@ class JobSchedulerRegistryCenterReplacementTest {
                 creation.get(30L, TimeUnit.SECONDS);
             }
             return invocation.callRealMethod();
-        }).when(oldCenter).isExisted(startsWith("/registered_during_cleanup_job/instances/"));
+        }).when(oldCenter).getDirectly(startsWith("/registered_during_cleanup_job/instances/"));
         new JobScheduler(oldCenter, job, jobConfig);
         new JobScheduler(createRegistryCenter(newServer, "new"), job, jobConfig);
         JobScheduler newScheduler = creation.get(60L, TimeUnit.SECONDS);
@@ -199,6 +199,35 @@ class JobSchedulerRegistryCenterReplacementTest {
         assertFalse(newScheduler.getJobScheduleController().isShutdownStarted());
         assertThat(sameData.getChildrenKeys("/registered_during_cleanup_job/instances").size(), is(1));
         assertTrue(sameData.isExisted("/registered_during_cleanup_job/leader/election/instance"));
+        newScheduler.shutdown();
+    }
+    
+    // The only job of the registry center is removed from it, so that it lists none, as one which does not answer.
+    @Test
+    @Timeout(120)
+    void assertExecutionIsInterruptedWhenOnlyJobIsRemovedFromOldRegistryCenter() throws InterruptedException {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch interrupted = new CountDownLatch(1);
+        SimpleJob longJob = shardingContext -> {
+            started.countDown();
+            try {
+                Thread.sleep(60000L);
+            } catch (final InterruptedException ex) {
+                interrupted.countDown();
+            }
+        };
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("only_removed_job", 1).cron("0 0 0 1 1 ? 2099").overwrite(true).build();
+        ZookeeperRegistryCenter oldCenter = createRegistryCenter(oldServer, "only");
+        JobScheduler oldScheduler = new JobScheduler(oldCenter, longJob, jobConfig);
+        oldScheduler.getJobScheduleController().scheduleJob(jobConfig);
+        oldScheduler.getJobScheduleController().triggerJob();
+        assertTrue(started.await(30L, TimeUnit.SECONDS));
+        // The listeners of the old scheduler react to the removal too, which is not what is tested here.
+        oldCenter.removeDataListeners("/only_removed_job");
+        oldCenter.remove("/only_removed_job");
+        JobScheduler newScheduler = new JobScheduler(createRegistryCenter(newServer, "new"), job, jobConfig);
+        assertTrue(interrupted.await(30L, TimeUnit.SECONDS));
+        assertTrue(oldCenter.getChildrenKeys("/").isEmpty());
         newScheduler.shutdown();
     }
     

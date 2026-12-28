@@ -145,6 +145,49 @@ class JobSchedulerEtcdRegistryCenterReplacementTest {
         }
     }
     
+    // The only job of the registry center is removed from it, so that it lists none, as one which does not answer.
+    @Test
+    @Timeout(120)
+    void assertExecutionIsInterruptedWhenOnlyJobIsRemovedFromOldRegistryCenter() throws InterruptedException {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch interrupted = new CountDownLatch(1);
+        SimpleJob longJob = shardingContext -> {
+            started.countDown();
+            try {
+                Thread.sleep(60000L);
+            } catch (final InterruptedException ex) {
+                interrupted.countDown();
+            }
+        };
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("only_removed_job", 1).cron("0 0 0 1 1 ? 2099").overwrite(true).build();
+        // The provider does not separate namespaces, so another etcd is needed for data which is apart.
+        try (GenericContainer<?> otherContainer = createEtcd()) {
+            otherContainer.start();
+            EtcdRegistryCenter oldCenter = createRegistryCenter();
+            EtcdRegistryCenter newCenter = createRegistryCenter(otherContainer);
+            try {
+                // The other tests leave their jobs behind.
+                oldCenter.getChildrenKeys("/").forEach(each -> oldCenter.remove("/" + each));
+                JobScheduler oldScheduler = new JobScheduler(oldCenter, longJob, jobConfig);
+                oldScheduler.getJobScheduleController().scheduleJob(jobConfig);
+                oldScheduler.getJobScheduleController().triggerJob();
+                assertTrue(started.await(30L, TimeUnit.SECONDS));
+                // The listeners of the old scheduler react to the removal too, which is not what is tested here.
+                oldCenter.removeDataListeners("/only_removed_job");
+                oldCenter.remove("/only_removed_job");
+                SimpleJob job = shardingContext -> {
+                };
+                JobScheduler newScheduler = new JobScheduler(newCenter, job, jobConfig);
+                assertTrue(interrupted.await(30L, TimeUnit.SECONDS));
+                assertTrue(oldCenter.getChildrenKeys("/").isEmpty());
+                newScheduler.shutdown();
+            } finally {
+                oldCenter.close();
+                newCenter.close();
+            }
+        }
+    }
+    
     private static GenericContainer<?> createEtcd() {
         return new GenericContainer<>(DockerImageName.parse("quay.io/coreos/etcd:v3.5.18"))
                 .withExposedPorts(CLIENT_PORT)
