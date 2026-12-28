@@ -67,11 +67,23 @@ public final class InstanceService {
         if (null == jobInstance) {
             return;
         }
-        String localInstanceId = jobInstance.getJobInstanceId();
-        jobNodeStorage.fillEphemeralJobNode(instanceNode.getInstancePath(localInstanceId), YamlEngine.marshal(jobInstance));
-        // A graceful shutdown node is left by an earlier scheduler of the same job in this JVM, which is not shutting down any more. It is removed after the instance node
-        // is written, so that the other job instances, which are notified of the removal, find the job instance online again and do not take its sharding items over.
-        jobNodeStorage.removeJobNodeIfExisted(gracefulShutdownNode.getNodePath(localInstanceId));
+        jobNodeStorage.fillEphemeralJobNode(instanceNode.getInstancePath(jobInstance.getJobInstanceId()), YamlEngine.marshal(jobInstance));
+    }
+    
+    /**
+     * Remove the graceful shutdown node which an earlier scheduler of the same job in this JVM has left, which is not shutting down any more.
+     *
+     * <p>
+     * Call it only when a scheduler registers itself, after its instance node is written, so that the other job instances, which are notified of the removal, find the
+     * job instance online again and do not take its sharding items over. A restoration after a reconnection does not call it, as it may return after the job is shut down,
+     * and would then remove the node of that shutdown while its sharding items are still executing.
+     * </p>
+     */
+    public void removeGracefulShutdownNode() {
+        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+        if (null != jobInstance) {
+            jobNodeStorage.removeJobNodeIfExisted(gracefulShutdownNode.getNodePath(jobInstance.getJobInstanceId()));
+        }
     }
     
     /**
@@ -79,6 +91,15 @@ public final class InstanceService {
      */
     public void removeInstance() {
         jobNodeStorage.removeJobNodeIfExisted(instanceNode.getLocalInstancePath());
+    }
+    
+    /**
+     * Remove the instance node of a job instance, also after the job has been shut down, when the job registry has no job instance of it any more.
+     *
+     * @param jobInstanceId job instance ID
+     */
+    public void removeInstance(final String jobInstanceId) {
+        jobNodeStorage.removeJobNodeIfExisted(instanceNode.getInstancePath(jobInstanceId));
     }
     
     /**
@@ -126,6 +147,16 @@ public final class InstanceService {
      */
     public boolean isJobInstanceOnline(final String jobInstanceId) {
         return jobNodeStorage.isJobNodeExisted(instanceNode.getInstancePath(jobInstanceId));
+    }
+    
+    /**
+     * Judge whether the job instance is online, reading the registry center only if the cache of the job does not hold its instance node.
+     *
+     * @param jobInstanceId job instance ID
+     * @return whether the job instance is online
+     */
+    public boolean isJobInstanceOnlineAsCached(final String jobInstanceId) {
+        return null != jobNodeStorage.getJobNodeData(instanceNode.getInstancePath(jobInstanceId));
     }
     
     /**

@@ -19,8 +19,10 @@ package org.apache.shardingsphere.elasticjob.reg.zookeeper;
 
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
+import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import lombok.AccessLevel;
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.curator.framework.CuratorFramework;
 import org.apache.curator.framework.CuratorFrameworkFactory;
@@ -32,6 +34,7 @@ import org.apache.curator.framework.recipes.cache.ChildData;
 import org.apache.curator.framework.recipes.cache.CuratorCache;
 import org.apache.curator.framework.recipes.cache.CuratorCacheListener;
 import org.apache.curator.framework.recipes.leader.LeaderLatch;
+import org.apache.curator.framework.state.ConnectionState;
 import org.apache.curator.framework.state.ConnectionStateListener;
 import org.apache.curator.retry.ExponentialBackoffRetry;
 import org.apache.curator.utils.CloseableUtils;
@@ -63,6 +66,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -75,6 +80,13 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
      * Max attempts to write a node, a write is attempted again if another client has created or removed the node since it was checked.
      */
     private static final int MAX_WRITE_ATTEMPTS = 10;
+    
+    /**
+     * The part of the session timeout after which the session of an interrupted connection counts as lost. The client finds its connection interrupted once it has not
+     * heard from the server for two thirds of the session timeout at the latest, and the server expires the session once it has not heard from the client for the whole
+     * of it, so a quarter of it after the interruption is before the server can expire the session, unless its responses arrive more than a twelfth of the timeout late.
+     */
+    private static final int SESSION_LOSS_REPORT_DIVISOR = 4;
     
     @Getter(AccessLevel.PROTECTED)
     private final ZookeeperConfiguration zkConfig;
@@ -95,6 +107,9 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
      * Connections state listener list.
      */
     private final Map<String, List<ConnectionStateListener>> connStateListeners = new ConcurrentHashMap<>();
+    
+    private final ScheduledExecutorService sessionLossReporter = Executors.newSingleThreadScheduledExecutor(
+            new ThreadFactoryBuilder().setDaemon(true).setNameFormat("elasticjob-zookeeper-session-loss-%d").build());
     
     @Getter
     private CuratorFramework client;
@@ -150,6 +165,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     public void close() {
         dataListeners.keySet().forEach(this::removeDataListeners);
         connStateListeners.keySet().forEach(this::removeConnStateListener);
+        sessionLossReporter.shutdownNow();
         for (Entry<String, CuratorCache> each : caches.entrySet()) {
             each.getValue().close();
         }
@@ -323,10 +339,11 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
      *
      * <p>After this method returns, the node holds the value and belongs to the session of this registry center,
      * unless the connection to ZooKeeper is lost or the thread is interrupted, which are ignored.
-     * An existing node is removed first, whichever session it belongs to, for example that of an instance which has crashed and whose session has not expired yet.
+     * An existing ephemeral node is deleted and created again in one transaction, whichever session it belongs to, for example that of an instance which has crashed
+     * and whose session has not expired yet, so no reader finds the node absent while it is replaced. An existing persistent node is removed with its children first.
      * It does not matter if that session expires meanwhile and the node is gone by itself.
-     * If another client creates the node before this registry center does, that node is removed in turn and the creation is tried again.
-     * If other clients keep creating the node, the method fails with a {@link RegException}, rather than returning without the node.</p>
+     * If another client creates or removes the node before this registry center writes it, the write is tried again.
+     * If other clients keep doing so, the method fails with a {@link RegException}, rather than returning without the node.</p>
      *
      * <p>If a parent of the node is removed by another client while the node is being created, nothing is written and no exception is thrown.
      * The removal wins, because creating the parents again would bring back what has just been removed, for example a job.</p>
@@ -338,17 +355,11 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     public void persistEphemeral(final String key, final String value) {
         try {
             byte[] data = value.getBytes(StandardCharsets.UTF_8);
-            boolean existed = isExisted(key);
             for (int i = 0; i < MAX_WRITE_ATTEMPTS; i++) {
-                if (existed) {
-                    log.debug("Elastic job: ephemeral node `{}` exists, replace it.", key);
-                    removeNode(key);
-                }
-                if (createNode(key, data, CreateMode.EPHEMERAL)) {
+                if (writeEphemeralNode(key, data)) {
                     return;
                 }
-                // The node has been created by another client since it was checked.
-                existed = true;
+                // The node has been created or removed by another client since it was checked.
             }
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
@@ -357,6 +368,29 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
             return;
         }
         throw createWriteFailedException(key);
+    }
+    
+    private boolean writeEphemeralNode(final String key, final byte[] data) throws Exception {
+        Stat stat = client.checkExists().forPath(key);
+        if (null != stat && 0L != stat.getEphemeralOwner()) {
+            log.debug("Elastic job: ephemeral node `{}` exists, replace it.", key);
+            return replaceEphemeralNode(key, data);
+        }
+        if (null != stat) {
+            removeNode(key);
+        }
+        return createNode(key, data, CreateMode.EPHEMERAL);
+    }
+    
+    // Deleted and created again rather than written over, as that would leave the node with the session which created it. An ephemeral node has no children.
+    private boolean replaceEphemeralNode(final String key, final byte[] data) throws Exception {
+        try {
+            TransactionOp transactionOp = client.transactionOp();
+            client.transaction().forOperations(transactionOp.delete().forPath(key), transactionOp.create().withMode(CreateMode.EPHEMERAL).forPath(key, data));
+            return true;
+        } catch (final KeeperException.NoNodeException ignore) {
+            return false;
+        }
     }
     
     private boolean createNode(final String key, final byte[] data, final CreateMode createMode) throws Exception {
@@ -410,6 +444,50 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
             RegExceptionHandler.handleException(ex);
+        }
+    }
+    
+    @Override
+    public boolean compareAndSet(final String key, final String expectedValue, final String value, final boolean ephemeral) {
+        if (isClientClosed()) {
+            return false;
+        }
+        try {
+            Stat stat = new Stat();
+            byte[] current = readData(key, stat);
+            if (null == current) {
+                if (null != expectedValue) {
+                    return false;
+                }
+                client.create().creatingParentsIfNeeded().withMode(ephemeral ? CreateMode.EPHEMERAL : CreateMode.PERSISTENT).forPath(key, value.getBytes(StandardCharsets.UTF_8));
+                return true;
+            }
+            if (!Objects.equals(expectedValue, new String(current, StandardCharsets.UTF_8))) {
+                return false;
+            }
+            // The version makes the write fail if the node has changed since it was read.
+            client.setData().withVersion(stat.getVersion()).forPath(key, value.getBytes(StandardCharsets.UTF_8));
+            return true;
+        } catch (final KeeperException.NodeExistsException | KeeperException.NoNodeException | KeeperException.BadVersionException ex) {
+            // The node has been created, removed or changed by another client since it was read.
+            return false;
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            if (isClientClosed()) {
+                return false;
+            }
+            RegExceptionHandler.handleException(ex);
+            return false;
+        }
+    }
+    
+    // The data of the key with its stat, or null if the key does not exist.
+    private byte[] readData(final String key, final Stat stat) throws Exception {
+        try {
+            return client.getData().storingStatIn(stat).forPath(key);
+        } catch (final KeeperException.NoNodeException ex) {
+            return null;
         }
     }
     
@@ -479,65 +557,9 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     @Override
     public void addConnectionStateChangedEventListener(final String key,
                                                        final ConnectionStateChangedEventListener listener) {
-        CoordinatorRegistryCenter coordinatorRegistryCenter = this;
-        ConnectionStateListener connStateListener = (client, newState) -> {
-            State state;
-            switch (newState) {
-                case CONNECTED:
-                    state = State.CONNECTED;
-                    break;
-                case LOST:
-                case SUSPENDED:
-                    state = State.UNAVAILABLE;
-                    break;
-                case RECONNECTED:
-                    state = State.RECONNECTED;
-                    break;
-                case READ_ONLY:
-                default:
-                    throw new IllegalStateException("Illegal registry center connection state: " + newState);
-            }
-            listener.onStateChanged(coordinatorRegistryCenter, state);
-        };
+        ConnectionStateListener connStateListener = new SessionLossReportingListener(listener);
         client.getConnectionStateListenable().addListener(connStateListener);
         connStateListeners.computeIfAbsent(key, k -> new LinkedList<>()).add(connStateListener);
-    }
-    
-    @Override
-    public boolean compareAndSet(final String key, final String expectedValue, final String value) {
-        if (isClientClosed()) {
-            return false;
-        }
-        try {
-            Stat stat = new Stat();
-            byte[] current;
-            try {
-                current = client.getData().storingStatIn(stat).forPath(key);
-            } catch (final KeeperException.NoNodeException ignored) {
-                if (null != expectedValue) {
-                    return false;
-                }
-                client.create().creatingParentsIfNeeded().withMode(CreateMode.PERSISTENT).forPath(key, value.getBytes(StandardCharsets.UTF_8));
-                return true;
-            }
-            String currentValue = null == current ? null : new String(current, StandardCharsets.UTF_8);
-            if (!Objects.equals(currentValue, expectedValue)) {
-                return false;
-            }
-            // The version makes the write fail if the node has changed since it was read, so the comparison and the write are one operation.
-            client.setData().withVersion(stat.getVersion()).forPath(key, value.getBytes(StandardCharsets.UTF_8));
-            return true;
-        } catch (final KeeperException.BadVersionException | KeeperException.NodeExistsException ignored) {
-            return false;
-            // CHECKSTYLE:OFF
-        } catch (final Exception ex) {
-            // CHECKSTYLE:ON
-            if (isClientClosed()) {
-                return false;
-            }
-            RegExceptionHandler.handleException(ex);
-            return false;
-        }
     }
     
     @Override
@@ -664,7 +686,12 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         if (Objects.isNull(listenerList)) {
             return;
         }
-        listenerList.forEach(listener -> client.getConnectionStateListenable().removeListener(listener));
+        listenerList.forEach(listener -> {
+            client.getConnectionStateListenable().removeListener(listener);
+            if (listener instanceof SessionLossReportingListener) {
+                ((SessionLossReportingListener) listener).stop();
+            }
+        });
     }
     
     private Type getTypeFromCuratorType(final CuratorCacheListener.Type curatorType) {
@@ -685,6 +712,56 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
             Thread.currentThread().interrupt();
         } else {
             throw new RegException(ex);
+        }
+    }
+    
+    // Forwards the connection states of Curator, and reports the session as lost before it can expire, which Curator only does once the whole session timeout has passed.
+    // The states are forwarded one at a time, so a report cannot come after the reconnection which makes it wrong.
+    @RequiredArgsConstructor
+    private final class SessionLossReportingListener implements ConnectionStateListener {
+        
+        private final ConnectionStateChangedEventListener listener;
+        
+        private long stateChanges;
+        
+        @Override
+        public synchronized void stateChanged(final CuratorFramework curatorClient, final ConnectionState newState) {
+            stateChanges++;
+            State state;
+            switch (newState) {
+                case CONNECTED:
+                    state = State.CONNECTED;
+                    break;
+                case LOST:
+                    state = State.LOST;
+                    break;
+                case SUSPENDED:
+                    state = State.UNAVAILABLE;
+                    scheduleSessionLossReport(curatorClient.getZookeeperClient().getLastNegotiatedSessionTimeoutMs() / SESSION_LOSS_REPORT_DIVISOR);
+                    break;
+                case RECONNECTED:
+                    state = State.RECONNECTED;
+                    break;
+                case READ_ONLY:
+                default:
+                    throw new IllegalStateException("Illegal registry center connection state: " + newState);
+            }
+            listener.onStateChanged(ZookeeperRegistryCenter.this, state);
+        }
+        
+        private void scheduleSessionLossReport(final long delayMillis) {
+            long expectedStateChanges = stateChanges;
+            sessionLossReporter.schedule(() -> reportSessionLoss(expectedStateChanges), delayMillis, TimeUnit.MILLISECONDS);
+        }
+        
+        private synchronized void reportSessionLoss(final long expectedStateChanges) {
+            if (expectedStateChanges == stateChanges) {
+                listener.onStateChanged(ZookeeperRegistryCenter.this, State.LOST);
+            }
+        }
+        
+        private synchronized void stop() {
+            stateChanges++;
         }
     }
 }

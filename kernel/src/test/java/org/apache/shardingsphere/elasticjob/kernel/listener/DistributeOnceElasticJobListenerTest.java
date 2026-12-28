@@ -571,7 +571,7 @@ class DistributeOnceElasticJobListenerTest {
     
     private void reestablishRegistryCenterConnection() {
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
-        JobRegistry.getInstance().markRegistryCenterReconnected("test_job");
+        JobRegistry.getInstance().beginRegistryCenterRestoration("test_job").run();
     }
     
     private void assertWaitingStopsWhenInterrupted(final Runnable waitingAction) throws InterruptedException {

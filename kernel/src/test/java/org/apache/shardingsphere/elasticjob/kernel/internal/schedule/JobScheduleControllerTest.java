@@ -19,11 +19,13 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
 import lombok.RequiredArgsConstructor;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -71,6 +73,7 @@ import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
@@ -79,10 +82,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -424,6 +430,145 @@ class JobScheduleControllerTest {
         }
     }
     
+    // The task and the shutdown call the registry center, which may report a connection state on a thread which the registry center waits for, and pause the job.
+    @Test
+    @Timeout(30)
+    void assertShutdownIfIdleDoesNotHoldLockWhileItShutsDown() throws SchedulerException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        AtomicBoolean waitedInTask = new AtomicBoolean(true);
+        AtomicBoolean waitedInShutdown = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            waitedInShutdown.set(isWaitingForController());
+            return null;
+        }).when(scheduler).shutdown(false);
+        assertTrue(jobScheduleController.shutdownIfIdle(() -> waitedInTask.set(isWaitingForController())));
+        assertFalse(waitedInTask.get());
+        assertFalse(waitedInShutdown.get());
+        verify(scheduler).shutdown(false);
+        verify(scheduler, never()).pauseAll();
+        verify(scheduler, never()).resumeAll();
+        verify(scheduler, never()).triggerJob(any());
+    }
+    
+    private boolean isWaitingForController() {
+        Thread caller = new Thread(() -> {
+            jobScheduleController.triggerJob();
+            jobScheduleController.pauseJob();
+            jobScheduleController.resumeJob();
+        });
+        caller.setDaemon(true);
+        caller.start();
+        try {
+            caller.join(5000L);
+        } catch (final InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+        return caller.isAlive();
+    }
+    
+    @Test
+    void assertShutdownIfIdleKeepsJobWhenTaskFails() throws SchedulerException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        assertThrows(IllegalStateException.class, () -> jobScheduleController.shutdownIfIdle(() -> {
+            throw new IllegalStateException("The task fails.");
+        }));
+        assertFalse(jobScheduleController.isShutdownStarted());
+        jobScheduleController.pauseJob();
+        verify(scheduler).pauseAll();
+        verify(scheduler, never()).shutdown(false);
+    }
+    
+    // A shutdown which returned meanwhile would remove the data of the job before the task has written it.
+    @Test
+    @Timeout(30)
+    void assertShutdownReturnsOnlyAfterTaskOfShutdownIfIdle() throws InterruptedException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        CountDownLatch taskStarted = new CountDownLatch(1);
+        CountDownLatch taskReleased = new CountDownLatch(1);
+        Thread idleShutdown = new Thread(() -> jobScheduleController.shutdownIfIdle(() -> {
+            taskStarted.countDown();
+            awaitQuietly(taskReleased);
+        }));
+        Thread shutdown = new Thread(jobScheduleController::shutdown);
+        try {
+            idleShutdown.start();
+            assertTrue(taskStarted.await(10L, TimeUnit.SECONDS));
+            shutdown.start();
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> Thread.State.WAITING == shutdown.getState());
+        } finally {
+            taskReleased.countDown();
+            idleShutdown.join(10000L);
+            shutdown.join(10000L);
+        }
+        assertFalse(shutdown.isAlive());
+    }
+    
+    // The shutdown in progress may wait for an execution which assigns another one, so it is not waited for while the assignment lock is held.
+    @Test
+    @Timeout(30)
+    void assertShutdownIfIdleDoesNotWaitForShutdownInProgress() throws SchedulerException, InterruptedException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        CountDownLatch shuttingDown = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            shuttingDown.countDown();
+            awaitQuietly(released);
+            return null;
+        }).when(scheduler).shutdown(true);
+        Thread shutdown = new Thread(() -> jobScheduleController.shutdown(true));
+        AtomicInteger taskCount = new AtomicInteger();
+        try {
+            shutdown.start();
+            assertTrue(shuttingDown.await(10L, TimeUnit.SECONDS));
+            assertFalse(jobScheduleController.shutdownIfIdle(taskCount::incrementAndGet));
+        } finally {
+            released.countDown();
+            shutdown.join(10000L);
+        }
+        assertThat(taskCount.get(), is(0));
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertShutdownIfIdleDoesNotKeepShutdownLockWhenTaskFails() throws SchedulerException, InterruptedException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        assertThrows(IllegalStateException.class, () -> jobScheduleController.shutdownIfIdle(() -> {
+            throw new IllegalStateException("The task fails.");
+        }));
+        Thread shutdown = new Thread(jobScheduleController::shutdown);
+        shutdown.setDaemon(true);
+        shutdown.start();
+        shutdown.join(10000L);
+        assertFalse(shutdown.isAlive());
+        verify(scheduler).shutdown(false);
+    }
+    
+    @Test
+    void assertInterruptRunningItems() {
+        ElasticJobExecutor jobExecutor = mock(ElasticJobExecutor.class);
+        JobDataMap jobDataMap = new JobDataMap();
+        jobDataMap.put(JobScheduleController.JOB_EXECUTOR_DATA_MAP_KEY, jobExecutor);
+        when(jobDetail.getJobDataMap()).thenReturn(jobDataMap);
+        jobScheduleController.interruptRunningItems();
+        verify(jobExecutor).interruptRunningItems();
+    }
+    
+    @Test
+    void assertInterruptRunningItemsWithoutJobExecutor() {
+        when(jobDetail.getJobDataMap()).thenReturn(new JobDataMap());
+        assertDoesNotThrow(() -> jobScheduleController.interruptRunningItems());
+        verify(jobDetail).getJobDataMap();
+    }
+    
+    @Test
+    void assertInterruptRunningItemsWithOtherValueOfJobExecutorKey() {
+        JobDataMap jobDataMap = new JobDataMap();
+        jobDataMap.put(JobScheduleController.JOB_EXECUTOR_DATA_MAP_KEY, "not a job executor");
+        when(jobDetail.getJobDataMap()).thenReturn(jobDataMap);
+        assertDoesNotThrow(() -> jobScheduleController.interruptRunningItems());
+        verify(jobDetail).getJobDataMap();
+    }
+    
     @Test
     void assertAssignExecution() {
         final AtomicInteger assignmentCount = new AtomicInteger();
@@ -437,6 +582,25 @@ class JobScheduleControllerTest {
         final AtomicInteger assignmentCount = new AtomicInteger();
         jobScheduleController.assignExecution(assignmentCount::incrementAndGet);
         assertThat(assignmentCount.get(), is(0));
+    }
+    
+    @Test
+    void assertHasNoFireTimeLeftOnceSchedulerIsShutDown() throws SchedulerException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        when(scheduler.isShutdown()).thenReturn(true);
+        assertFalse(jobScheduleController.hasFireTimeLeft());
+        verify(scheduler, never()).getTrigger(any(TriggerKey.class));
+    }
+    
+    @Test
+    void assertScheduleJobDoesNothingOnceShutdownHasStarted() throws SchedulerException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        jobScheduleController.shutdown();
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
+        assertFalse(jobScheduleController.hasFireTimeLeft());
+        verify(scheduler).isShutdown();
+        verify(scheduler).shutdown(false);
+        verifyNoMoreInteractions(scheduler);
     }
     
     private JobDetail createBlockingJobDetail(final AtomicInteger executionCount, final CountDownLatch executionStartedLatch, final CountDownLatch executionReleaseLatch) {
@@ -496,6 +660,55 @@ class JobScheduleControllerTest {
         ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
         jobScheduleController.shutdown();
         verify(scheduler).shutdown(false);
+    }
+    
+    @Test
+    void assertShutdownIsStartedBeforeSchedulerShutsDown() throws SchedulerException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        AtomicBoolean startedBeforeSchedulerShutdown = new AtomicBoolean();
+        doAnswer(invocation -> {
+            startedBeforeSchedulerShutdown.set(jobScheduleController.isShutdownStarted());
+            return null;
+        }).when(scheduler).shutdown(true);
+        assertFalse(jobScheduleController.isShutdownStarted());
+        jobScheduleController.shutdown(true);
+        assertTrue(startedBeforeSchedulerShutdown.get());
+    }
+    
+    // A graceful shutdown, such as the one when the JVM exits, waits for the running executions, which call the controller, for example to trigger a failover.
+    @Test
+    @Timeout(20)
+    void assertCallsDoNotWaitForGracefulShutdown() throws SchedulerException, InterruptedException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        CountDownLatch shuttingDown = new CountDownLatch(1);
+        CountDownLatch executionsReturned = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            shuttingDown.countDown();
+            executionsReturned.await();
+            return null;
+        }).when(scheduler).shutdown(true);
+        Thread shutdown = new Thread(() -> jobScheduleController.shutdown(true));
+        shutdown.start();
+        try {
+            assertTrue(shuttingDown.await(5L, TimeUnit.SECONDS));
+            AtomicBoolean assigned = new AtomicBoolean();
+            Thread caller = new Thread(() -> {
+                jobScheduleController.triggerJob();
+                jobScheduleController.pauseJob();
+                jobScheduleController.resumeJob();
+                jobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+                jobScheduleController.assignExecution(() -> assigned.set(true));
+            });
+            caller.setDaemon(true);
+            caller.start();
+            caller.join(5000L);
+            assertFalse(caller.isAlive());
+            assertFalse(assigned.get());
+        } finally {
+            executionsReturned.countDown();
+            shutdown.join(5000L);
+        }
+        assertFalse(shutdown.isAlive());
     }
     
     @Test

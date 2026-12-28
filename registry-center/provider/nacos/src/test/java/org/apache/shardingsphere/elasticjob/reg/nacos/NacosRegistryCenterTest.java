@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.reg.nacos;
 
+import com.alibaba.nacos.api.NacosFactory;
 import com.alibaba.nacos.api.config.ConfigService;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.naming.NamingService;
@@ -28,8 +29,10 @@ import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedE
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.mockito.AdditionalAnswers;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import java.util.ArrayList;
@@ -38,10 +41,15 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Properties;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -53,6 +61,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 
 class NacosRegistryCenterTest {
@@ -329,7 +338,7 @@ class NacosRegistryCenterTest {
         });
         expire(paused, pausedNamingClient, "/job/instances/paused");
         assertTrue(paused.isExisted("/job/instances/paused"));
-        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        assertThat(states, is(Arrays.asList(State.LOST, State.RECONNECTED)));
         paused.checkSession();
         assertThat(states.size(), is(2));
         registryCenter.checkSession();
@@ -346,7 +355,7 @@ class NacosRegistryCenterTest {
         paused.addConnectionStateChangedEventListener("/job", (registryCenter, state) -> states.add(state));
         expire(paused, pausedNamingClient, "/job/instances/paused");
         paused.checkSession();
-        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        assertThat(states, is(Arrays.asList(State.LOST, State.RECONNECTED)));
         assertFalse(paused.isExisted("/job/instances/paused"));
     }
     
@@ -359,7 +368,7 @@ class NacosRegistryCenterTest {
         expire(paused, pausedNamingClient, "/job/instances/paused");
         server.setRejectingRegistrations(true);
         paused.checkSession();
-        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        assertThat(states, is(Arrays.asList(State.LOST, State.RECONNECTED)));
     }
     
     @Test
@@ -371,6 +380,104 @@ class NacosRegistryCenterTest {
         assertThrows(RegException.class, unreachable::awaitConnection);
         // So that init does not return as if the registry center was initialized.
         assertNull(unreachable.getConfigService());
+    }
+    
+    @Test
+    void assertCompareAndSetOnlyWhenExpectedValueMatchesAcrossClients() {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        assertTrue(registryCenter.compareAndSet("/job/token", null, "1", false));
+        assertFalse(other.compareAndSet("/job/token", null, "2", false));
+        assertFalse(registryCenter.compareAndSet("/job/token", "0", "3", false));
+        assertTrue(other.compareAndSet("/job/token", "1", "2", false));
+        assertThat(registryCenter.getDirectly("/job/token"), is("2"));
+        assertThat(other.getDirectly("/job/token"), is("2"));
+    }
+    
+    @Test
+    void assertRemoveIfEqualsOnlyWhenExpectedValueMatchesAcrossClients() {
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        registryCenter.persist("/job/running/0", "instance-a");
+        assertFalse(other.removeIfEquals("/job/running/0", "instance-b"));
+        assertTrue(other.removeIfEquals("/job/running/0", "instance-a"));
+        assertFalse(registryCenter.isExisted("/job/running/0"));
+        assertFalse(registryCenter.removeIfEquals("/job/running/0", "instance-a"));
+    }
+    
+    @Test
+    void assertCompareAndSetEphemeralNodeIsRemovedWhenSessionCloses() {
+        NacosRegistryCenter owner = createRegistryCenter(server.createClient());
+        assertTrue(owner.compareAndSet("/job/running/1", null, "instance-a", true));
+        assertTrue(registryCenter.isExisted("/job/running/1"));
+        owner.close();
+        assertFalse(registryCenter.isExisted("/job/running/1"));
+    }
+    
+    @Test
+    void assertEphemeralNodeIsRemovedWhenSessionClosesAfterRemoveIfEqualsFailed() {
+        NacosRegistryCenter owner = createRegistryCenter(server.createClient());
+        assertTrue(owner.compareAndSet("/job/running/1", null, "instance-a", true));
+        // The node which another client writes stays with the session which created it, as on ZooKeeper, so the owner has to remove it when its session closes.
+        assertTrue(registryCenter.compareAndSet("/job/running/1", "instance-a", "instance-b", false));
+        assertFalse(owner.removeIfEquals("/job/running/1", "instance-a"));
+        owner.close();
+        assertFalse(registryCenter.isExisted("/job/running/1"));
+    }
+    
+    @Test
+    void assertEphemeralNodeWhichAnotherClientRemovedAndCreatedAgainStaysWhenSessionOfCreatorCloses() {
+        NacosRegistryCenter owner = createRegistryCenter(server.createClient());
+        NacosRegistryCenter taker = createRegistryCenter(server.createClient());
+        assertTrue(owner.compareAndSet("/job/running/1", null, "instance-a", true));
+        assertTrue(taker.removeIfEquals("/job/running/1", "instance-a"));
+        assertTrue(taker.compareAndSet("/job/running/1", null, "instance-b", true));
+        owner.close();
+        assertThat(registryCenter.getDirectly("/job/running/1"), is("instance-b"));
+        taker.close();
+        assertFalse(registryCenter.isExisted("/job/running/1"));
+    }
+    
+    @Test
+    void assertCompareAndSetChangesNothingWhenClosed() {
+        registryCenter.persist("/job/token", "1");
+        registryCenter.close();
+        assertFalse(registryCenter.compareAndSet("/job/token", "1", "2", false));
+        assertFalse(registryCenter.compareAndSet("/job/new", null, "1", true));
+        NacosRegistryCenter other = createRegistryCenter(server.createClient());
+        assertThat(other.getDirectly("/job/token"), is("1"));
+        assertFalse(other.isExisted("/job/new"));
+    }
+    
+    @Test
+    void assertCompareAndSetAndRemoveIfEqualsChangeNothingOfRoot() {
+        assertFalse(registryCenter.compareAndSet("/", null, "1", false));
+        assertFalse(registryCenter.compareAndSet("", null, "1", true));
+        assertFalse(registryCenter.removeIfEquals("/", "1"));
+        assertThat(registryCenter.getChildrenKeys("/"), is(Collections.<String>emptyList()));
+    }
+    
+    @Test
+    void assertCompareAndSetWithoutValueStoresEmptyValue() {
+        assertTrue(registryCenter.compareAndSet("/job/token", null, null, false));
+        assertThat(registryCenter.getDirectly("/job/token"), is(""));
+        assertFalse(registryCenter.compareAndSet("/job/token", null, "1", false));
+        assertTrue(registryCenter.compareAndSet("/job/token", "", "1", false));
+        assertThat(registryCenter.getDirectly("/job/token"), is("1"));
+    }
+    
+    @Test
+    void assertCompareAndSetFailsWhenTheServerCannotBeReached() {
+        registryCenter.persist("/job/token", "1");
+        server.setAvailable(false);
+        // An interrupted thread gives up at once instead of waiting until the loss of the connection is reported
+        Thread.currentThread().interrupt();
+        try {
+            RegException actual = assertThrows(RegException.class, () -> registryCenter.compareAndSet("/job/token", "1", "2", false));
+            assertThat(actual.getCause().getMessage(), is("Cannot reach nacos to change key /job/token"));
+        } finally {
+            assertTrue(Thread.interrupted());
+            server.setAvailable(true);
+        }
+        assertThat(registryCenter.getDirectly("/job/token"), is("1"));
     }
     
     // Lets the other registry center remove the ephemeral node of one whose session went missing.
@@ -495,15 +602,259 @@ class NacosRegistryCenterTest {
     
     @Test
     void assertReportConnectionState() {
+        // The session timeout does not elapse between the checks of this test.
+        NacosConfiguration config = new NacosConfiguration("nacos://127.0.0.1:8848", GROUP);
+        config.setSessionTimeoutMilliseconds(60000L);
+        NacosRegistryCenter patient = new NacosRegistryCenter(config, server.createClient(), server.createNamingClient());
+        registryCenters.add(patient);
         List<State> states = new LinkedList<>();
-        registryCenter.addConnectionStateChangedEventListener("/job", (registryCenter, state) -> states.add(state));
+        patient.addConnectionStateChangedEventListener("/job", (center, state) -> states.add(state));
+        patient.checkSession();
+        server.setAvailable(false);
+        patient.checkSession();
+        patient.checkSession();
+        server.setAvailable(true);
+        patient.checkSession();
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+    }
+    
+    @Test
+    void assertReportSessionLossOnceWhenServerCannotBeReachedForSessionTimeout() throws InterruptedException {
+        List<State> states = new LinkedList<>();
+        registryCenter.addConnectionStateChangedEventListener("/job", (center, state) -> states.add(state));
         registryCenter.checkSession();
         server.setAvailable(false);
+        registryCenter.checkSession();
+        Thread.sleep(SESSION_TIMEOUT_MILLISECONDS);
         registryCenter.checkSession();
         registryCenter.checkSession();
         server.setAvailable(true);
         registryCenter.checkSession();
-        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.RECONNECTED)));
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.LOST, State.RECONNECTED)));
+    }
+    
+    @Test
+    void assertReportSessionLossBeforeSessionTimeoutElapses() throws InterruptedException {
+        NacosConfiguration config = new NacosConfiguration("nacos://127.0.0.1:8848", GROUP);
+        config.setSessionTimeoutMilliseconds(4000L);
+        NacosRegistryCenter longSession = new NacosRegistryCenter(config, server.createClient(), server.createNamingClient());
+        registryCenters.add(longSession);
+        List<State> states = new LinkedList<>();
+        longSession.addConnectionStateChangedEventListener("/job", (center, state) -> states.add(state));
+        longSession.checkSession();
+        server.setAvailable(false);
+        longSession.checkSession();
+        // More than three quarters of the session timeout, but less than all of it, so the others still keep the nodes of this session.
+        Thread.sleep(3100L);
+        longSession.checkSession();
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.LOST)));
+    }
+    
+    @Test
+    @Timeout(10)
+    void assertOnlySessionCheckerThreadReportsConnectionStates() throws InterruptedException {
+        assertFalse(registryCenter.isReportingConnectionStatesOnCurrentThread());
+        AtomicBoolean reportingOnSessionChecker = new AtomicBoolean();
+        Thread sessionChecker = registryCenter.createSessionCheckerThread(() -> reportingOnSessionChecker.set(registryCenter.isReportingConnectionStatesOnCurrentThread()));
+        sessionChecker.start();
+        sessionChecker.join();
+        assertTrue(reportingOnSessionChecker.get());
+        assertFalse(registryCenter.isReportingConnectionStatesOnCurrentThread());
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertThreadWhichInitStartsCountsAsOneWhichReportsConnectionStates() throws InterruptedException {
+        NacosRegistryCenter initialized = new NacosRegistryCenter(new NacosConfiguration("nacos://127.0.0.1:8848", GROUP));
+        registryCenters.add(initialized);
+        NamingService namingClient = server.createNamingClient();
+        try (MockedStatic<NacosFactory> nacosFactory = Mockito.mockStatic(NacosFactory.class)) {
+            nacosFactory.when(() -> NacosFactory.createConfigService(any(Properties.class))).thenReturn(configService);
+            nacosFactory.when(() -> NacosFactory.createNamingService(any(Properties.class))).thenReturn(namingClient);
+            initialized.init();
+        }
+        BlockingQueue<Boolean> reportedOnCurrentThread = new LinkedBlockingQueue<>();
+        initialized.addConnectionStateChangedEventListener("/job",
+                (center, state) -> reportedOnCurrentThread.add(initialized.isReportingConnectionStatesOnCurrentThread()));
+        // A state is only reported when the connection changes between two checks, so it is changed until one is.
+        Boolean actual = null;
+        for (int i = 0; null == actual && i < 20; i++) {
+            server.setAvailable(1 == i % 2);
+            actual = reportedOnCurrentThread.poll(1500L, TimeUnit.MILLISECONDS);
+        }
+        assertThat(actual, is(true));
+    }
+    
+    // While its connection is lost, the naming client asks the server for its status over HTTP, which can block for as long as the server does not answer.
+    @Test
+    @Timeout(60)
+    void assertLossIsReportedWhileStatusOfServerDoesNotAnswer() throws InterruptedException {
+        NamingService namingClient = server.createNamingClient();
+        CountDownLatch answer = new CountDownLatch(1);
+        AtomicBoolean answering = new AtomicBoolean(true);
+        Mockito.doAnswer(invocation -> {
+            if (!answering.get()) {
+                answer.await();
+            }
+            return "UP";
+        }).when(namingClient).getServerStatus();
+        NacosRegistryCenter center = createRegistryCenter(server.createClient(), namingClient);
+        List<State> states = new CopyOnWriteArrayList<>();
+        center.addConnectionStateChangedEventListener("/job", (client, state) -> states.add(state));
+        center.checkSession();
+        answering.set(false);
+        center.checkSession();
+        Thread.sleep(SESSION_TIMEOUT_MILLISECONDS);
+        center.checkSession();
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.LOST)));
+        answer.countDown();
+        for (int i = 0; i < 100 && states.size() < 3; i++) {
+            center.checkSession();
+            Thread.sleep(50L);
+        }
+        assertThat(states, is(Arrays.asList(State.UNAVAILABLE, State.LOST, State.RECONNECTED)));
+    }
+    
+    // The config client may lose its connection while the naming client takes long to answer.
+    @Test
+    @Timeout(60)
+    void assertLateStatusOfServerDoesNotReportReconnectionWhileConfigClientIsDisconnected() throws InterruptedException {
+        ConfigService configClient = server.createClient();
+        NamingService namingClient = server.createNamingClient();
+        AtomicBoolean configUp = new AtomicBoolean(true);
+        AtomicBoolean answering = new AtomicBoolean(true);
+        CountDownLatch answer = new CountDownLatch(1);
+        Mockito.doAnswer(invocation -> configUp.get() ? "UP" : "DOWN").when(configClient).getServerStatus();
+        Mockito.doAnswer(invocation -> {
+            if (!answering.get()) {
+                answer.await();
+            }
+            return "UP";
+        }).when(namingClient).getServerStatus();
+        NacosRegistryCenter center = createRegistryCenter(configClient, namingClient);
+        List<State> states = new CopyOnWriteArrayList<>();
+        center.addConnectionStateChangedEventListener("/job", (client, state) -> states.add(state));
+        center.checkSession();
+        answering.set(false);
+        center.checkSession();
+        configUp.set(false);
+        answer.countDown();
+        for (int i = 0; i < 5; i++) {
+            Thread.sleep(50L);
+            center.checkSession();
+        }
+        // LOST follows UNAVAILABLE, as the session timeout of these tests is short.
+        assertTrue(states.contains(State.UNAVAILABLE));
+        assertFalse(states.contains(State.RECONNECTED));
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertLossBeforeFirstCheckAfterInitIsReported() throws InterruptedException {
+        NacosConfiguration config = new NacosConfiguration("nacos://127.0.0.1:8848", GROUP);
+        config.setSessionTimeoutMilliseconds(SESSION_TIMEOUT_MILLISECONDS);
+        ConfigService configClient = server.createClient();
+        NamingService namingClient = server.createNamingClient();
+        NacosRegistryCenter center = new NacosRegistryCenter(config);
+        registryCenters.add(center);
+        List<State> states = new CopyOnWriteArrayList<>();
+        center.addConnectionStateChangedEventListener("/job", (client, state) -> states.add(state));
+        try (MockedStatic<NacosFactory> nacosFactory = Mockito.mockStatic(NacosFactory.class)) {
+            nacosFactory.when(() -> NacosFactory.createConfigService(any(Properties.class))).thenReturn(configClient);
+            nacosFactory.when(() -> NacosFactory.createNamingService(any(Properties.class))).thenReturn(namingClient);
+            center.init();
+        }
+        // The checks of the session checker start after its interval, so the server is lost before the first one.
+        server.setAvailable(false);
+        assertThat(awaitFirstState(states), is(State.UNAVAILABLE));
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertLossIsReportedAfterInitIsTriedAgainOnceClosed() throws InterruptedException {
+        NacosConfiguration config = new NacosConfiguration("nacos://127.0.0.1:8848", GROUP);
+        config.setTimeoutMs(100L);
+        config.setSessionTimeoutMilliseconds(SESSION_TIMEOUT_MILLISECONDS);
+        ConfigService configClient = server.createClient();
+        NamingService namingClient = server.createNamingClient();
+        NacosRegistryCenter center = new NacosRegistryCenter(config);
+        registryCenters.add(center);
+        List<State> states = new CopyOnWriteArrayList<>();
+        center.addConnectionStateChangedEventListener("/job", (client, state) -> states.add(state));
+        try (MockedStatic<NacosFactory> nacosFactory = Mockito.mockStatic(NacosFactory.class)) {
+            nacosFactory.when(() -> NacosFactory.createConfigService(any(Properties.class))).thenReturn(configClient);
+            nacosFactory.when(() -> NacosFactory.createNamingService(any(Properties.class))).thenReturn(namingClient);
+            server.setAvailable(false);
+            assertThrows(RegException.class, center::init);
+            center.close();
+            server.setAvailable(true);
+            center.init();
+        }
+        server.setAvailable(false);
+        assertThat(awaitFirstState(states), is(State.UNAVAILABLE));
+    }
+    
+    // A check does not wait again for a query which an earlier check has waited for, so that the checks still follow each other at their interval.
+    @Test
+    @Timeout(60)
+    void assertCheckDoesNotWaitAgainForStatusQueryWhichDoesNotAnswer() {
+        NamingService namingClient = server.createNamingClient();
+        CountDownLatch answer = new CountDownLatch(1);
+        Mockito.doAnswer(invocation -> {
+            answer.await();
+            return "UP";
+        }).when(namingClient).getServerStatus();
+        NacosRegistryCenter center = createRegistryCenter(server.createClient(), namingClient);
+        center.checkSession();
+        long startedAt = System.nanoTime();
+        for (int i = 0; i < 5; i++) {
+            center.checkSession();
+        }
+        // Waiting for the status in each of these checks would take five seconds.
+        assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt) < 4000L);
+        answer.countDown();
+    }
+    
+    private State awaitFirstState(final List<State> states) throws InterruptedException {
+        for (int i = 0; i < 300 && states.isEmpty(); i++) {
+            Thread.sleep(100L);
+        }
+        assertFalse(states.isEmpty());
+        return states.get(0);
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertFailedStatusQueryDoesNotStopLaterOnes() {
+        NamingService namingClient = server.createNamingClient();
+        Mockito.doThrow(new IllegalStateException("The query fails.")).doReturn("UP").doReturn("DOWN").when(namingClient).getServerStatus();
+        NacosRegistryCenter center = createRegistryCenter(server.createClient(), namingClient);
+        List<State> states = new CopyOnWriteArrayList<>();
+        center.addConnectionStateChangedEventListener("/job", (client, state) -> states.add(state));
+        center.checkSession();
+        center.checkSession();
+        center.checkSession();
+        assertThat(states, is(Collections.singletonList(State.UNAVAILABLE)));
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertNothingIsReportedWhenCheckIsInterruptedWhileWaitingForStatus() {
+        NamingService namingClient = server.createNamingClient();
+        CountDownLatch answer = new CountDownLatch(1);
+        NacosRegistryCenter center = createRegistryCenter(server.createClient(), namingClient);
+        List<State> states = new CopyOnWriteArrayList<>();
+        center.addConnectionStateChangedEventListener("/job", (client, state) -> states.add(state));
+        center.checkSession();
+        Mockito.doAnswer(invocation -> {
+            answer.await();
+            return "UP";
+        }).when(namingClient).getServerStatus();
+        Thread.currentThread().interrupt();
+        center.checkSession();
+        assertTrue(Thread.interrupted());
+        assertThat(states, is(Collections.emptyList()));
+        answer.countDown();
     }
     
     @Test
@@ -739,7 +1090,7 @@ class NacosRegistryCenterTest {
         other.update("/job/config", "b");
         other.persist("/other-job/config", "c");
         other.remove("/job/config");
-        assertThat(events, is(Arrays.asList("ADDED /job/config=a", "UPDATED /job/config=a", "UPDATED /job/config=b", "DELETED /job/config=")));
+        assertThat(events, is(Arrays.asList("ADDED /job/config=a", "UPDATED /job/config=a", "UPDATED /job/config=b", "DELETED /job/config=b")));
         events.clear();
         registryCenter.removeDataListeners("/job");
         other.persist("/job/config", "d");

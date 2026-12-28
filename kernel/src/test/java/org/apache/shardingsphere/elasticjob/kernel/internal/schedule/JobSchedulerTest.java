@@ -23,11 +23,15 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurat
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.kernel.internal.guarantee.GuaranteeService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.setup.SetUpFacade;
 import org.apache.shardingsphere.elasticjob.kernel.listener.fixture.TestDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.quartz.SchedulerException;
@@ -40,8 +44,12 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 
 @ExtendWith(MockitoExtension.class)
 class JobSchedulerTest {
@@ -96,6 +104,52 @@ class JobSchedulerTest {
         } finally {
             jobScheduler.shutdown();
         }
+    }
+    
+    // A restoration which the shutdown stopped waiting for waits for this before it removes what it has written late.
+    @Test
+    void assertShutdownTellsThatItIsFinished() {
+        stubJobConfiguration("finished_job");
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("finished_job"));
+        SetUpFacade setUpFacade = spy((SetUpFacade) ReflectionUtils.getFieldValue(jobScheduler, "setUpFacade"));
+        ReflectionUtils.setFieldValue(jobScheduler, "setUpFacade", setUpFacade);
+        jobScheduler.shutdown();
+        InOrder inOrder = inOrder(setUpFacade);
+        inOrder.verify(setUpFacade).stopRestoration();
+        inOrder.verify(setUpFacade).tearDown();
+        inOrder.verify(setUpFacade).shutdownFinished();
+    }
+    
+    // A restoration which the shutdown did not wait for may still write the nodes of the instance, so they are not removed before it has ended.
+    @Test
+    void assertRemoveWaitsForRestorationBeforeItRemovesTheJobData() {
+        stubJobConfiguration("removed_job");
+        lenient().when(regCenter.isExisted("/")).thenReturn(true);
+        lenient().when(regCenter.isExisted("/removed_job/systemTime/current")).thenReturn(true);
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("removed_job"));
+        SetUpFacade setUpFacade = spy((SetUpFacade) ReflectionUtils.getFieldValue(jobScheduler, "setUpFacade"));
+        ReflectionUtils.setFieldValue(jobScheduler, "setUpFacade", setUpFacade);
+        doReturn(true).doReturn(true).doReturn(false).when(setUpFacade).isRestoring();
+        jobScheduler.remove();
+        InOrder inOrder = inOrder(setUpFacade, regCenter);
+        inOrder.verify(setUpFacade, times(3)).isRestoring();
+        inOrder.verify(regCenter).remove("/removed_job");
+    }
+    
+    // remove() does not wait longer than the job is configured to, or it would not return while the registry center hangs.
+    @Test
+    @Timeout(30)
+    void assertRemoveStopsWaitingForRestorationAfterMaxWait() {
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("abandoned_job", 1).jobListenerTypes("DISTRIBUTE").maxWaitMillis(100L).build();
+        stubStoredJobConfiguration(jobConfig);
+        lenient().when(regCenter.isExisted("/")).thenReturn(true);
+        lenient().when(regCenter.isExisted("/abandoned_job/systemTime/current")).thenReturn(true);
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, jobConfig);
+        SetUpFacade setUpFacade = spy((SetUpFacade) ReflectionUtils.getFieldValue(jobScheduler, "setUpFacade"));
+        ReflectionUtils.setFieldValue(jobScheduler, "setUpFacade", setUpFacade);
+        doReturn(true).when(setUpFacade).isRestoring();
+        jobScheduler.remove();
+        inOrder(regCenter).verify(regCenter).remove("/abandoned_job");
     }
     
     @Test

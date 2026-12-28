@@ -72,6 +72,7 @@ public final class SetUpFacade {
         leaderService.electLeader();
         serverService.persistOnline(enabled);
         instanceService.persistOnline();
+        instanceService.removeGracefulShutdownNode();
         // Other instances may have removed the server node as an offline one before the instance node was persisted
         serverService.persistOnlineIfAbsent(enabled);
         if (!reconcileService.isRunning()) {
@@ -92,6 +93,29 @@ public final class SetUpFacade {
      */
     public void stopDependencyListeners() {
         listenerManager.stopDependencyListeners();
+    }
+    
+    /**
+     * Stop restoring the job after reconnections, and wait for the restoration which is running.
+     */
+    public void stopRestoration() {
+        listenerManager.stopRestoration();
+    }
+    
+    /**
+     * Judge whether the job is still being restored after a reconnection.
+     *
+     * @return whether a restoration is running, or waits for its turn, on a thread other than the calling one
+     */
+    public boolean isRestoring() {
+        return listenerManager.isRestoring();
+    }
+    
+    /**
+     * Tell that the shutdown of the job is finished, so that a restoration which it did not wait for can remove what it has written since.
+     */
+    public void shutdownFinished() {
+        listenerManager.shutdownFinished();
     }
     
     /**

@@ -179,6 +179,21 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     }
     
     @Override
+    public boolean compareAndSet(final String key, final String expectedValue, final String value, final boolean ephemeral) {
+        boolean result = null == expectedValue ? null == getDataMap().putIfAbsent(key, value) : getDataMap().replace(key, expectedValue, value);
+        if (!result) {
+            return false;
+        }
+        refreshCacheIfWatched(key, value);
+        fireEvent(key, null == expectedValue ? Type.ADDED : Type.UPDATED, value);
+        // Only a key which this call has created is ephemeral, as a key which exists stays as it is.
+        if (ephemeral && null == expectedValue) {
+            ephemeralKeys.add(key);
+        }
+        return true;
+    }
+    
+    @Override
     public void remove(final String key) {
         if ("/".equals(key) || "".equals(key)) {
             for (String each : new ArrayList<>(getDataMap().keySet())) {
@@ -235,17 +250,6 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
         } finally {
             lock.unlock();
         }
-    }
-    
-    @Override
-    public boolean compareAndSet(final String key, final String expectedValue, final String value) {
-        ConcurrentHashMap<String, String> dataMap = getDataMap();
-        boolean result = null == expectedValue ? null == dataMap.putIfAbsent(key, value) : dataMap.replace(key, expectedValue, value);
-        if (result) {
-            refreshCacheIfWatched(key, value);
-            fireEvent(key, null == expectedValue ? Type.ADDED : Type.UPDATED, value);
-        }
-        return result;
     }
     
     @Override

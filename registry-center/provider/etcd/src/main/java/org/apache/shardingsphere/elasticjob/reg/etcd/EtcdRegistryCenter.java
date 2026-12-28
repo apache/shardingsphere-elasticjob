@@ -29,7 +29,6 @@ import io.etcd.jetcd.Lock;
 import io.etcd.jetcd.Watch;
 import io.etcd.jetcd.Watch.Watcher;
 import io.etcd.jetcd.kv.GetResponse;
-import io.etcd.jetcd.kv.TxnResponse;
 import io.etcd.jetcd.lock.LockResponse;
 import io.etcd.jetcd.op.Cmp;
 import io.etcd.jetcd.op.CmpTarget;
@@ -83,7 +82,10 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>
  * If the session lease is lost, for example because etcd is unreachable for longer than the session timeout,
- * the connection state listeners are notified of {@link State#UNAVAILABLE}, then of {@link State#RECONNECTED} once a new session lease is granted.
+ * the connection state listeners are notified of {@link State#LOST}, then of {@link State#RECONNECTED} once a new session lease is granted.
+ * {@link State#LOST} is notified already once the lease has not been kept alive for three quarters of its TTL, which is before it can expire unless the
+ * responses of the renewals are delayed by more than a quarter of the TTL minus the interval of this check, which is at most a second,
+ * followed by {@link State#RECONNECTED} if it is kept alive again.
  * The ephemeral keys of the lost session are removed, so they have to be persisted again after {@link State#RECONNECTED}.
  * An interruption which the session lease survives is not notified, and {@link State#CONNECTED} is never notified.
  * </p>
@@ -331,23 +333,6 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     }
     
     @Override
-    public boolean compareAndSet(final String key, final String expectedValue, final String value) {
-        try {
-            // A key which is absent has version 0, so a transaction which compares it with 0 writes only if the key is absent.
-            Cmp condition = null == expectedValue
-                    ? new Cmp(toByteSequence(key), Cmp.Op.EQUAL, CmpTarget.version(0L))
-                    : new Cmp(toByteSequence(key), Cmp.Op.EQUAL, CmpTarget.value(toByteSequence(expectedValue)));
-            TxnResponse response = kvClient.txn().If(condition).Then(Op.put(toByteSequence(key), toByteSequence(value), PutOption.DEFAULT)).commit().get();
-            return response.isSucceeded();
-            // CHECKSTYLE:OFF
-        } catch (final Exception ex) {
-            // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
-            return false;
-        }
-    }
-    
-    @Override
     public void persistEphemeral(final String key, final String value) {
         try {
             kvClient.put(toByteSequence(key), toByteSequence(value), PutOption.newBuilder().withLeaseId(session.getLeaseId()).build()).get();
@@ -384,6 +369,25 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             // CHECKSTYLE:ON
             RegExceptionHandler.handleException(ex);
         }
+    }
+    
+    @Override
+    public boolean compareAndSet(final String key, final String expectedValue, final String value, final boolean ephemeral) {
+        try {
+            ByteSequence byteKey = toByteSequence(key);
+            PutOption putOption = ephemeral ? PutOption.newBuilder().withLeaseId(session.getLeaseId()).build() : PutOption.DEFAULT;
+            return kvClient.txn().If(toComparison(byteKey, expectedValue)).Then(Op.put(byteKey, toByteSequence(value), putOption)).commit().get().isSucceeded();
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            RegExceptionHandler.handleException(ex);
+            return false;
+        }
+    }
+    
+    // The key is compared with the expected value, or with version zero, which means the key does not exist, if no value is expected.
+    private Cmp toComparison(final ByteSequence byteKey, final String expectedValue) {
+        return null == expectedValue ? new Cmp(byteKey, Cmp.Op.EQUAL, CmpTarget.version(0L)) : new Cmp(byteKey, Cmp.Op.EQUAL, CmpTarget.value(toByteSequence(expectedValue)));
     }
     
     @Override
@@ -438,7 +442,8 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
         CloseableClient keepAliveClient = null;
         try {
             leaseId = createLockLease();
-            keepAliveClient = leaseClient.keepAlive(leaseId, new EtcdKeepAliveObserver(leaseId, this::onLockLeaseLost));
+            keepAliveClient = leaseClient.keepAlive(leaseId, new EtcdKeepAliveObserver(leaseId, ttl -> {
+            }, this::onLockLeaseLost));
             ByteSequence lockKey = toByteSequence(key);
             LockResponse lockResponse = lockClient.lock(lockKey, leaseId).get();
             try {
@@ -563,8 +568,10 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     @Override
     public void watch(final String key, final DataChangedEventListener listener, final Executor executor) {
         String prefix = key.endsWith("/") ? key : key + "/";
+        // A listener gets the value of a key which is deleted, which the event of the deletion does not carry.
         WatchOption option = WatchOption.newBuilder()
                 .withPrefix(toByteSequence(prefix))
+                .withPrevKV(true)
                 .build();
         Watcher watcher = client.getWatchClient().watch(toByteSequence(prefix), option, new EtcdWatchListener(key, listener, executor));
         watches.computeIfAbsent(key, k -> new ArrayList<>()).add(watcher);
@@ -674,7 +681,8 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             for (WatchEvent event : response.getEvents()) {
                 Type type = getTypeFromWatchEvent(event);
                 String eventKey = event.getKeyValue().getKey().toString(StandardCharsets.UTF_8);
-                String eventValue = event.getKeyValue().getValue().toString(StandardCharsets.UTF_8);
+                KeyValue valued = Type.DELETED == type ? event.getPrevKV() : event.getKeyValue();
+                String eventValue = valued.getValue().toString(StandardCharsets.UTF_8);
                 if (executor != null) {
                     executor.execute(() -> listener.onChange(new DataChangedEvent(type, eventKey, eventValue)));
                 } else {

@@ -30,7 +30,13 @@ public interface ConnectionStateChangedEventListener {
         
         RECONNECTED,
         
-        UNAVAILABLE
+        UNAVAILABLE,
+        
+        /**
+         * The session is lost, or may be lost soon, so other clients may see the ephemeral nodes of this client disappear. {@link #UNAVAILABLE} only says that the
+         * connection is interrupted.
+         */
+        LOST
     }
     
     /**

@@ -22,7 +22,10 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
+import java.util.List;
 import java.util.OptionalLong;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -116,9 +119,9 @@ class JobRegistryTest {
     }
     
     @Test
-    void assertMarkRegistryCenterReconnected() {
+    void assertBeginRegistryCenterRestoration() {
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job_for_reg_center_reconnected");
-        JobRegistry.getInstance().markRegistryCenterReconnected("test_job_for_reg_center_reconnected");
+        JobRegistry.getInstance().beginRegistryCenterRestoration("test_job_for_reg_center_reconnected").run();
         assertThat(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job_for_reg_center_reconnected"), is(OptionalLong.of(2L)));
         JobRegistry.getInstance().shutdown("test_job_for_reg_center_reconnected");
     }
@@ -163,5 +166,47 @@ class JobRegistryTest {
         JobRegistry.getInstance().registerJob("test_job_for_job_not_shutdown", jobScheduleController);
         JobRegistry.getInstance().addJobInstance("test_job_for_job_not_shutdown", new JobInstance("127.0.0.1@-@0"));
         assertFalse(JobRegistry.getInstance().isShutdown("test_job_for_job_not_shutdown"));
+    }
+    
+    @Test
+    void assertRunsAwaitReconnectionUntilEveryRestorationIsEnded() {
+        String jobName = "test_job_for_restorations";
+        JobRegistry.getInstance().markRegistryCenterUnavailable(jobName);
+        List<Runnable> restorations = Arrays.asList(JobRegistry.getInstance().beginRegistryCenterRestoration(jobName), JobRegistry.getInstance().beginRegistryCenterRestoration(jobName));
+        restorations.get(0).run();
+        // Ending a restoration again does not end another one.
+        restorations.get(0).run();
+        assertTrue(JobRegistry.getInstance().isAwaitingRegistryCenterReconnection(jobName, 0L));
+        assertTrue(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName).isPresent());
+        restorations.get(1).run();
+        assertFalse(JobRegistry.getInstance().isAwaitingRegistryCenterReconnection(jobName, 0L));
+        JobRegistry.getInstance().shutdown(jobName);
+    }
+    
+    @Test
+    void assertRunUnlessRegisteredAgain() {
+        String jobName = "test_job_for_registered_again";
+        JobScheduleController jobScheduleController = mock(JobScheduleController.class);
+        AtomicInteger runs = new AtomicInteger();
+        JobRegistry.getInstance().runUnlessRegisteredAgain(jobName, jobScheduleController, runs::incrementAndGet);
+        JobRegistry.getInstance().registerJob(jobName, jobScheduleController);
+        JobRegistry.getInstance().runUnlessRegisteredAgain(jobName, jobScheduleController, runs::incrementAndGet);
+        assertThat(runs.get(), is(2));
+        JobRegistry.getInstance().registerJob(jobName, mock(JobScheduleController.class));
+        JobRegistry.getInstance().runUnlessRegisteredAgain(jobName, jobScheduleController, runs::incrementAndGet);
+        assertThat(runs.get(), is(2));
+        JobRegistry.getInstance().shutdown(jobName);
+    }
+    
+    @Test
+    void assertExecutionOfLostSessionIsNotReportedAsInterrupted() {
+        String jobName = "test_job_for_lost_session";
+        JobRegistry.getInstance().markRegistryCenterSessionLost(jobName);
+        assertTrue(JobRegistry.getInstance().isAwaitingRegistryCenterReconnection(jobName, 1L));
+        assertFalse(JobRegistry.getInstance().isAwaitingRegistryCenterReconnection(jobName, 0L));
+        assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterSessionVersion(jobName).isPresent());
+        JobRegistry.getInstance().beginRegistryCenterRestoration(jobName).run();
+        assertThat(JobRegistry.getInstance().findAvailableRegistryCenterSessionVersion(jobName), is(OptionalLong.of(1L)));
+        JobRegistry.getInstance().shutdown(jobName);
     }
 }
