@@ -126,7 +126,9 @@ class ShardingServiceLeaderChangeTest {
         Thread result = new Thread(shardingService::shardingIfNecessary);
         result.setDaemon(true);
         result.start();
-        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> mockingDetails(leaderService).getInvocations().size() >= 3);
+        // The spy records the calls which the leader service makes to itself too, so only the questions of the sharding service are counted.
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> mockingDetails(leaderService).getInvocations().stream()
+                .filter(each -> "isLeaderUntilBlock".equals(each.getMethod().getName())).count() >= 3L);
         return result;
     }
 }
