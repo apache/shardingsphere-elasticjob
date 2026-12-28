@@ -139,6 +139,14 @@ class LeftRegistryCenterCleanupTest {
     }
     
     @Test
+    void assertPlaceholderOfEarlierRoundIsReplacedByList() {
+        String path = "/" + jobName + "/graceful-shutdown/" + jobInstanceId;
+        left.persistEphemeral(path, ",,");
+        createCleanup(Collections.singletonList(0)).run();
+        assertThat(left.getDirectly(path), is("0,"));
+    }
+    
+    @Test
     void assertGracefulShutdownNodeOfSchedulerIsNotReplaced() {
         String path = "/" + jobName + "/graceful-shutdown/" + jobInstanceId;
         left.persistEphemeral(path, "2");

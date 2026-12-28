@@ -22,6 +22,7 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.etcd.EtcdConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.etcd.EtcdRegistryCenter;
 import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,7 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.DockerImageName;
 
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -39,6 +41,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.any;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doAnswer;
@@ -184,6 +190,63 @@ class JobSchedulerEtcdRegistryCenterReplacementTest {
             } finally {
                 oldCenter.close();
                 newCenter.close();
+            }
+        }
+    }
+    
+    // The write of the graceful shutdown list fails with an unknown outcome, and etcd applies it after a newer scheduler of the same data has registered.
+    @Test
+    @Timeout(120)
+    void assertLateWriteOfGracefulShutdownListDoesNotListItemsForNewerScheduler() throws InterruptedException {
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("late_write_job", 1).cron("0 0 0 1 1 ? 2099").overwrite(true).failover(false).monitorExecution(false).build();
+        CountDownLatch started = new CountDownLatch(1);
+        SimpleJob longJob = shardingContext -> {
+            started.countDown();
+            try {
+                Thread.sleep(60000L);
+            } catch (final InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        SimpleJob job = shardingContext -> {
+        };
+        try (GenericContainer<?> otherContainer = createEtcd()) {
+            otherContainer.start();
+            EtcdRegistryCenter realOldCenter = createRegistryCenter();
+            CoordinatorRegistryCenter oldCenter = spy(realOldCenter);
+            EtcdRegistryCenter newCenter = createRegistryCenter(otherContainer);
+            EtcdRegistryCenter sameData = createRegistryCenter();
+            AtomicReference<Object[]> lost = new AtomicReference<>();
+            CountDownLatch losing = new CountDownLatch(1);
+            CountDownLatch registered = new CountDownLatch(1);
+            doAnswer(invocation -> {
+                if (!"0,".equals(invocation.getArgument(2)) || !lost.compareAndSet(null, invocation.getArguments().clone())) {
+                    return invocation.callRealMethod();
+                }
+                losing.countDown();
+                registered.await(30L, TimeUnit.SECONDS);
+                throw new IllegalStateException("Timed out.");
+            }).when(oldCenter).compareAndSet(contains("/graceful-shutdown/"), any(), anyString(), anyBoolean());
+            try {
+                JobScheduler oldScheduler = new JobScheduler(oldCenter, longJob, jobConfig);
+                oldScheduler.getJobScheduleController().scheduleJob(jobConfig);
+                oldScheduler.getJobScheduleController().triggerJob();
+                assertTrue(started.await(30L, TimeUnit.SECONDS));
+                new JobScheduler(newCenter, job, jobConfig);
+                assertTrue(losing.await(30L, TimeUnit.SECONDS));
+                final JobScheduler returned = new JobScheduler(sameData, job, jobConfig);
+                registered.countDown();
+                Awaitility.await().atMost(30L, TimeUnit.SECONDS)
+                        .until(() -> Thread.getAllStackTraces().keySet().stream().noneMatch(each -> each.getName().equals("elasticjob-left-registry-center-late_write_job")));
+                Object[] write = lost.get();
+                assertFalse(sameData.compareAndSet((String) write[0], (String) write[1], (String) write[2], (Boolean) write[3]));
+                assertFalse(sameData.isExisted((String) write[0]));
+                returned.shutdown();
+            } finally {
+                registered.countDown();
+                realOldCenter.close();
+                newCenter.close();
+                sameData.close();
             }
         }
     }

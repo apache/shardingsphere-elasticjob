@@ -274,4 +274,14 @@ class InstanceServiceTest {
         verify(jobNodeStorage).createJobNodeIfNeeded("trigger/127.0.0.1@-@0");
         verify(jobNodeStorage).createJobNodeIfNeeded("trigger/127.0.0.2@-@0");
     }
+    
+    // What a cleanup writes for a registry center which a job has left. Earlier versions read it the same way.
+    @Test
+    void assertGetGracefulShutdownItemsIgnoresTrailingDelimiters() {
+        when(jobNodeStorage.isJobNodeExisted("graceful-shutdown/127.0.0.1@-@0")).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly("graceful-shutdown/127.0.0.1@-@0")).thenReturn(",,,", "0,1,");
+        assertThat(instanceService.getGracefulShutdownItems("127.0.0.1@-@0"), is(Collections.emptyList()));
+        assertThat(instanceService.getGracefulShutdownItems("127.0.0.1@-@0"), is(Arrays.asList(0, 1)));
+    }
+    
 }

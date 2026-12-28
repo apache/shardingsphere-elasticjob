@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
+import com.google.common.base.Strings;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderNode;
@@ -33,6 +34,7 @@ import java.util.IdentityHashMap;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -58,6 +60,10 @@ public final class LeftRegistryCenterCleanup implements Runnable {
     
     // Far beyond any session timeout, after which the ephemeral nodes are removed by the registry center itself.
     private static final long GIVE_UP_NANOSECONDS = TimeUnit.HOURS.toNanos(1L);
+    
+    private static final int MAX_PLACEHOLDER_LENGTH = 1000;
+    
+    private static final AtomicInteger PLACEHOLDERS = new AtomicInteger();
     
     private final String jobName;
     
@@ -195,18 +201,31 @@ public final class LeftRegistryCenterCleanup implements Runnable {
         return left.removeIfEquals(path, value);
     }
     
-    // It never replaces one which a scheduler has written. A scheduler which registers removes it, and if one has registered before it was written, it is removed
-    // here. Returns whether no scheduler has registered and the items are listed.
+    // The write of a registry center can fail and still be applied at any later time, also after a scheduler which uses the same data has registered, and the items
+    // listed would then not be failed over if that scheduler crashed. So a placeholder which lists no item is written first, and only it is replaced by the list. A
+    // scheduler removes the node when it registers, and no placeholder is written twice, so a late replacement finds nothing to replace, and a late placeholder
+    // lists nothing. It never replaces a node which a scheduler has written. Returns whether the items are listed, or a scheduler lists its own.
     private boolean writeGracefulShutdownNode(final JobScheduleController registered, final String jobInstanceId) {
         String path = getGracefulShutdownPath(jobInstanceId);
         String value = left.getDirectly(path);
-        // More items may have been found since an earlier round wrote it.
-        boolean written = null != value && !isWrittenByCleanup(value) || left.compareAndSet(path, value, getGracefulShutdownValue(), true);
+        String list = getGracefulShutdownValue();
+        if (null != value && !isWrittenByCleanup(value) || list.equals(value)) {
+            return true;
+        }
+        // A list of an earlier round, which more items have been found since, is replaced directly, so that its items stay listed.
+        if (null == value || isPlaceholder(value)) {
+            String placeholder = createPlaceholder();
+            if (!left.compareAndSet(path, value, placeholder, true)) {
+                return false;
+            }
+            value = placeholder;
+        }
+        // Checked after the placeholder, so the list is only written if the scheduler has not registered before the placeholder was.
         if (registered != JobRegistry.getInstance().getJobScheduleController(jobName)) {
             removeGracefulShutdownNode();
             return false;
         }
-        return written;
+        return left.compareAndSet(path, value, list, true);
     }
     
     private void removeGracefulShutdownNode() {
@@ -223,6 +242,15 @@ public final class LeftRegistryCenterCleanup implements Runnable {
     
     private boolean isWrittenByCleanup(final String gracefulShutdownValue) {
         return gracefulShutdownValue.endsWith(",");
+    }
+    
+    // Delimiters only, which readers of every version read as no item. Each one of this JVM differs, up to a number which no pending write outlasts.
+    private String createPlaceholder() {
+        return Strings.repeat(",", PLACEHOLDERS.getAndIncrement() % MAX_PLACEHOLDER_LENGTH + 1);
+    }
+    
+    private boolean isPlaceholder(final String gracefulShutdownValue) {
+        return gracefulShutdownValue.chars().allMatch(each -> ',' == each);
     }
     
     // The trailing delimiter, which readers ignore, tells it apart from the nodes which schedulers write.

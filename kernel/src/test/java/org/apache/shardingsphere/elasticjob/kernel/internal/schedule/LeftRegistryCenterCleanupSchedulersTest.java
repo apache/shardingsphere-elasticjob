@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
 import org.apache.shardingsphere.elasticjob.api.ElasticJob;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
 import org.apache.shardingsphere.elasticjob.reg.memory.MemoryConfiguration;
@@ -28,8 +29,12 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.stubbing.Answer;
 
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.Collections;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -149,6 +154,44 @@ class LeftRegistryCenterCleanupSchedulersTest {
         writing.open();
         awaitCleanups();
         assertThat(sameData.getDirectly(path), is(written));
+    }
+    
+    // Each write of the graceful shutdown list in turn fails with an unknown outcome, and the registry center applies it only after a newer scheduler which uses
+    // the same data has registered. Neither leaves items listed for that scheduler, which would not be failed over if it crashed.
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void assertLateWriteOfGracefulShutdownListLeavesNoItemListedForNewerScheduler(final int lostWrite) throws InterruptedException {
+        MemoryRegistryCenter left = spy(createRegistryCenter("left"));
+        final MemoryRegistryCenter sameData = createRegistryCenter("left");
+        JobConfiguration config = JobConfiguration.newBuilder(jobName, 1).overwrite(true).failover(false).monitorExecution(false).cron("0 0 0 1 1 ? 2099").build();
+        AtomicInteger writes = new AtomicInteger();
+        AtomicReference<Object[]> lost = new AtomicReference<>();
+        CountDownLatch losing = new CountDownLatch(1);
+        CountDownLatch registered = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            if (lostWrite != writes.incrementAndGet()) {
+                return invocation.callRealMethod();
+            }
+            lost.set(invocation.getArguments().clone());
+            losing.countDown();
+            registered.await(30L, TimeUnit.SECONDS);
+            throw new IllegalStateException("Timed out.");
+        }).when(left).compareAndSet(contains("/graceful-shutdown/"), any(), anyString(), anyBoolean());
+        CountDownLatch started = new CountDownLatch(1);
+        FooJob oldJob = job(context -> {
+            started.countDown();
+            sleep();
+        });
+        trigger(createScheduler(left, oldJob, config), config);
+        assertTrue(started.await(10L, TimeUnit.SECONDS));
+        createScheduler(createRegistryCenter("newer"), mock(FooJob.class), config);
+        assertTrue(losing.await(20L, TimeUnit.SECONDS));
+        createScheduler(sameData, mock(FooJob.class), config);
+        registered.countDown();
+        awaitCleanups();
+        Object[] write = lost.get();
+        sameData.compareAndSet((String) write[0], (String) write[1], (String) write[2], (Boolean) write[3]);
+        assertThat(new InstanceService(sameData, jobName).getGracefulShutdownItems(new JobInstance().getJobInstanceId()), is(Collections.emptyList()));
     }
     
     // The instance node of a scheduler which uses the same data is removed by hand, to shut it down, while the cleanup removes the one it has found.
