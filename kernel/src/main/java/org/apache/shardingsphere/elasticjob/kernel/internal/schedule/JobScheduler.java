@@ -160,37 +160,32 @@ public final class JobScheduler {
         JobScheduleController replaced = null;
         Collection<Runnable> rollbackActions = new ArrayList<>();
         boolean created = false;
-        try {
-            try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(this.jobConfig.getJobName())) {
-                // The listeners are bound under the job lock, so that a scheduler of the job which releases them cannot do so between the binding and the registration.
-                setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
-                setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners, this::isCurrent, this::getCurrentController);
-                schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName(), this::isCurrent);
-                
-                if (1 == this.jobConfig.getShardingTotalCount()
-                        && "SINGLE_SHARDING_BALANCE".equals(this.jobConfig.getJobShardingStrategyType())) {
-                    jobFacade = SingleShardingJobFacade.createWithTracingConfigurations(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfigurations());
-                } else {
-                    jobFacade = ShardingJobFacade.createWithTracingConfigurations(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfigurations());
-                }
-                
-                validateJobProperties();
-                jobExecutor = new ElasticJobExecutor(elasticJob, this.jobConfig, jobFacade);
-                replaced = JobRegistry.getInstance().getJobScheduleController(this.jobConfig.getJobName());
-                jobScheduleController = createJobScheduleController(rollbackActions);
-                registerDependency();
-                created = true;
-            } finally {
-                if (!created) {
-                    // The scheduler is not returned, but its Quartz scheduler stays registered, so shutting it down later must not release the listeners again.
-                    distributeOnceListenersReleased.set(true);
-                    releaseDistributeOnceListenersUnusedByRegistered(jobListeners);
-                }
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(this.jobConfig.getJobName())) {
+            // The listeners are bound under the job lock, so that a scheduler of the job which releases them cannot do so between the binding and the registration.
+            setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
+            setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners, this::isCurrent, this::getCurrentController);
+            schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName(), this::isCurrent);
+            
+            if (1 == this.jobConfig.getShardingTotalCount()
+                    && "SINGLE_SHARDING_BALANCE".equals(this.jobConfig.getJobShardingStrategyType())) {
+                jobFacade = SingleShardingJobFacade.createWithTracingConfigurations(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfigurations());
+            } else {
+                jobFacade = ShardingJobFacade.createWithTracingConfigurations(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfigurations());
             }
+            
+            validateJobProperties();
+            jobExecutor = new ElasticJobExecutor(elasticJob, this.jobConfig, jobFacade);
+            replaced = JobRegistry.getInstance().getJobScheduleController(this.jobConfig.getJobName());
+            jobScheduleController = createJobScheduleController(rollbackActions);
+            registerDependency();
+            created = true;
         } finally {
-            // The job lock is released here. Shutting a scheduler down under it could deadlock, and the replay can block.
             if (!created) {
+                // The scheduler is not returned, but its Quartz scheduler stays registered, so shutting it down later must not release the listeners of the job again.
+                distributeOnceListenersReleased.set(true);
+                releaseDistributeOnceListenersUnusedByRegistered(jobListeners);
                 shutdownFailedJobScheduleController();
+                // The job lock is released before this block runs. Shutting a scheduler down under it could deadlock, and the replay can block.
                 rollbackActions.forEach(Runnable::run);
             }
         }
@@ -225,37 +220,32 @@ public final class JobScheduler {
         JobScheduleController replaced = null;
         Collection<Runnable> rollbackActions = new ArrayList<>();
         boolean created = false;
-        try {
-            try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(this.jobConfig.getJobName())) {
-                // The listeners are bound under the job lock, so that a scheduler of the job which releases them cannot do so between the binding and the registration.
-                setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
-                setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners, this::isCurrent, this::getCurrentController);
-                schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName(), this::isCurrent);
-                
-                if (1 == this.jobConfig.getShardingTotalCount()
-                        && "SINGLE_SHARDING_BALANCE".equals(this.jobConfig.getJobShardingStrategyType())) {
-                    jobFacade = SingleShardingJobFacade.createWithTracingConfigurations(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfigurations());
-                } else {
-                    jobFacade = ShardingJobFacade.createWithTracingConfigurations(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfigurations());
-                }
-                
-                validateJobProperties();
-                jobExecutor = new ElasticJobExecutor(elasticJobType, this.jobConfig, jobFacade);
-                replaced = JobRegistry.getInstance().getJobScheduleController(this.jobConfig.getJobName());
-                jobScheduleController = createJobScheduleController(rollbackActions);
-                registerDependency();
-                created = true;
-            } finally {
-                if (!created) {
-                    // The scheduler is not returned, but its Quartz scheduler stays registered, so shutting it down later must not release the listeners again.
-                    distributeOnceListenersReleased.set(true);
-                    releaseDistributeOnceListenersUnusedByRegistered(jobListeners);
-                }
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(this.jobConfig.getJobName())) {
+            // The listeners are bound under the job lock, so that a scheduler of the job which releases them cannot do so between the binding and the registration.
+            setGuaranteeServiceForElasticJobListeners(regCenter, jobListeners);
+            setUpFacade = new SetUpFacade(regCenter, this.jobConfig.getJobName(), jobListeners, this::isCurrent, this::getCurrentController);
+            schedulerFacade = new SchedulerFacade(regCenter, this.jobConfig.getJobName(), this::isCurrent);
+            
+            if (1 == this.jobConfig.getShardingTotalCount()
+                    && "SINGLE_SHARDING_BALANCE".equals(this.jobConfig.getJobShardingStrategyType())) {
+                jobFacade = SingleShardingJobFacade.createWithTracingConfigurations(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfigurations());
+            } else {
+                jobFacade = ShardingJobFacade.createWithTracingConfigurations(regCenter, this.jobConfig.getJobName(), jobListeners, findTracingConfigurations());
             }
+            
+            validateJobProperties();
+            jobExecutor = new ElasticJobExecutor(elasticJobType, this.jobConfig, jobFacade);
+            replaced = JobRegistry.getInstance().getJobScheduleController(this.jobConfig.getJobName());
+            jobScheduleController = createJobScheduleController(rollbackActions);
+            registerDependency();
+            created = true;
         } finally {
-            // The job lock is released here. Shutting a scheduler down under it could deadlock, and the replay can block.
             if (!created) {
+                // The scheduler is not returned, but its Quartz scheduler stays registered, so shutting it down later must not release the listeners of the job again.
+                distributeOnceListenersReleased.set(true);
+                releaseDistributeOnceListenersUnusedByRegistered(jobListeners);
                 shutdownFailedJobScheduleController();
+                // The job lock is released before this block runs. Shutting a scheduler down under it could deadlock, and the replay can block.
                 rollbackActions.forEach(Runnable::run);
             }
         }
@@ -443,8 +433,8 @@ public final class JobScheduler {
             return Collections.singletonList(() -> shutdownOf(jobName, restored));
         }
         return Collections.singletonList(() -> {
-            // It may have been shut down since the job lock was released.
-            if (restored.isShutdownStarted()) {
+            // It may have been shut down or replaced since the job lock was released. A newer scheduler of the job brings the state up to date itself.
+            if (restored.isShutdownStarted() || restored != JobRegistry.getInstance().getJobScheduleController(jobName)) {
                 return;
             }
             replayListenersStateOf(jobName, restored);

@@ -1305,25 +1305,38 @@ class JobSchedulerTest {
         assertFalse(shutdownThread.get().isAlive());
     }
     
-    // The JVM shutdown hook holds the shutdown lock of the schedule controller and waits for the job lock, while the failed scheduler is shut down.
+    // The replay can block, such as in the election of a leader, so it must not keep the job lock.
     @Test
     @Timeout(30)
-    void assertFailedSchedulerIsShutDownWithoutHoldingJobLock() throws InterruptedException {
-        String jobName = "failed_shutdown_job";
+    void assertRollbackReplaysRegistryStateWithoutHoldingJobLock() {
+        String jobName = "rollback_replay_job";
         stubJobConfiguration(jobName);
-        AtomicReference<Thread> hookThread = new AtomicReference<>();
+        JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration(jobName));
+        AtomicBoolean replaying = new AtomicBoolean();
+        AtomicBoolean jobLockAvailable = new AtomicBoolean();
+        AtomicBoolean failed = new AtomicBoolean();
         doAnswer(invocation -> {
-            if (null == hookThread.get()) {
-                JobScheduleController controller = JobRegistry.getInstance().getJobScheduleController(jobName);
-                hookThread.set(startDaemonAndAwaitWaiting(() -> controller.shutdown(false)));
+            if (failed.compareAndSet(false, true)) {
+                throw new IllegalStateException("Registry center is unavailable.");
             }
-            throw new IllegalStateException("Registry center is unavailable.");
-        }).when(regCenter).watch(anyString(), any(), any());
-        Thread constructor = startDaemon(() -> assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration(jobName))));
-        constructor.join(10000L);
-        assertFalse(constructor.isAlive());
-        hookThread.get().join(10000L);
-        assertFalse(hookThread.get().isAlive());
+            return null;
+        }).when(regCenter).persistEphemeral(anyString(), anyString());
+        // The replay asks whether the job has a leader. The start of the new scheduler may ask it too, so only what follows its failure counts.
+        lenient().doAnswer(invocation -> {
+            if (failed.get() && replaying.compareAndSet(false, true)) {
+                Thread other = startDaemon(() -> JobRegistry.getInstance().acquireJobLock(jobName).close());
+                other.join(5000L);
+                jobLockAvailable.set(!other.isAlive());
+            }
+            return false;
+        }).when(regCenter).isExisted("/" + jobName + "/leader/election/instance");
+        try {
+            assertThrows(RuntimeException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration(jobName)));
+            assertTrue(replaying.get());
+            assertTrue(jobLockAvailable.get());
+        } finally {
+            oldScheduler.shutdown();
+        }
     }
     
     // The scheduler which is restored needs the connection state listener and the recorded state of its own registry center.
