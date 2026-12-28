@@ -785,7 +785,7 @@ class JobSchedulerReplacementTest {
     void assertExecutionReplacedEarlierIsShutDownWhenJobLeavesItsRegistryCenter() throws InterruptedException {
         String jobName = "chain_job";
         JobConfiguration jobConfig = JobConfiguration.newBuilder(jobName, 1).monitorExecution(true).overwrite(true).build();
-        MemoryRegistryCenter newCenter = createRegistryCenter("chain_" + System.nanoTime());
+        final MemoryRegistryCenter newCenter = createRegistryCenter("chain_" + System.nanoTime());
         JobScheduler firstScheduler = new JobScheduler(regCenter, createBlockingJob(), jobConfig);
         triggerOnceShardingIsNecessary(firstScheduler, jobName);
         assertTrue(started.await(10L, TimeUnit.SECONDS));
