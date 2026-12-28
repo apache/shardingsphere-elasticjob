@@ -26,6 +26,7 @@ on:
       - 'spring/**'
       - 'test/native/native-image-filter/**'
       - 'test/native/src/**'
+      - 'test/native-without-script-executor/**'
   workflow_dispatch:
 
 jobs:
