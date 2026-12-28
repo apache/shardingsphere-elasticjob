@@ -76,6 +76,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.doAnswer;
@@ -321,8 +322,7 @@ class ShardingJobFacadeTest {
     void assertRearmFailoverItemIfOwnedWaitsForConnection() throws InterruptedException {
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
         Thread handBack = new Thread(() -> shardingJobFacade.rearmFailoverItemIfOwned(2, "127.0.0.1@-@0"));
-        handBack.start();
-        awaitSleepingInWait(handBack);
+        startAndAwaitWaiting(handBack);
         handBack.join(300L);
         assertTrue(handBack.isAlive());
         verify(failoverService, never()).rearmFailoverItemIfOwned(2, "127.0.0.1@-@0");
@@ -404,8 +404,7 @@ class ShardingJobFacadeTest {
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
         AtomicBoolean waited = new AtomicBoolean();
         Thread execution = new Thread(() -> waited.set(shardingJobFacade.awaitRegistryCenterReconnection(connectionVersion)));
-        execution.start();
-        awaitSleepingInWait(execution);
+        startAndAwaitWaiting(execution);
         execution.join(300L);
         assertTrue(execution.isAlive());
         JobRegistry.getInstance().beginRegistryCenterRestoration("test_job").run();
@@ -422,8 +421,7 @@ class ShardingJobFacadeTest {
         final Runnable restorationEnd = JobRegistry.getInstance().beginRegistryCenterRestoration("test_job");
         AtomicBoolean waited = new AtomicBoolean();
         Thread execution = new Thread(() -> waited.set(shardingJobFacade.awaitRegistryCenterReconnection(connectionVersion)));
-        execution.start();
-        awaitSleepingInWait(execution);
+        startAndAwaitWaiting(execution);
         execution.join(300L);
         assertTrue(execution.isAlive());
         restorationEnd.run();
@@ -556,8 +554,7 @@ class ShardingJobFacadeTest {
             return null;
         }).doNothing().when(executionService).releaseRunningNodeIfOwned(2, "127.0.0.1@-@0");
         Thread release = new Thread(() -> shardingJobFacade.releaseRunningNodeIfOwned(2, "127.0.0.1@-@0"));
-        release.start();
-        awaitSleepingInWait(release);
+        startAndAwaitWaiting(release);
         release.join(300L);
         assertTrue(release.isAlive());
         JobRegistry.getInstance().beginRegistryCenterRestoration("test_job").run();
@@ -579,18 +576,21 @@ class ShardingJobFacadeTest {
     private void writeWhileConnectionIsUnavailable(final Runnable write) throws InterruptedException {
         JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
         Thread writer = new Thread(write);
-        writer.start();
-        awaitSleepingInWait(writer);
+        startAndAwaitWaiting(writer);
         writer.join(300L);
         assertTrue(writer.isAlive());
         JobRegistry.getInstance().beginRegistryCenterRestoration("test_job").run();
         writer.join();
     }
     
-    // The thread only sleeps between the checks of its wait, so it has found that it is to wait once it sleeps. A thread may start late on a busy machine, and would
-    // otherwise find the connection restored already.
-    private void awaitSleepingInWait(final Thread thread) {
-        Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> Thread.State.TIMED_WAITING == thread.getState());
+    // Each check of the wait asks whether the shutdown has started, so the thread has slept once it has asked twice. A thread may start late on a busy machine, and would
+    // otherwise find the connection restored already. The state of the thread is not sampled, as the sampling and the sleeps have the same interval.
+    private void startAndAwaitWaiting(final Thread thread) {
+        JobScheduleController jobScheduleController = mock(JobScheduleController.class);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        thread.start();
+        Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> mockingDetails(jobScheduleController).getInvocations().stream()
+                .filter(each -> "isShutdownStarted".equals(each.getMethod().getName())).count() >= 2L);
     }
     
     @Test

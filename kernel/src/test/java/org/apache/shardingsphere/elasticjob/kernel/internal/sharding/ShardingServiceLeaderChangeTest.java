@@ -20,12 +20,14 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerStatus;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.reg.memory.MemoryConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.memory.MemoryRegistryCenter;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,6 +40,8 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.spy;
 
 /**
  * The job instance which waits for the leader to complete the sharding, and is elected as the leader because the leader has gone, shards by itself.
@@ -81,11 +85,7 @@ class ShardingServiceLeaderChangeTest {
     
     @Test
     void assertShardingByInstanceElectedWhileWaitingForLeaderWhichHasGone() throws InterruptedException {
-        Thread worker = new Thread(shardingService::shardingIfNecessary);
-        worker.setDaemon(true);
-        worker.start();
-        // The leader is alive and sharding, so the worker sleeps only while it waits for the sharding to complete
-        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> Thread.State.TIMED_WAITING == worker.getState());
+        final Thread worker = startWorkerAndAwaitItWaiting();
         // The leader has gone with its session. The leader node is removed last, so that the worker is elected when the other nodes of the leader are gone already
         regCenter.remove(jobNodePath.getFullPath("instances/" + LEADER_JOB_INSTANCE.getJobInstanceId()));
         regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
@@ -105,10 +105,7 @@ class ShardingServiceLeaderChangeTest {
         regCenter.persistEphemeral(jobNodePath.getFullPath("instances/" + grayJobInstance.getJobInstanceId()), YamlEngine.marshal(grayJobInstance));
         JobInstance blueJobInstance = new JobInstance("127.0.0.3@-@3", "blue", "127.0.0.3");
         regCenter.persistEphemeral(jobNodePath.getFullPath("instances/" + blueJobInstance.getJobInstanceId()), YamlEngine.marshal(blueJobInstance));
-        Thread worker = new Thread(shardingService::shardingIfNecessary);
-        worker.setDaemon(true);
-        worker.start();
-        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> Thread.State.TIMED_WAITING == worker.getState());
+        final Thread worker = startWorkerAndAwaitItWaiting();
         regCenter.remove(jobNodePath.getFullPath("instances/" + LEADER_JOB_INSTANCE.getJobInstanceId()));
         regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
         regCenter.remove(jobNodePath.getFullPath("leader/election"));
@@ -119,5 +116,17 @@ class ShardingServiceLeaderChangeTest {
         for (int i = 0; i < 3; i++) {
             assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i))), is(grayJobInstance.getJobInstanceId()));
         }
+    }
+    
+    // The leader is alive and sharding, so the worker waits for the sharding to complete. It asks whether it is the leader before it waits, when it starts to wait, and after
+    // each sleep, so it has slept once it has asked three times. The state of its thread is not sampled, as the sampling and the sleeps have the same interval.
+    private Thread startWorkerAndAwaitItWaiting() {
+        LeaderService leaderService = spy(new LeaderService(regCenter, JOB_NAME));
+        ReflectionUtils.setFieldValue(shardingService, "leaderService", leaderService);
+        Thread result = new Thread(shardingService::shardingIfNecessary);
+        result.setDaemon(true);
+        result.start();
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> mockingDetails(leaderService).getInvocations().size() >= 3);
+        return result;
     }
 }
