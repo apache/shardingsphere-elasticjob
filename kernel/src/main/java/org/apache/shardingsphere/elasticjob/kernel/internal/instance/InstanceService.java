@@ -21,6 +21,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.kernel.internal.trigger.TriggerNode;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
@@ -86,6 +87,24 @@ public final class InstanceService {
         if (null != jobInstance) {
             jobNodeStorage.removeJobNodeIfExisted(gracefulShutdownNode.getNodePath(jobInstance.getJobInstanceId()));
         }
+    }
+    
+    /**
+     * Judge whether the job root node is existed, which stays as long as the job is registered.
+     *
+     * @return job root node is existed or not
+     */
+    public boolean isJobRootNodeExisted() {
+        return jobNodeStorage.isJobRootNodeExisted();
+    }
+    
+    /**
+     * Get the full path of the node of the local job instance.
+     *
+     * @return path of the instance node
+     */
+    public String getLocalInstancePath() {
+        return new JobNodePath(jobName).getFullPath(instanceNode.getLocalInstancePath());
     }
     
     /**

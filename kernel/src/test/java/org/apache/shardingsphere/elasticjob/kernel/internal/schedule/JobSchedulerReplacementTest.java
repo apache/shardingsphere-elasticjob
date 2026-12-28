@@ -19,8 +19,11 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
 import com.google.common.cache.Cache;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
+import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
 import org.apache.shardingsphere.elasticjob.reg.memory.MemoryConfiguration;
@@ -44,6 +47,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Collection;
 import java.util.Date;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -81,6 +85,8 @@ class JobSchedulerReplacementTest {
     private final Collection<Integer> completedItems = new ConcurrentLinkedQueue<>();
     
     private MemoryRegistryCenter regCenter;
+    
+    private String lastFire;
     
     @BeforeEach
     void setUp() {
@@ -556,5 +562,253 @@ class JobSchedulerReplacementTest {
         IllegalStateException actual = assertThrows(IllegalStateException.class,
                 () -> new JobScheduler(spiedRegCenter, mock(FooJob.class), JobConfiguration.newBuilder(jobName, 1).monitorExecution(true).overwrite(true).build()));
         assertThat(actual.getMessage(), is("The newer scheduler fails."));
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertNothingOfReplacedSchedulerIsLeftInRegistryCenterWhichJobHasLeft() {
+        String jobName = "left_center_job";
+        JobConfiguration jobConfig = JobConfiguration.newBuilder(jobName, 1).overwrite(true).build();
+        MemoryRegistryCenter newCenter = createRegistryCenter("left_center_" + System.nanoTime());
+        final JobScheduler oldScheduler = new JobScheduler(regCenter, mock(FooJob.class), jobConfig);
+        final JobScheduler newScheduler = new JobScheduler(newCenter, mock(FooJob.class), jobConfig);
+        assertNoInstanceAndLeader(regCenter, jobName);
+        assertInstanceAndLeader(newCenter, jobName);
+        newScheduler.shutdown();
+        oldScheduler.shutdown();
+        newCenter.close();
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertExecutionForRegistryCenterWhichJobHasLeftIsShutDown() throws InterruptedException {
+        String jobName = "left_executing_job";
+        JobConfiguration jobConfig = JobConfiguration.newBuilder(jobName, 1).monitorExecution(true).overwrite(true).build();
+        MemoryRegistryCenter newCenter = createRegistryCenter("left_executing_" + System.nanoTime());
+        MemoryRegistryCenter oldCenter = spy(regCenter);
+        JobScheduler oldScheduler = new JobScheduler(oldCenter, createBlockingJob(), jobConfig);
+        triggerOnceShardingIsNecessary(oldScheduler, jobName);
+        assertTrue(started.await(10L, TimeUnit.SECONDS));
+        final JobScheduler newScheduler = new JobScheduler(newCenter, mock(FooJob.class), jobConfig);
+        assertTrue(interrupted.await(10L, TimeUnit.SECONDS));
+        // The other instances are told which items were still being processed, before the instance is removed.
+        verify(oldCenter).persistEphemeral(eq("/" + jobName + "/graceful-shutdown/" + new JobInstance().getJobInstanceId()), anyString());
+        assertNoInstanceAndLeader(regCenter, jobName);
+        assertInstanceAndLeader(newCenter, jobName);
+        newScheduler.shutdown();
+        newCenter.close();
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertNodesAreKeptWhenNewSchedulerUsesAnotherClientOfSameRegistryCenter() throws InterruptedException {
+        String jobName = "same_data_job";
+        String namespace = "same_data_" + System.nanoTime();
+        MemoryRegistryCenter oldCenter = createRegistryCenter(namespace);
+        final MemoryRegistryCenter newCenter = createRegistryCenter(namespace);
+        JobConfiguration jobConfig = JobConfiguration.newBuilder(jobName, 1).overwrite(true).build();
+        JobScheduler oldScheduler = new JobScheduler(oldCenter, createBlockingJob(), jobConfig);
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> oldCenter.isExisted("/" + jobName + "/leader/sharding/necessary"));
+        oldScheduler.getJobScheduleController().triggerJob();
+        assertTrue(started.await(10L, TimeUnit.SECONDS));
+        final JobScheduler newScheduler = new JobScheduler(newCenter, mock(FooJob.class), jobConfig);
+        assertFalse(interrupted.await(500L, TimeUnit.MILLISECONDS));
+        assertInstanceAndLeader(newCenter, jobName);
+        released.countDown();
+        newScheduler.shutdown();
+        oldCenter.close();
+        newCenter.close();
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertFailedSchedulerLeavesNothingInItsOwnRegistryCenter() {
+        String jobName = "failed_center_job";
+        MemoryRegistryCenter newCenter = spy(createRegistryCenter("failed_center_" + System.nanoTime()));
+        JobConfiguration jobConfig = JobConfiguration.newBuilder(jobName, 1).overwrite(true).build();
+        final JobScheduler oldScheduler = new JobScheduler(regCenter, mock(FooJob.class), jobConfig);
+        // The start fails once the leader, the server and the instance are written.
+        doThrow(new IllegalStateException("The newer scheduler fails.")).when(newCenter).addConnectionStateChangedEventListener(anyString(), any());
+        assertThrows(IllegalStateException.class, () -> new JobScheduler(newCenter, mock(FooJob.class), jobConfig));
+        assertNoInstanceAndLeader(newCenter, jobName);
+        assertInstanceAndLeader(regCenter, jobName);
+        oldScheduler.shutdown();
+        newCenter.close();
+    }
+    
+    // The old registry center reports the loss of its connection while the listener is about to be added to the other one, which fails.
+    @Test
+    @Timeout(60)
+    void assertStateReportedWhileListenerCannotBeMovedIsDelivered() {
+        String jobName = "missed_state_job";
+        MemoryRegistryCenter oldCenter = spy(regCenter);
+        MemoryRegistryCenter newCenter = spy(createRegistryCenter("missed_state_" + System.nanoTime()));
+        JobConfiguration jobConfig = JobConfiguration.newBuilder(jobName, 1).cron("0 0 0 1 1 ? 2099").overwrite(true).build();
+        final JobScheduler oldScheduler = new JobScheduler(oldCenter, mock(FooJob.class), jobConfig);
+        ConnectionStateChangedEventListener oldListener = captureConnectionStateListener(oldCenter, jobName);
+        oldScheduler.getJobScheduleController().scheduleJob(jobConfig);
+        doAnswer(invocation -> {
+            oldListener.onStateChanged(oldCenter, State.UNAVAILABLE);
+            throw new IllegalStateException("The newer scheduler fails.");
+        }).when(newCenter).addConnectionStateChangedEventListener(anyString(), any());
+        assertThrows(IllegalStateException.class, () -> new JobScheduler(newCenter, mock(FooJob.class), jobConfig));
+        assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName).isPresent());
+        assertTrue(oldScheduler.getJobScheduleController().isPaused());
+        oldScheduler.shutdown();
+        newCenter.close();
+    }
+    
+    // The last execution of the CRON expression is in progress while a newer scheduler, which fails, is starting, and it ends before that one has failed.
+    @Test
+    @Timeout(60)
+    void assertFinishedFlagIsWrittenWhenNewerSchedulerFailsAfterLastExecution() throws InterruptedException {
+        String jobName = "finished_after_failure_job";
+        AtomicReference<JobScheduler> oldScheduler = new AtomicReference<>();
+        startLastExecution(jobName, oldScheduler);
+        MemoryRegistryCenter spiedRegCenter = spy(regCenter);
+        doAnswer(invocation -> {
+            released.countDown();
+            Scheduler quartzScheduler = (Scheduler) ReflectionUtils.getFieldValue(oldScheduler.get().getJobScheduleController(), "scheduler");
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> quartzScheduler.isShutdown()
+                    || quartzScheduler.getTriggerKeys(GroupMatcher.anyTriggerGroup()).isEmpty() && quartzScheduler.getCurrentlyExecutingJobs().isEmpty());
+            // Give the shutdown after the last fire the time to shut the idle scheduler down, which it must not do.
+            Thread.sleep(1000L);
+            throw new IllegalStateException("The newer scheduler fails.");
+        }).when(spiedRegCenter).watch(anyString(), any(), any());
+        assertThrows(IllegalStateException.class, () -> new JobScheduler(spiedRegCenter, mock(FooJob.class), lastExecutionConfiguration(jobName)));
+        awaitFinishedFlag(jobName);
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertReplacedSchedulerWritesFinishedFlagOnceItsLastExecutionEnds() throws InterruptedException {
+        String jobName = "finished_replaced_job";
+        startLastExecution(jobName, new AtomicReference<>());
+        final JobScheduler newScheduler = new JobScheduler(regCenter, mock(FooJob.class), lastExecutionConfiguration(jobName));
+        assertTrue(regCenter.getChildrenKeys("/" + jobName + "/leader/sharding/finished").isEmpty());
+        released.countDown();
+        awaitFinishedFlag(jobName);
+        newScheduler.shutdown();
+    }
+    
+    private JobConfiguration lastExecutionConfiguration(final String jobName) {
+        return JobConfiguration.newBuilder(jobName, 1).cron(lastFire).shutdownAfterLastFire(true).overwrite(true).build();
+    }
+    
+    private void startLastExecution(final String jobName, final AtomicReference<JobScheduler> scheduler) throws InterruptedException {
+        lastFire = ZonedDateTime.now().plusSeconds(3L).format(DateTimeFormatter.ofPattern("s m H d M ? yyyy"));
+        scheduler.set(new JobScheduler(regCenter, createBlockingJob(), lastExecutionConfiguration(jobName)));
+        scheduler.get().getJobScheduleController().scheduleJob(lastExecutionConfiguration(jobName));
+        assertTrue(started.await(10L, TimeUnit.SECONDS));
+    }
+    
+    private void awaitFinishedFlag(final String jobName) {
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> !regCenter.getChildrenKeys("/" + jobName + "/leader/sharding/finished").isEmpty());
+    }
+    
+    private void assertInstanceAndLeader(final MemoryRegistryCenter center, final String jobName) {
+        assertThat(center.getChildrenKeys("/" + jobName + "/instances").size(), is(1));
+        assertTrue(center.isExisted("/" + jobName + "/leader/election/instance"));
+    }
+    
+    private void assertNoInstanceAndLeader(final MemoryRegistryCenter center, final String jobName) {
+        assertTrue(center.getChildrenKeys("/" + jobName + "/instances").isEmpty());
+        assertFalse(center.isExisted("/" + jobName + "/leader/election/instance"));
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertMonitorExecutionDisabledWhileNewerSchedulerFailsIsApplied() {
+        String jobName = "monitor_disabled_job";
+        JobConfiguration jobConfig = JobConfiguration.newBuilder(jobName, 1).cron("0 0 0 1 1 ? 2099").monitorExecution(true).overwrite(true).build();
+        regCenter.persist("/" + jobName + "/sharding/0/running", "");
+        assertEventWhileNewerSchedulerFailsIsApplied(jobName, jobConfig,
+                () -> updateConfiguration(jobName, JobConfiguration.newBuilder(jobName, 1).monitorExecution(false).build()),
+                () -> !regCenter.isExisted("/" + jobName + "/sharding/0/running"));
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertFailoverDisabledWhileNewerSchedulerFailsIsApplied() {
+        String jobName = "failover_disabled_job";
+        JobConfiguration jobConfig = JobConfiguration.newBuilder(jobName, 1).cron("0 0 0 1 1 ? 2099").monitorExecution(true).failover(true).overwrite(true).build();
+        assertEventWhileNewerSchedulerFailsIsApplied(jobName, jobConfig, () -> {
+            regCenter.persist("/" + jobName + "/sharding/0/failover", "other");
+            updateConfiguration(jobName, JobConfiguration.newBuilder(jobName, 1).monitorExecution(true).failover(false).build());
+        }, () -> !regCenter.isExisted("/" + jobName + "/sharding/0/failover"));
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertRemoteShutdownWhileNewerSchedulerFailsIsApplied() {
+        String jobName = "remote_shutdown_job";
+        JobConfiguration jobConfig = JobConfiguration.newBuilder(jobName, 1).cron("0 0 0 1 1 ? 2099").overwrite(true).build();
+        assertEventWhileNewerSchedulerFailsIsApplied(jobName, jobConfig,
+                () -> regCenter.remove("/" + jobName + "/instances/" + new JobInstance().getJobInstanceId()),
+                () -> null == JobRegistry.getInstance().getJobScheduleController(jobName));
+    }
+    
+    private void updateConfiguration(final String jobName, final JobConfiguration jobConfig) {
+        regCenter.update("/" + jobName + "/config", YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
+    }
+    
+    // The event happens while the listeners of the old scheduler are removed, before the newer one has started its own.
+    private void assertEventWhileNewerSchedulerFailsIsApplied(final String jobName, final JobConfiguration jobConfig, final Runnable event, final BooleanSupplier applied) {
+        MemoryRegistryCenter center = spy(regCenter);
+        AtomicBoolean failing = new AtomicBoolean();
+        AtomicBoolean happened = new AtomicBoolean();
+        AtomicBoolean failed = new AtomicBoolean();
+        doAnswer(invocation -> {
+            invocation.callRealMethod();
+            if (failing.get() && happened.compareAndSet(false, true)) {
+                event.run();
+            }
+            return null;
+        }).when(center).removeDataListeners(anyString());
+        doAnswer(invocation -> {
+            if (failing.get() && failed.compareAndSet(false, true)) {
+                throw new IllegalStateException("The newer scheduler fails.");
+            }
+            return invocation.callRealMethod();
+        }).when(center).watch(anyString(), any(), any());
+        final JobScheduler oldScheduler = new JobScheduler(center, mock(FooJob.class), jobConfig);
+        oldScheduler.getJobScheduleController().scheduleJob(jobConfig);
+        failing.set(true);
+        assertThrows(IllegalStateException.class, () -> new JobScheduler(center, mock(FooJob.class), jobConfig));
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(applied::getAsBoolean);
+        oldScheduler.shutdown();
+    }
+    
+    // The first scheduler is still executing when two others replace it, the last one of which uses another registry center.
+    @Test
+    @Timeout(60)
+    void assertExecutionReplacedEarlierIsShutDownWhenJobLeavesItsRegistryCenter() throws InterruptedException {
+        String jobName = "chain_job";
+        JobConfiguration jobConfig = JobConfiguration.newBuilder(jobName, 1).monitorExecution(true).overwrite(true).build();
+        MemoryRegistryCenter newCenter = createRegistryCenter("chain_" + System.nanoTime());
+        JobScheduler firstScheduler = new JobScheduler(regCenter, createBlockingJob(), jobConfig);
+        triggerOnceShardingIsNecessary(firstScheduler, jobName);
+        assertTrue(started.await(10L, TimeUnit.SECONDS));
+        new JobScheduler(regCenter, mock(FooJob.class), jobConfig);
+        assertFalse(interrupted.await(500L, TimeUnit.MILLISECONDS));
+        final JobScheduler lastScheduler = new JobScheduler(newCenter, mock(FooJob.class), jobConfig);
+        assertTrue(interrupted.await(10L, TimeUnit.SECONDS));
+        assertNoInstanceAndLeader(regCenter, jobName);
+        assertInstanceAndLeader(newCenter, jobName);
+        lastScheduler.shutdown();
+        newCenter.close();
+    }
+    
+    @Test
+    @Timeout(60)
+    void assertFinishedFlagIsWrittenToRegistryCenterWhichJobLeavesDuringLastExecution() throws InterruptedException {
+        String jobName = "finished_left_job";
+        startLastExecution(jobName, new AtomicReference<>());
+        final MemoryRegistryCenter newCenter = createRegistryCenter("finished_left_" + System.nanoTime());
+        final JobScheduler newScheduler = new JobScheduler(newCenter, mock(FooJob.class), lastExecutionConfiguration(jobName));
+        awaitFinishedFlag(jobName);
+        assertTrue(newCenter.getChildrenKeys("/" + jobName + "/leader/sharding/finished").isEmpty());
+        newScheduler.shutdown();
+        newCenter.close();
     }
 }

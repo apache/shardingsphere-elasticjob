@@ -150,7 +150,8 @@ class SetUpFacadeTest {
         JobSystemException actual = assertThrows(JobSystemException.class, () -> replacedSetUpFacade.registerStartUpInfo(true));
         assertThat(actual.getMessage(), is("Job 'test_job' is not started by this scheduler, which is replaced by a newer one."));
         verify(listenerManager).startAllListeners();
-        verifyNoInteractions(leaderService, serverService, instanceService, reconcileService);
+        verifyNoInteractions(leaderService, serverService, instanceService);
+        verify(reconcileService, never()).startAsync();
         verify(regCenter, never()).removeDataListeners(anyString());
     }
     
@@ -323,5 +324,13 @@ class SetUpFacadeTest {
     void assertIsRestoring() {
         when(listenerManager.isRestoring()).thenReturn(true);
         assertTrue(setUpFacade.isRestoring());
+    }
+    
+    @Test
+    void assertRegisterStartUpInfoStopsReconcileServiceWhenItFails() {
+        when(reconcileService.isRunning()).thenReturn(false, true);
+        doThrow(new IllegalStateException("Cannot remove the offline servers.")).when(serverService).removeOfflineServers();
+        assertThrows(IllegalStateException.class, () -> setUpFacade.registerStartUpInfo(true));
+        verify(reconcileService).stopAsync();
     }
 }

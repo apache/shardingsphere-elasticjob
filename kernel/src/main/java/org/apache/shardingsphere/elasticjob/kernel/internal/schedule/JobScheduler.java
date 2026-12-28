@@ -22,6 +22,8 @@ import com.google.common.base.Strings;
 import com.google.common.util.concurrent.Uninterruptibles;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
 import org.apache.shardingsphere.elasticjob.api.ElasticJob;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.SingleShardingJobFacade;
@@ -50,6 +52,8 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStora
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
+import org.quartz.TriggerKey;
+import org.quartz.Trigger;
 import org.quartz.CronTrigger;
 import org.quartz.JobBuilder;
 import org.quartz.JobDetail;
@@ -59,6 +63,7 @@ import org.quartz.impl.StdSchedulerFactory;
 import org.quartz.listeners.SchedulerListenerSupport;
 import org.quartz.simpl.SimpleThreadPool;
 
+import java.util.function.Consumer;
 import java.util.UUID;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -117,6 +122,9 @@ public final class JobScheduler {
     
     // Set once the scheduler has failed to start, so that its shutdown does not stop what other schedulers of the job execute.
     private volatile boolean failedToStart;
+    
+    // The CRON trigger of the job once it has fired for the last time in this scheduler, null before.
+    private volatile CronTrigger finalizedCronTrigger;
     
     // Set before the scheduler is shut down after the last fire, which is followed by shutdown().
     private volatile boolean shuttingDownAfterLastFire;
@@ -178,6 +186,7 @@ public final class JobScheduler {
             
             validateJobProperties();
             jobExecutor = new ElasticJobExecutor(elasticJob, this.jobConfig, jobFacade);
+            jobExecutor.bindRegistryCenter(regCenter);
             replaced = JobRegistry.getInstance().getJobScheduleController(this.jobConfig.getJobName());
             jobScheduleController = createJobScheduleController(rollbackActions);
             registerDependency();
@@ -191,6 +200,7 @@ public final class JobScheduler {
                 shutdownFailedJobScheduleController();
                 // The job lock is released before this block runs. Shutting a scheduler down under it could deadlock, and the replay can block.
                 rollbackActions.forEach(Runnable::run);
+                releaseRegistryCenterWhichIsNotUsed();
             }
         }
         shutdownReplacedJobScheduleController(replaced);
@@ -239,6 +249,7 @@ public final class JobScheduler {
             
             validateJobProperties();
             jobExecutor = new ElasticJobExecutor(elasticJobType, this.jobConfig, jobFacade);
+            jobExecutor.bindRegistryCenter(regCenter);
             replaced = JobRegistry.getInstance().getJobScheduleController(this.jobConfig.getJobName());
             jobScheduleController = createJobScheduleController(rollbackActions);
             registerDependency();
@@ -252,6 +263,7 @@ public final class JobScheduler {
                 shutdownFailedJobScheduleController();
                 // The job lock is released before this block runs. Shutting a scheduler down under it could deadlock, and the replay can block.
                 rollbackActions.forEach(Runnable::run);
+                releaseRegistryCenterWhichIsNotUsed();
             }
         }
         shutdownReplacedJobScheduleController(replaced);
@@ -616,10 +628,22 @@ public final class JobScheduler {
             }
             
             @Override
+            public void triggerFinalized(final Trigger trigger) {
+                recordFinalizedTrigger(trigger);
+            }
+            
+            @Override
             public void schedulerShutdown() {
                 releaseResourcesOfRemoteShutdown();
             }
         });
+    }
+    
+    private void recordFinalizedTrigger(final Trigger trigger) {
+        // A vetoed fire has not been executed. The veto precedes the notification.
+        if (trigger instanceof CronTrigger && TriggerKey.triggerKey(jobConfig.getJobName()).equals(trigger.getKey()) && !jobScheduleController.isFireVetoed()) {
+            finalizedCronTrigger = (CronTrigger) trigger;
+        }
     }
     
     private boolean isShutdownAfterLastFire() {
@@ -648,14 +672,139 @@ public final class JobScheduler {
     }
     
     private void setFinishedFlag(final CronTrigger lastTrigger) {
+        writeFinishedFlag(lastTrigger, schedulerFacade::setFinishedFlag);
+    }
+    
+    private void writeFinishedFlag(final CronTrigger lastTrigger, final Consumer<String> writer) {
         // If this instance missed the last fire, there is a fire time after its previous one, and the others may still have to take over its sharding items.
         if (null == lastTrigger.getPreviousFireTime() || null != lastTrigger.getFireTimeAfter(lastTrigger.getPreviousFireTime())) {
             return;
         }
         try {
-            schedulerFacade.setFinishedFlag(lastTrigger.getCronExpression());
+            writer.accept(lastTrigger.getCronExpression());
         } catch (final RegException ex) {
             log.warn("Failed to set the finished flag of job '{}', other instances may execute its sharding items again.", jobConfig.getJobName(), ex);
+        }
+    }
+    
+    // The CRON trigger whose last fire this scheduler has executed or is executing, if the job is to be shut down after it. It is null otherwise.
+    private CronTrigger findExecutedLastTrigger() {
+        if (jobScheduleController.isFireVetoed() || !isShutdownAfterLastFire()) {
+            return null;
+        }
+        if (null != finalizedCronTrigger) {
+            return finalizedCronTrigger;
+        }
+        Trigger trigger = jobScheduleController.findScheduleTrigger();
+        return trigger instanceof CronTrigger && null == trigger.getNextFireTime() ? (CronTrigger) trigger : null;
+    }
+    
+    // The flag belongs to the instance which has executed the last fire, so a replaced scheduler writes it too, once its executions are over.
+    private void writeFinishedFlagOfReplacedScheduler(final CronTrigger lastTrigger) {
+        if (null == lastTrigger || null == JobRegistry.getInstance().getJobInstance(jobConfig.getJobName())) {
+            return;
+        }
+        try {
+            writeFinishedFlag(lastTrigger, new ShardingService(regCenter, jobConfig.getJobName())::setFinishedFlag);
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to set the finished flag of job '{}'.", jobConfig.getJobName(), ex);
+        }
+    }
+    
+    // Whether the job has left the registry center of this scheduler: a newer scheduler of the job keeps its data apart from it, or no scheduler of the job is left in
+    // this JVM. A scheduler which has failed to start is dealt with by releaseRegistryCenterWhichIsNotUsed(). The caller holds the job lock.
+    private boolean hasLeftRegistryCenter() {
+        if (failedToStart || isCurrent()) {
+            return false;
+        }
+        JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobConfig.getJobName());
+        return null == registered || !registered.isStarting() && keepsDataApart(regCenter);
+    }
+    
+    // Whether the registry center keeps its data apart from the one which the job uses now. Two registry center objects may read and write the same data, and then
+    // the nodes of this instance belong to the scheduler which uses the other one. A node which is written there can then be created here only if the data is apart,
+    // and creating it is one atomic step of the registry center, so a stale read does not tell them apart by mistake. Nothing is taken as apart if it cannot be told.
+    private boolean keepsDataApart(final Object registryCenter) {
+        CoordinatorRegistryCenter used = JobRegistry.getInstance().getRegCenter(jobConfig.getJobName());
+        if (null == used) {
+            return true;
+        }
+        if (used == registryCenter || !(registryCenter instanceof CoordinatorRegistryCenter)) {
+            return false;
+        }
+        CoordinatorRegistryCenter other = (CoordinatorRegistryCenter) registryCenter;
+        String probe = "/" + jobConfig.getJobName() + "/systemTime/" + UUID.randomUUID();
+        try {
+            used.persist(probe, probe);
+            return probe.equals(used.getDirectly(probe)) && other.compareAndSet(probe, null, probe);
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to compare the registry centers of job '{}'.", jobConfig.getJobName(), ex);
+            return false;
+        } finally {
+            runLoggingFailure(() -> other.remove(probe), "remove a node which compares the registry centers");
+            runLoggingFailure(() -> used.remove(probe), "remove a node which compares the registry centers");
+        }
+    }
+    
+    // What a shutdown of this scheduler alone releases, for a registry center which the job has left, as nothing else of this JVM removes it there. The executions
+    // for it are shut down first, so that the other instances can take over what they were executing. The caller holds the job lock.
+    private void leaveRegistryCenter(final CronTrigger executedLastTrigger, final Collection<Integer> processingItems) {
+        jobExecutor.shutdownExecutionsOfLeftRegistryCenters(this::keepsDataApart);
+        String jobName = jobConfig.getJobName();
+        runLoggingFailure(() -> {
+            // Do not create the job again if it has been removed.
+            if (!regCenter.isExisted("/" + jobName)) {
+                return;
+            }
+            writeFinishedFlagOfReplacedScheduler(executedLastTrigger);
+            InstanceService instanceService = new InstanceService(regCenter, jobName);
+            if (!processingItems.isEmpty() && null != JobRegistry.getInstance().getJobInstance(jobName)) {
+                runLoggingFailure(() -> instanceService.persistGracefulShutdown(processingItems), "persist the graceful shutdown");
+            }
+            String jobInstanceId = new JobInstance().getJobInstanceId();
+            runLoggingFailure(() -> new LeaderService(regCenter, jobName).removeLeaderOfInstance(jobInstanceId), "remove the leader");
+            runLoggingFailure(() -> instanceService.removeInstance(jobInstanceId), "remove the instance");
+        }, "leave the registry center");
+        evictUnusedCacheData();
+    }
+    
+    // The cache of a registry center object which the job does not use any more, which the shutdown of the job does not evict.
+    private void evictUnusedCacheData() {
+        if (JobRegistry.getInstance().getRegCenter(jobConfig.getJobName()) != regCenter) {
+            runLoggingFailure(() -> regCenter.evictCacheData("/" + jobConfig.getJobName()), "evict the cache data");
+        }
+    }
+    
+    // A scheduler which has failed to start may have written to a registry center which the scheduler it replaced does not use.
+    private void releaseRegistryCenterWhichIsNotUsed() {
+        if (null == getCurrentController()) {
+            return;
+        }
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobConfig.getJobName())) {
+            JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobConfig.getJobName());
+            // Without a registered scheduler, the rollback has released everything already.
+            if (null == registered || registered == getCurrentController() || registered.isStarting()) {
+                return;
+            }
+            if (keepsDataApart(regCenter)) {
+                leaveRegistryCenter(null, Collections.emptyList());
+            } else {
+                evictUnusedCacheData();
+            }
+        }
+    }
+    
+    private void runLoggingFailure(final Runnable step, final String description) {
+        try {
+            step.run();
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to {} of job '{}'.", description, jobConfig.getJobName(), ex);
         }
     }
     
@@ -712,12 +861,23 @@ public final class JobScheduler {
         }
         shutdownStarted = true;
         try {
-            boolean replaced;
+            boolean left;
+            boolean replaced = false;
+            CronTrigger executedLastTrigger;
+            Collection<Integer> processingItems = Collections.emptyList();
             // The start of the shutdown is recorded under the job lock, so that a rollback of a failed scheduler, which decides under the same lock whether to restore
             // the scheduler, either sees the shutdown or is done before it.
             try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobConfig.getJobName())) {
                 jobScheduleController.markShutdownStarted();
-                replaced = prepareExecutorShutdown();
+                left = hasLeftRegistryCenter();
+                // Read before the Quartz scheduler is shut down.
+                executedLastTrigger = isCurrent() ? null : findExecutedLastTrigger();
+                if (left) {
+                    jobExecutor.prepareShutdown();
+                    processingItems = jobExecutor.takeProcessingItemsOfLeftRegistryCenters(this::keepsDataApart);
+                } else {
+                    replaced = prepareExecutorShutdown(executedLastTrigger);
+                }
             }
             // The schedule controller is shut down before the job lock is taken, as its shutdown waits for the Quartz shutdown plugins, which take the job lock
             // while the controller lock is held. Taking the job lock first would reverse that order and could deadlock.
@@ -733,7 +893,14 @@ public final class JobScheduler {
                 setUpFacade.tearDown(isCurrent());
                 // The schedule controller has been shut down above, outside the job lock, so it is not shut down again here.
                 schedulerFacade.shutdownInstance(jobScheduleController, false);
-                shutdownExecutor(replaced);
+                if (left) {
+                    leaveRegistryCenter(executedLastTrigger, processingItems);
+                } else {
+                    shutdownExecutor(replaced);
+                    if (replaced) {
+                        evictUnusedCacheData();
+                    }
+                }
             }
         } finally {
             // The periodic synchronization of the upstream jobs is stopped even if the schedule controller fails to shut down, so that the job is not registered with
@@ -746,9 +913,10 @@ public final class JobScheduler {
     
     // Called before the Quartz scheduler is shut down, as Quartz interrupts the executions then, unless the executor is retired. The caller holds the job lock, under
     // which the replacement of this scheduler cannot be rolled back any more, and keeps what is returned for the whole shutdown.
-    private boolean prepareExecutorShutdown() {
+    private boolean prepareExecutorShutdown(final CronTrigger executedLastTrigger) {
         boolean result = isReplaced();
         if (result) {
+            jobExecutor.setRetiredIdleHandler(() -> writeFinishedFlagOfReplacedScheduler(executedLastTrigger));
             jobExecutor.retire();
         } else {
             jobExecutor.prepareShutdown();
@@ -797,7 +965,7 @@ public final class JobScheduler {
             // the JVM shutdown hook. The running state of the job is reset by its executions as they end, so it is not reset here while one of them is in progress.
             // The running state is reset only once no execution of the job is in progress in this JVM, so a sharding item which is still executing and returns does not
             // reset the running state of a job of the same name which has been registered meanwhile.
-            boolean replaced = prepareExecutorShutdown();
+            boolean replaced = prepareExecutorShutdown(null);
             setUpFacade.tearDown(isCurrent());
             shutdownExecutor(replaced);
         }

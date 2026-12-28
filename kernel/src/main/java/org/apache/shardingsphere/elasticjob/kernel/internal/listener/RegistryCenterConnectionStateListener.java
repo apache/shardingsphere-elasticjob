@@ -90,6 +90,8 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     
     @Override
     public void onStateChanged(final CoordinatorRegistryCenter registryCenter, final State newState) {
+        // What was missed happened before this.
+        deliverMissedStates();
         if (JobRegistry.getInstance().isShutdown(jobName)) {
             return;
         }
@@ -101,6 +103,7 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         if (State.UNAVAILABLE == newState) {
             synchronized (restorations.getStateLock()) {
                 if (isStale()) {
+                    restorations.recordMissed(generation, () -> onStateChanged(registryCenter, newState));
                     return;
                 }
                 restorations.addConnectionLoss();
@@ -110,6 +113,7 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
         } else if (State.LOST == newState) {
             synchronized (restorations.getStateLock()) {
                 if (isStale()) {
+                    restorations.recordMissed(generation, () -> onStateChanged(registryCenter, newState));
                     return;
                 }
                 restorations.addConnectionLoss();
@@ -124,6 +128,7 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
             Runnable restorationEnd;
             synchronized (restorations.getStateLock()) {
                 if (isStale()) {
+                    restorations.recordMissed(generation, () -> onStateChanged(registryCenter, newState));
                     return;
                 }
                 lossesBefore = restorations.getConnectionLosses();
@@ -315,22 +320,41 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     }
     
     /**
-     * Take the place of the listener which is registered in another registry center, before this one is registered. What that one has reported does not apply to the
-     * registry center of this one.
+     * Take the place of the listener which is registered in another registry center. What that one has reported does not apply to the registry center of this one.
+     * If this listener cannot be registered, that one stays, and what it has reported meanwhile is delivered later, see {@link #deliverMissedStates()}.
      *
-     * @return takes this back, if this listener cannot be registered
+     * @param registration registers this listener
      */
-    Runnable replaceRegisteredListener() {
+    void replaceRegisteredListener(final Runnable registration) {
+        Consumer<Boolean> endReplacement;
+        Runnable restoreConnectionState;
         synchronized (restorations.getStateLock()) {
-            Runnable restoreLosses = restorations.replaceListener();
-            Runnable restoreConnectionState = JobRegistry.getInstance().clearRegistryCenterConnectionState(jobName);
-            return () -> {
-                synchronized (restorations.getStateLock()) {
-                    restoreLosses.run();
+            endReplacement = restorations.replaceListener();
+            restoreConnectionState = JobRegistry.getInstance().clearRegistryCenterConnectionState(jobName);
+        }
+        boolean registered = false;
+        try {
+            registration.run();
+            registered = true;
+        } finally {
+            synchronized (restorations.getStateLock()) {
+                endReplacement.accept(registered);
+                if (!registered) {
                     restoreConnectionState.run();
                 }
-            };
+            }
         }
+    }
+    
+    /**
+     * Deliver the connection states which this registry center reported while another listener was about to take the place of the registered one, and failed to.
+     */
+    void deliverMissedStates() {
+        List<Runnable> missed;
+        synchronized (restorations.getStateLock()) {
+            missed = restorations.takeMissed();
+        }
+        missed.forEach(Runnable::run);
     }
     
     // The caller holds the state lock.
@@ -412,7 +436,14 @@ public final class RegistryCenterConnectionStateListener implements ConnectionSt
     private JobScheduleController findSchedulerToRestore(final JobScheduleController reportedFor, final long lossesBefore) {
         JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobName);
         synchronized (restorations.getStateLock()) {
-            if (isStale() || lossesBefore != restorations.getConnectionLosses()) {
+            if (isStale()) {
+                // A restoration which was in flight is run again if this listener stays, unless what was reported since says more.
+                if (!restorations.hasMissed()) {
+                    restorations.recordMissed(generation, () -> onStateChanged(regCenter, State.RECONNECTED));
+                }
+                return null;
+            }
+            if (lossesBefore != restorations.getConnectionLosses()) {
                 return null;
             }
         }

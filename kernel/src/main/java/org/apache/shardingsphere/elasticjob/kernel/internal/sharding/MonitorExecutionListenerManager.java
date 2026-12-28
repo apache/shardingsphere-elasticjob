@@ -21,6 +21,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurat
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationNode;
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.AbstractListenerManager;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent.Type;
@@ -31,12 +32,15 @@ import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListene
  */
 public final class MonitorExecutionListenerManager extends AbstractListenerManager {
     
+    private final String jobName;
+    
     private final ExecutionService executionService;
     
     private final ConfigurationNode configNode;
     
     public MonitorExecutionListenerManager(final CoordinatorRegistryCenter regCenter, final String jobName) {
         super(regCenter, jobName);
+        this.jobName = jobName;
         executionService = new ExecutionService(regCenter, jobName);
         configNode = new ConfigurationNode(jobName);
     }
@@ -44,6 +48,18 @@ public final class MonitorExecutionListenerManager extends AbstractListenerManag
     @Override
     public void start() {
         addDataListener(new MonitorExecutionSettingsChangedJobListener());
+    }
+    
+    /**
+     * Apply the setting which the registry center holds now, as it may have been changed while the listener was removed.
+     */
+    public void replayChanges() {
+        CoordinatorRegistryCenter regCenter = JobRegistry.getInstance().getRegCenter(jobName);
+        String configPath = configNode.getConfigPath();
+        String configValue = null == regCenter ? null : regCenter.get(configPath);
+        if (null != configValue) {
+            new MonitorExecutionSettingsChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, configPath, configValue));
+        }
     }
     
     class MonitorExecutionSettingsChangedJobListener implements DataChangedEventListener {

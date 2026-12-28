@@ -74,6 +74,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /**
@@ -147,6 +148,11 @@ public final class ElasticJobExecutor {
     private long jobStopsWhenRetired;
     
     private final AtomicLong jobStops;
+    
+    private volatile Object registryCenter;
+    
+    private volatile Runnable retiredIdleHandler = () -> {
+    };
     
     // Starting a sharding item and taking the shutdown into account are atomic, so that the graceful shutdown node lists every item which starts.
     private final Object startLock = new Object();
@@ -386,6 +392,7 @@ public final class ElasticJobExecutor {
             }
             closeResources();
         }
+        JobRegistry.getInstance().deliverWhenJobLockReleased(executorJobName, retiredIdleHandler);
     }
     
     // The job is not running any more once no execution of it is in progress in this JVM, and no sharding item of this executor is executing. A sharding item kept by
@@ -1272,8 +1279,54 @@ public final class ElasticJobExecutor {
             }
             retired = true;
             jobStopsWhenRetired = jobStops.get();
-            closeIfRetiredAndIdle();
         }
+        closeIfRetiredAndIdle();
+    }
+    
+    /**
+     * Bind the executor to the registry center of its scheduler.
+     *
+     * @param registryCenter registry center
+     */
+    public void bindRegistryCenter(final Object registryCenter) {
+        this.registryCenter = registryCenter;
+    }
+    
+    /**
+     * Set what to do each time the retired executor has no execution left. It is run outside the job lock.
+     *
+     * @param retiredIdleHandler handler, which does not throw
+     */
+    public void setRetiredIdleHandler(final Runnable retiredIdleHandler) {
+        this.retiredIdleHandler = retiredIdleHandler;
+    }
+    
+    /**
+     * List the sharding items which this executor, and the ones of the other schedulers of the job for a registry center which the job has left, are processing.
+     * None of them starts an item afterwards. It is called before they are interrupted.
+     *
+     * @param isLeft whether the job has left the registry center which an executor is bound to
+     * @return sharding items which they are processing
+     */
+    public Collection<Integer> takeProcessingItemsOfLeftRegistryCenters(final Predicate<Object> isLeft) {
+        return findExecutorsOfLeftRegistryCenters(isLeft).stream().flatMap(each -> each.takeProcessingItemsSnapshot().stream()).collect(Collectors.toSet());
+    }
+    
+    /**
+     * Shutdown this executor, and the ones of the other schedulers of the job which are executing for a registry center which the job has left.
+     *
+     * @param isLeft whether the job has left the registry center which an executor is bound to
+     */
+    public void shutdownExecutionsOfLeftRegistryCenters(final Predicate<Object> isLeft) {
+        for (ElasticJobExecutor each : findExecutorsOfLeftRegistryCenters(isLeft)) {
+            each.prepareShutdown();
+            each.terminate();
+            each.interruptExecutions();
+        }
+    }
+    
+    private Collection<ElasticJobExecutor> findExecutorsOfLeftRegistryCenters(final Predicate<Object> isLeft) {
+        return findExecutorsOfJob().stream().filter(each -> each == this || isLeft.test(each.registryCenter)).collect(Collectors.toList());
     }
     
     /**

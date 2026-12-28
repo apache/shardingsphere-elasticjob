@@ -20,9 +20,11 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.listener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 
 /**
  * State of the restorations of one job after reconnections.
@@ -46,6 +48,11 @@ public final class ReconnectionRestorations {
     // Guarded by the state lock: replaced when the connection state listeners of the job are moved or removed. A listener of another generation is not registered
     // any more, and what it still reports is dropped.
     private Object listenerGeneration = new Object();
+    
+    // Guarded by the state lock: the generation which is being replaced, null otherwise, and what its listener has reported meanwhile.
+    private Object replacedGeneration;
+    
+    private final List<Runnable> missedDeliveries = new ArrayList<>();
     
     // Guarded by the state lock: the restorations which are running or wait for their turn.
     private final List<Restoration> restorations = new ArrayList<>();
@@ -82,21 +89,49 @@ public final class ReconnectionRestorations {
     }
     
     void newListenerGeneration() {
+        missedDeliveries.clear();
         listenerGeneration = new Object();
     }
     
     // Forget what the registered listener has reported, for one which is to be registered in its place, so the job is not to stay paused for the losses which have
-    // been counted so far. The result, which is run under the state lock as well, takes that back if the other listener cannot be registered.
-    Runnable replaceListener() {
-        Object generationBefore = listenerGeneration;
-        long lossesBefore = connectionLosses;
-        long restoredLossesBefore = restoredConnectionLosses;
+    // been counted so far. What the registered one reports meanwhile is kept until the replacement is over. The result, which is run under the state lock as well,
+    // ends the replacement: it takes it back if the other listener has not been registered.
+    Consumer<Boolean> replaceListener() {
+        final Object generationBefore = listenerGeneration;
+        final long lossesBefore = connectionLosses;
+        final long restoredLossesBefore = restoredConnectionLosses;
         newListenerGeneration();
+        replacedGeneration = generationBefore;
         restoredConnectionLosses = connectionLosses;
-        return () -> {
+        return registered -> {
+            replacedGeneration = null;
+            if (registered) {
+                missedDeliveries.clear();
+                return;
+            }
             listenerGeneration = generationBefore;
             restoredConnectionLosses = restoredLossesBefore == lossesBefore ? connectionLosses : restoredLossesBefore;
         };
+    }
+    
+    // Keep what a listener reports while another one is about to take its place.
+    void recordMissed(final Object generation, final Runnable delivery) {
+        if (generation == replacedGeneration) {
+            missedDeliveries.add(delivery);
+        }
+    }
+    
+    boolean hasMissed() {
+        return !missedDeliveries.isEmpty();
+    }
+    
+    List<Runnable> takeMissed() {
+        if (null != replacedGeneration || missedDeliveries.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Runnable> result = new ArrayList<>(missedDeliveries);
+        missedDeliveries.clear();
+        return result;
     }
     
     boolean isRestoredSinceLatestLoss() {

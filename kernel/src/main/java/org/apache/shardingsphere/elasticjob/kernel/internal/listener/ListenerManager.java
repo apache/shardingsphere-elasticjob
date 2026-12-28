@@ -159,17 +159,7 @@ public final class ListenerManager {
             return;
         }
         // The listener which is registered so far is removed only once the other one is added, so that it stays when the other one cannot be added.
-        Runnable takeBack = regCenterConnectionStateListener.replaceRegisteredListener();
-        boolean added = false;
-        try {
-            addConnectionStateListener();
-            added = true;
-        } finally {
-            // The scheduler fails to start then, and the replaced one is restored, which needs its listener and the state of its own registry center.
-            if (!added) {
-                takeBack.run();
-            }
-        }
+        regCenterConnectionStateListener.replaceRegisteredListener(this::addConnectionStateListener);
         removeFromUnusedRegistryCenter(() -> registeredIn.removeConnStateListener("/" + jobName), "connection state listener");
         // The replaced scheduler leaves its data listeners to the one which replaces it, which takes them over in its own registry center only.
         removeFromUnusedRegistryCenter(() -> registeredIn.removeDataListeners("/" + jobName), "data listeners");
@@ -190,6 +180,13 @@ public final class ListenerManager {
      */
     public void retireConnectionStateListeners() {
         regCenterConnectionStateListener.retireListeners();
+    }
+    
+    /**
+     * Deliver the connection states which the registered listener reported while another one was about to take its place, and failed to.
+     */
+    public void deliverMissedConnectionStates() {
+        regCenterConnectionStateListener.deliverMissedStates();
     }
     
     private void addConnectionStateListener() {
@@ -230,6 +227,8 @@ public final class ListenerManager {
         rescheduleListenerManager.replayChanges();
         triggerListenerManager.replayChanges();
         dependencyListenerManager.replayChanges();
+        monitorExecutionListenerManager.replayChanges();
+        shutdownListenerManager.replayChanges();
     }
     
     /**

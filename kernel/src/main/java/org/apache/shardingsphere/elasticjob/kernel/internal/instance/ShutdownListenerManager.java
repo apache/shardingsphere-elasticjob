@@ -90,6 +90,16 @@ public final class ShutdownListenerManager extends AbstractListenerManager {
         addDataListener(new InstanceShutdownStatusJobListener());
     }
     
+    /**
+     * Act on a removal of the local instance node which happened while the listener was removed.
+     */
+    public void replayChanges() {
+        // The node of a job which has been removed is not an instance which is asked to shut down.
+        if (!JobRegistry.getInstance().isShutdown(jobName) && instanceService.isJobRootNodeExisted() && !instanceService.isLocalJobInstanceExisted()) {
+            new InstanceShutdownStatusJobListener().onChange(new DataChangedEvent(Type.DELETED, instanceService.getLocalInstancePath(), ""));
+        }
+    }
+    
     private void scheduleShutdownConfirmation(final long connectionVersion) {
         try {
             confirmationScheduler.schedule(() -> confirmShutdown(connectionVersion), SHUTDOWN_CONFIRMATION_DELAY_MILLISECONDS, TimeUnit.MILLISECONDS);

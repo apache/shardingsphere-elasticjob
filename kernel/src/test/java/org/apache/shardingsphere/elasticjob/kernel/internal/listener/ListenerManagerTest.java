@@ -177,6 +177,8 @@ class ListenerManagerTest {
         verify(rescheduleListenerManager).replayChanges();
         verify(triggerListenerManager).replayChanges();
         verify(dependencyListenerManager).replayChanges();
+        verify(monitorExecutionListenerManager).replayChanges();
+        verify(shutdownListenerManager).replayChanges();
     }
     
     @Test
@@ -189,6 +191,7 @@ class ListenerManagerTest {
     
     @Test
     void assertMoveConnectionStateListenerWhenItCannotBeRemovedFromOtherRegistryCenter() {
+        useRealConnectionStateListener();
         CoordinatorRegistryCenter otherRegCenter = mock(CoordinatorRegistryCenter.class);
         doThrow(new IllegalStateException("Registry center is unavailable.")).when(otherRegCenter).removeConnStateListener("/test_job");
         JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job", otherRegCenter);

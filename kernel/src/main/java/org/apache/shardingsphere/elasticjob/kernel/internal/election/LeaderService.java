@@ -122,6 +122,17 @@ public final class LeaderService {
     }
     
     /**
+     * Remove the leader if it is the job instance, also after the job registry has none of the job any more. It is read from the registry center, not from the cache.
+     *
+     * @param jobInstanceId job instance ID
+     */
+    public void removeLeaderOfInstance(final String jobInstanceId) {
+        if (jobInstanceId.equals(jobNodeStorage.getJobNodeDataDirectly(LeaderNode.INSTANCE))) {
+            removeLeader();
+        }
+    }
+    
+    /**
      * Callback executed while holding the leader latch.
      *
      * <p>

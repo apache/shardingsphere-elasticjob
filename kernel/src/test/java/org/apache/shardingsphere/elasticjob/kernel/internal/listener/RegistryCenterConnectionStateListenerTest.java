@@ -950,7 +950,8 @@ class RegistryCenterConnectionStateListenerTest {
     void assertForgetConnectionLossesOfReplacedListener() {
         registerJobWithConfiguration();
         regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
-        regCenterConnectionStateListener.replaceRegisteredListener();
+        regCenterConnectionStateListener.replaceRegisteredListener(() -> {
+        });
         regCenterConnectionStateListener.alignWithConnectionState(jobScheduleController);
         verify(jobScheduleController).resumeJob();
     }
@@ -979,7 +980,8 @@ class RegistryCenterConnectionStateListenerTest {
         registerJobWithConfiguration();
         try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock("test_job")) {
             regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
-            regCenterConnectionStateListener.replaceRegisteredListener();
+            regCenterConnectionStateListener.replaceRegisteredListener(() -> {
+            });
         }
         verify(jobScheduleController, never()).pauseJob();
     }
@@ -1275,9 +1277,27 @@ class RegistryCenterConnectionStateListenerTest {
         registerJobWithConfiguration();
         try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock("test_job")) {
             regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
-            regCenterConnectionStateListener.replaceRegisteredListener();
+            regCenterConnectionStateListener.replaceRegisteredListener(() -> {
+            });
         }
         verify(instanceService, never()).persistOnline();
         verify(jobScheduleController, never()).resumeJob();
+    }
+    
+    @Test
+    void assertRestorationWhichIsInFlightWhileListenerCannotBeReplacedRunsLater() {
+        registerJobWithConfiguration();
+        ReflectionUtils.setFieldValue(regCenterConnectionStateListener, "regCenter", regCenter);
+        JobRegistry.JobLock jobLock = JobRegistry.getInstance().acquireJobLock("test_job");
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        assertThrows(IllegalStateException.class, () -> regCenterConnectionStateListener.replaceRegisteredListener(() -> {
+            // The deferred restoration runs while the replacement is pending.
+            jobLock.close();
+            throw new IllegalStateException("The listener cannot be added.");
+        }));
+        verify(instanceService, never()).persistOnline();
+        regCenterConnectionStateListener.deliverMissedStates();
+        verify(instanceService).persistOnline();
+        verify(jobScheduleController).resumeJob();
     }
 }

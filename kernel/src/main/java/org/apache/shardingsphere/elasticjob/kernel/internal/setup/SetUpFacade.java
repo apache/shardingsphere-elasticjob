@@ -151,6 +151,7 @@ public final class SetUpFacade {
     public void replayRegistryState() {
         JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
         if (null != jobScheduleController) {
+            listenerManager.deliverMissedConnectionStates();
             listenerManager.alignWithConnectionState(jobScheduleController);
         }
         listenerManager.replayChanges();
@@ -210,6 +211,10 @@ public final class SetUpFacade {
     // so that a failing one does not keep the others from running. The status of the server node is restored, because an operator may have enabled or disabled
     // the server before, and it is only restored when this scheduler has written it.
     private void rollbackStartUp(final ServerStatusReplacement serverStatusReplacement) {
+        // It is not shared with the other schedulers of the job, and nothing else stops it.
+        if (reconcileService.isRunning()) {
+            reconcileService.stopAsync();
+        }
         // A newer scheduler of the job which is registered meanwhile owns the listeners and the server status of the job, so they are left alone. Once that one has
         // shut down, nothing is registered and nothing else owns them, so the failed scheduler removes them as usual.
         if (null != JobRegistry.getInstance().getJobScheduleController(jobName) && !isCurrentScheduler.getAsBoolean()) {

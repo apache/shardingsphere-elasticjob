@@ -123,7 +123,11 @@ public final class FailoverListenerManager extends AbstractListenerManager {
      * shuts down gracefully are not taken over, the same as the listener does.
      */
     public void replayChanges() {
-        if (JobRegistry.getInstance().isShutdown(jobName) || !isFailoverEnabled()) {
+        if (JobRegistry.getInstance().isShutdown(jobName)) {
+            return;
+        }
+        if (!isFailoverEnabled()) {
+            replayFailoverDisabled();
             return;
         }
         // The job may be shut down while its configuration is loaded, and then it has no job instance any more.
@@ -147,6 +151,16 @@ public final class FailoverListenerManager extends AbstractListenerManager {
         }
         // The running node of a flagged sharding item may have been removed, or the item offered, while the listeners were removed.
         failoverService.failoverIfNoneClaimed();
+    }
+    
+    // Failover may have been disabled while the listeners were removed.
+    private void replayFailoverDisabled() {
+        CoordinatorRegistryCenter regCenter = JobRegistry.getInstance().getRegCenter(jobName);
+        String configPath = configNode.getConfigPath();
+        String configValue = null == regCenter ? null : regCenter.get(configPath);
+        if (null != configValue) {
+            new FailoverSettingsChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, configPath, configValue));
+        }
     }
     
     // The running nodes which the job instance holds of sharding items which are not assigned to it. The assigned ones are dealt with as the listener of a crashed

@@ -190,6 +190,20 @@ public final class JobScheduleController {
         return jobListeners;
     }
     
+    boolean isFireVetoed() {
+        return fireVetoed.get();
+    }
+    
+    // The trigger of the schedule, null if there is none any more or the scheduler cannot be read.
+    synchronized Trigger findScheduleTrigger() {
+        try {
+            return scheduler.isShutdown() ? null : scheduler.getTrigger(TriggerKey.triggerKey(triggerIdentity));
+        } catch (final SchedulerException ex) {
+            log.warn("Failed to read the trigger of job '{}'.", triggerIdentity, ex);
+            return null;
+        }
+    }
+    
     void markFireVetoed() {
         fireVetoed.set(true);
     }
@@ -520,7 +534,8 @@ public final class JobScheduleController {
     
     private boolean hasPendingExecution() {
         // What was asked of a scheduler while it was superseded is carried out if it is restored, so it must not be shut down as idle before.
-        if (fireVetoed.get() || null != pendingJobConfig) {
+        // A superseded scheduler may be restored, and then it still has to write what it writes once its executions are over.
+        if (superseded || fireVetoed.get() || null != pendingJobConfig) {
             return true;
         }
         try {
