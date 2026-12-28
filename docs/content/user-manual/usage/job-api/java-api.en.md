@@ -80,6 +80,7 @@ Then the replaced scheduler is removed from its registry center, so that the ins
 - If no other instance uses that registry center, the rest of the execution is not run by anyone.
 
 The removal happens in the background. While the old registry center cannot be reached, the execution goes on, and it is interrupted once the registry center can be reached again.
+A registry center object which the application has closed cannot be reached any more, so keep the old one open until the replaced scheduler has been removed from it.
 
 ### Timed scheduling
 

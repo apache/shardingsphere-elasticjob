@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
 import org.apache.curator.test.TestingServer;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.internal.instance.ShutdownListenerManager;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
@@ -40,9 +41,15 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 
 // A newer scheduler of a job which uses another registry center, while the older one has written to its own.
 class JobSchedulerRegistryCenterReplacementTest {
@@ -128,12 +135,75 @@ class JobSchedulerRegistryCenterReplacementTest {
         final JobScheduler oldScheduler = new JobScheduler(oldCenter, job, jobConfig);
         // The listeners of the old scheduler react to the removal too, which is not what is tested here.
         oldCenter.removeDataListeners("/removed_job");
+        // The registry center is shared with other jobs, which shows that it answers.
+        oldCenter.persist("/another_job", "");
         oldCenter.remove("/removed_job");
         final JobScheduler newScheduler = new JobScheduler(createRegistryCenter(newServer, "new"), job, jobConfig);
         oldScheduler.shutdown();
         awaitCleanup("removed_job");
         assertFalse(oldCenter.isExisted("/removed_job"));
         newScheduler.shutdown();
+    }
+    
+    // The old registry center drops after the cleanup has found it answering.
+    @Test
+    @Timeout(120)
+    void assertNewSchedulerIsShutDownWhileOldRegistryCenterDropsDuringCleanup() throws Exception {
+        JobConfiguration jobConfig = createJobConfiguration("dropping_center_job");
+        ZookeeperRegistryCenter realOldCenter = createRegistryCenter(oldServer, "old");
+        ZookeeperRegistryCenter oldCenter = spy(realOldCenter);
+        CountDownLatch dropped = new CountDownLatch(1);
+        AtomicBoolean dropping = new AtomicBoolean();
+        doAnswer(invocation -> {
+            Object result = invocation.callRealMethod();
+            if (isCleanupThread() && dropping.compareAndSet(false, true)) {
+                oldServer.stop();
+                dropped.countDown();
+            }
+            return result;
+        }).when(oldCenter).getChildrenKeys("/");
+        new JobScheduler(oldCenter, job, jobConfig);
+        final JobScheduler newScheduler = new JobScheduler(createRegistryCenter(newServer, "new"), job, jobConfig);
+        assertTrue(dropped.await(30L, TimeUnit.SECONDS));
+        // Let the cleanup call the unreachable registry center.
+        Thread.sleep(1000L);
+        long startedAt = System.nanoTime();
+        newScheduler.shutdown();
+        assertTrue(TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startedAt) < 10L);
+        oldServer.restart();
+        awaitNoInstanceAndLeader(realOldCenter, "dropping_center_job");
+    }
+    
+    // A scheduler which uses the data of the first one registers while the nodes of the first one are removed.
+    @Test
+    @Timeout(120)
+    void assertSchedulerRegisteredDuringCleanupKeepsItsNodes() throws Exception {
+        JobConfiguration jobConfig = createJobConfiguration("registered_during_cleanup_job");
+        ZookeeperRegistryCenter oldCenter = spy(createRegistryCenter(oldServer, "old"));
+        ZookeeperRegistryCenter sameData = createRegistryCenter(oldServer, "old");
+        CompletableFuture<JobScheduler> creation = new CompletableFuture<>();
+        AtomicBoolean creating = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (isCleanupThread() && creating.compareAndSet(false, true)) {
+                CompletableFuture.runAsync(() -> creation.complete(new JobScheduler(sameData, job, jobConfig)));
+                creation.get(30L, TimeUnit.SECONDS);
+            }
+            return invocation.callRealMethod();
+        }).when(oldCenter).isExisted(startsWith("/registered_during_cleanup_job/instances/"));
+        new JobScheduler(oldCenter, job, jobConfig);
+        new JobScheduler(createRegistryCenter(newServer, "new"), job, jobConfig);
+        JobScheduler newScheduler = creation.get(60L, TimeUnit.SECONDS);
+        awaitCleanup("registered_during_cleanup_job");
+        // Longer than the delay after which the removal of an instance node is confirmed.
+        Thread.sleep(ShutdownListenerManager.SHUTDOWN_CONFIRMATION_DELAY_MILLISECONDS + 1000L);
+        assertFalse(newScheduler.getJobScheduleController().isShutdownStarted());
+        assertThat(sameData.getChildrenKeys("/registered_during_cleanup_job/instances").size(), is(1));
+        assertTrue(sameData.isExisted("/registered_during_cleanup_job/leader/election/instance"));
+        newScheduler.shutdown();
+    }
+    
+    private boolean isCleanupThread() {
+        return Thread.currentThread().getName().startsWith("elasticjob-left-registry-center-");
     }
     
     private void awaitCleanup(final String jobName) {

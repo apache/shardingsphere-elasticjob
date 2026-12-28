@@ -37,6 +37,7 @@ import org.quartz.TriggerBuilder;
 import org.quartz.TriggerKey;
 import org.quartz.impl.matchers.GroupMatcher;
 
+import java.util.function.Consumer;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
@@ -94,6 +95,9 @@ public final class JobScheduleController {
     private volatile JobRegistry.StartUpState replacedStartUpState;
     
     // Replays the registry state which the listeners of this scheduler may have missed while they were removed, once they are started again.
+    private Consumer<Boolean> registrationReasserter = removeGracefulShutdownNode -> {
+    };
+    
     private volatile Runnable listenersStateReplayer = () -> {
     };
     
@@ -143,6 +147,14 @@ public final class JobScheduleController {
      */
     public void startListeners() {
         listenersStarter.run();
+    }
+    
+    void setRegistrationReasserter(final Consumer<Boolean> registrationReasserter) {
+        this.registrationReasserter = registrationReasserter;
+    }
+    
+    void reassertRegistration(final boolean removeGracefulShutdownNode) {
+        registrationReasserter.accept(removeGracefulShutdownNode);
     }
     
     void setStateReplayer(final Runnable listenersStateReplayer) {

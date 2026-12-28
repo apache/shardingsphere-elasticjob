@@ -60,6 +60,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -1323,6 +1324,15 @@ public final class ElasticJobExecutor {
             each.terminate();
             each.interruptExecutions();
         }
+    }
+    
+    /**
+     * List the registry centers which this executor, and the ones of the other schedulers of the job which are executing, are bound to.
+     *
+     * @return registry centers
+     */
+    public Collection<Object> findRegistryCentersOfExecutions() {
+        return findExecutorsOfJob().stream().map(each -> each.registryCenter).filter(Objects::nonNull).collect(Collectors.toList());
     }
     
     private Collection<ElasticJobExecutor> findExecutorsOfLeftRegistryCenters(final Predicate<Object> isLeft) {

@@ -22,6 +22,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.listener.AbstractLis
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerNotifierManager;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.LeftRegistryCenterCleanup;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.SchedulerFacade;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
@@ -115,6 +116,11 @@ public final class ShutdownListenerManager extends AbstractListenerManager {
                 // A scheduler of the job which was created after this one owns the job instance now, so the instance is not shut down.
                 if (null == owner || JobRegistry.getInstance().getJobScheduleController(jobName) != owner) {
                     log.info("Elastic job: instance of job '{}' was removed, but another scheduler of the job is running, keep it running.", jobName);
+                    return;
+                }
+                // The node is read again after that, as such a cleanup writes the node again before it is over.
+                if (LeftRegistryCenterCleanup.isRemovingNodesOfOtherThan(jobName, owner) || !isLocalInstanceRemovalConfirmed(connectionVersion)) {
+                    log.info("Elastic job: instance of job '{}' was removed by the cleanup of an earlier scheduler, keep it running.", jobName);
                     return;
                 }
                 log.info("Elastic job: instance of job '{}' was removed from registry center, shutting it down.", jobName);

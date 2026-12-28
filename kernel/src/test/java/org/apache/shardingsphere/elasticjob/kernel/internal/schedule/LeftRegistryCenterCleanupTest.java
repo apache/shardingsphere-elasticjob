@@ -63,6 +63,7 @@ class LeftRegistryCenterCleanupTest {
         left = spy(createRegistryCenter("left_" + jobName));
         used = spy(createRegistryCenter("used_" + jobName));
         left.persist("/" + jobName, "");
+        left.persist("/" + jobName + "/config", "config");
         left.persist(instancePath, "");
         left.persist(leaderPath, jobInstanceId);
         JobRegistry.getInstance().registerRegistryCenter(jobName, used);
@@ -121,6 +122,38 @@ class LeftRegistryCenterCleanupTest {
         left.remove("/" + jobName);
         createCleanup().run();
         assertFalse(left.isExisted("/" + jobName));
+    }
+    
+    // A scheduler which registers while the nodes are removed may use the same data.
+    @Test
+    void assertSchedulerRegisteredDuringRemovalWritesItsNodesAgain() {
+        JobScheduleController newer = mock(JobScheduleController.class);
+        registerDuringRemoval(newer);
+        createCleanup().run();
+        verify(newer).reassertRegistration(false);
+    }
+    
+    @Test
+    void assertStartsOverWhenSchedulerIsReplacedWhileItWritesItsNodesAgain() {
+        JobScheduleController newer = mock(JobScheduleController.class);
+        JobScheduleController newest = mock(JobScheduleController.class);
+        registerDuringRemoval(newer);
+        doAnswer(invocation -> {
+            JobRegistry.getInstance().registerJob(jobName, newest);
+            return null;
+        }).when(newer).reassertRegistration(false);
+        createCleanup().run();
+        verify(newest).reassertRegistration(false);
+    }
+    
+    private void registerDuringRemoval(final JobScheduleController scheduler) {
+        AtomicInteger removals = new AtomicInteger();
+        doAnswer(invocation -> {
+            if (1 == removals.incrementAndGet()) {
+                JobRegistry.getInstance().registerJob(jobName, scheduler);
+            }
+            return invocation.callRealMethod();
+        }).when(left).remove(instancePath);
     }
     
     private LeftRegistryCenterCleanup createCleanup() {

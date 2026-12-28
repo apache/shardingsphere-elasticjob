@@ -369,6 +369,7 @@ public final class JobScheduler {
         JobScheduleController result = new JobScheduleController(createScheduler(), createJobDetail(), jobName);
         result.setListenersStarter(setUpFacade::restartListeners);
         result.setStateReplayer(setUpFacade::replayRegistryState);
+        result.setRegistrationReasserter(setUpFacade::reassertRegistration);
         result.setOwnerShutdown(this::shutdown);
         result.setJobListeners(jobListeners);
         result.setStarting(true);
