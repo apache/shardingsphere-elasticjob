@@ -794,12 +794,20 @@ class JobSchedulerTest {
         }).when(regCenter).watch(anyString(), any(), any());
         JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("restart_fail_job"));
         unavailable.set(true);
+        // The shutdown must be recorded by the rollback under the job lock, not only once it runs, or another failing scheduler could restore this one meanwhile.
+        JobScheduleController oldController = oldScheduler.getJobScheduleController();
+        AtomicBoolean recordedBeforeShutdown = new AtomicBoolean();
+        oldController.setOwnerShutdown(() -> {
+            recordedBeforeShutdown.set(oldController.isShutdownStarted());
+            oldScheduler.shutdown();
+        });
         Scheduler oldQuartzScheduler = quartzSchedulersOf("restart_fail_job").get(0);
         // The new scheduler fails at its first listener, and the replaced one cannot start its listeners again, so it is shut down rather than run without them.
         assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("restart_fail_job")));
         assertTrue(oldScheduler.getJobScheduleController().isShutdownStarted());
         assertTrue(oldQuartzScheduler.isShutdown());
         assertNull(JobRegistry.getInstance().getJobScheduleController("restart_fail_job"));
+        assertTrue(recordedBeforeShutdown.get());
     }
     
     @Test

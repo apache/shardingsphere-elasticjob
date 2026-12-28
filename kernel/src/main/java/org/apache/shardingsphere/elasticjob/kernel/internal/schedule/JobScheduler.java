@@ -115,6 +115,9 @@ public final class JobScheduler {
     // Set before the scheduler is registered, so that the shutdown hook of the scheduler can ask whether it is still the current one.
     private final AtomicReference<JobScheduleController> currentController = new AtomicReference<>();
     
+    // Set once the scheduler has failed to start, so that its shutdown does not stop what other schedulers of the job execute.
+    private volatile boolean failedToStart;
+    
     // Set before the scheduler is shut down after the last fire, which is followed by shutdown().
     private volatile boolean shuttingDownAfterLastFire;
     
@@ -182,6 +185,7 @@ public final class JobScheduler {
         } finally {
             if (!created) {
                 // The scheduler is not returned, but its Quartz scheduler stays registered, so shutting it down later must not release the listeners of the job again.
+                failedToStart = true;
                 distributeOnceListenersReleased.set(true);
                 releaseDistributeOnceListenersUnusedByRegistered(jobListeners);
                 shutdownFailedJobScheduleController();
@@ -242,6 +246,7 @@ public final class JobScheduler {
         } finally {
             if (!created) {
                 // The scheduler is not returned, but its Quartz scheduler stays registered, so shutting it down later must not release the listeners of the job again.
+                failedToStart = true;
                 distributeOnceListenersReleased.set(true);
                 releaseDistributeOnceListenersUnusedByRegistered(jobListeners);
                 shutdownFailedJobScheduleController();
@@ -331,8 +336,13 @@ public final class JobScheduler {
     // An execution vetoed because this scheduler is not the current one is handed over to the scheduler, which fires it again if it is restored.
     private void recordVetoedExecution() {
         JobScheduleController self = getCurrentController();
-        if (null != self) {
-            self.markFireVetoed();
+        if (null == self) {
+            return;
+        }
+        self.markFireVetoed();
+        // The scheduler may have been restored since the execution was vetoed, and then the rollback may have looked for a vetoed execution already.
+        if (isCurrent() && self.takeFireVetoed()) {
+            triggerAgain(jobConfig.getJobName(), self);
         }
     }
     
@@ -429,7 +439,9 @@ public final class JobScheduler {
         }
         JobScheduleController restored = alive;
         if (!listenersStarted) {
-            // The replaced scheduler cannot run without its listeners, so it is shut down.
+            // The replaced scheduler cannot run without its listeners, so it is shut down. Its shutdown is recorded, under the job lock which the caller holds, so that
+            // no other failing scheduler restores it before it is shut down.
+            restored.markShutdownStarted();
             return Collections.singletonList(() -> shutdownOf(jobName, restored));
         }
         return Collections.singletonList(() -> {
@@ -437,6 +449,7 @@ public final class JobScheduler {
             if (restored.isShutdownStarted() || restored != JobRegistry.getInstance().getJobScheduleController(jobName)) {
                 return;
             }
+            schedulePendingJobOf(jobName, restored);
             replayListenersStateOf(jobName, restored);
             if (restored.takeFireVetoed()) {
                 triggerAgain(jobName, restored);
@@ -466,6 +479,17 @@ public final class JobScheduler {
         } catch (final RuntimeException ex) {
             // CHECKSTYLE:ON
             log.warn("Failed to deliver the registry state of job '{}' to the restored scheduler.", jobName, ex);
+        }
+    }
+    
+    // The restored scheduler may have been asked to schedule the job while it was superseded. The original failure is the one to report, so this one is only logged.
+    private void schedulePendingJobOf(final String jobName, final JobScheduleController alive) {
+        try {
+            alive.schedulePendingJob();
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.error("Failed to schedule job '{}' with the restored scheduler.", jobName, ex);
         }
     }
     
@@ -520,7 +544,12 @@ public final class JobScheduler {
     
     // A scheduler which is replaced while it starts is shut down when its start is over, as the scheduler which replaced it could not shut it down then.
     private void shutdownIfSuperseded() {
-        if (jobScheduleController.isSuperseded()) {
+        boolean superseded;
+        // Read under the job lock, so that a newer scheduler which is still starting, and may yet fail, is not taken as the one which has replaced this one.
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobConfig.getJobName())) {
+            superseded = jobScheduleController.isSuperseded();
+        }
+        if (superseded) {
             shutdownOf(jobConfig.getJobName(), jobScheduleController);
         }
     }
@@ -679,11 +708,12 @@ public final class JobScheduler {
         }
         shutdownStarted = true;
         try {
-            prepareExecutorShutdown();
+            boolean replaced;
             // The start of the shutdown is recorded under the job lock, so that a rollback of a failed scheduler, which decides under the same lock whether to restore
             // the scheduler, either sees the shutdown or is done before it.
             try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobConfig.getJobName())) {
                 jobScheduleController.markShutdownStarted();
+                replaced = prepareExecutorShutdown();
             }
             // The schedule controller is shut down before the job lock is taken, as its shutdown waits for the Quartz shutdown plugins, which take the job lock
             // while the controller lock is held. Taking the job lock first would reverse that order and could deadlock.
@@ -699,7 +729,7 @@ public final class JobScheduler {
                 setUpFacade.tearDown(isCurrent());
                 // The schedule controller has been shut down above, outside the job lock, so it is not shut down again here.
                 schedulerFacade.shutdownInstance(jobScheduleController, false);
-                shutdownExecutor();
+                shutdownExecutor(replaced);
             }
         } finally {
             // The periodic synchronization of the upstream jobs is stopped even if the schedule controller fails to shut down, so that the job is not registered with
@@ -710,29 +740,35 @@ public final class JobScheduler {
         }
     }
     
-    // Called before the Quartz scheduler is shut down, as Quartz interrupts the executions then, unless the executor is retired.
-    private void prepareExecutorShutdown() {
-        if (isSuperseded()) {
+    // Called before the Quartz scheduler is shut down, as Quartz interrupts the executions then, unless the executor is retired. The caller holds the job lock, under
+    // which the replacement of this scheduler cannot be rolled back any more, and keeps what is returned for the whole shutdown.
+    private boolean prepareExecutorShutdown() {
+        boolean result = isReplaced();
+        if (result) {
             jobExecutor.retire();
         } else {
             jobExecutor.prepareShutdown();
         }
+        return result;
     }
     
     // The executions of a scheduler which another one of the job has replaced are not stopped, as the sharding items which they drop would not be taken over.
     // Those of the other schedulers are stopped, together with the ones which the replaced schedulers still have in progress.
-    private void shutdownExecutor() {
-        if (isSuperseded()) {
+    private void shutdownExecutor(final boolean replaced) {
+        if (replaced) {
             jobExecutor.retire();
         } else {
             jobExecutor.shutdown();
         }
     }
     
-    // The controller of a scheduler which fails to start is not assigned to the field, as its creation throws.
-    private boolean isSuperseded() {
-        JobScheduleController self = getCurrentController();
-        return null != self && self.isSuperseded();
+    // Whether the job belongs to another scheduler, which has started and is not shut down. A scheduler which has failed to start does not stop the others either.
+    private boolean isReplaced() {
+        if (failedToStart) {
+            return true;
+        }
+        JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobConfig.getJobName());
+        return null != registered && registered != getCurrentController() && !registered.isStarting() && !registered.isShutdownStarted();
     }
     
     /**
@@ -757,9 +793,9 @@ public final class JobScheduler {
             // the JVM shutdown hook. The running state of the job is reset by its executions as they end, so it is not reset here while one of them is in progress.
             // The running state is reset only once no execution of the job is in progress in this JVM, so a sharding item which is still executing and returns does not
             // reset the running state of a job of the same name which has been registered meanwhile.
-            prepareExecutorShutdown();
+            boolean replaced = prepareExecutorShutdown();
             setUpFacade.tearDown(isCurrent());
-            shutdownExecutor();
+            shutdownExecutor(replaced);
         }
     }
     

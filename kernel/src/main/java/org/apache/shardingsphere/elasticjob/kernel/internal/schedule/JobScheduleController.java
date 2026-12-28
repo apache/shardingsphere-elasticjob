@@ -70,6 +70,9 @@ public final class JobScheduleController {
     // neither run the job nor release the resources which the job shares with the current scheduler.
     private volatile boolean superseded;
     
+    // The job configuration of a scheduleJob call which was made while the scheduler was superseded, guarded by this.
+    private JobConfiguration pendingJobConfig;
+    
     // Starts the listeners of this scheduler again. The scheduler which replaces another one takes the listeners over, so when that one fails to start, the
     // listeners of the scheduler which is registered again are started again by this method.
     private volatile Runnable listenersStarter = () -> {
@@ -195,6 +198,15 @@ public final class JobScheduleController {
         return fireVetoed.getAndSet(false);
     }
     
+    // Schedule the job if it was asked for while the scheduler was superseded, see scheduleJob.
+    synchronized void schedulePendingJob() {
+        JobConfiguration jobConfig = pendingJobConfig;
+        pendingJobConfig = null;
+        if (null != jobConfig) {
+            scheduleJob(jobConfig);
+        }
+    }
+    
     /**
      * Schedule job.
      * 
@@ -206,6 +218,8 @@ public final class JobScheduleController {
      */
     public synchronized void scheduleJob(final JobConfiguration jobConfig) {
         if (superseded) {
+            // The newer scheduler may still fail to start, and then this one is restored and schedules the job.
+            pendingJobConfig = jobConfig;
             log.warn("Job '{}' is not scheduled by this scheduler, which has been replaced by a newer scheduler of the job.", jobConfig.getJobName());
             return;
         }

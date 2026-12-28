@@ -436,9 +436,15 @@ public final class JobRegistry {
      * Forget the registry center connection state of the job, when the job moves to another registry center.
      *
      * @param jobName job name
+     * @return puts the cleared state back
      */
-    public void clearRegistryCenterConnectionState(final String jobName) {
-        regCenterConnectionStateMap.remove(jobName);
+    public Runnable clearRegistryCenterConnectionState(final String jobName) {
+        RegistryCenterConnectionState cleared = regCenterConnectionStateMap.remove(jobName);
+        return () -> {
+            if (null != cleared) {
+                regCenterConnectionStateMap.put(jobName, cleared);
+            }
+        };
     }
     
     /**

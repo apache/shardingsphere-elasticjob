@@ -18,6 +18,8 @@
 package org.apache.shardingsphere.elasticjob.kernel.executor;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.executor.threadpool.ExecutorServiceReloader;
+import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErrorHandlerReloader;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.JobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.executor.ClassedFooJobExecutor;
@@ -41,11 +43,14 @@ import java.util.concurrent.TimeUnit;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -168,5 +173,83 @@ class ElasticJobExecutorReplacementTest {
         executingThread.join(TimeUnit.SECONDS.toMillis(10L));
         // The interrupted execution does not wait for the threads of its sharding items, which return on their own.
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> !newerExecutor.hasRetiredExecutions());
+    }
+    
+    // The thread which closes the idle retired executor is held up before it closes, while an execution which was fired before the replacement begins.
+    @Test
+    @Timeout(30)
+    void assertCloseOfRetiredExecutorDoesNotCloseResourcesOfExecutionWhichOpensThemAgain() throws InterruptedException {
+        released.countDown();
+        ExecutorServiceReloader reloader = spy((ExecutorServiceReloader) ReflectionUtils.getFieldValue(replacedExecutor, "executorServiceReloader"));
+        ReflectionUtils.setFieldValue(replacedExecutor, "executorServiceReloader", reloader);
+        CountDownLatch closing = new CountDownLatch(1);
+        CountDownLatch mayClose = new CountDownLatch(1);
+        CountDownLatch closeReturned = new CountDownLatch(1);
+        CountDownLatch inListener = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            closing.countDown();
+            mayClose.await();
+            invocation.callRealMethod();
+            closeReturned.countDown();
+            return null;
+        }).doCallRealMethod().when(reloader).close();
+        doAnswer(invocation -> {
+            inListener.countDown();
+            closeReturned.await();
+            return null;
+        }).when(jobFacade).beforeJobExecuted(any());
+        Thread retiringThread = new Thread(replacedExecutor::retire);
+        retiringThread.start();
+        assertTrue(closing.await(10L, TimeUnit.SECONDS));
+        Thread executingThread = new Thread(replacedExecutor::execute);
+        executingThread.start();
+        // The execution either waits for the close to end, or it has opened the resources again already.
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> Thread.State.BLOCKED == executingThread.getState() || 0L == inListener.getCount());
+        mayClose.countDown();
+        executingThread.join(TimeUnit.SECONDS.toMillis(10L));
+        retiringThread.join(TimeUnit.SECONDS.toMillis(10L));
+        verify(jobItemExecutor, times(2)).process(any(), any(), any(), any());
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertExecutionWhichCannotOpenResourcesAgainIsNotCounted() {
+        JobErrorHandlerReloader reloader = spy((JobErrorHandlerReloader) ReflectionUtils.getFieldValue(replacedExecutor, "jobErrorHandlerReloader"));
+        ReflectionUtils.setFieldValue(replacedExecutor, "jobErrorHandlerReloader", reloader);
+        doThrow(new IllegalStateException("Cannot create the error handler.")).when(reloader).reopen(any());
+        replacedExecutor.retire();
+        assertThrows(IllegalStateException.class, replacedExecutor::execute);
+        assertFalse(((Map<?, ?>) ReflectionUtils.getStaticFieldValue(ElasticJobExecutor.class, "EXECUTIONS_IN_PROGRESS")).containsKey("replacement_job"));
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertExecutionOfReplacedExecutorDoesNotBeginOnceJobIsShutDown() {
+        released.countDown();
+        replacedExecutor.retire();
+        newerExecutor.shutdown();
+        replacedExecutor.execute();
+        verify(jobFacade, never()).beforeJobExecuted(any());
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertExecutionOfReplacedExecutorDoesNotBeginOnceProcessingItemsAreListed() {
+        released.countDown();
+        replacedExecutor.retire();
+        assertTrue(newerExecutor.getProcessingItems().isEmpty());
+        replacedExecutor.execute();
+        verify(jobItemExecutor, never()).process(any(), any(), any(), any());
+    }
+    
+    // The scheduler may be shut down from the registry center first, and shut down again by the application once a newer scheduler of the job is registered.
+    @Test
+    @Timeout(30)
+    void assertRetireExecutorWhichIsShutDownDoesNotOpenItsResourcesAgain() {
+        released.countDown();
+        replacedExecutor.shutdown();
+        replacedExecutor.retire();
+        replacedExecutor.execute();
+        verify(jobItemExecutor, never()).process(any(), any(), any(), any());
     }
 }

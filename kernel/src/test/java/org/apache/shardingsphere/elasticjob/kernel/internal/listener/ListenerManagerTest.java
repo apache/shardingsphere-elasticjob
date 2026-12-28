@@ -45,10 +45,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -200,6 +202,28 @@ class ListenerManagerTest {
         JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job", regCenter);
         listenerManager.moveConnectionStateListener();
         verify(jobNodeStorage, never()).addConnectionStateListener(any());
+    }
+    
+    @Test
+    void assertMoveConnectionStateListenerKeepsDisconnectionWhichIsReportedOnceItIsAdded() {
+        JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job", mock(CoordinatorRegistryCenter.class));
+        doAnswer(invocation -> {
+            JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+            return null;
+        }).when(jobNodeStorage).addConnectionStateListener(any());
+        listenerManager.moveConnectionStateListener();
+        assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
+    }
+    
+    @Test
+    void assertKeepConnectionStateWhenConnectionStateListenerCannotBeMoved() {
+        JobRegistry.getInstance().markConnectionStateListenerRegistered("test_job", mock(CoordinatorRegistryCenter.class));
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        doThrow(new IllegalStateException("The listener cannot be added.")).when(jobNodeStorage).addConnectionStateListener(any());
+        assertThrows(IllegalStateException.class, () -> listenerManager.moveConnectionStateListener());
+        assertFalse(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
+        // The restored scheduler registers its listener again.
+        assertThat(JobRegistry.getInstance().getConnectionStateListenerRegistryCenter("test_job"), is((CoordinatorRegistryCenter) null));
     }
     
     @Test
