@@ -414,11 +414,12 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     
     private void removeNode(final String key) {
         // The reverse of the order of writing, so that no job is left registered without nodes.
-        boolean removed = findDocument(key).change(draft -> draft.remove(key));
+        NacosDocument document = findDocument(key);
+        boolean removed = document.change(draft -> draft.remove(key));
         if (!removed) {
             log.warn("Elastic job: cannot reach nacos to remove key {}.", key);
         }
-        if (removed && key.equals(getJobPath(key)) && !syncJob(key)) {
+        if (removed && key.equals(getJobPath(key)) && !syncJob(key, document)) {
             log.warn("Elastic job: cannot reach nacos to remove job {}.", key);
         }
         ephemeralKeys.removeIf(each -> each.equals(key) || each.startsWith(key + "/"));
@@ -669,22 +670,43 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     // What has to be known about written nodes is recorded before that check, which may fail.
     private boolean changeNodes(final String jobPath, final Consumer<NacosDocumentDraft> change, final boolean conditional, final Runnable written) {
         NacosDocument jobs = findDocument("/");
-        if (!conditional && !jobs.getLatestContent().getNodes().containsKey(jobPath)) {
+        boolean added = !conditional && !jobs.getLatestContent().getNodes().containsKey(jobPath);
+        if (added) {
             jobs.change(draft -> draft.put(jobPath, ""));
         }
+        // Kept for syncJob, as the document may be evicted meanwhile, and a new one may not read the written nodes yet.
+        NacosDocument job = findDocument(jobPath);
         AtomicBoolean hadNoNodes = new AtomicBoolean();
         AtomicBoolean hasNoNodes = new AtomicBoolean();
-        if (!findDocument(jobPath).change(draft -> {
-            hadNoNodes.set(draft.isEmpty());
-            change.accept(draft);
-            hasNoNodes.set(draft.isEmpty());
-        })) {
+        boolean result;
+        try {
+            result = job.change(draft -> {
+                hadNoNodes.set(draft.isEmpty());
+                change.accept(draft);
+                hasNoNodes.set(draft.isEmpty());
+            });
+        } catch (final RegException ex) {
+            // The change fails without writing anything, so the job added above may have no nodes. The nodes it was tried on may have been outdated.
+            if (added || !conditional && hadNoNodes.get()) {
+                // An interrupt, which may have failed the change, would stop the removal of the job as well.
+                boolean interrupted = Thread.interrupted();
+                try {
+                    syncJob(jobPath, job);
+                } finally {
+                    if (interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
+            throw ex;
+        }
+        if (!result) {
             return false;
         }
         written.run();
         // The list of jobs may not tell yet that the job has been removed, so it is not trusted if the job had no nodes.
         if (!(conditional && hasNoNodes.get()) && (hadNoNodes.get() || !jobs.getLatestContent().getNodes().containsKey(jobPath))) {
-            syncJob(jobPath);
+            syncJob(jobPath, job);
         }
         return true;
     }
@@ -693,8 +715,7 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     // A read may return nodes older than the list of jobs, as the server answers reads from a cache which it refreshes later, while it compares a change with what it has stored.
     // So the nodes are confirmed by a change which does nothing, each time the list is changed: it is only published if it is based on the latest nodes.
     // The server creates a missing config whatever the change is based on, so nothing is published for a config which has been deleted by someone else.
-    private boolean syncJob(final String jobPath) {
-        NacosDocument job = findDocument(jobPath);
+    private boolean syncJob(final String jobPath, final NacosDocument job) {
         AtomicBoolean confirmed = new AtomicBoolean(true);
         boolean result = findDocument("/").change(draft -> {
             AtomicBoolean empty = new AtomicBoolean(true);
