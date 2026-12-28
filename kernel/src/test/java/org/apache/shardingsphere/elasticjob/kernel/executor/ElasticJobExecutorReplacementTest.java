@@ -37,6 +37,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -68,6 +69,9 @@ class ElasticJobExecutorReplacementTest {
     
     private final CountDownLatch interrupted = new CountDownLatch(2);
     
+    // The executors of a job share static state, and the threads of a test may still be running when the next one starts, so each test has its own job.
+    private final String jobName = "replacement_job_" + UUID.randomUUID();
+    
     @Mock
     private FooJob fooJob;
     
@@ -83,7 +87,7 @@ class ElasticJobExecutorReplacementTest {
     
     @BeforeEach
     void setUp() {
-        JobConfiguration jobConfig = JobConfiguration.newBuilder("replacement_job", 2).cron("0/1 * * * * ?").build();
+        JobConfiguration jobConfig = JobConfiguration.newBuilder(jobName, 2).cron("0/1 * * * * ?").build();
         when(jobFacade.loadJobConfiguration(true)).thenReturn(jobConfig);
         replacedExecutor = new ElasticJobExecutor(fooJob, jobConfig, jobFacade);
         ReflectionUtils.setFieldValue(replacedExecutor, "jobItemExecutor", jobItemExecutor);
@@ -92,7 +96,7 @@ class ElasticJobExecutorReplacementTest {
         items.put(0, "A");
         items.put(1, "B");
         lenient().when(jobFacade.getShardingContexts()).thenReturn(new ShardingContexts(
-                "replacement_job@-@0,1@-@READY@-@" + new JobInstance("127.0.0.1@-@1").getJobInstanceId(), "replacement_job", 2, "", items));
+                jobName + "@-@0,1@-@READY@-@" + new JobInstance("127.0.0.1@-@1").getJobInstanceId(), jobName, 2, "", items));
         lenient().when(jobFacade.registerRunningNode(anyInt(), any())).thenReturn(true);
         lenient().doAnswer(invocation -> {
             started.countDown();
@@ -220,7 +224,7 @@ class ElasticJobExecutorReplacementTest {
         doThrow(new IllegalStateException("Cannot create the error handler.")).when(reloader).reopen(any());
         replacedExecutor.retire();
         assertThrows(IllegalStateException.class, replacedExecutor::execute);
-        assertFalse(((Map<?, ?>) ReflectionUtils.getStaticFieldValue(ElasticJobExecutor.class, "EXECUTIONS_IN_PROGRESS")).containsKey("replacement_job"));
+        assertFalse(((Map<?, ?>) ReflectionUtils.getStaticFieldValue(ElasticJobExecutor.class, "EXECUTIONS_IN_PROGRESS")).containsKey(jobName));
     }
     
     @Test
