@@ -26,6 +26,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.Collections;
+
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -98,6 +100,17 @@ class ZookeeperRegistryCenterCompareAndSetTest {
                 assertNotEquals(version, replacement);
                 version = replacement;
             }
+        }
+    }
+    
+    // A request of more than 1 MB is refused by ZooKeeper, so the value is sent once only.
+    @Test
+    void assertBigEphemeralNodeIsReplacedAgainAndAgain() {
+        String value = String.join("", Collections.nCopies(100 * 1024, "x"));
+        zkRegCenter.persistEphemeral("/cas/big", value);
+        for (int i = 1; i <= 40; i++) {
+            zkRegCenter.persistEphemeral("/cas/big", value + i);
+            assertThat(zkRegCenter.getDirectly("/cas/big"), is(value + i));
         }
     }
     

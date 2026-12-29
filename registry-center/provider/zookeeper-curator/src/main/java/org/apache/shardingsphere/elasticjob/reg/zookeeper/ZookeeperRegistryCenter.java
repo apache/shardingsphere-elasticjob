@@ -400,11 +400,13 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
             TransactionOp transactionOp = client.transactionOp();
             List<CuratorOp> operations = new ArrayList<>();
             operations.add(transactionOp.delete().forPath(key));
-            operations.add(transactionOp.create().withMode(CreateMode.EPHEMERAL).forPath(key, data));
-            // Versions start over after a few replacements, so that the number of writes stays small.
-            for (int i = 0; i <= replacedVersion % MAX_REPLACED_VERSIONS; i++) {
-                operations.add(transactionOp.setData().forPath(key, data));
+            operations.add(transactionOp.create().withMode(CreateMode.EPHEMERAL).forPath(key, new byte[0]));
+            // Versions start over after a few replacements, so that the number of writes stays small. Only the last one holds the value, as ZooKeeper limits the size
+            // of a transaction.
+            for (int i = 0; i < replacedVersion % MAX_REPLACED_VERSIONS; i++) {
+                operations.add(transactionOp.setData().forPath(key, new byte[0]));
             }
+            operations.add(transactionOp.setData().forPath(key, data));
             client.transaction().forOperations(operations);
             return true;
         } catch (final KeeperException.NoNodeException ignore) {
@@ -532,15 +534,6 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
      * its version, so a write made after the read is not removed. A node which is deleted and created again in between may reach the same version, so the caller removes the nodes of another client
      * only under a lock, see FailoverService.
      */
-    private void deleteWithoutResending(final String key, final int version) throws Exception {
-        resendRefused.set(true);
-        try {
-            client.delete().withVersion(version).forPath(key);
-        } finally {
-            resendRefused.remove();
-        }
-    }
-    
     @Override
     public boolean removeIfEquals(final String key, final String expectedValue) {
         if (isClientClosed()) {
@@ -574,6 +567,15 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
             }
             RegExceptionHandler.handleException(ex);
             return false;
+        }
+    }
+    
+    private void deleteWithoutResending(final String key, final int version) throws Exception {
+        resendRefused.set(true);
+        try {
+            client.delete().withVersion(version).forPath(key);
+        } finally {
+            resendRefused.remove();
         }
     }
     

@@ -275,14 +275,13 @@ public final class LeftRegistryCenterCleanup implements Runnable {
     }
     
     // A registry center lists no job while it is unreachable or closed, but also when the only one it had has been removed. A write, which an unavailable registry
-    // center does not make, tells them apart: the node written is listed with the jobs, so the list is not empty when the registry center answers.
+    // center does not make, tells them apart: the node written is listed with the jobs, so the list is not empty when the registry center answers. The node has one
+    // name, as Nacos keeps a config of every name which has been written. So one of another writer may be listed, which tells nothing, and nothing is decided until
+    // the node can be created: it is ephemeral, so the one of a process which has died goes with its session.
     private Collection<String> findJobNames(final CoordinatorRegistryCenter registryCenter) {
-        Collection<String> result = registryCenter.getChildrenKeys("/");
-        if (!result.isEmpty()) {
-            return result;
-        }
-        String probe = "/" + JobNodePath.PROBE_NAME_PREFIX + UUID.randomUUID();
-        if (!registryCenter.compareAndSet(probe, null, probe, true)) {
+        Collection<String> result = registryCenter.getChildrenKeys("/").stream().filter(each -> !JobNodePath.PROBE_NAME.equals(each)).collect(Collectors.toList());
+        String probe = "/" + JobNodePath.PROBE_NAME;
+        if (!result.isEmpty() || !registryCenter.compareAndSet(probe, null, UUID.randomUUID().toString(), true)) {
             return result;
         }
         try {

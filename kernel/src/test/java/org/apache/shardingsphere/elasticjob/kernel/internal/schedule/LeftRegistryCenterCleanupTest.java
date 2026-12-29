@@ -26,9 +26,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import org.mockito.ArgumentCaptor;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -41,6 +43,8 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -168,6 +172,37 @@ class LeftRegistryCenterCleanupTest {
         createCleanup(Collections.singletonList(0)).run();
         assertFalse(sameData.isExisted(path));
         sameData.close();
+    }
+    
+    // Nacos keeps a config of every name which has been written, so one name is used for all the probes.
+    @Test
+    void assertEveryProbeHasSameName() {
+        left.remove("/" + jobName);
+        createCleanup().run();
+        ArgumentCaptor<String> probes = ArgumentCaptor.forClass(String.class);
+        verify(left, atLeastOnce()).compareAndSet(probes.capture(), any(), anyString(), anyBoolean());
+        assertThat(new HashSet<>(probes.getAllValues()), is(Collections.singleton("/elasticjob-probe")));
+    }
+    
+    // The probe of another cleanup, or of a process which has died, is listed, but tells nothing about whether the registry center answers now.
+    @Test
+    void assertNothingIsDecidedWhileProbeOfAnotherWriterIsThere() {
+        left.remove("/" + jobName);
+        left.persistEphemeral("/elasticjob-probe", "another");
+        AtomicInteger probes = new AtomicInteger();
+        AtomicInteger executionChecks = new AtomicInteger();
+        doAnswer(invocation -> {
+            Object result = invocation.callRealMethod();
+            if (1 == probes.incrementAndGet()) {
+                executionChecks.set(mockingDetails(executor).getInvocations().size());
+                left.remove("/elasticjob-probe");
+            }
+            return result;
+        }).when(left).compareAndSet(eq("/elasticjob-probe"), any(), anyString(), anyBoolean());
+        createCleanup().run();
+        assertThat(executionChecks.get(), is(0));
+        assertTrue(probes.get() > 1);
+        assertFalse(left.isExisted("/elasticjob-probe"));
     }
     
     private LeftRegistryCenterCleanup createCleanup() {
