@@ -38,7 +38,7 @@ public final class RoundRobinByNameJobShardingStrategy implements JobShardingStr
     
     private List<JobInstance> rotateServerList(final List<JobInstance> shardingUnits, final String jobName) {
         int shardingUnitsSize = shardingUnits.size();
-        int offset = Math.abs(jobName.hashCode()) % shardingUnitsSize;
+        int offset = Math.abs(jobName.hashCode() % shardingUnitsSize);
         if (0 == offset) {
             return shardingUnits;
         }

@@ -42,7 +42,7 @@ public class SingleShardingBalanceJobShardingStrategy implements JobShardingStra
     @Override
     public Map<JobInstance, List<Integer>> sharding(final List<JobInstance> jobInstances, final String jobName, final int shardingTotalCount) {
         int shardingUnitsSize = jobInstances.size();
-        int offset = Math.abs(jobName.hashCode() + ((Long) System.currentTimeMillis()).intValue()) % shardingUnitsSize;
+        int offset = Math.abs((jobName.hashCode() + ((Long) System.currentTimeMillis()).intValue()) % shardingUnitsSize);
         
         List<JobInstance> result = new ArrayList<>(shardingUnitsSize);
         for (int i = 0; i < shardingUnitsSize; i++) {

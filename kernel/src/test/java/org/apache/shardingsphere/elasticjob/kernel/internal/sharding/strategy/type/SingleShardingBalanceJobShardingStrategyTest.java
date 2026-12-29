@@ -39,4 +39,25 @@ class SingleShardingBalanceJobShardingStrategyTest {
         int sum = sharding.values().stream().mapToInt(List::size).sum();
         assertThat(sum, is(1));
     }
+    
+    @Test
+    void assertShardingWhenSumOfHashCodeAndTimeIsMinValue() {
+        // The strategy reads the clock itself, so try until it reads the millisecond which the job name is built for
+        for (int i = 0; i < 10000; i++) {
+            String jobName = createJobName(Integer.MIN_VALUE - (int) System.currentTimeMillis());
+            Map<JobInstance, List<Integer>> sharding = singleShardingBalanceJobShardingStrategy.sharding(
+                    Arrays.asList(new JobInstance("host0@-@0"), new JobInstance("host1@-@0"), new JobInstance("host2@-@0")), jobName, 3);
+            assertThat(sharding.size(), is(3));
+        }
+    }
+    
+    private String createJobName(final int hashCode) {
+        char[] result = new char[7];
+        long remaining = Integer.toUnsignedLong(hashCode);
+        for (int i = result.length - 1; i >= 0; i--) {
+            result[i] = (char) (remaining % 31);
+            remaining /= 31;
+        }
+        return new String(result);
+    }
 }
