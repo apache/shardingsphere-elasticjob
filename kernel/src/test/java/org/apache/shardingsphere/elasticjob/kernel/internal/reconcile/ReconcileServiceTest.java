@@ -80,4 +80,15 @@ class ReconcileServiceTest {
         verify(shardingService).hasShardingInfoInOfflineServers();
         verify(shardingService, times(0)).setReshardingFlag();
     }
+    
+    @Test
+    void assertReconcileAfterFailedIteration() {
+        when(configService.load(true)).thenThrow(new IllegalStateException("JobConfiguration was not found"))
+                .thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").reconcileIntervalMinutes(1).build());
+        when(shardingService.isNeedSharding()).thenReturn(false);
+        when(shardingService.hasShardingInfoInOfflineServers()).thenReturn(true);
+        reconcileService.runOneIteration();
+        reconcileService.runOneIteration();
+        verify(shardingService).setReshardingFlag();
+    }
 }
