@@ -58,7 +58,7 @@ jobs:
           ./mvnw --batch-mode --no-transfer-progress '-Dmaven.javadoc.skip=true' -Pspring-boot-4 -Dmaven.main.skip=true -pl spring/boot-starter,spring/namespace -am test -Dtest='org.apache.shardingsphere.elasticjob.spring.**.*Test' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false -T1C
       - name: Upload coverage to Codecov
         if: matrix.os == 'ubuntu-latest' && matrix.java == '17'
-        uses: codecov/codecov-action@ab904c41d6ece82784817410c45d8b8c02684457  # v3.1.6
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v7.1.1
         with:
           file: '**/target/site/jacoco/jacoco.xml'
       - name: Build Examples with Maven
