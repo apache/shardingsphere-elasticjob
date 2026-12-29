@@ -57,7 +57,7 @@ Note that this is distinct from the ElasticJob `namespace`, which is mapped to t
 
 **username and password:**
 
-Nacos authentication information. They can also be passed as the `digest` argument (`username:password`) of `RegistryCenterFactory`.
+Nacos authentication information. They can also be passed as the `digest` argument (`username:password`) of `RegistryCenterFactory`, where the user name ends at the first colon. A digest without a password is ignored.
 
 **Notes and limitations:**
 
