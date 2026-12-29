@@ -31,6 +31,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 
 @ExtendWith(MockitoExtension.class)
@@ -46,6 +48,8 @@ class JobSchedulerRemoteShutdownTest {
     void assertJobRunningIsLeftToExecutionAfterSchedulerIsShutDownByOthers() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("remote_job", 1).build();
         lenient().when(regCenter.get("/remote_job/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
+        // The server status is written by compare-and-set, which succeeds unless a test stubs a conflict.
+        lenient().when(regCenter.compareAndSet(anyString(), any(), any())).thenReturn(true);
         JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, jobConfig);
         JobRegistry.getInstance().setJobRunning("remote_job", true);
         // The scheduler is shut down without JobScheduler#shutdown(), as the JVM shutdown hook does.
@@ -60,6 +64,8 @@ class JobSchedulerRemoteShutdownTest {
     void assertExecutorIsShuttingDownAfterSchedulerIsShutDownByOthers() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("remote_shutdown_job", 1).build();
         lenient().when(regCenter.get("/remote_shutdown_job/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
+        // The server status is written by compare-and-set, which succeeds unless a test stubs a conflict.
+        lenient().when(regCenter.compareAndSet(anyString(), any(), any())).thenReturn(true);
         JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, jobConfig);
         ElasticJobExecutor jobExecutor = (ElasticJobExecutor) ReflectionUtils.getFieldValue(jobScheduler, "jobExecutor");
         // A sharding item which is still executing when the scheduler is shut down by others must not reset the running state of a job of the same name

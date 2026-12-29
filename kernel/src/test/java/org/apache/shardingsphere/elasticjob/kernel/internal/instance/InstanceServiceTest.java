@@ -43,6 +43,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -71,7 +73,7 @@ class InstanceServiceTest {
     @Test
     void assertPersistOnline() {
         instanceService.persistOnline();
-        verify(jobNodeStorage).fillEphemeralJobNode("instances/127.0.0.1@-@0", "jobInstanceId: 127.0.0.1@-@0\nserverIp: 127.0.0.1\n");
+        verify(jobNodeStorage).fillEphemeralJobNode(eq("instances/127.0.0.1@-@0"), startsWith("jobInstanceId: 127.0.0.1@-@0\nserverIp: 127.0.0.1\n" + "# registration: "));
     }
     
     @Test
@@ -163,21 +165,21 @@ class InstanceServiceTest {
     void assertPersistOnlineWithLabels() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", "zone-a,gpu", "127.0.0.1"));
         instanceService.persistOnline();
-        verify(jobNodeStorage).fillEphemeralJobNode("instances/127.0.0.1@-@0", "jobInstanceId: 127.0.0.1@-@0\nlabels: zone-a,gpu\nserverIp: 127.0.0.1\n");
+        verify(jobNodeStorage).fillEphemeralJobNode(eq("instances/127.0.0.1@-@0"), startsWith("jobInstanceId: 127.0.0.1@-@0\nlabels: zone-a,gpu\nserverIp: 127.0.0.1\n" + "# registration: "));
     }
     
     @Test
     void assertPersistOnlineWithIpv6() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("2001:db8::1@-@0", null, "2001:db8::1"));
         instanceService.persistOnline();
-        verify(jobNodeStorage).fillEphemeralJobNode("instances/2001:db8::1@-@0", "jobInstanceId: 2001:db8::1@-@0\nserverIp: 2001:db8::1\n");
+        verify(jobNodeStorage).fillEphemeralJobNode(eq("instances/2001:db8::1@-@0"), startsWith("jobInstanceId: 2001:db8::1@-@0\nserverIp: 2001:db8::1\n" + "# registration: "));
     }
     
     @Test
     void assertPersistOnlineWithIpv6EndingWithColons() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("fd00::@-@0", null, "fd00::"));
         instanceService.persistOnline();
-        verify(jobNodeStorage).fillEphemeralJobNode("instances/fd00::@-@0", "jobInstanceId: fd00::@-@0\nserverIp: 'fd00::'\n");
+        verify(jobNodeStorage).fillEphemeralJobNode(eq("instances/fd00::@-@0"), startsWith("jobInstanceId: fd00::@-@0\nserverIp: 'fd00::'\n" + "# registration: "));
     }
     
     @Test
@@ -272,4 +274,14 @@ class InstanceServiceTest {
         verify(jobNodeStorage).createJobNodeIfNeeded("trigger/127.0.0.1@-@0");
         verify(jobNodeStorage).createJobNodeIfNeeded("trigger/127.0.0.2@-@0");
     }
+    
+    // What a cleanup writes for a registry center which a job has left. Earlier versions read it the same way.
+    @Test
+    void assertGetGracefulShutdownItemsIgnoresTrailingDelimiters() {
+        when(jobNodeStorage.isJobNodeExisted("graceful-shutdown/127.0.0.1@-@0")).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly("graceful-shutdown/127.0.0.1@-@0")).thenReturn(",,,", "0,1,");
+        assertThat(instanceService.getGracefulShutdownItems("127.0.0.1@-@0"), is(Collections.emptyList()));
+        assertThat(instanceService.getGracefulShutdownItems("127.0.0.1@-@0"), is(Arrays.asList(0, 1)));
+    }
+    
 }

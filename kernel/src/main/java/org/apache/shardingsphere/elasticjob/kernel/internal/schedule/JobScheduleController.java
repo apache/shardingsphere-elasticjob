@@ -24,6 +24,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
+import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.quartz.CronScheduleBuilder;
 import org.quartz.CronTrigger;
 import org.quartz.JobDetail;
@@ -36,9 +37,11 @@ import org.quartz.TriggerBuilder;
 import org.quartz.TriggerKey;
 import org.quartz.impl.matchers.GroupMatcher;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.TimeZone;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -63,17 +66,180 @@ public final class JobScheduleController {
     
     private boolean scheduled;
     
+    // Set when another scheduler of the job replaces this one, or this one fails to start. A superseded scheduler is not the current one of the job, so it must
+    // neither run the job nor release the resources which the job shares with the current scheduler.
+    private volatile boolean superseded;
+    
+    // The job configuration of a scheduleJob call which was made while the scheduler was superseded, guarded by this.
+    private JobConfiguration pendingJobConfig;
+    
+    // Starts the listeners of this scheduler again. The scheduler which replaces another one takes the listeners over, so when that one fails to start, the
+    // listeners of the scheduler which is registered again are started again by this method.
+    private volatile Runnable listenersStarter = () -> {
+    };
+    
+    // Set when the shutdown of this scheduler starts. A scheduler which is shut down is not restored, and its listeners are not started again.
     private volatile boolean shutdownStarted;
     
     // Set while an idle scheduler is shut down, see shutdownIfIdle.
     private volatile boolean idleShutdownStarted;
     
+    // Set while this scheduler starts. A scheduler which is starting finishes or fails its own start, so a newer scheduler which fails does not restore it.
+    private volatile boolean starting;
+    
+    // The scheduler which was registered for the job when this one started, and the registry state which this one found, so that a newer scheduler which fails
+    // while this one is still starting restores the scheduler which this one replaces, with the state that scheduler had.
+    private volatile JobScheduleController replaced;
+    
+    private volatile JobRegistry.StartUpState replacedStartUpState;
+    
+    // Replays the registry state which the listeners of this scheduler may have missed while they were removed, once they are started again.
+    private volatile Runnable listenersStateReplayer = () -> {
+    };
+    
+    // Shuts down the scheduler which owns this controller, which releases the resources of the scheduler as well.
+    private volatile Runnable ownerShutdown = () -> {
+    };
+    
+    // The listeners of the job which this scheduler uses. A distribute once listener which another scheduler of the job uses is not released.
+    private volatile Collection<? extends ElasticJobListener> jobListeners = Collections.emptyList();
+    
+    // Set when a triggered execution of the job is vetoed because this scheduler is not the current one, so that it is fired again once it is restored.
+    private final AtomicBoolean fireVetoed = new AtomicBoolean();
+    
+    /**
+     * Mark this scheduler as superseded, it is no longer the current one of the job.
+     */
+    void markSuperseded() {
+        superseded = true;
+    }
+    
+    /**
+     * Clear the superseded mark, this scheduler becomes the current one of the job again.
+     */
+    void clearSuperseded() {
+        superseded = false;
+    }
+    
+    /**
+     * Judge whether another scheduler of the job has replaced this one, or this one has failed to start.
+     *
+     * @return whether this scheduler is superseded
+     */
+    public boolean isSuperseded() {
+        return superseded;
+    }
+    
+    void markShutdownStarted() {
+        shutdownStarted = true;
+    }
+    
+    void setListenersStarter(final Runnable listenersStarter) {
+        this.listenersStarter = listenersStarter;
+    }
+    
+    /**
+     * Start the listeners of this scheduler again, removing the ones of the job first, so that none of them is registered twice.
+     */
+    public void startListeners() {
+        listenersStarter.run();
+    }
+    
+    void setStateReplayer(final Runnable listenersStateReplayer) {
+        this.listenersStateReplayer = listenersStateReplayer;
+    }
+    
+    void replayListenersState() {
+        listenersStateReplayer.run();
+    }
+    
+    void setOwnerShutdown(final Runnable ownerShutdown) {
+        this.ownerShutdown = ownerShutdown;
+    }
+    
+    void shutdownOwner() {
+        ownerShutdown.run();
+    }
+    
+    void setStarting(final boolean starting) {
+        this.starting = starting;
+    }
+    
+    boolean isStarting() {
+        return starting;
+    }
+    
+    void setReplaced(final JobScheduleController replaced, final JobRegistry.StartUpState replacedStartUpState) {
+        this.replaced = replaced;
+        this.replacedStartUpState = replacedStartUpState;
+    }
+    
+    JobScheduleController getReplaced() {
+        return replaced;
+    }
+    
+    JobRegistry.StartUpState getReplacedStartUpState() {
+        return replacedStartUpState;
+    }
+    
+    void setJobListeners(final Collection<? extends ElasticJobListener> jobListeners) {
+        this.jobListeners = jobListeners;
+    }
+    
+    Collection<? extends ElasticJobListener> getJobListeners() {
+        return jobListeners;
+    }
+    
+    boolean isFireVetoed() {
+        return fireVetoed.get();
+    }
+    
+    // The trigger of the schedule, null if there is none any more or the scheduler cannot be read.
+    synchronized Trigger findScheduleTrigger() {
+        try {
+            return scheduler.isShutdown() ? null : scheduler.getTrigger(TriggerKey.triggerKey(triggerIdentity));
+        } catch (final SchedulerException ex) {
+            log.warn("Failed to read the trigger of job '{}'.", triggerIdentity, ex);
+            return null;
+        }
+    }
+    
+    void markFireVetoed() {
+        fireVetoed.set(true);
+    }
+    
+    // Taking the vetoed execution and triggering it are atomic for shutdownIfIdle, which would otherwise find nothing to run in between.
+    synchronized void triggerVetoedExecution() {
+        if (fireVetoed.getAndSet(false)) {
+            triggerJob();
+        }
+    }
+    
+    // Schedule the job if it was asked for while the scheduler was superseded, see scheduleJob.
+    synchronized void schedulePendingJob() {
+        JobConfiguration jobConfig = pendingJobConfig;
+        pendingJobConfig = null;
+        if (null != jobConfig) {
+            scheduleJob(jobConfig);
+        }
+    }
+    
     /**
      * Schedule job.
+     * 
+     * <p>
+     * A scheduler which has been replaced by a newer scheduler of the job does not schedule it, as the newer scheduler runs the job, and the replaced one has been shut down.
+     * </p>
      * 
      * @param jobConfig job configuration with a CRON expression or a fixed rate
      */
     public synchronized void scheduleJob(final JobConfiguration jobConfig) {
+        if (superseded) {
+            // The newer scheduler may still fail to start, and then this one is restored and schedules the job.
+            pendingJobConfig = jobConfig;
+            log.warn("Job '{}' is not scheduled by this scheduler, which has been replaced by a newer scheduler of the job.", jobConfig.getJobName());
+            return;
+        }
         if (isShutdownStarted()) {
             return;
         }
@@ -367,6 +533,11 @@ public final class JobScheduleController {
     }
     
     private boolean hasPendingExecution() {
+        // What was asked of a scheduler while it was superseded is carried out if it is restored, so it must not be shut down as idle before.
+        // A superseded scheduler may be restored, and then it still has to write what it writes once its executions are over.
+        if (superseded || fireVetoed.get() || null != pendingJobConfig) {
+            return true;
+        }
         try {
             if (!scheduler.getCurrentlyExecutingJobs().isEmpty()) {
                 return true;

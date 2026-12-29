@@ -68,6 +68,20 @@ Each scheduler needs three parameters: registry configuration, job object (or jo
 
 Do not remove and set up a job with the same name at the same time. ElasticJob does not support this.
 
+Creating a scheduler (`ScheduleJobBootstrap` or `OneOffJobBootstrap`) for a job name which another scheduler of the same JVM uses replaces that scheduler.
+The new scheduler runs the job. The replaced one is shut down, so its `schedule()` does nothing, and its `shutdown()` leaves the new scheduler running.
+An execution which the replaced scheduler has in progress is not stopped by the replacement. Shutting down the new scheduler stops it.
+
+The exception is a new scheduler whose registry center keeps its data apart from the one of the replaced scheduler, such as another namespace or another ensemble.
+Then the replaced scheduler is removed from its registry center, so that the instances there can take over:
+
+- The execution in progress is interrupted, and the sharding items of it which have not started yet are dropped.
+- A job which ignores the interruption goes on, and may run at the same time as the instance which takes the sharding item over.
+- If no other instance uses that registry center, the rest of the execution is not run by anyone.
+
+The removal happens in the background. While the old registry center cannot be reached, the execution goes on, and it is interrupted once the registry center can be reached again.
+A registry center object which the application has closed cannot be reached any more, so keep the old one open until the replaced scheduler has been removed from it.
+
 ### Timed scheduling
 
 ```java

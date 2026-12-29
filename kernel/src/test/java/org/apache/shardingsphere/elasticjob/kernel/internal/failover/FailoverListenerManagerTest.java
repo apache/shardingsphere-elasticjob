@@ -43,7 +43,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -598,6 +600,143 @@ class FailoverListenerManagerTest {
     void assertLegacyCrashedRunningItemListenerWhenJobInstanceAbsent() {
         failoverListenerManager.new LegacyCrashedRunningItemListener().onChange(new DataChangedEvent(Type.ADDED, "", ""));
         verifyNoInteractions(instanceNode);
+    }
+    
+    @Test
+    void assertReplayChangesWhenJobIsShutdown() {
+        JobRegistry.getInstance().shutdown("test_job");
+        failoverListenerManager.replayChanges();
+        verifyNoInteractions(configService, failoverService, instanceService, shardingService, executionService);
+    }
+    
+    @Test
+    void assertReplayChangesWhenFailoverIsDisabled() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(false).build());
+        failoverListenerManager.replayChanges();
+        verifyNoInteractions(failoverService, instanceService, shardingService, executionService);
+    }
+    
+    @Test
+    void assertReplayChangesWhenConfigurationIsRemoved() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenThrow(new JobConfigurationException("Job configuration not found"));
+        failoverListenerManager.replayChanges();
+        verifyNoInteractions(failoverService, instanceService, shardingService, executionService);
+    }
+    
+    @Test
+    void assertReplayChangesFailsOverOnlyInstanceWhichCrashedWhileListenerWasRemoved() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        // The local instance and a registered instance own sharding items too, but only the instance whose node is removed has crashed.
+        when(instanceService.getRegisteredJobInstanceIds()).thenReturn(new HashSet<>(Arrays.asList("127.0.0.1@-@0", "127.0.0.1@-@2")));
+        when(failoverService.getOwnerJobInstanceIds()).thenReturn(new LinkedHashSet<>(Arrays.asList("127.0.0.1@-@0", "127.0.0.1@-@1", "127.0.0.1@-@2")));
+        when(shardingService.getCrashedShardingItems("127.0.0.1@-@1")).thenReturn(Arrays.asList(0, 2));
+        failoverListenerManager.replayChanges();
+        verify(failoverService).setCrashedFailoverFlag(0, "127.0.0.1@-@1");
+        verify(failoverService).setCrashedFailoverFlag(2, "127.0.0.1@-@1");
+        verify(failoverService, times(2)).failoverIfNecessary();
+        verify(failoverService, never()).getFailoveringItems("127.0.0.1@-@0");
+        verify(failoverService, never()).getFailoveringItems("127.0.0.1@-@2");
+        verify(shardingService, never()).getCrashedShardingItems("127.0.0.1@-@0");
+        verify(shardingService, never()).getCrashedShardingItems("127.0.0.1@-@2");
+    }
+    
+    @Test
+    void assertReplayChangesKeepsInstanceWhichComesOnlineAfterRegisteredInstancesWereRead() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        when(instanceService.getRegisteredJobInstanceIds()).thenReturn(Collections.singleton("127.0.0.1@-@0"));
+        when(failoverService.getOwnerJobInstanceIds()).thenReturn(new LinkedHashSet<>(Arrays.asList("127.0.0.1@-@0", "127.0.0.1@-@1", "127.0.0.1@-@2")));
+        // The instance 1 registered its node after the registered instances were read, the instance 2 is gone.
+        when(instanceService.isJobInstanceOnline("127.0.0.1@-@1")).thenReturn(true);
+        when(shardingService.getCrashedShardingItems("127.0.0.1@-@2")).thenReturn(Collections.singletonList(1));
+        failoverListenerManager.replayChanges();
+        verify(failoverService).setCrashedFailoverFlag(1, "127.0.0.1@-@2");
+        verify(failoverService, times(1)).setCrashedFailoverFlag(anyInt(), anyString());
+        verify(failoverService, never()).getFailoveringItems("127.0.0.1@-@1");
+        verify(shardingService, never()).getCrashedShardingItems("127.0.0.1@-@1");
+        verify(instanceService, never()).getGracefulShutdownItems("127.0.0.1@-@1");
+    }
+    
+    @Test
+    void assertReplayChangesTakesOverRunningNodesOfGoneInstanceWhoseItemsAreAssignedAgain() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 4).cron("0/1 * * * * ?").failover(true).build());
+        when(instanceService.getRegisteredJobInstanceIds()).thenReturn(Collections.singleton("127.0.0.1@-@0"));
+        when(failoverService.getOwnerJobInstanceIds()).thenReturn(Collections.singleton("127.0.0.1@-@0"));
+        Map<Integer, JobInstance> runningItems = new LinkedHashMap<>();
+        // Item 0 has been assigned to the local instance since, item 1 is still assigned to the gone instance, item 2 is still executed by it on its graceful
+        // shutdown, and the running node of item 3 has changed since it was listed. Only item 0 is left to take over here.
+        for (int i = 0; i < 4; i++) {
+            runningItems.put(i, new JobInstance("127.0.0.1@-@1"));
+        }
+        when(executionService.getAllRunningItems()).thenReturn(runningItems);
+        when(instanceService.getGracefulShutdownItems("127.0.0.1@-@1")).thenReturn(Collections.singletonList(2));
+        when(shardingService.isAssignedTo(0, "127.0.0.1@-@1")).thenReturn(false);
+        when(shardingService.isAssignedTo(1, "127.0.0.1@-@1")).thenReturn(true);
+        when(shardingService.isAssignedTo(3, "127.0.0.1@-@1")).thenReturn(false);
+        when(executionService.isRunningOwnedBy(0, "127.0.0.1@-@1")).thenReturn(true);
+        when(executionService.isRunningOwnedBy(3, "127.0.0.1@-@1")).thenReturn(false);
+        failoverListenerManager.replayChanges();
+        verify(failoverService).setCrashedFailoverFlag(0, "127.0.0.1@-@1");
+        verify(failoverService, times(1)).setCrashedFailoverFlag(anyInt(), anyString());
+        // Once after the takeover of the gone instance, and once for the items which were offered or released while the listeners were removed.
+        verify(failoverService, times(2)).failoverIfNoneClaimed();
+    }
+    
+    @Test
+    void assertReplayChangesKeepsItemsWhichInstanceStillExecutesOnGracefulShutdown() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        when(instanceService.getRegisteredJobInstanceIds()).thenReturn(Collections.singleton("127.0.0.1@-@0"));
+        when(failoverService.getOwnerJobInstanceIds()).thenReturn(new LinkedHashSet<>(Arrays.asList("127.0.0.1@-@0", "127.0.0.1@-@1")));
+        when(shardingService.getCrashedShardingItems("127.0.0.1@-@1")).thenReturn(Arrays.asList(0, 2));
+        // The instance shut down gracefully while the listener was removed. It still executes sharding item 0, but sharding item 2 has not started.
+        when(instanceService.getGracefulShutdownItems("127.0.0.1@-@1")).thenReturn(Collections.singletonList(0));
+        failoverListenerManager.replayChanges();
+        verify(failoverService, never()).setCrashedFailoverFlag(0, "127.0.0.1@-@1");
+        verify(failoverService).setCrashedFailoverFlag(2, "127.0.0.1@-@1");
+        verify(failoverService).failoverIfNecessary();
+    }
+    
+    @Test
+    void assertReplayChangesKeepsFailoveringItemsWhichInstanceStillExecutesOnGracefulShutdown() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).build());
+        when(instanceService.getRegisteredJobInstanceIds()).thenReturn(Collections.singleton("127.0.0.1@-@0"));
+        when(failoverService.getOwnerJobInstanceIds()).thenReturn(new LinkedHashSet<>(Arrays.asList("127.0.0.1@-@0", "127.0.0.1@-@1")));
+        // Sharding item 1 was taken over by the instance which shut down gracefully, and it still executes it. Item 2 is taken over by it but has not started.
+        when(failoverService.getFailoveringItems("127.0.0.1@-@1")).thenReturn(Arrays.asList(1, 2));
+        when(instanceService.getGracefulShutdownItems("127.0.0.1@-@1")).thenReturn(Collections.singletonList(1));
+        failoverListenerManager.replayChanges();
+        verify(failoverService, never()).setCrashedFailoverFlagOfFailoveringItem(1, "127.0.0.1@-@1");
+        verify(failoverService).setCrashedFailoverFlagOfFailoveringItem(2, "127.0.0.1@-@1");
+        verify(failoverService).failoverIfNecessary();
+        verifyNoInteractions(shardingService);
+    }
+    
+    @Test
+    void assertReplayChangesTakesFlaggedItemsOverWhenAllItemsAreStillExecutedAndJobHasLabel() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", "gray", "127.0.0.1"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).label("gray").build());
+        when(instanceService.getRegisteredJobInstanceIds()).thenReturn(Collections.singleton("127.0.0.1@-@0"));
+        when(failoverService.getOwnerJobInstanceIds()).thenReturn(new LinkedHashSet<>(Arrays.asList("127.0.0.1@-@0", "127.0.0.1@-@1")));
+        when(failoverService.getFailoveringItems("127.0.0.1@-@1")).thenReturn(Arrays.asList(1, 2));
+        when(instanceService.getGracefulShutdownItems("127.0.0.1@-@1")).thenReturn(Arrays.asList(1, 2));
+        failoverListenerManager.replayChanges();
+        // Every item is still executed, so none is taken over now, but a job instance without the label may have flagged the items of others before this one looked at them.
+        verify(failoverService, never()).setCrashedFailoverFlagOfFailoveringItem(anyInt(), anyString());
+        verify(failoverService).failoverIfNecessary();
     }
     
     @Test

@@ -148,6 +148,13 @@ class JobStatisticsAPIImplTest {
         assertThat(jobStatisticsAPI.getAllJobsBriefInfo().size(), is(0));
     }
     
+    // The node which tells an empty registry center from an unreachable one is listed with the jobs for a moment.
+    @Test
+    void assertGetJobsTotalCountWithoutProbe() {
+        when(regCenter.getChildrenKeys("/")).thenReturn(Arrays.asList("test_job", "elasticjob-probe"));
+        assertThat(jobStatisticsAPI.getJobsTotalCount(), is(1));
+    }
+    
     @Test
     void assertGetAllJobsBriefInfo() {
         when(regCenter.getChildrenKeys("/")).thenReturn(Arrays.asList("test_job_1", "test_job_2"));

@@ -88,6 +88,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
@@ -104,6 +105,10 @@ class JobScheduleControllerTest {
     
     private static final String FIRST_EXECUTION_RELEASE_LATCH_KEY = "firstExecutionReleaseLatch";
     
+    private static final String CONTROLLER_KEY = "controller";
+    
+    private static final String SHUTDOWN_RETURNED_LATCH_KEY = "shutdownReturnedLatch";
+    
     @Mock
     private Scheduler scheduler;
     
@@ -118,6 +123,17 @@ class JobScheduleControllerTest {
     @BeforeEach
     void setUp() {
         jobScheduleController = new JobScheduleController(scheduler, jobDetail, "test_job_Trigger");
+    }
+    
+    @Test
+    void assertDefaultCallbacksOfNewControllerDoNothing() {
+        // A controller which no scheduler has set up has nothing to start, replay or shut down, and it is not shut down by calling them.
+        assertDoesNotThrow(jobScheduleController::startListeners);
+        assertDoesNotThrow(jobScheduleController::replayListenersState);
+        assertDoesNotThrow(jobScheduleController::shutdownOwner);
+        assertFalse(jobScheduleController.isShutdownStarted());
+        assertFalse(jobScheduleController.isSuperseded());
+        verifyNoInteractions(scheduler, jobDetail);
     }
     
     @Test
@@ -585,6 +601,25 @@ class JobScheduleControllerTest {
     }
     
     @Test
+    void assertShutdownFromOwnExecutionDoesNotWaitForWorkerThread() throws SchedulerException, InterruptedException {
+        final Scheduler realScheduler = createRealScheduler();
+        final CountDownLatch shutdownReturned = new CountDownLatch(1);
+        final JobDetail realJobDetail = JobBuilder.newJob(ShutdownOwnSchedulerJob.class).withIdentity("test_job").build();
+        final JobScheduleController realJobScheduleController = new JobScheduleController(realScheduler, realJobDetail, "test_job_Trigger");
+        realJobDetail.getJobDataMap().put(CONTROLLER_KEY, realJobScheduleController);
+        realJobDetail.getJobDataMap().put(SHUTDOWN_RETURNED_LATCH_KEY, shutdownReturned);
+        try {
+            realJobScheduleController.triggerJob();
+            // The execution runs on the only worker thread of the scheduler, and it shuts the scheduler down without waiting for jobs. Quartz does not wait for the
+            // worker which calls it, so the shutdown returns, the execution completes, and the scheduler is shut down.
+            assertTrue(shutdownReturned.await(10L, TimeUnit.SECONDS), "The shutdown from the worker thread did not return.");
+            assertTrue(realScheduler.isShutdown());
+        } finally {
+            realScheduler.shutdown();
+        }
+    }
+    
+    @Test
     void assertHasNoFireTimeLeftOnceSchedulerIsShutDown() throws SchedulerException {
         ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
         when(scheduler.isShutdown()).thenReturn(true);
@@ -777,6 +812,24 @@ class JobScheduleControllerTest {
     void assertScheduleJobFailure() throws SchedulerException {
         doThrow(SchedulerException.class).when(scheduler).scheduleJob(any(JobDetail.class), anySet(), eq(true));
         assertThrows(JobSystemException.class, () -> jobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build()));
+    }
+    
+    @Test
+    void assertScheduleJobOfSupersededSchedulerDoesNothing() throws SchedulerException {
+        jobScheduleController.markSuperseded();
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        verify(scheduler, times(0)).checkExists(any(TriggerKey.class));
+        verify(scheduler, times(0)).scheduleJob(any(JobDetail.class), anySet(), anyBoolean());
+        verify(scheduler, times(0)).start();
+    }
+    
+    @Test
+    void assertScheduleJobOfRestoredSchedulerSchedulesJob() throws SchedulerException {
+        jobScheduleController.markSuperseded();
+        jobScheduleController.clearSuperseded();
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        assertThat(captureScheduledTrigger(CronTrigger.class, 1).get(0).getKey(), is(TRIGGER_KEY));
+        verify(scheduler).start();
     }
     
     @Test
@@ -996,6 +1049,16 @@ class JobScheduleControllerTest {
                 Thread.currentThread().interrupt();
                 throw new JobExecutionException(ex);
             }
+        }
+    }
+    
+    public static final class ShutdownOwnSchedulerJob implements Job {
+        
+        @Override
+        public void execute(final JobExecutionContext context) {
+            final JobDataMap jobDataMap = context.getMergedJobDataMap();
+            ((JobScheduleController) jobDataMap.get(CONTROLLER_KEY)).shutdown(false);
+            ((CountDownLatch) jobDataMap.get(SHUTDOWN_RETURNED_LATCH_KEY)).countDown();
         }
     }
     

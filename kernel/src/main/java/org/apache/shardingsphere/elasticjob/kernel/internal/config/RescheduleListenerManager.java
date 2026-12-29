@@ -47,6 +47,19 @@ public final class RescheduleListenerManager extends AbstractListenerManager {
         addDataListener(new CronSettingAndJobEventChangedJobListener());
     }
     
+    /**
+     * Apply the cron setting which the registry center holds now, as it may have been changed while the listener was removed.
+     */
+    public void replayChanges() {
+        CoordinatorRegistryCenter regCenter = JobRegistry.getInstance().getRegCenter(jobName);
+        String configPath = configNode.getConfigPath();
+        String configValue = null == regCenter ? null : regCenter.get(configPath);
+        // The configuration node is removed when the job is removed, so there is nothing to apply then.
+        if (null != configValue) {
+            new CronSettingAndJobEventChangedJobListener().onChange(new DataChangedEvent(Type.UPDATED, configPath, configValue));
+        }
+    }
+    
     class CronSettingAndJobEventChangedJobListener implements DataChangedEventListener {
         
         @Override

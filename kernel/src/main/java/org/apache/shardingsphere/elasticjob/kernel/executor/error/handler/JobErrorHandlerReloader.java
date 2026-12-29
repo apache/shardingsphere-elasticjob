@@ -56,6 +56,15 @@ public final class JobErrorHandlerReloader implements Closeable {
         oldJobErrorHandler.close();
     }
     
+    /**
+     * Create the job error handler again, after it has been closed.
+     *
+     * @param jobConfig job configuration
+     */
+    public synchronized void reopen(final JobConfiguration jobConfig) {
+        init(JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType()), jobConfig.getProps());
+    }
+    
     private void init(final List<String> newTypes, final Properties newProps) {
         jobErrorHandler = JobErrorHandlerFactory.newInstance(newTypes, newProps);
         types = newTypes;

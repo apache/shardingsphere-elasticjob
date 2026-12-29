@@ -906,6 +906,187 @@ class RegistryCenterConnectionStateListenerTest {
         return null != threadInfo && Thread.State.BLOCKED == threadInfo.getThreadState() && System.identityHashCode(monitor) == threadInfo.getLockInfo().getIdentityHashCode();
     }
     
+    @Test
+    void assertRestoreSchedulerWhichReplacesTheReportedOneWhileJobIsRestored() {
+        JobScheduleController newer = mock(JobScheduleController.class);
+        registerJobWithConfiguration();
+        doAnswer(invocation -> replaceScheduler(newer)).when(instanceService).persistOnline();
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        verify(newer).resumeJob();
+        verify(jobScheduleController, never()).resumeJob();
+    }
+    
+    @Test
+    void assertResumeSchedulerWhichReplacesTheReportedOneWhileItIsResumed() {
+        JobScheduleController newer = mock(JobScheduleController.class);
+        registerJobWithConfiguration();
+        doAnswer(invocation -> replaceScheduler(newer)).when(jobScheduleController).resumeJob();
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        verify(newer).resumeJob();
+    }
+    
+    @Test
+    void assertDoNotResumeWhenJobIsShutDownWhileItIsResumed() {
+        registerJobWithConfiguration();
+        doAnswer(invocation -> {
+            JobRegistry.getInstance().shutdown("test_job");
+            return null;
+        }).when(jobScheduleController).resumeJob();
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        verify(jobScheduleController).resumeJob();
+    }
+    
+    @Test
+    void assertAlignWithConnectionState() {
+        registerJobWithConfiguration();
+        regCenterConnectionStateListener.alignWithConnectionState(jobScheduleController);
+        verify(jobScheduleController).resumeJob();
+        JobRegistry.getInstance().markRegistryCenterUnavailable("test_job");
+        regCenterConnectionStateListener.alignWithConnectionState(jobScheduleController);
+        verify(jobScheduleController).pauseJob();
+    }
+    
+    @Test
+    void assertForgetConnectionLossesOfReplacedListener() {
+        registerJobWithConfiguration();
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
+        regCenterConnectionStateListener.replaceRegisteredListener(() -> {
+        });
+        regCenterConnectionStateListener.alignWithConnectionState(jobScheduleController);
+        verify(jobScheduleController).resumeJob();
+    }
+    
+    // The thread which holds the job lock must not take the lock of the schedule controller, which is taken before the job lock.
+    @Test
+    void assertPauseAndRestoreOnceJobLockIsReleased() {
+        registerJobWithConfiguration();
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock("test_job")) {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.LOST);
+            verify(jobScheduleController).interruptRunningItems();
+            verify(jobScheduleController, never()).pauseJob();
+        }
+        verify(jobScheduleController).pauseJob();
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock("test_job")) {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            verify(instanceService, never()).persistOnline();
+            verify(jobScheduleController, never()).resumeJob();
+        }
+        verify(instanceService).persistOnline();
+        verify(jobScheduleController).resumeJob();
+    }
+    
+    @Test
+    void assertDoNotPauseJobWhichIsRestoredBeforeItCanBePaused() {
+        registerJobWithConfiguration();
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock("test_job")) {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
+            regCenterConnectionStateListener.replaceRegisteredListener(() -> {
+            });
+        }
+        verify(jobScheduleController, never()).pauseJob();
+    }
+    
+    @Test
+    void assertAlignWithConnectionStateWhichChangesMeanwhile() {
+        registerJobWithConfiguration();
+        doAnswer(invocation -> {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
+            return null;
+        }).doNothing().when(jobScheduleController).resumeJob();
+        regCenterConnectionStateListener.alignWithConnectionState(jobScheduleController);
+        InOrder inOrder = inOrder(jobScheduleController);
+        inOrder.verify(jobScheduleController).resumeJob();
+        // Paused by the listener which reports the loss, and again by the alignment, which may have resumed the job after it.
+        inOrder.verify(jobScheduleController, times(2)).pauseJob();
+    }
+    
+    // The registered connection state listener of the job is the one of an older scheduler, while the shutdown is the one of the current scheduler.
+    @Test
+    @Timeout(30)
+    void assertStopRestorationWaitsForRestorationOfAnotherListenerOfJob() throws InterruptedException {
+        registerJobWithConfiguration();
+        CountDownLatch restoring = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        AtomicReference<Thread> restorer = new AtomicReference<>();
+        blockFirstRestoration(restoring, released, restorer);
+        when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true);
+        RegistryCenterConnectionStateListener newerListener = new RegistryCenterConnectionStateListener(null, "test_job");
+        Thread stopper = new Thread(newerListener::stopRestoration);
+        try {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            assertTrue(restoring.await(10L, TimeUnit.SECONDS));
+            assertTrue(newerListener.isRestoring());
+            stopper.start();
+            stopper.join(300L);
+            assertTrue(stopper.isAlive());
+        } finally {
+            released.countDown();
+        }
+        stopper.join(TimeUnit.SECONDS.toMillis(10L));
+        assertFalse(stopper.isAlive());
+    }
+    
+    @Test
+    void assertRestoreSchedulerWhichIsRegisteredAfterRestorationsOfAnOlderOneAreStopped() {
+        registerJobWithConfiguration();
+        regCenterConnectionStateListener.stopRestoration();
+        JobScheduleController newer = mock(JobScheduleController.class);
+        replaceScheduler(newer);
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        verify(instanceService).persistOnline();
+        verify(newer).resumeJob();
+    }
+    
+    @Test
+    void assertRestoreSchedulerWhichIsRegisteredWhileAnOlderOneStopsItsRestoration() {
+        registerJobWithConfiguration();
+        regCenterConnectionStateListener.stopRestoration(mock(JobScheduleController.class));
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        verify(instanceService).persistOnline();
+        verify(jobScheduleController).resumeJob();
+    }
+    
+    @Test
+    @Timeout(30)
+    void assertLaterRestorationOfSchedulerWhoseShutdownStoppedWaitingKeepsRunningNodes() throws InterruptedException {
+        registerJobWithConfiguration();
+        CountDownLatch restoring = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        AtomicReference<Thread> restorer = new AtomicReference<>();
+        blockFirstRestoration(restoring, released, restorer);
+        when(regCenter.isReportingConnectionStatesOnCurrentThread()).thenReturn(true);
+        Thread stopper = new Thread(regCenterConnectionStateListener::stopRestoration);
+        try {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            assertTrue(restoring.await(10L, TimeUnit.SECONDS));
+            stopper.start();
+            // An interrupt which arrives before the shutdown waits is one of the shutdown itself, so it would not stop the waiting.
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> Thread.State.TIMED_WAITING == stopper.getState());
+            stopper.interrupt();
+            stopper.join(TimeUnit.SECONDS.toMillis(10L));
+            // The shutdown has stopped waiting, and the connection is interrupted and re-established once more.
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        } finally {
+            released.countDown();
+        }
+        restorer.get().join(TimeUnit.SECONDS.toMillis(10L));
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> !regCenterConnectionStateListener.isRestoring());
+        verify(executionService).stopRemovingRunningNodes();
+        verify(executionService, never()).removeRunningNodesOwnedBy(anyList(), any());
+    }
+    
+    private void registerJobWithConfiguration() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        lenient().when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
+    }
+    
+    private Object replaceScheduler(final JobScheduleController newer) {
+        lenient().when(jobScheduleController.isSuperseded()).thenReturn(true);
+        JobRegistry.getInstance().registerJob("test_job", newer);
+        return null;
+    }
+    
     private void blockFirstRestoration(final CountDownLatch restoring, final CountDownLatch released, final AtomicReference<Thread> restorer) {
         // A restoration which a shutdown did not wait for stops before it loads the configuration.
         lenient().when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).build());
@@ -1089,5 +1270,54 @@ class RegistryCenterConnectionStateListenerTest {
         }).when(instanceService).persistOnline();
         regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
         verify(executionService, never()).removeRunningNodesOwnedBy(anyList(), any());
+    }
+    
+    @Test
+    void assertDeferredRestorationOfReplacedListenerDoesNotRun() {
+        registerJobWithConfiguration();
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock("test_job")) {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            regCenterConnectionStateListener.replaceRegisteredListener(() -> {
+            });
+        }
+        verify(instanceService, never()).persistOnline();
+        verify(jobScheduleController, never()).resumeJob();
+    }
+    
+    @Test
+    void assertRestorationWhichIsInFlightWhileListenerCannotBeReplacedRunsLater() {
+        registerJobWithConfiguration();
+        ReflectionUtils.setFieldValue(regCenterConnectionStateListener, "regCenter", regCenter);
+        JobRegistry.JobLock jobLock = JobRegistry.getInstance().acquireJobLock("test_job");
+        regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+        assertThrows(IllegalStateException.class, () -> regCenterConnectionStateListener.replaceRegisteredListener(() -> {
+            // The deferred restoration runs while the replacement is pending.
+            jobLock.close();
+            throw new IllegalStateException("The listener cannot be added.");
+        }));
+        verify(instanceService, never()).persistOnline();
+        regCenterConnectionStateListener.deliverMissedStates();
+        verify(instanceService).persistOnline();
+        verify(jobScheduleController).resumeJob();
+    }
+    
+    // A newer state is reported while the ones which were kept are being delivered.
+    @Test
+    void assertStateReportedWhileKeptStatesAreDeliveredIsAppliedAfterThem() {
+        registerJobWithConfiguration();
+        assertThrows(IllegalStateException.class, () -> regCenterConnectionStateListener.replaceRegisteredListener(() -> {
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.UNAVAILABLE);
+            regCenterConnectionStateListener.onStateChanged(regCenter, State.LOST);
+            throw new IllegalStateException("The listener cannot be added.");
+        }));
+        AtomicBoolean reported = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (reported.compareAndSet(false, true)) {
+                regCenterConnectionStateListener.onStateChanged(regCenter, State.RECONNECTED);
+            }
+            return null;
+        }).when(jobScheduleController).pauseJob();
+        regCenterConnectionStateListener.deliverMissedStates();
+        assertTrue(JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion("test_job").isPresent());
     }
 }

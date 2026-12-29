@@ -29,6 +29,11 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public final class JobNodePath {
     
+    /**
+     * Name of the node which is written at the root for a moment to find whether a registry center answers. It is not a job.
+     */
+    public static final String PROBE_NAME = "elasticjob-probe";
+    
     private static final String LEADER_HOST_NODE = "leader/election/instance";
     
     private static final String CONFIG_NODE = "config";

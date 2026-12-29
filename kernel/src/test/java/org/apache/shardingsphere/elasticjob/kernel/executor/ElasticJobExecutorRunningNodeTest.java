@@ -130,6 +130,7 @@ class ElasticJobExecutorRunningNodeTest {
         findKeptExecutionsByJobName().remove(JOB_NAME);
         synchronized (ReflectionUtils.getStaticFieldValue(ElasticJobExecutor.class, "RUNNING_LOCK")) {
             ((Map<?, ?>) ReflectionUtils.getStaticFieldValue(ElasticJobExecutor.class, "EXECUTIONS_IN_PROGRESS")).remove(JOB_NAME);
+            ((Map<?, ?>) ReflectionUtils.getStaticFieldValue(ElasticJobExecutor.class, "ACTIVE_EXECUTORS")).remove(JOB_NAME);
         }
     }
     

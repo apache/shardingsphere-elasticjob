@@ -50,7 +50,8 @@ public final class LiteJob implements InterruptableJob {
     
     @Override
     public void interrupt() throws UnableToInterruptJobException {
-        if (Objects.nonNull(currentThread)) {
+        // Quartz interrupts the executions of a scheduler which is shut down. The ones of a replaced scheduler go on, see ElasticJobExecutor#retire().
+        if (Objects.nonNull(currentThread) && !jobExecutor.isRetired()) {
             currentThread.interrupt();
         }
     }

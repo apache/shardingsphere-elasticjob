@@ -17,6 +17,9 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.executor;
 
+import com.google.common.cache.CacheBuilder;
+import com.google.common.cache.CacheLoader;
+import com.google.common.cache.LoadingCache;
 import com.google.common.base.Throwables;
 import com.google.common.collect.Lists;
 import com.google.common.util.concurrent.Uninterruptibles;
@@ -57,6 +60,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -71,6 +75,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /**
@@ -88,6 +93,14 @@ public final class ElasticJobExecutor {
     private static final Object RUNNING_LOCK = new Object();
     
     private static final Map<String, Integer> EXECUTIONS_IN_PROGRESS = new HashMap<>();
+    
+    // The executors which have an execution in progress or are processing sharding items, by job name. A scheduler which another one of the same job has replaced is
+    // shut down while its execution may still go on, so what concerns the running sharding items of the job concerns the ones of its executor too.
+    private static final Map<String, Set<ElasticJobExecutor>> ACTIVE_EXECUTORS = new ConcurrentHashMap<>();
+    
+    // How many times each job has been shut down or has listed its processing items for a graceful shutdown. A retired executor does not start an execution once the
+    // number has changed since it was retired. The executors of a job hold its counter, so it is kept as long as one of them is.
+    private static final LoadingCache<String, AtomicLong> JOB_STOPS = CacheBuilder.newBuilder().weakValues().build(CacheLoader.from(key -> new AtomicLong()));
     
     private final ElasticJob elasticJob;
     
@@ -114,11 +127,39 @@ public final class ElasticJobExecutor {
     
     private volatile Thread shuttingDownThread;
     
+    // The number of executions in progress on this executor, guarded by RUNNING_LOCK.
+    private int ownExecutions;
+    
+    // The threads which run the executions in progress on this executor.
+    private final Set<Thread> executionThreads = ConcurrentHashMap.newKeySet();
+    
+    // Makes a change of the state below atomic with closing or creating the thread pool and the error handler. It is taken before RUNNING_LOCK.
+    private final Object resourceLock = new Object();
+    
+    // Set once the scheduler of this executor has been replaced, so the executor is closed once it is idle. Guarded by resourceLock.
+    private volatile boolean retired;
+    
+    // Whether the thread pool and the error handler are closed, guarded by resourceLock. An idle retired executor which is closed opens them again for an execution.
+    private boolean closed;
+    
+    // Set once the executor is shut down, so that it never opens its resources again. Guarded by resourceLock.
+    private boolean terminated;
+    
+    // The number of JOB_STOPS when the executor was retired, guarded by resourceLock.
+    private long jobStopsWhenRetired;
+    
+    private final AtomicLong jobStops;
+    
+    private volatile Object registryCenter;
+    
+    private volatile Runnable retiredIdleHandler = () -> {
+    };
+    
     // Starting a sharding item and taking the shutdown into account are atomic, so that the graceful shutdown node lists every item which starts.
     private final Object startLock = new Object();
     
-    // Set once the processing items are snapshotted for a graceful shutdown, guarded by startLock. No item starts afterwards, so the snapshot is complete.
-    private boolean processingItemsSnapshotTaken;
+    // Set once the processing items are snapshotted for a graceful shutdown, under startLock. No item starts afterwards, so the snapshot is complete.
+    private volatile boolean processingItemsSnapshotTaken;
     
     public ElasticJobExecutor(final ElasticJob elasticJob, final JobConfiguration jobConfig, final JobFacade jobFacade) {
         this(elasticJob, jobFacade, JobItemExecutorFactory.getExecutor(elasticJob.getClass()));
@@ -134,6 +175,7 @@ public final class ElasticJobExecutor {
         this.jobItemExecutor = jobItemExecutor;
         JobConfiguration loadedJobConfig = jobFacade.loadJobConfiguration(true);
         executorJobName = loadedJobConfig.getJobName();
+        jobStops = JOB_STOPS.getUnchecked(executorJobName);
         executorServiceReloader = new ExecutorServiceReloader(loadedJobConfig);
         jobErrorHandlerReloader = new JobErrorHandlerReloader(loadedJobConfig);
     }
@@ -143,9 +185,12 @@ public final class ElasticJobExecutor {
      */
     public void execute() {
         JobConfiguration jobConfig = jobFacade.loadJobConfiguration(true);
-        beginExecution();
+        if (!beginExecution()) {
+            return;
+        }
         boolean completed = false;
         try {
+            prepareResources(jobConfig);
             executeJob(jobConfig);
             completed = true;
         } finally {
@@ -157,8 +202,6 @@ public final class ElasticJobExecutor {
     }
     
     private void executeJob(final JobConfiguration jobConfig) {
-        executorServiceReloader.reloadIfNecessary(jobConfig);
-        jobErrorHandlerReloader.reloadIfNecessary(jobConfig);
         JobErrorHandler jobErrorHandler = jobErrorHandlerReloader.getJobErrorHandler();
         try {
             jobFacade.checkJobExecutionEnvironment();
@@ -214,10 +257,10 @@ public final class ElasticJobExecutor {
         Throwable runFailure = null;
         try {
             executeItems(jobConfig, shardingContexts, getExecutionSource(shardingContexts.getTaskId()), connectionVersion, localJobInstanceId, runCompleted);
-            // Misfired executions are not started once the job is shut down, or while a kept sharding item is still executing on its thread, as they are left to
+            // Misfired executions are not started once the job is shut down or the scheduler is replaced, or while a kept sharding item is still executing on its thread, as they are left to
             // the next run of the job, which starts them after the thread has returned.
             ShardingContexts misfiredContexts = shardingContexts;
-            while (!isShuttingDown() && findKeptItems().isEmpty() && jobFacade.isExecuteMisfired(misfiredContexts.getShardingItemParameters().keySet())) {
+            while (!isShuttingDown() && !retired && findKeptItems().isEmpty() && jobFacade.isExecuteMisfired(misfiredContexts.getShardingItemParameters().keySet())) {
                 // A misfired execution is fenced by the connection of the time it starts, as the connection may have been lost and re-established since the run began.
                 // The misfire flag is left while the connection is unavailable.
                 long misfireConnectionVersion = jobFacade.getRegistryCenterConnectionVersion();
@@ -267,23 +310,96 @@ public final class ElasticJobExecutor {
     // The job is running while an execution is in progress, and while a sharding item which an execution kept is still executing. The executions in
     // progress and the running flag are changed under RUNNING_LOCK, so that a sharding item which returns does not reset the flag of an execution which has begun
     // meanwhile.
-    private void beginExecution() {
-        synchronized (RUNNING_LOCK) {
-            EXECUTIONS_IN_PROGRESS.merge(executorJobName, 1, Integer::sum);
+    // Returns whether the execution has begun. The one of a retired executor does not begin once the job has been shut down, or has listed its processing items.
+    private boolean beginExecution() {
+        synchronized (resourceLock) {
+            synchronized (RUNNING_LOCK) {
+                if (retired && (terminated || jobStopsWhenRetired != jobStops.get())) {
+                    return false;
+                }
+                EXECUTIONS_IN_PROGRESS.merge(executorJobName, 1, Integer::sum);
+                ownExecutions++;
+                executionThreads.add(Thread.currentThread());
+                register();
+            }
+            return true;
+        }
+    }
+    
+    // Called once the execution is counted, so the resources are not closed as idle afterwards. An execution which was fired before the scheduler was replaced may
+    // begin after the executor has been closed as idle.
+    private void prepareResources(final JobConfiguration jobConfig) {
+        synchronized (resourceLock) {
+            if (terminated) {
+                return;
+            }
+            if (!closed) {
+                executorServiceReloader.reloadIfNecessary(jobConfig);
+                jobErrorHandlerReloader.reloadIfNecessary(jobConfig);
+                return;
+            }
+            executorServiceReloader.reopen(jobConfig);
+            boolean reopened = false;
+            try {
+                jobErrorHandlerReloader.reopen(jobConfig);
+                reopened = true;
+            } finally {
+                if (!reopened) {
+                    executorServiceReloader.close();
+                }
+            }
+            closed = false;
         }
     }
     
     private boolean endExecution(final String jobName) {
+        boolean result;
         synchronized (RUNNING_LOCK) {
             EXECUTIONS_IN_PROGRESS.computeIfPresent(jobName, (key, count) -> 1 == count ? null : count - 1);
-            return resetJobRunningIfIdle(jobName);
+            ownExecutions--;
+            executionThreads.remove(Thread.currentThread());
+            deregisterIfIdle();
+            result = resetJobRunningIfIdle(jobName);
         }
+        closeIfRetiredAndIdle();
+        return result;
+    }
+    
+    private void register() {
+        ACTIVE_EXECUTORS.compute(executorJobName, (key, executors) -> {
+            Set<ElasticJobExecutor> result = null == executors ? ConcurrentHashMap.newKeySet() : executors;
+            result.add(this);
+            return result;
+        });
+    }
+    
+    // The sharding items which have timed out may still run after their execution has ended, so the executor is idle only once they have returned too.
+    // The caller holds RUNNING_LOCK.
+    private void deregisterIfIdle() {
+        ACTIVE_EXECUTORS.computeIfPresent(executorJobName, (key, executors) -> {
+            if (0 == ownExecutions && itemProcessingThreads.isEmpty()) {
+                executors.remove(this);
+            }
+            return executors.isEmpty() ? null : executors;
+        });
+    }
+    
+    private void closeIfRetiredAndIdle() {
+        synchronized (resourceLock) {
+            synchronized (RUNNING_LOCK) {
+                if (!retired || 0 != ownExecutions || !itemProcessingThreads.isEmpty()) {
+                    return;
+                }
+            }
+            closeResources();
+        }
+        JobRegistry.getInstance().deliverWhenJobLockReleased(executorJobName, retiredIdleHandler);
     }
     
     // The job is not running any more once no execution of it is in progress in this JVM, and no sharding item of this executor is executing. A sharding item kept by
     // any executor of the job in this JVM is still executing too. Returns whether the job has stopped running by this call. The caller holds RUNNING_LOCK.
     private boolean resetJobRunningIfIdle(final String jobName) {
-        if (EXECUTIONS_IN_PROGRESS.containsKey(jobName) || isProcessingItems(Collections.emptySet()) || hasKeptExecution(jobName) || !JobRegistry.getInstance().isJobRunning(jobName)) {
+        if (EXECUTIONS_IN_PROGRESS.containsKey(jobName) || isProcessingOwnItems(Collections.emptySet()) || hasKeptExecution(jobName) || !JobRegistry.getInstance().isJobRunning(jobName)) {
             return false;
         }
         JobRegistry.getInstance().setJobRunning(jobName, false);
@@ -311,7 +427,7 @@ public final class ElasticJobExecutor {
     // The check of the failover runs after this, and it must not see the job as running once the run has completed, as on master.
     private void resetJobRunningIfLastExecution(final String jobName) {
         synchronized (RUNNING_LOCK) {
-            if (EXECUTIONS_IN_PROGRESS.getOrDefault(jobName, 0) <= 1 && !isProcessingItems(Collections.emptySet()) && !hasKeptExecution(jobName)) {
+            if (EXECUTIONS_IN_PROGRESS.getOrDefault(jobName, 0) <= 1 && !isProcessingOwnItems(Collections.emptySet()) && !hasKeptExecution(jobName)) {
                 JobRegistry.getInstance().setJobRunning(jobName, false);
             }
         }
@@ -780,6 +896,7 @@ public final class ElasticJobExecutor {
                 return;
             }
             itemProcessingThreads.put(Thread.currentThread(), execution.getItem());
+            register();
         }
         boolean keptItemReturned = false;
         long interruptionsBeforeItem = connectionLossInterruptions.get();
@@ -820,8 +937,10 @@ public final class ElasticJobExecutor {
         boolean stoppedRunning;
         synchronized (RUNNING_LOCK) {
             itemProcessingThreads.remove(Thread.currentThread());
+            deregisterIfIdle();
             stoppedRunning = resetJobRunningIfIdle(jobName);
         }
+        closeIfRetiredAndIdle();
         // A kept sharding item which has returned may leave the job running, as another one is still executing, and the flagged items have to be looked at then too.
         if (stoppedRunning || keptItemReturned) {
             failoverSkippedItems(jobName);
@@ -1049,6 +1168,17 @@ public final class ElasticJobExecutor {
      * </p>
      */
     public void interruptRunningItems() {
+        findExecutorsOfJob().forEach(ElasticJobExecutor::interruptOwnRunningItems);
+    }
+    
+    // This executor, and the other ones of the job which have an execution in progress or are processing sharding items.
+    private Set<ElasticJobExecutor> findExecutorsOfJob() {
+        Set<ElasticJobExecutor> result = new HashSet<>(ACTIVE_EXECUTORS.getOrDefault(executorJobName, Collections.emptySet()));
+        result.add(this);
+        return result;
+    }
+    
+    private void interruptOwnRunningItems() {
         connectionLossInterruptions.incrementAndGet();
         Thread currentThread = Thread.currentThread();
         // Under the lock, so that a thread which starts to release what its execution holds is not interrupted afterwards.
@@ -1065,9 +1195,13 @@ public final class ElasticJobExecutor {
      * Judge whether sharding items are being processed by threads other than the excluded ones.
      *
      * @param excludedThreads excluded threads
-     * @return whether sharding items are being processed
+     * @return whether sharding items are being processed, by this executor or another one of the job
      */
     public boolean isProcessingItems(final Collection<Thread> excludedThreads) {
+        return findExecutorsOfJob().stream().anyMatch(each -> each.isProcessingOwnItems(excludedThreads));
+    }
+    
+    private boolean isProcessingOwnItems(final Collection<Thread> excludedThreads) {
         return itemProcessingThreads.keySet().stream().anyMatch(each -> !excludedThreads.contains(each));
     }
     
@@ -1081,6 +1215,11 @@ public final class ElasticJobExecutor {
      * @return sharding items which are being processed
      */
     public Collection<Integer> getProcessingItems() {
+        jobStops.incrementAndGet();
+        return findExecutorsOfJob().stream().flatMap(each -> each.takeProcessingItemsSnapshot().stream()).collect(Collectors.toSet());
+    }
+    
+    private Collection<Integer> takeProcessingItemsSnapshot() {
         synchronized (startLock) {
             processingItemsSnapshotTaken = true;
             return new HashSet<>(itemProcessingThreads.values());
@@ -1101,13 +1240,136 @@ public final class ElasticJobExecutor {
     }
     
     private boolean isShuttingDown() {
-        return null != shuttingDownThread;
+        // An executor of a replaced scheduler is shutting down once the graceful shutdown of the job has taken its snapshot.
+        return null != shuttingDownThread || processingItemsSnapshotTaken;
     }
     
     /**
-     * Shutdown executor.
+     * Shutdown executor, and the ones of the replaced schedulers of the job which are still executing, as the job is shut down.
      */
     public void shutdown() {
+        jobStops.incrementAndGet();
+        for (ElasticJobExecutor each : findExecutorsOfJob()) {
+            if (each != this && each.retired) {
+                each.prepareShutdown();
+                each.terminate();
+                // After the thread pool is closed, so that an execution cannot submit a sharding item which is dropped once its interruption has been consumed.
+                each.interruptExecutions();
+            }
+        }
+        terminate();
+    }
+    
+    // The scheduler which ran the executions is shut down already, so nothing else interrupts them as a shutdown of their scheduler does.
+    private void interruptExecutions() {
+        synchronized (startLock) {
+            executionThreads.stream().filter(each -> each != Thread.currentThread() && !releasingThreads.contains(each)).forEach(Thread::interrupt);
+        }
+    }
+    
+    /**
+     * Shutdown the executor of a scheduler which another one of the job has replaced, once its executions are over.
+     *
+     * <p>The executions in progress go on, so the sharding items which have not started yet run as well. The newer scheduler has the same job instance ID, so nothing
+     * would take over the items which were dropped. It must be called only once the replacement cannot be rolled back.</p>
+     */
+    public void retire() {
+        synchronized (resourceLock) {
+            if (terminated || retired) {
+                return;
+            }
+            retired = true;
+            jobStopsWhenRetired = jobStops.get();
+        }
+        closeIfRetiredAndIdle();
+    }
+    
+    /**
+     * Bind the executor to the registry center of its scheduler.
+     *
+     * @param registryCenter registry center
+     */
+    public void bindRegistryCenter(final Object registryCenter) {
+        this.registryCenter = registryCenter;
+    }
+    
+    /**
+     * Set what to do each time the retired executor has no execution left. It is run outside the job lock.
+     *
+     * @param retiredIdleHandler handler, which does not throw
+     */
+    public void setRetiredIdleHandler(final Runnable retiredIdleHandler) {
+        this.retiredIdleHandler = retiredIdleHandler;
+    }
+    
+    /**
+     * List the sharding items which this executor, and the ones of the other schedulers of the job for a registry center which the job has left, are processing.
+     * None of them starts an item afterwards. It is called before they are interrupted.
+     *
+     * @param isLeft whether the job has left the registry center which an executor is bound to
+     * @return sharding items which they are processing
+     */
+    public Collection<Integer> takeProcessingItemsOfLeftRegistryCenters(final Predicate<Object> isLeft) {
+        return findExecutorsOfLeftRegistryCenters(isLeft).stream().flatMap(each -> each.takeProcessingItemsSnapshot().stream()).collect(Collectors.toSet());
+    }
+    
+    /**
+     * Shutdown this executor, and the ones of the other schedulers of the job which are executing for a registry center which the job has left.
+     *
+     * @param isLeft whether the job has left the registry center which an executor is bound to
+     */
+    public void shutdownExecutionsOfLeftRegistryCenters(final Predicate<Object> isLeft) {
+        for (ElasticJobExecutor each : findExecutorsOfLeftRegistryCenters(isLeft)) {
+            each.prepareShutdown();
+            each.terminate();
+            each.interruptExecutions();
+        }
+    }
+    
+    /**
+     * List the registry centers which this executor, and the ones of the other schedulers of the job which are executing, are bound to.
+     *
+     * @return registry centers
+     */
+    public Collection<Object> findRegistryCentersOfExecutions() {
+        return findExecutorsOfJob().stream().map(each -> each.registryCenter).filter(Objects::nonNull).collect(Collectors.toList());
+    }
+    
+    private Collection<ElasticJobExecutor> findExecutorsOfLeftRegistryCenters(final Predicate<Object> isLeft) {
+        return findExecutorsOfJob().stream().filter(each -> each == this || isLeft.test(each.registryCenter)).collect(Collectors.toList());
+    }
+    
+    /**
+     * Judge whether the scheduler of this executor has been replaced.
+     *
+     * @return whether the executor is retired
+     */
+    public boolean isRetired() {
+        return retired;
+    }
+    
+    /**
+     * Judge whether a replaced scheduler of the job is still executing.
+     *
+     * @return whether the executor of a replaced scheduler is active
+     */
+    public boolean hasRetiredExecutions() {
+        return findExecutorsOfJob().stream().anyMatch(each -> each != this && each.retired);
+    }
+    
+    private void terminate() {
+        synchronized (resourceLock) {
+            terminated = true;
+            closeResources();
+        }
+    }
+    
+    // The caller holds resourceLock.
+    private void closeResources() {
+        if (closed) {
+            return;
+        }
+        closed = true;
         executorServiceReloader.close();
         jobErrorHandlerReloader.close();
     }

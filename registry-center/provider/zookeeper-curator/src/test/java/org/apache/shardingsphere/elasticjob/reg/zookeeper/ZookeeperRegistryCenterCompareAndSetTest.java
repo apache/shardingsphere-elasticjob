@@ -26,6 +26,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.Collections;
+
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -82,6 +84,33 @@ class ZookeeperRegistryCenterCompareAndSetTest {
         try (CuratorFramework client = CuratorFrameworkFactory.newClient(EMBED_TESTING_SERVER.getConnectionString(), new RetryOneTime(2000))) {
             client.start();
             assertNotEquals(0L, client.checkExists().forPath(namespacedPath("/cas/ephemeral")).getEphemeralOwner());
+        }
+    }
+    
+    // Otherwise a removal which has read the replaced node removes the new one, as ZooKeeper compares the versions.
+    @Test
+    void assertReplacedEphemeralNodeDoesNotKeepItsVersion() throws Exception {
+        try (CuratorFramework client = CuratorFrameworkFactory.newClient(EMBED_TESTING_SERVER.getConnectionString(), new RetryOneTime(2000))) {
+            client.start();
+            zkRegCenter.persistEphemeral("/cas/replaced", "0");
+            int version = client.checkExists().forPath(namespacedPath("/cas/replaced")).getVersion();
+            for (int i = 1; i <= 40; i++) {
+                zkRegCenter.persistEphemeral("/cas/replaced", String.valueOf(i));
+                int replacement = client.checkExists().forPath(namespacedPath("/cas/replaced")).getVersion();
+                assertNotEquals(version, replacement);
+                version = replacement;
+            }
+        }
+    }
+    
+    // A request of more than 1 MB is refused by ZooKeeper, so the value is sent once only.
+    @Test
+    void assertBigEphemeralNodeIsReplacedAgainAndAgain() {
+        String value = String.join("", Collections.nCopies(100 * 1024, "x"));
+        zkRegCenter.persistEphemeral("/cas/big", value);
+        for (int i = 1; i <= 40; i++) {
+            zkRegCenter.persistEphemeral("/cas/big", value + i);
+            assertThat(zkRegCenter.getDirectly("/cas/big"), is(value + i));
         }
     }
     

@@ -27,6 +27,7 @@ import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent.Type;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -34,8 +35,10 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -64,6 +67,11 @@ class ElectionListenerManagerTest {
         ReflectionUtils.setSuperclassFieldValue(electionListenerManager, "jobNodeStorage", jobNodeStorage);
         ReflectionUtils.setFieldValue(electionListenerManager, "leaderService", leaderService);
         ReflectionUtils.setFieldValue(electionListenerManager, "serverService", serverService);
+    }
+    
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -138,5 +146,44 @@ class ElectionListenerManagerTest {
         when(leaderService.isLeader()).thenReturn(true);
         electionListenerManager.new LeaderAbdicationJobListener().onChange(new DataChangedEvent(Type.UPDATED, "/test_job/servers/127.0.0.1", ServerStatus.DISABLED.name()));
         verify(leaderService).removeLeader();
+    }
+    
+    @Test
+    void assertReplayChangesWhenJobIsShutdown() {
+        JobRegistry.getInstance().shutdown("test_job");
+        electionListenerManager.replayChanges();
+        verifyNoInteractions(leaderService, serverService);
+    }
+    
+    @Test
+    void assertReplayChangesRemovesLeaderWhenLocalServerWasDisabledWhileListenersWereRemoved() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(leaderService.isLeader()).thenReturn(true);
+        when(serverService.isDisabledServer("127.0.0.1")).thenReturn(true);
+        electionListenerManager.replayChanges();
+        verify(leaderService).removeLeader();
+        verify(leaderService, never()).electLeader();
+    }
+    
+    @Test
+    void assertReplayChangesElectsLeaderWhenLeaderWasRemovedWhileListenersWereRemoved() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(serverService.isAvailableServer("127.0.0.1")).thenReturn(true);
+        electionListenerManager.replayChanges();
+        verify(leaderService).electLeader();
+        verify(leaderService, never()).removeLeader();
+    }
+    
+    @Test
+    void assertReplayChangesKeepsLeaderWhenLocalServerIsEnabled() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(leaderService.isLeader()).thenReturn(true);
+        when(leaderService.hasLeader()).thenReturn(true);
+        electionListenerManager.replayChanges();
+        verify(leaderService, never()).removeLeader();
+        verify(leaderService, never()).electLeader();
     }
 }

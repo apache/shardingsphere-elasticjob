@@ -24,6 +24,7 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.curator.RetryPolicy;
 import org.apache.curator.framework.CuratorFramework;
 import org.apache.curator.framework.CuratorFrameworkFactory;
 import org.apache.curator.framework.api.ACLProvider;
@@ -81,6 +82,8 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
      */
     private static final int MAX_WRITE_ATTEMPTS = 10;
     
+    private static final int MAX_REPLACED_VERSIONS = 16;
+    
     /**
      * The part of the session timeout after which the session of an interrupted connection counts as lost. The client finds its connection interrupted once it has not
      * heard from the server for two thirds of the session timeout at the latest, and the server expires the session once it has not heard from the client for the whole
@@ -90,6 +93,8 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     
     @Getter(AccessLevel.PROTECTED)
     private final ZookeeperConfiguration zkConfig;
+    
+    private final ThreadLocal<Boolean> resendRefused = new ThreadLocal<>();
     
     private final Map<String, CuratorCache> caches = new ConcurrentHashMap<>();
     
@@ -118,12 +123,18 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         this.zkConfig = zkConfig;
     }
     
+    // The requests of a thread which refuses it are not sent again after a connection loss.
+    private RetryPolicy createRetryPolicy() {
+        RetryPolicy result = new ExponentialBackoffRetry(zkConfig.getBaseSleepTimeMilliseconds(), zkConfig.getMaxRetries(), zkConfig.getMaxSleepTimeMilliseconds());
+        return (retryCount, elapsedTimeMilliseconds, sleeper) -> !Boolean.TRUE.equals(resendRefused.get()) && result.allowRetry(retryCount, elapsedTimeMilliseconds, sleeper);
+    }
+    
     @Override
     public void init() {
         log.debug("Elastic job: zookeeper registry center init, server lists is: {}.", zkConfig.getServerLists());
         CuratorFrameworkFactory.Builder builder = CuratorFrameworkFactory.builder()
                 .connectString(zkConfig.getServerLists())
-                .retryPolicy(new ExponentialBackoffRetry(zkConfig.getBaseSleepTimeMilliseconds(), zkConfig.getMaxRetries(), zkConfig.getMaxSleepTimeMilliseconds()))
+                .retryPolicy(createRetryPolicy())
                 .ensembleTracker(zkConfig.isEnsembleTracker())
                 .namespace(zkConfig.getNamespace());
         if (0 != zkConfig.getSessionTimeoutMilliseconds()) {
@@ -374,7 +385,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         Stat stat = client.checkExists().forPath(key);
         if (null != stat && 0L != stat.getEphemeralOwner()) {
             log.debug("Elastic job: ephemeral node `{}` exists, replace it.", key);
-            return replaceEphemeralNode(key, data);
+            return replaceEphemeralNode(key, data, stat.getVersion());
         }
         if (null != stat) {
             removeNode(key);
@@ -383,10 +394,20 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     }
     
     // Deleted and created again rather than written over, as that would leave the node with the session which created it. An ephemeral node has no children.
-    private boolean replaceEphemeralNode(final String key, final byte[] data) throws Exception {
+    // A removal which compares the version of the replaced node is not to remove the new one, so the new one is written until its version differs.
+    private boolean replaceEphemeralNode(final String key, final byte[] data, final int replacedVersion) throws Exception {
         try {
             TransactionOp transactionOp = client.transactionOp();
-            client.transaction().forOperations(transactionOp.delete().forPath(key), transactionOp.create().withMode(CreateMode.EPHEMERAL).forPath(key, data));
+            List<CuratorOp> operations = new ArrayList<>();
+            operations.add(transactionOp.delete().forPath(key));
+            operations.add(transactionOp.create().withMode(CreateMode.EPHEMERAL).forPath(key, new byte[0]));
+            // Versions start over after a few replacements, so that the number of writes stays small. Only the last one holds the value, as ZooKeeper limits the size
+            // of a transaction.
+            for (int i = 0; i < replacedVersion % MAX_REPLACED_VERSIONS; i++) {
+                operations.add(transactionOp.setData().forPath(key, new byte[0]));
+            }
+            operations.add(transactionOp.setData().forPath(key, data));
+            client.transaction().forOperations(operations);
             return true;
         } catch (final KeeperException.NoNodeException ignore) {
             return false;
@@ -519,13 +540,23 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
             return false;
         }
         try {
-            Stat stat = new Stat();
-            byte[] data = client.getData().storingStatIn(stat).forPath(key);
-            if (null == data || !expectedValue.equals(new String(data, StandardCharsets.UTF_8))) {
-                return false;
+            // ZooKeeper compares the version of the node only. So a removal is not sent again after a connection loss, as the node may have been created again
+            // meanwhile, but the value is read again first.
+            for (int i = 1;; i++) {
+                Stat stat = new Stat();
+                byte[] data = client.getData().storingStatIn(stat).forPath(key);
+                if (null == data || !expectedValue.equals(new String(data, StandardCharsets.UTF_8))) {
+                    return false;
+                }
+                try {
+                    deleteWithoutResending(key, stat.getVersion());
+                    return true;
+                } catch (final KeeperException.ConnectionLossException | KeeperException.OperationTimeoutException | KeeperException.SessionExpiredException ex) {
+                    if (MAX_WRITE_ATTEMPTS <= i) {
+                        throw ex;
+                    }
+                }
             }
-            client.delete().withVersion(stat.getVersion()).forPath(key);
-            return true;
         } catch (final KeeperException.NoNodeException | KeeperException.BadVersionException ignored) {
             return false;
             // CHECKSTYLE:OFF
@@ -536,6 +567,15 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
             }
             RegExceptionHandler.handleException(ex);
             return false;
+        }
+    }
+    
+    private void deleteWithoutResending(final String key, final int version) throws Exception {
+        resendRefused.set(true);
+        try {
+            client.delete().withVersion(version).forPath(key);
+        } finally {
+            resendRefused.remove();
         }
     }
     
@@ -607,7 +647,11 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
             // CHECKSTYLE:ON
             RegExceptionHandler.handleException(ex);
         }
-        caches.put(cachePath + "/", cache);
+        CuratorCache previous = caches.put(cachePath + "/", cache);
+        // A cache of the same path which is replaced is closed, otherwise its watches keep running.
+        if (null != previous) {
+            previous.close();
+        }
     }
     
     @Override

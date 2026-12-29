@@ -163,6 +163,7 @@ class ElasticJobExecutorTest {
             // Some sharding item is still executing, which the test has left stuck on purpose.
         }
         clearExecutionsInProgress();
+        ((Map<?, ?>) ReflectionUtils.getStaticFieldValue(ElasticJobExecutor.class, "ACTIVE_EXECUTORS")).clear();
     }
     
     private JobConfiguration createJobConfiguration() {

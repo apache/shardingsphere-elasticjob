@@ -21,6 +21,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.kernel.internal.trigger.TriggerNode;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
@@ -28,8 +29,10 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -67,7 +70,8 @@ public final class InstanceService {
         if (null == jobInstance) {
             return;
         }
-        jobNodeStorage.fillEphemeralJobNode(instanceNode.getInstancePath(jobInstance.getJobInstanceId()), YamlEngine.marshal(jobInstance));
+        // The comment, which readers ignore, gives each registration a value of its own, so that a removal of what another one has written does not remove it.
+        jobNodeStorage.fillEphemeralJobNode(instanceNode.getInstancePath(jobInstance.getJobInstanceId()), YamlEngine.marshal(jobInstance) + "# registration: " + jobInstance.registrationId() + "\n");
     }
     
     /**
@@ -84,6 +88,24 @@ public final class InstanceService {
         if (null != jobInstance) {
             jobNodeStorage.removeJobNodeIfExisted(gracefulShutdownNode.getNodePath(jobInstance.getJobInstanceId()));
         }
+    }
+    
+    /**
+     * Judge whether the job root node is existed, which stays as long as the job is registered.
+     *
+     * @return job root node is existed or not
+     */
+    public boolean isJobRootNodeExisted() {
+        return jobNodeStorage.isJobRootNodeExisted();
+    }
+    
+    /**
+     * Get the full path of the node of the local job instance.
+     *
+     * @return path of the instance node
+     */
+    public String getLocalInstancePath() {
+        return new JobNodePath(jobName).getFullPath(instanceNode.getLocalInstancePath());
     }
     
     /**
@@ -178,6 +200,15 @@ public final class InstanceService {
             }
         }
         return result;
+    }
+    
+    /**
+     * Get the IDs of the registered job instances, whether or not their servers are enabled.
+     *
+     * @return IDs of the registered job instances
+     */
+    public Set<String> getRegisteredJobInstanceIds() {
+        return new HashSet<>(jobNodeStorage.getJobNodeChildrenKeys(InstanceNode.ROOT));
     }
     
     boolean isLocalJobInstanceExisted() {

@@ -1806,6 +1806,13 @@ class ShardingServiceTest {
     }
     
     @Test
+    void assertIsAssignedTo() {
+        when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/instance")).thenReturn("127.0.0.1@-@0");
+        assertTrue(shardingService.isAssignedTo(0, "127.0.0.1@-@0"));
+        assertFalse(shardingService.isAssignedTo(0, "127.0.0.1@-@1"));
+    }
+    
+    @Test
     void assertGetCrashedShardingItemsWithNotEnableServer() {
         assertThat(shardingService.getCrashedShardingItems("127.0.0.1@-@0"), is(Collections.<Integer>emptyList()));
     }

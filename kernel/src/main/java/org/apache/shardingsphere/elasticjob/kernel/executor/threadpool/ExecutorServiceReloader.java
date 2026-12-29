@@ -54,6 +54,15 @@ public final class ExecutorServiceReloader implements Closeable {
         init(jobConfig);
     }
     
+    /**
+     * Create a thread pool again, after this one has been closed.
+     *
+     * @param jobConfig job configuration
+     */
+    public synchronized void reopen(final JobConfiguration jobConfig) {
+        init(jobConfig);
+    }
+    
     private void init(final JobConfiguration jobConfig) {
         JobExecutorThreadPoolSizeProvider jobExecutorThreadPoolSizeProvider = findProvider(jobConfig);
         jobExecutorThreadPoolSizeProviderType = jobExecutorThreadPoolSizeProvider.getType();

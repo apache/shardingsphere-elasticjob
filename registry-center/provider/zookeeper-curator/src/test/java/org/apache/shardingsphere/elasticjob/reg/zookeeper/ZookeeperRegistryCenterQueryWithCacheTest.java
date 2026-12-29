@@ -17,15 +17,25 @@
 
 package org.apache.shardingsphere.elasticjob.reg.zookeeper;
 
+import org.apache.curator.framework.recipes.cache.CuratorCache;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.env.RegistryCenterEnvironmentPreparer;
 import org.apache.shardingsphere.elasticjob.test.util.EmbedTestingServer;
+import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
+
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.not;
+import static org.hamcrest.CoreMatchers.sameInstance;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 class ZookeeperRegistryCenterQueryWithCacheTest {
     
@@ -58,5 +68,28 @@ class ZookeeperRegistryCenterQueryWithCacheTest {
     void assertGetFromCache() {
         assertThat(zkRegCenter.get("/test"), is("test"));
         assertThat(zkRegCenter.get("/test/deep/nested"), is("deepNested"));
+    }
+    
+    @Test
+    void assertAddCacheDataAgainClosesCacheOfSamePath() {
+        String cachePath = "/test_cache_added_again";
+        CuratorCache previous = mock(CuratorCache.class);
+        getCaches().put(cachePath + "/", previous);
+        try {
+            zkRegCenter.addCacheData(cachePath);
+            // The cache which is replaced is closed, otherwise its watches keep running.
+            verify(previous).close();
+            verify(previous, never()).start();
+            CuratorCache current = getCaches().get(cachePath + "/");
+            assertNotNull(current);
+            assertThat(current, not(sameInstance(previous)));
+        } finally {
+            zkRegCenter.evictCacheData(cachePath);
+        }
+    }
+    
+    @SuppressWarnings("unchecked")
+    private Map<String, CuratorCache> getCaches() {
+        return (Map<String, CuratorCache>) ReflectionUtils.getFieldValue(zkRegCenter, "caches");
     }
 }

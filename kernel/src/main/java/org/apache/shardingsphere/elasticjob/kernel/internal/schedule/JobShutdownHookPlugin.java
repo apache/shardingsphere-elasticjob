@@ -30,6 +30,8 @@ import org.quartz.SchedulerException;
 import org.quartz.spi.ClassLoadHelper;
 import org.quartz.spi.SchedulerPlugin;
 
+import java.util.function.BooleanSupplier;
+
 /**
  * Job shutdown hook plugin.
  */
@@ -38,14 +40,30 @@ import org.quartz.spi.SchedulerPlugin;
 public final class JobShutdownHookPlugin implements SchedulerPlugin {
     
     /**
+     * Key of the scheduler context which holds a {@link BooleanSupplier} that tells whether the scheduler is still registered for its job.
+     */
+    public static final String CURRENT_SCHEDULER_CONTEXT_KEY = "elasticjob.current.scheduler";
+    
+    /**
+     * Key of the scheduler context which holds the registry center of the job of this scheduler.
+     */
+    public static final String REG_CENTER_CONTEXT_KEY = "elasticjob.reg.center";
+    
+    /**
+     * Key of the scheduler context which holds the name of the job of this scheduler.
+     */
+    public static final String JOB_NAME_CONTEXT_KEY = "elasticjob.job.name";
+    
+    /**
      * Key of the scheduler context which holds the executor of the job of this scheduler.
      */
     public static final String EXECUTOR_CONTEXT_KEY = "elasticjob.executor";
     
-    private String jobName;
-    
     @Getter(AccessLevel.NONE)
     private Scheduler scheduler;
+    
+    @Getter(AccessLevel.NONE)
+    private String schedulerName;
     
     @Setter
     private boolean cleanShutdown = true;
@@ -55,8 +73,8 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
     
     @Override
     public void initialize(final String name, final Scheduler scheduler, final ClassLoadHelper classLoadHelper) throws SchedulerException {
-        jobName = scheduler.getSchedulerName();
         this.scheduler = scheduler;
+        schedulerName = scheduler.getSchedulerName();
         registerShutdownHook();
     }
     
@@ -83,22 +101,48 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
     @Override
     public void shutdown() {
         removeShutdownHook();
-        CoordinatorRegistryCenter regCenter = JobRegistry.getInstance().getRegCenter(jobName);
-        if (null == regCenter) {
+        String jobName = findJobName();
+        // Without the name of the job, the instance and the leader cannot be told apart from the others, so they are kept.
+        if (null == jobName) {
             return;
         }
-        persistGracefulShutdown(regCenter);
-        try {
-            LeaderService leaderService = new LeaderService(regCenter, jobName);
-            if (leaderService.isLeader()) {
-                leaderService.removeLeader();
+        try (JobRegistry.JobLock ignored = JobRegistry.getInstance().acquireJobLock(jobName)) {
+            // A scheduler which is not registered any more has been shut down by the job registry, which has removed the leader and the instance under the job lock,
+            // or it has been replaced by another scheduler of the job, which owns them now.
+            if (!isCurrentScheduler()) {
+                log.info("Scheduler of job '{}' is not registered any more, keep the instance and leader in the registry center.", jobName);
+                return;
             }
-            new InstanceService(regCenter, jobName).removeInstance();
-            // CHECKSTYLE:OFF
-        } catch (final RuntimeException ex) {
-            // CHECKSTYLE:ON
-            // Quartz stops shutting the scheduler down if a plugin of it fails, and its listeners are not notified. The nodes are ephemeral.
-            log.error("Failed to remove the leader and the instance of job '{}' from the registry center.", jobName, ex);
+            CoordinatorRegistryCenter regCenter = findRegCenter(jobName);
+            if (null == regCenter) {
+                return;
+            }
+            persistGracefulShutdown(regCenter, jobName);
+            // Each removal is tried on its own, so that a failing one does not keep the other from running.
+            try {
+                LeaderService leaderService = new LeaderService(regCenter, jobName);
+                // The registry center call can notify a listener which creates a new scheduler of the job, so the ownership is checked again.
+                if (isCurrentScheduler() && leaderService.isLeader()) {
+                    if (!isCurrentScheduler()) {
+                        return;
+                    }
+                    leaderService.removeLeader();
+                }
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                // Quartz stops shutting the scheduler down if a plugin of it fails, and its listeners are not notified. The nodes are ephemeral.
+                log.error("Failed to remove the leader of job '{}' from the registry center.", jobName, ex);
+            }
+            try {
+                if (isCurrentScheduler()) {
+                    new InstanceService(regCenter, jobName).removeInstance();
+                }
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                log.error("Failed to remove the instance of job '{}' from the registry center.", jobName, ex);
+            }
         }
     }
     
@@ -107,7 +151,7 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
     // A failure to write it must not stop the removal of the instance, which then means a takeover of the items which are still running, as before.
     // The write is skipped while the connection to the registry center is unavailable: the registry center client retries the write for a long time then, which would delay
     // the removal of the leader and of the instance, and the instance node of an unreachable instance is removed with its session anyway.
-    private void persistGracefulShutdown(final CoordinatorRegistryCenter regCenter) {
+    private void persistGracefulShutdown(final CoordinatorRegistryCenter regCenter, final String jobName) {
         try {
             if (null == JobRegistry.getInstance().getJobInstance(jobName)) {
                 // The node is keyed by the job instance ID, which does not exist, so the node is not written.
@@ -129,13 +173,53 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
         }
     }
     
+    private CoordinatorRegistryCenter findRegCenter(final String jobName) {
+        try {
+            Object value = scheduler.getContext().get(REG_CENTER_CONTEXT_KEY);
+            if (value instanceof CoordinatorRegistryCenter) {
+                return (CoordinatorRegistryCenter) value;
+            }
+            // CHECKSTYLE:OFF
+        } catch (final SchedulerException ignored) {
+            // CHECKSTYLE:ON
+            // The scheduler context is not available, so the registry center of the job is looked up as before.
+        }
+        return JobRegistry.getInstance().getRegCenter(jobName);
+    }
+    
+    // A scheduler which has been replaced by a newer one of the same job must not remove the instance and the leader, which the newer one uses.
+    // The scheduler context is not available only when the scheduler is shut down without the context of a job scheduler, so it fails closed.
+    // The name of the job is not the name of the Quartz scheduler, which has a unique suffix. It is put into the scheduler context after the scheduler is
+    // created, so it is looked up when it is needed. Null if the context does not have it.
+    private String findJobName() {
+        try {
+            Object value = scheduler.getContext().get(JOB_NAME_CONTEXT_KEY);
+            return value instanceof String ? (String) value : null;
+        } catch (final SchedulerException ex) {
+            return null;
+        }
+    }
+    
+    private boolean isCurrentScheduler() {
+        try {
+            Object check = scheduler.getContext().get(CURRENT_SCHEDULER_CONTEXT_KEY);
+            return check instanceof BooleanSupplier && ((BooleanSupplier) check).getAsBoolean();
+        } catch (final SchedulerException ex) {
+            return false;
+        }
+    }
+    
     private void registerShutdownHook() {
-        log.info("Registering Quartz shutdown hook. {}", jobName);
-        shutdownHook = new Thread("Quartz Shutdown-Hook " + jobName) {
+        log.info("Registering Quartz shutdown hook. {}", schedulerName);
+        shutdownHook = new Thread("Quartz Shutdown-Hook " + schedulerName) {
             
             @Override
             public void run() {
-                log.info("Shutting down Quartz... {}", jobName);
+                log.info("Shutting down Quartz... {}", schedulerName);
+                String jobName = findJobName();
+                if (null == jobName) {
+                    return;
+                }
                 JobScheduleController scheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
                 if (null != scheduleController) {
                     scheduleController.shutdown(isCleanShutdown());
@@ -152,7 +236,7 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
         try {
             Runtime.getRuntime().removeShutdownHook(shutdownHook);
         } catch (final IllegalStateException ex) {
-            log.debug("The JVM is shutting down, keep Quartz shutdown hook. {}", jobName);
+            log.debug("The JVM is shutting down, keep Quartz shutdown hook.");
         }
     }
 }
