@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.spring.core.util;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
@@ -41,7 +42,8 @@ public final class AopTargetUtils {
             return proxy;
         }
         if (AopUtils.isJdkDynamicProxy(proxy)) {
-            return getProxyTargetObject(proxy, "h");
+            // The field Proxy.h is not accessible by reflection since JDK 17, so the invocation handler is asked for.
+            return getTargetObject(Proxy.getInvocationHandler(proxy));
         } else {
             return getProxyTargetObject(proxy, "CGLIB$CALLBACK_0");
         }
