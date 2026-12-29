@@ -40,6 +40,7 @@ public interface JobOperateAPI {
      *
      * @param jobName job name
      * @param serverIp server IP address
+     * @throws IllegalArgumentException if the job does not exist
      */
     void disable(String jobName, String serverIp);
     
@@ -48,6 +49,7 @@ public interface JobOperateAPI {
      * 
      * @param jobName job name
      * @param serverIp server IP address
+     * @throws IllegalArgumentException if the job does not exist
      */
     void enable(String jobName, String serverIp);
     

@@ -72,6 +72,8 @@ ElasticJob 提供了 Java API，可以通过直接对注册中心进行操作的
   * jobName — 作业名称
   * serverIp — 作业服务器 IP 地址
 
+如果指定了作业名称而该作业不存在，将抛出 `IllegalArgumentException`，且不会写入任何数据。
+
 ### 启用作业
 
 方法签名：`void enable(String jobName, String serverIp)`
@@ -79,6 +81,8 @@ ElasticJob 提供了 Java API，可以通过直接对注册中心进行操作的
 * **Parameters:**
   * jobName — 作业名称
   * serverIp — 作业服务器 IP 地址
+
+如果指定了作业名称而该作业不存在，将抛出 `IllegalArgumentException`，且不会写入任何数据。
 
 ### 停止调度作业
 

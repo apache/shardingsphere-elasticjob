@@ -60,6 +60,8 @@ public final class JobOperateAPIImpl implements JobOperateAPI {
     
     private void disableOrEnableJobs(final String jobName, final String serverIp, final boolean disabled) {
         Preconditions.checkArgument(null != jobName || null != serverIp, "At least indicate jobName or serverIp.");
+        // Persisting a server node creates its missing parents, which would create a job which does not exist.
+        Preconditions.checkArgument(null == jobName || regCenter.isExisted(new JobNodePath(jobName).getConfigNodePath()), "Job '%s' does not exist.", jobName);
         if (null != jobName && null != serverIp) {
             persistDisabledOrEnabledJob(jobName, serverIp, disabled);
         } else if (null != jobName) {

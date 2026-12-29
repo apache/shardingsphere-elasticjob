@@ -46,6 +46,7 @@ class JobOperateAPIImplTest {
     @BeforeEach
     void setUp() {
         jobOperateAPI = new JobOperateAPIImpl(regCenter);
+        when(regCenter.isExisted("/test_job/config")).thenReturn(true);
     }
     
     @Test
