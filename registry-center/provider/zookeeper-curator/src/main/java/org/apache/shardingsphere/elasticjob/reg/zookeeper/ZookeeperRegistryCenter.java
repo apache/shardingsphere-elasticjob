@@ -161,7 +161,9 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         client = builder.build();
         client.start();
         try {
-            if (!client.blockUntilConnected(zkConfig.getMaxSleepTimeMilliseconds() * zkConfig.getMaxRetries(), TimeUnit.MILLISECONDS)) {
+            // The retries may add up to nothing, so init waits for at least the connection timeout.
+            long maxWaitMilliseconds = Math.max((long) zkConfig.getMaxSleepTimeMilliseconds() * zkConfig.getMaxRetries(), client.getZookeeperClient().getConnectionTimeoutMs());
+            if (!client.blockUntilConnected((int) Math.min(maxWaitMilliseconds, Integer.MAX_VALUE), TimeUnit.MILLISECONDS)) {
                 client.close();
                 throw new KeeperException.OperationTimeoutException();
             }
