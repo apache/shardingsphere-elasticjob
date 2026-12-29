@@ -60,6 +60,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -584,12 +585,19 @@ class DistributeOnceElasticJobListenerTest {
         waitingThread.setDaemon(true);
         waitingThread.setUncaughtExceptionHandler((thread, ex) -> uncaughtException.set(ex));
         waitingThread.start();
-        Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> Thread.State.TIMED_WAITING == waitingThread.getState());
+        // The waiting loop reads the registration again, so it is waiting once the registration has been read twice. The state of the thread is not sampled,
+        // as the sampling and the waits of the loop have the same interval, and can fall together each time.
+        Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> countRegistrationReads() >= 2L);
         waitingThread.interrupt();
         waitingThread.join(5000L);
         assertThat(waitingThread.isAlive(), is(false));
         assertThat(uncaughtException.get(), is(nullValue()));
         assertThat(interruptStatusRestored.get(), is(true));
+    }
+    
+    private long countRegistrationReads() {
+        return mockingDetails(guaranteeService).getInvocations().stream().map(each -> each.getMethod().getName())
+                .filter(each -> "isRegisterStartSuccess".equals(each) || "isRegisterCompleteSuccess".equals(each)).count();
     }
     
     private List<String> collectWarnings(final Runnable action) {

@@ -153,9 +153,10 @@ class ShardingServiceChangeWhileShardingTest {
         new ConfigurationService(regCenter, JOB_NAME).setUpJobConfiguration("TestJob", JobConfiguration.newBuilder(JOB_NAME, 2).maxWaitMillis(30000L).overwrite(true).build());
         ShardingService leader = createShardingServiceWhichChangesWhileSharding(
                 () -> regCenter.persistEphemeral(jobNodePath.getFullPath("instances/" + OTHER_JOB_INSTANCE.getJobInstanceId()), YamlEngine.marshal(OTHER_JOB_INSTANCE)), true);
-        ShardingService waitingJobInstance = createJobInstanceWhichWaitsForSharding();
+        LeaderService notLeaderService = createNotLeaderService();
+        ShardingService waitingJobInstance = createJobInstanceWhichWaitsForSharding(notLeaderService);
         AtomicReference<Throwable> leaderFailure = new AtomicReference<>();
-        Thread leaderThread = createThreadWhichRunsWhenJobInstanceIsWaiting(leader::shardingIfNecessary, leaderFailure);
+        Thread leaderThread = createThreadWhichRunsWhenJobInstanceIsWaiting(notLeaderService, leader::shardingIfNecessary, leaderFailure);
         try (MockedStatic<WaitTimeoutNotifier> notifier = mockStatic(WaitTimeoutNotifier.class)) {
             leaderThread.start();
             waitingJobInstance.shardingIfNecessary();
@@ -176,12 +177,11 @@ class ShardingServiceChangeWhileShardingTest {
         LeaderService notLeaderService = createNotLeaderService();
         ShardingService waitingJobInstance = createJobInstanceWhichWaitsForSharding(notLeaderService);
         AtomicReference<Throwable> leaderFailure = new AtomicReference<>();
-        Thread leaderThread = createThreadWhichRunsWhenJobInstanceIsWaiting(() -> {
+        Thread leaderThread = createThreadWhichRunsWhenJobInstanceIsWaiting(notLeaderService, () -> {
             leader.shardingIfNecessary();
             // The sharding flag is left for the next fire, so the job instance is not released by the sharding which stops after three rounds, but by the sharding of the next fire.
             // The job instance asks whether it is the leader each time it checks the flags, so it is still waiting if it asks three more times, and it is not if it stops asking.
-            int checks = Mockito.mockingDetails(notLeaderService).getInvocations().size();
-            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> Mockito.mockingDetails(notLeaderService).getInvocations().size() >= checks + 3);
+            awaitChecks(notLeaderService, countChecks(notLeaderService) + 3);
             leader.shardingIfNecessary();
         }, leaderFailure);
         try (MockedStatic<WaitTimeoutNotifier> notifier = mockStatic(WaitTimeoutNotifier.class)) {
@@ -271,10 +271,6 @@ class ShardingServiceChangeWhileShardingTest {
     private void doNothing() {
     }
     
-    private ShardingService createJobInstanceWhichWaitsForSharding() {
-        return createJobInstanceWhichWaitsForSharding(createNotLeaderService());
-    }
-    
     private ShardingService createJobInstanceWhichWaitsForSharding(final LeaderService notLeaderService) {
         ShardingService result = new ShardingService(regCenter, JOB_NAME);
         ReflectionUtils.setFieldValue(result, "leaderService", notLeaderService);
@@ -288,11 +284,12 @@ class ShardingServiceChangeWhileShardingTest {
     }
     
     // The thread of the test is the job instance which waits for the sharding to complete, so the action, which is the leader sharding, runs on another thread as soon as it is waiting.
-    private Thread createThreadWhichRunsWhenJobInstanceIsWaiting(final Runnable action, final AtomicReference<Throwable> failure) {
-        Thread waitingThread = Thread.currentThread();
+    // It asks whether it is the leader before it waits, when it starts to wait, and after each sleep, so it has slept once it has asked three times. The state of its thread
+    // is not sampled, as the sampling and the sleeps have the same interval, and can fall together each time.
+    private Thread createThreadWhichRunsWhenJobInstanceIsWaiting(final LeaderService notLeaderService, final Runnable action, final AtomicReference<Throwable> failure) {
         Thread result = new Thread(() -> {
             try {
-                Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> Thread.State.TIMED_WAITING == waitingThread.getState());
+                awaitChecks(notLeaderService, 3);
                 action.run();
                 // CHECKSTYLE:OFF
             } catch (final Throwable ex) {
@@ -302,6 +299,14 @@ class ShardingServiceChangeWhileShardingTest {
         });
         result.setDaemon(true);
         return result;
+    }
+    
+    private void awaitChecks(final LeaderService notLeaderService, final int checks) {
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> countChecks(notLeaderService) >= checks);
+    }
+    
+    private int countChecks(final LeaderService notLeaderService) {
+        return Mockito.mockingDetails(notLeaderService).getInvocations().size();
     }
     
     private void registerJobInstance(final int index) {
