@@ -220,7 +220,7 @@ class JobSchedulerRegistryCenterReplacementTest {
         ZookeeperRegistryCenter oldCenter = createRegistryCenter(oldServer, "only");
         JobScheduler oldScheduler = new JobScheduler(oldCenter, longJob, jobConfig);
         oldScheduler.getJobScheduleController().scheduleJob(jobConfig);
-        oldScheduler.getJobScheduleController().triggerJob();
+        triggerOnceShardingIsNecessary(oldCenter, oldScheduler, jobConfig.getJobName());
         assertTrue(started.await(30L, TimeUnit.SECONDS));
         // The listeners of the old scheduler react to the removal too, which is not what is tested here.
         oldCenter.removeDataListeners("/only_removed_job");
@@ -230,7 +230,8 @@ class JobSchedulerRegistryCenterReplacementTest {
         // The cleanup writes a node at the root for a moment, to tell an empty registry center from an unreachable one.
         Awaitility.await().atMost(30L, TimeUnit.SECONDS)
                 .until(() -> Thread.getAllStackTraces().keySet().stream().noneMatch(each -> each.getName().equals("elasticjob-left-registry-center-only_removed_job")));
-        assertTrue(oldCenter.getChildrenKeys("/").isEmpty());
+        // The finishing execution may write to the removed job, which it removes again at once.
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> oldCenter.getChildrenKeys("/").isEmpty());
         newScheduler.shutdown();
     }
     
@@ -250,6 +251,12 @@ class JobSchedulerRegistryCenterReplacementTest {
     
     private JobConfiguration createJobConfiguration(final String jobName) {
         return JobConfiguration.newBuilder(jobName, 1).cron("0 0 0 1 1 ? 2099").overwrite(true).build();
+    }
+    
+    // The job is marked to be sharded by a listener, which is notified asynchronously. An execution which is triggered before that has no sharding item to run.
+    private void triggerOnceShardingIsNecessary(final ZookeeperRegistryCenter registryCenter, final JobScheduler scheduler, final String jobName) {
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> registryCenter.isExisted("/" + jobName + "/leader/sharding/necessary"));
+        scheduler.getJobScheduleController().triggerJob();
     }
     
     private ZookeeperRegistryCenter createRegistryCenter(final TestingServer server, final String namespace) {

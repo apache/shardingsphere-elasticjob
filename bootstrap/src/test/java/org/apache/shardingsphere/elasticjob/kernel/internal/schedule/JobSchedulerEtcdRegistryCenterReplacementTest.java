@@ -96,7 +96,7 @@ class JobSchedulerEtcdRegistryCenterReplacementTest {
         try {
             JobScheduler oldScheduler = new JobScheduler(oldCenter, job, jobConfig);
             oldScheduler.getJobScheduleController().scheduleJob(jobConfig);
-            oldScheduler.getJobScheduleController().triggerJob();
+            triggerOnceShardingIsNecessary(oldCenter, oldScheduler, jobConfig.getJobName());
             assertTrue(started.await(30L, TimeUnit.SECONDS));
             oldCenter.close();
             JobScheduler newScheduler = new JobScheduler(newCenter, job, jobConfig);
@@ -176,7 +176,7 @@ class JobSchedulerEtcdRegistryCenterReplacementTest {
                 oldCenter.getChildrenKeys("/").forEach(each -> oldCenter.remove("/" + each));
                 JobScheduler oldScheduler = new JobScheduler(oldCenter, longJob, jobConfig);
                 oldScheduler.getJobScheduleController().scheduleJob(jobConfig);
-                oldScheduler.getJobScheduleController().triggerJob();
+                triggerOnceShardingIsNecessary(oldCenter, oldScheduler, jobConfig.getJobName());
                 assertTrue(started.await(30L, TimeUnit.SECONDS));
                 // The listeners of the old scheduler react to the removal too, which is not what is tested here.
                 oldCenter.removeDataListeners("/only_removed_job");
@@ -188,7 +188,8 @@ class JobSchedulerEtcdRegistryCenterReplacementTest {
                 // The cleanup writes a node at the root for a moment, to tell an empty registry center from an unreachable one.
                 Awaitility.await().atMost(30L, TimeUnit.SECONDS)
                         .until(() -> Thread.getAllStackTraces().keySet().stream().noneMatch(each -> each.getName().equals("elasticjob-left-registry-center-only_removed_job")));
-                assertTrue(oldCenter.getChildrenKeys("/").isEmpty());
+                // The finishing execution may write to the removed job, which it removes again at once.
+                Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> oldCenter.getChildrenKeys("/").isEmpty());
                 newScheduler.shutdown();
             } finally {
                 oldCenter.close();
@@ -233,7 +234,7 @@ class JobSchedulerEtcdRegistryCenterReplacementTest {
             try {
                 JobScheduler oldScheduler = new JobScheduler(oldCenter, longJob, jobConfig);
                 oldScheduler.getJobScheduleController().scheduleJob(jobConfig);
-                oldScheduler.getJobScheduleController().triggerJob();
+                triggerOnceShardingIsNecessary(oldCenter, oldScheduler, jobConfig.getJobName());
                 assertTrue(started.await(30L, TimeUnit.SECONDS));
                 new JobScheduler(newCenter, job, jobConfig);
                 assertTrue(losing.await(30L, TimeUnit.SECONDS));
@@ -259,6 +260,12 @@ class JobSchedulerEtcdRegistryCenterReplacementTest {
                 .withExposedPorts(CLIENT_PORT)
                 .withCommand("etcd", "--advertise-client-urls", "http://0.0.0.0:2379", "--listen-client-urls", "http://0.0.0.0:2379")
                 .waitingFor(Wait.forLogMessage(".*ready to serve client requests.*", 1));
+    }
+    
+    // The job is marked to be sharded by a listener, which is notified asynchronously. An execution which is triggered before that has no sharding item to run.
+    private void triggerOnceShardingIsNecessary(final CoordinatorRegistryCenter registryCenter, final JobScheduler scheduler, final String jobName) {
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> registryCenter.isExisted("/" + jobName + "/leader/sharding/necessary"));
+        scheduler.getJobScheduleController().triggerJob();
     }
     
     private EtcdRegistryCenter createRegistryCenter() {

@@ -132,7 +132,7 @@ class LeftRegistryCenterCleanupSchedulersTest {
                 sleep();
             }
         });
-        trigger(createScheduler(left, oldJob, config), config);
+        trigger(left, createScheduler(left, oldJob, config), config);
         assertTrue(oldStarted.await(10L, TimeUnit.SECONDS));
         createScheduler(createRegistryCenter("newer"), mock(FooJob.class), config);
         writing.awaitEntered();
@@ -145,7 +145,7 @@ class LeftRegistryCenterCleanupSchedulersTest {
             }
         });
         JobScheduler returned = createScheduler(sameData, job, config);
-        trigger(returned, config);
+        trigger(sameData, returned, config);
         assertTrue(newStarted.await(10L, TimeUnit.SECONDS));
         returned.shutdown();
         String path = jobPath + "/graceful-shutdown/" + new JobInstance().getJobInstanceId();
@@ -182,7 +182,7 @@ class LeftRegistryCenterCleanupSchedulersTest {
             started.countDown();
             sleep();
         });
-        trigger(createScheduler(left, oldJob, config), config);
+        trigger(left, createScheduler(left, oldJob, config), config);
         assertTrue(started.await(10L, TimeUnit.SECONDS));
         createScheduler(createRegistryCenter("newer"), mock(FooJob.class), config);
         assertTrue(losing.await(20L, TimeUnit.SECONDS));
@@ -321,7 +321,7 @@ class LeftRegistryCenterCleanupSchedulersTest {
         removing.open();
         awaitCleanups();
         Awaitility.await().atMost(20L, TimeUnit.SECONDS).until(() -> sameData.isExisted(leaderPath));
-        trigger(returned, jobConfig);
+        trigger(sameData, returned, jobConfig);
         assertTrue(executed.await(20L, TimeUnit.SECONDS));
     }
     
@@ -337,7 +337,7 @@ class LeftRegistryCenterCleanupSchedulersTest {
                 interrupted.countDown();
             }
         });
-        trigger(createScheduler(left, job, jobConfig), jobConfig);
+        trigger(left, createScheduler(left, job, jobConfig), jobConfig);
         assertTrue(started.await(10L, TimeUnit.SECONDS));
         // The listeners of the old scheduler react to the removal too, which is not what is tested here.
         left.removeDataListeners(jobPath);
@@ -345,7 +345,8 @@ class LeftRegistryCenterCleanupSchedulersTest {
         createScheduler(createRegistryCenter("newer"));
         assertTrue(interrupted.await(10L, TimeUnit.SECONDS));
         awaitCleanups();
-        assertThat(left.getChildrenKeys("/").isEmpty(), is(true));
+        // The finishing execution may write to the removed job, which it removes again at once.
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> left.getChildrenKeys("/").isEmpty());
     }
     
     @Test
@@ -382,7 +383,9 @@ class LeftRegistryCenterCleanupSchedulersTest {
         return result;
     }
     
-    private void trigger(final JobScheduler scheduler, final JobConfiguration config) {
+    // The job is marked to be sharded by a listener, which is notified asynchronously. An execution which is triggered before that has no sharding item to run.
+    private void trigger(final MemoryRegistryCenter registryCenter, final JobScheduler scheduler, final JobConfiguration config) {
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> registryCenter.isExisted(jobPath + "/leader/sharding/necessary"));
         scheduler.getJobScheduleController().scheduleJob(config);
         scheduler.getJobScheduleController().triggerJob();
     }
