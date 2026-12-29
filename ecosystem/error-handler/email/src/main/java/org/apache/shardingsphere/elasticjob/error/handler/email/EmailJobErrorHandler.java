@@ -66,7 +66,9 @@ public final class EmailJobErrorHandler implements JobErrorHandler {
         String username = props.getProperty(EmailPropertiesConstants.USERNAME);
         String password = props.getProperty(EmailPropertiesConstants.PASSWORD);
         String sslTrust = props.getProperty(EmailPropertiesConstants.SSL_TRUST);
-        session = Session.getDefaultInstance(createSessionProperties(host, port, isUseSSL, isDebug, sslTrust), getSessionAuthenticator(username, password));
+        Properties sessionProps = createSessionProperties(host, port, isUseSSL, isDebug, sslTrust);
+        setTimeouts(sessionProps, props);
+        session = Session.getInstance(sessionProps, getSessionAuthenticator(username, password));
         subject = props.getProperty(EmailPropertiesConstants.SUBJECT, EmailPropertiesConstants.DEFAULT_SUBJECT);
         from = props.getProperty(EmailPropertiesConstants.FROM);
         to = props.getProperty(EmailPropertiesConstants.TO);
@@ -89,6 +91,14 @@ public final class EmailJobErrorHandler implements JobErrorHandler {
             }
         }
         return result;
+    }
+    
+    private void setTimeouts(final Properties sessionProps, final Properties props) {
+        String connectTimeout = props.getProperty(EmailPropertiesConstants.CONNECT_TIMEOUT_MILLISECONDS, EmailPropertiesConstants.DEFAULT_CONNECT_TIMEOUT_MILLISECONDS);
+        String readTimeout = props.getProperty(EmailPropertiesConstants.READ_TIMEOUT_MILLISECONDS, EmailPropertiesConstants.DEFAULT_READ_TIMEOUT_MILLISECONDS);
+        sessionProps.setProperty("mail.smtp.connectiontimeout", connectTimeout);
+        sessionProps.setProperty("mail.smtp.timeout", readTimeout);
+        sessionProps.setProperty("mail.smtp.writetimeout", readTimeout);
     }
     
     private Authenticator getSessionAuthenticator(final String username, final String password) {

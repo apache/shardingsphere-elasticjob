@@ -47,19 +47,21 @@ Maven 坐标：
 
 可配置属性：
 
-| 属性名          | 说明                | 是否必填  | 默认值                    |
-| -------------- |:------------------- |:-------- |:------------------------ |
-| email.host     | 邮件服务器地址        | 是       | -                        |
-| email.port     | 邮件服务器端口        | 是       | -                        |
-| email.username | 邮件服务器用户名      | 是       | -                        |
-| email.password | 邮件服务器密码        | 是       | -                        |
-| email.useSsl   | 是否启用 SSL 加密传输 | 否       | true                     |
-| email.subject  | 邮件主题             | 否       | ElasticJob error message |
-| email.from     | 发送方邮箱地址        | 是       | -                        |
-| email.to       | 接收方邮箱地址        | 是       | -                        |
-| email.cc       | 抄送邮箱地址          | 否       | null                     |
-| email.bcc      | 密送邮箱地址          | 否       | null                     |
-| email.debug    | 是否开启调试模式      | 否       | false                    |
+| 属性名                           | 说明                                     | 是否必填 | 默认值                   |
+| -------------------------------- | :--------------------------------------- | :------- | :----------------------- |
+| email.host                       | 邮件服务器地址                           | 是       | -                        |
+| email.port                       | 邮件服务器端口                           | 是       | -                        |
+| email.username                   | 邮件服务器用户名                         | 是       | -                        |
+| email.password                   | 邮件服务器密码                           | 是       | -                        |
+| email.useSsl                     | 是否启用 SSL 加密传输                    | 否       | true                     |
+| email.subject                    | 邮件主题                                 | 否       | ElasticJob error message |
+| email.from                       | 发送方邮箱地址                           | 是       | -                        |
+| email.to                         | 接收方邮箱地址                           | 是       | -                        |
+| email.cc                         | 抄送邮箱地址                             | 否       | null                     |
+| email.bcc                        | 密送邮箱地址                             | 否       | null                     |
+| email.debug                      | 是否开启调试模式                         | 否       | false                    |
+| email.connectTimeoutMilliseconds | 与邮件服务器建立连接的超时时间           | 否       | 3000 毫秒                |
+| email.readTimeoutMilliseconds    | 从邮件服务器读取及向其写入数据的超时时间 | 否       | 5000 毫秒                |
 
 ## 企业微信通知策略
 

@@ -47,19 +47,21 @@ Maven POM:
 
 Configuration: 
 
-| Name           | Description                                  | Required | Default Value            |
-| -------------- |:-------------------------------------------- |:-------- |:------------------------ |
-| email.host     | Email server host address                    | Yes      | -                        |
-| email.port     | Email server port                            | Yes      | -                        |
-| email.username | Email server username                        | Yes      | -                        |
-| email.password | Email server password                        | Yes      | -                        |
-| email.useSsl   | Whether to enable SSL encrypted transmission | No       | true                     |
-| email.subject  | Email Subject                                | No       | ElasticJob error message |
-| email.from     | Sender email address                         | Yes      | -                        |
-| email.to       | Recipient's email address                    | Yes      | -                        |
-| email.cc       | Carbon copy email address                    | No       | null                     |
-| email.bcc      | Blind carbon copy email address              | No       | null                     |
-| email.debug    | Whether to enable debug mode                 | No       | false                    |
+| Name                             | Description                                                            | Required | Default Value            |
+| -------------------------------- | :--------------------------------------------------------------------- | :------- | :----------------------- |
+| email.host                       | Email server host address                                              | Yes      | -                        |
+| email.port                       | Email server port                                                      | Yes      | -                        |
+| email.username                   | Email server username                                                  | Yes      | -                        |
+| email.password                   | Email server password                                                  | Yes      | -                        |
+| email.useSsl                     | Whether to enable SSL encrypted transmission                           | No       | true                     |
+| email.subject                    | Email Subject                                                          | No       | ElasticJob error message |
+| email.from                       | Sender email address                                                   | Yes      | -                        |
+| email.to                         | Recipient's email address                                              | Yes      | -                        |
+| email.cc                         | Carbon copy email address                                              | No       | null                     |
+| email.bcc                        | Blind carbon copy email address                                        | No       | null                     |
+| email.debug                      | Whether to enable debug mode                                           | No       | false                    |
+| email.connectTimeoutMilliseconds | The timeout period for establishing a connection with the email server | No       | 3000 milliseconds        |
+| email.readTimeoutMilliseconds    | The timeout period for reading from and writing to the email server    | No       | 5000 milliseconds        |
 
 ## Wechat Enterprise Notification Strategy
 

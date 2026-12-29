@@ -36,6 +36,8 @@ public final class EmailJobErrorHandlerPropertiesValidator implements JobErrorHa
         PropertiesPreconditions.checkRequired(props, EmailPropertiesConstants.PASSWORD);
         PropertiesPreconditions.checkRequired(props, EmailPropertiesConstants.FROM);
         PropertiesPreconditions.checkRequired(props, EmailPropertiesConstants.TO);
+        PropertiesPreconditions.checkPositiveInteger(props, EmailPropertiesConstants.CONNECT_TIMEOUT_MILLISECONDS);
+        PropertiesPreconditions.checkPositiveInteger(props, EmailPropertiesConstants.READ_TIMEOUT_MILLISECONDS);
     }
     
     @Override
