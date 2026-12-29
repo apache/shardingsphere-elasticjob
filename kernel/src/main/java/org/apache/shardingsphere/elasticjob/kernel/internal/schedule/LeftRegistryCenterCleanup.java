@@ -281,7 +281,7 @@ public final class LeftRegistryCenterCleanup implements Runnable {
         if (!result.isEmpty()) {
             return result;
         }
-        String probe = "/elasticjob-probe-" + UUID.randomUUID();
+        String probe = "/" + JobNodePath.PROBE_NAME_PREFIX + UUID.randomUUID();
         if (!registryCenter.compareAndSet(probe, null, probe, true)) {
             return result;
         }

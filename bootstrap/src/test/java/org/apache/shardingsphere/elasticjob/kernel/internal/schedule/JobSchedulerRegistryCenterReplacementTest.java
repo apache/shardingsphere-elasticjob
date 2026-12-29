@@ -225,8 +225,11 @@ class JobSchedulerRegistryCenterReplacementTest {
         // The listeners of the old scheduler react to the removal too, which is not what is tested here.
         oldCenter.removeDataListeners("/only_removed_job");
         oldCenter.remove("/only_removed_job");
-        JobScheduler newScheduler = new JobScheduler(createRegistryCenter(newServer, "new"), job, jobConfig);
+        final JobScheduler newScheduler = new JobScheduler(createRegistryCenter(newServer, "new"), job, jobConfig);
         assertTrue(interrupted.await(30L, TimeUnit.SECONDS));
+        // The cleanup writes a node at the root for a moment, to tell an empty registry center from an unreachable one.
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS)
+                .until(() -> Thread.getAllStackTraces().keySet().stream().noneMatch(each -> each.getName().equals("elasticjob-left-registry-center-only_removed_job")));
         assertTrue(oldCenter.getChildrenKeys("/").isEmpty());
         newScheduler.shutdown();
     }

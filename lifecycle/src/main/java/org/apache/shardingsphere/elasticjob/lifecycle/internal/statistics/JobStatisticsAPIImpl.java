@@ -45,7 +45,7 @@ public final class JobStatisticsAPIImpl implements JobStatisticsAPI {
     
     @Override
     public int getJobsTotalCount() {
-        return regCenter.getChildrenKeys("/").size();
+        return (int) regCenter.getChildrenKeys("/").stream().filter(each -> !each.startsWith(JobNodePath.PROBE_NAME_PREFIX)).count();
     }
     
     @Override
