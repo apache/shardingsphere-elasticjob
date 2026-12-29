@@ -177,7 +177,14 @@ public final class ElasticJobExecutor {
         executorJobName = loadedJobConfig.getJobName();
         jobStops = JOB_STOPS.getUnchecked(executorJobName);
         executorServiceReloader = new ExecutorServiceReloader(loadedJobConfig);
-        jobErrorHandlerReloader = new JobErrorHandlerReloader(loadedJobConfig);
+        try {
+            jobErrorHandlerReloader = new JobErrorHandlerReloader(loadedJobConfig);
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException | Error ex) {
+            // CHECKSTYLE:ON
+            executorServiceReloader.close();
+            throw ex;
+        }
     }
     
     /**

@@ -31,15 +31,45 @@ import java.util.concurrent.TimeUnit;
  */
 public final class ElasticJobExecutorService {
     
+    private static final long EXIT_TIMEOUT_SECONDS = 120L;
+    
     private final ThreadPoolExecutor threadPoolExecutor;
     
     private final BlockingQueue<Runnable> workQueue;
     
+    // Lets the running sharding items finish when the JVM exits, and is removed once the thread pool has terminated, or it would keep the pool reachable.
+    private final Thread shutdownHook;
+    
     public ElasticJobExecutorService(final String namingPattern, final int threadSize) {
         workQueue = new LinkedBlockingQueue<>();
-        threadPoolExecutor = new ThreadPoolExecutor(
-                threadSize, threadSize, 5L, TimeUnit.MINUTES, workQueue, new BasicThreadFactory.Builder().namingPattern(String.join("-", namingPattern, "%s")).build());
+        threadPoolExecutor = new ThreadPoolExecutor(threadSize, threadSize, 5L, TimeUnit.MINUTES, workQueue,
+                new BasicThreadFactory.Builder().namingPattern(String.join("-", namingPattern, "%s")).daemon(true).build()) {
+            
+            @Override
+            protected void terminated() {
+                removeShutdownHook();
+            }
+        };
         threadPoolExecutor.allowCoreThreadTimeOut(true);
+        shutdownHook = new Thread(this::awaitTerminationOnExit, "DelayedShutdownHook-for-" + namingPattern);
+        Runtime.getRuntime().addShutdownHook(shutdownHook);
+    }
+    
+    private void awaitTerminationOnExit() {
+        threadPoolExecutor.shutdown();
+        try {
+            threadPoolExecutor.awaitTermination(EXIT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (final InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+    }
+    
+    private void removeShutdownHook() {
+        try {
+            Runtime.getRuntime().removeShutdownHook(shutdownHook);
+        } catch (final IllegalStateException ignored) {
+            // The JVM is exiting, so the hooks cannot be removed any more.
+        }
     }
     
     /**
@@ -48,7 +78,7 @@ public final class ElasticJobExecutorService {
      * @return executor service
      */
     public ExecutorService createExecutorService() {
-        return MoreExecutors.listeningDecorator(MoreExecutors.getExitingExecutorService(threadPoolExecutor));
+        return MoreExecutors.listeningDecorator(threadPoolExecutor);
     }
     
     /**
