@@ -29,6 +29,7 @@ import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.spring.core.listener.ElasticJobListenerCandidates;
 import org.apache.shardingsphere.elasticjob.spring.boot.tracing.TracingJobConfigurationCustomizer;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.springframework.beans.factory.NoUniqueBeanDefinitionException;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.config.SingletonBeanRegistry;
 import org.springframework.context.ApplicationContext;
@@ -58,10 +59,22 @@ public class ElasticJobBootstrapConfiguration implements SmartInitializingSingle
      */
     public void createJobBootstrapBeans() {
         ElasticJobProperties elasticJobProperties = applicationContext.getBean(ElasticJobProperties.class);
+        // Annotation jobs name their registry center, so it is looked up only for the jobs of the properties.
+        if (elasticJobProperties.getJobs().isEmpty()) {
+            return;
+        }
         SingletonBeanRegistry singletonBeanRegistry = ((ConfigurableApplicationContext) applicationContext).getBeanFactory();
-        CoordinatorRegistryCenter registryCenter = applicationContext.getBean(CoordinatorRegistryCenter.class);
+        CoordinatorRegistryCenter registryCenter = getRegistryCenter();
         TracingJobConfigurationCustomizer tracingCustomizer = applicationContext.getBean(TracingJobConfigurationCustomizer.class);
         constructJobBootstraps(elasticJobProperties, singletonBeanRegistry, registryCenter, tracingCustomizer);
+    }
+    
+    private CoordinatorRegistryCenter getRegistryCenter() {
+        try {
+            return applicationContext.getBean(CoordinatorRegistryCenter.class);
+        } catch (final NoUniqueBeanDefinitionException ex) {
+            throw new IllegalStateException(String.format("The jobs of [elasticjob.jobs] need a single or a primary CoordinatorRegistryCenter bean, but found: %s.", ex.getBeanNamesFound()), ex);
+        }
     }
     
     private void constructJobBootstraps(final ElasticJobProperties elasticJobProperties, final SingletonBeanRegistry singletonBeanRegistry,
