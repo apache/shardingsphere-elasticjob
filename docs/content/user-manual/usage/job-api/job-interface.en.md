@@ -107,6 +107,11 @@ sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCo
 The http information to be requested can be configured through the properties of `http.url`, `http.method`, `http.data`, etc.
 Sharding information is transmitted in the form of Header, the key is `shardingContext`, and the value is in json format.
 
+A response with a `2xx` status code is a success. Any other status code fails the job: a `JobExecutionException` with the status code and the response body is thrown,
+so that the [error handler](/en/user-manual/configuration/built-in-strategy/error-handler) of the job handles it.
+`GET` and `HEAD` requests follow redirects as `HttpURLConnection` does, and the status code of the final response counts. A redirect to another protocol, such as from `http` to `https`, is not followed.
+Requests of other methods do not follow redirects, because a followed redirect may turn them into a `GET` without the request data. A `3xx` status code which is not followed fails the job too, configure the final URI in this case.
+
 ```java
 
 public class HttpJobMain {

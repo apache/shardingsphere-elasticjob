@@ -24,6 +24,10 @@ public final class JobExecutionException extends RuntimeException {
     
     private static final long serialVersionUID = -1701186463023700392L;
     
+    public JobExecutionException(final String errorMessage, final Object... args) {
+        super(String.format(errorMessage, args));
+    }
+    
     public JobExecutionException(final Throwable cause) {
         super(cause);
     }

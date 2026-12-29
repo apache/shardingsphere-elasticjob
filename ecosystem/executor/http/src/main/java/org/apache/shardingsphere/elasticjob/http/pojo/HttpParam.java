@@ -68,4 +68,13 @@ public final class HttpParam {
     public boolean isWriteMethod() {
         return Arrays.asList("POST", "PUT", "DELETE").contains(method.toUpperCase());
     }
+    
+    /**
+     * Is redirect followed. It is not for methods other than GET and HEAD, since a followed redirect may turn the request into a GET without its data.
+     *
+     * @return redirect followed or not
+     */
+    public boolean isRedirectFollowed() {
+        return "GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method);
+    }
 }
