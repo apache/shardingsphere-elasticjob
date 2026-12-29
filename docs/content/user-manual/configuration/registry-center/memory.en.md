@@ -31,6 +31,12 @@ Unlike etcd (whose leases expire on a timer), memory ephemeral nodes never expir
 |-------------|:----------|:--------------|:-----------------------------------------|
 | namespace   | String    |               | Namespace used to isolate in-memory data |
 
+## Registry Center Time
+
+The memory registry center has no server, so the registry center time is the local time of the job server.
+The `maxTimeDiffSeconds` check of a job therefore always passes with this registry center, and does not detect a wrong clock.
+Synchronize the clocks of the job servers by other means, such as NTP.
+
 ## Usage Examples
 
 ### Java API

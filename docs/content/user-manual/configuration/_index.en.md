@@ -152,6 +152,7 @@ Failover finds the sharding items to take over through their `running` nodes, so
 **maxTimeDiffSeconds:**
 
 If the time error exceeds the configured seconds, an exception will be thrown when the job starts.
+Only the ZooKeeper registry center provides a time of its own. With etcd, Nacos and the memory registry center the check always passes.
 
 **reconcileIntervalMinutes:**
 
