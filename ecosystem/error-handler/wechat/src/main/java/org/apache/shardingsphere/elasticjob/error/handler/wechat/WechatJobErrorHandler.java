@@ -24,6 +24,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.http.client.config.RequestConfig;
 import org.apache.http.client.methods.CloseableHttpResponse;
 import org.apache.http.client.methods.HttpPost;
+import org.apache.http.entity.ContentType;
 import org.apache.http.entity.StringEntity;
 import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.HttpClients;
@@ -35,7 +36,6 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.HttpURLConnection;
-import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Properties;
 
@@ -85,10 +85,7 @@ public final class WechatJobErrorHandler implements JobErrorHandler {
         HttpPost result = new HttpPost(webhook);
         RequestConfig requestConfig = RequestConfig.custom().setConnectTimeout(connectTimeoutMilliseconds).setSocketTimeout(readTimeoutMilliseconds).build();
         result.setConfig(requestConfig);
-        StringEntity entity = new StringEntity(getJsonParameter(getErrorMessage(jobName, cause)), StandardCharsets.UTF_8);
-        entity.setContentEncoding(StandardCharsets.UTF_8.name());
-        entity.setContentType("application/json");
-        result.setEntity(entity);
+        result.setEntity(new StringEntity(getJsonParameter(getErrorMessage(jobName, cause)), ContentType.APPLICATION_JSON));
         return result;
     }
     
