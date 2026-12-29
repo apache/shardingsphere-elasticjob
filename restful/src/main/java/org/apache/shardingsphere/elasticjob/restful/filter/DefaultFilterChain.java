@@ -20,7 +20,6 @@ package org.apache.shardingsphere.elasticjob.restful.filter;
 import com.google.common.base.Preconditions;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.http.FullHttpRequest;
-import io.netty.util.ReferenceCountUtil;
 import org.apache.shardingsphere.elasticjob.restful.Filter;
 import org.apache.shardingsphere.elasticjob.restful.handler.HandleContext;
 
@@ -64,11 +63,7 @@ public final class DefaultFilterChain implements FilterChain {
     }
     
     private void doResponse() {
-        try {
-            ctx.writeAndFlush(handleContext.getHttpResponse());
-            replied = true;
-        } finally {
-            ReferenceCountUtil.release(handleContext.getHttpRequest());
-        }
+        ctx.writeAndFlush(handleContext.getHttpResponse());
+        replied = true;
     }
 }

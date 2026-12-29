@@ -22,7 +22,6 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.handler.codec.http.FullHttpRequest;
 import io.netty.handler.codec.http.HttpMethod;
-import io.netty.util.ReferenceCountUtil;
 import org.apache.shardingsphere.elasticjob.restful.RestfulController;
 import org.apache.shardingsphere.elasticjob.restful.annotation.ContextPath;
 import org.apache.shardingsphere.elasticjob.restful.annotation.Mapping;
@@ -67,7 +66,6 @@ public final class HttpRequestDispatcher extends ChannelInboundHandlerAdapter {
             handleContext.setMappingContext(mappingContext.get());
             ctx.fireChannelRead(handleContext);
         } else {
-            ReferenceCountUtil.release(request);
             throw new HandlerNotFoundException(request.uri());
         }
     }
