@@ -275,4 +275,28 @@ class JobConfigurationAPIImplTest {
         jobConfigAPI.removeJobConfiguration("test_job");
         verify(regCenter).remove("/test_job");
     }
+    
+    @Test
+    void assertRemoveJobConfigurationWithoutJobName() {
+        assertThrows(IllegalArgumentException.class, () -> jobConfigAPI.removeJobConfiguration(""));
+        assertThrows(IllegalArgumentException.class, () -> jobConfigAPI.removeJobConfiguration(null));
+        assertThrows(IllegalArgumentException.class, () -> jobConfigAPI.removeJobConfiguration(" "));
+        verifyNoInteractions(regCenter);
+    }
+    
+    @Test
+    void assertRemoveJobConfigurationOfNodeInsideAnotherJob() {
+        assertThrows(IllegalArgumentException.class, () -> jobConfigAPI.removeJobConfiguration("test_job/sharding"));
+        assertThrows(IllegalArgumentException.class, () -> jobConfigAPI.removeJobConfiguration("/"));
+        assertThrows(IllegalArgumentException.class, () -> jobConfigAPI.removeJobConfiguration("test_job/"));
+        verify(regCenter, never()).remove(anyString());
+    }
+    
+    // Earlier versions accepted such a name, so the data of such a job can still be removed.
+    @Test
+    void assertRemoveJobConfigurationStoredUnderNameWithSlash() {
+        when(regCenter.getDirectly("/test_job/nested/config")).thenReturn(LifecycleYamlConstants.getDataflowJobYaml());
+        jobConfigAPI.removeJobConfiguration("test_job/nested");
+        verify(regCenter).remove("/test_job/nested");
+    }
 }
