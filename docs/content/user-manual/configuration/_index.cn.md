@@ -77,6 +77,11 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 
 ### 核心配置项说明
 
+**cron 与 timeZone：**
+
+无效的 CRON 表达式，或 CRON 表达式所用的时区不以 `GMT` 开头，会在配置写入注册中心之前以 `IllegalArgumentException` 拒绝。
+如果 `cron` 与 `fixedRateMillis` 均未设置的配置将被写入注册中心，即 `overwrite` 为 `true` 或注册中心没有该作业的配置，`ScheduleJobBootstrap` 同样会拒绝。
+
 **fixedRateMillis:**
 
 固定频率毫秒数，可替代 `cron` 控制作业触发时间，适用于 CRON 表达式无法表达的间隔，例如 90 秒、70 秒或 500 毫秒。`0` 表示未设置。
