@@ -56,9 +56,9 @@ Maven 坐标：
 | email.useSsl                     | 是否启用 SSL 加密传输                    | 否       | true                     |
 | email.subject                    | 邮件主题                                 | 否       | ElasticJob error message |
 | email.from                       | 发送方邮箱地址                           | 是       | -                        |
-| email.to                         | 接收方邮箱地址                           | 是       | -                        |
-| email.cc                         | 抄送邮箱地址                             | 否       | null                     |
-| email.bcc                        | 密送邮箱地址                             | 否       | null                     |
+| email.to                         | 接收方邮箱地址，多个地址用英文逗号分隔    | 是       | -                        |
+| email.cc                         | 抄送邮箱地址，多个地址用英文逗号分隔      | 否       | null                     |
+| email.bcc                        | 密送邮箱地址，多个地址用英文逗号分隔      | 否       | null                     |
 | email.debug                      | 是否开启调试模式                         | 否       | false                    |
 | email.connectTimeoutMilliseconds | 与邮件服务器建立连接的超时时间           | 否       | 3000 毫秒                |
 | email.readTimeoutMilliseconds    | 每次读写邮件服务器数据的超时时间         | 否       | 5000 毫秒                |

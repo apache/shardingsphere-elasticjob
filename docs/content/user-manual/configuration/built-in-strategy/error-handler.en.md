@@ -56,9 +56,9 @@ Configuration:
 | email.useSsl                     | Whether to enable SSL encrypted transmission                           | No       | true                     |
 | email.subject                    | Email Subject                                                          | No       | ElasticJob error message |
 | email.from                       | Sender email address                                                   | Yes      | -                        |
-| email.to                         | Recipient's email address                                              | Yes      | -                        |
-| email.cc                         | Carbon copy email address                                              | No       | null                     |
-| email.bcc                        | Blind carbon copy email address                                        | No       | null                     |
+| email.to                         | Recipient's email address, multiple addresses separated by commas      | Yes      | -                        |
+| email.cc                         | Carbon copy email address, multiple addresses separated by commas      | No       | null                     |
+| email.bcc                        | Blind carbon copy email address, multiple addresses separated by commas | No       | null                     |
 | email.debug                      | Whether to enable debug mode                                           | No       | false                    |
 | email.connectTimeoutMilliseconds | The timeout period for establishing a connection with the email server | No       | 3000 milliseconds        |
 | email.readTimeoutMilliseconds    | The timeout period for each read from and write to the email server    | No       | 5000 milliseconds        |

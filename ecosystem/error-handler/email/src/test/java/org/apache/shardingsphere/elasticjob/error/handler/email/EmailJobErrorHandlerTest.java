@@ -27,6 +27,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
@@ -93,6 +94,26 @@ class EmailJobErrorHandlerTest {
         assertThat(appenderList.size(), is(1));
         assertThat(appenderList.get(0).getLevel(), is(Level.INFO));
         assertThat(appenderList.get(0).getFormattedMessage(), is("An exception has occurred in Job 'test_job', an email has been sent successfully."));
+    }
+    
+    @Test
+    void assertHandleExceptionWithMultipleCcAndBcc() throws MessagingException {
+        Properties props = createConfigurationProperties();
+        props.setProperty(EmailPropertiesConstants.CC, "cc1@xxx.xx,cc2@xxx.xx");
+        props.setProperty(EmailPropertiesConstants.BCC, "bcc1@xxx.xx,bcc2@xxx.xx");
+        EmailJobErrorHandler emailJobErrorHandler = getEmailJobErrorHandler(props);
+        setUpMockSession(session);
+        ReflectionUtils.setFieldValue(emailJobErrorHandler, "session", session);
+        Throwable cause = new RuntimeException("test");
+        when(session.getTransport()).thenReturn(transport);
+        emailJobErrorHandler.handleException("test_job", cause);
+        ArgumentCaptor<Message> messageCaptor = ArgumentCaptor.forClass(Message.class);
+        verify(transport).sendMessage(messageCaptor.capture(), any(Address[].class));
+        Message actual = messageCaptor.getValue();
+        assertThat(actual.getRecipients(Message.RecipientType.TO).length, is(2));
+        assertThat(actual.getRecipients(Message.RecipientType.CC).length, is(2));
+        assertThat(actual.getRecipients(Message.RecipientType.BCC).length, is(2));
+        assertThat(appenderList.get(0).getLevel(), is(Level.INFO));
     }
     
     private EmailJobErrorHandler getEmailJobErrorHandler(final Properties props) {
