@@ -49,15 +49,18 @@ public final class JobScheduleValidator {
     /**
      * Parse the time zone of a CRON expression.
      *
-     * @param timeZone time zone, which starts with GMT, or null or empty for the default one
+     * @param timeZone time zone, which is GMT or a GMT offset such as GMT+08:00, or null or empty for the default one
      * @return time zone
-     * @throws IllegalArgumentException if the time zone does not start with GMT
+     * @throws IllegalArgumentException if the time zone does not start with GMT or its offset cannot be parsed
      */
     public static TimeZone parseTimeZone(final String timeZone) {
         if (Strings.isNullOrEmpty(timeZone)) {
             return TimeZone.getDefault();
         }
         Preconditions.checkArgument(timeZone.startsWith("GMT"), "Invalid time zone specification '%s'.", timeZone);
-        return TimeZone.getTimeZone(timeZone);
+        TimeZone result = TimeZone.getTimeZone(timeZone);
+        // An ID which cannot be parsed gives the zone GMT instead of an error, while an offset of zero keeps an ID such as GMT+00:00.
+        Preconditions.checkArgument(!"GMT".equals(result.getID()) || "GMT".equals(timeZone), "Invalid time zone specification '%s'.", timeZone);
+        return result;
     }
 }
