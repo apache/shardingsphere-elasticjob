@@ -349,6 +349,51 @@ class NacosRegistryCenterTest {
         assertTrue(registryCenter.isExisted("/job/instances/paused"));
     }
     
+    // A job is resumed under its lock, and reads the registry center, while another read renews the session and its listeners pause the job.
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertRenewExpiredSessionWhileReaderHoldsLockWhichListenerNeeds() throws InterruptedException {
+        NamingService namingClient = server.createNamingClient();
+        CountDownLatch deregistering = new CountDownLatch(1);
+        CountDownLatch deregistered = new CountDownLatch(1);
+        NamingService slowNamingClient = Mockito.mock(NamingService.class, invocation -> {
+            if ("deregisterInstance".equals(invocation.getMethod().getName())) {
+                deregistering.countDown();
+                deregistered.await();
+            }
+            return invocation.getMethod().invoke(namingClient, invocation.getArguments());
+        });
+        NacosRegistryCenter paused = createRegistryCenter(server.createClient(), slowNamingClient);
+        Object jobLock = new Object();
+        List<State> states = new CopyOnWriteArrayList<>();
+        paused.addConnectionStateChangedEventListener("/job", (registryCenter, state) -> {
+            synchronized (jobLock) {
+                states.add(state);
+            }
+        });
+        expire(paused, namingClient, "/job/instances/paused");
+        Thread reader = new Thread(() -> paused.getChildrenKeys("/job/instances"));
+        reader.setDaemon(true);
+        reader.start();
+        assertTrue(deregistering.await(10L, TimeUnit.SECONDS));
+        Thread resumer = new Thread(() -> {
+            synchronized (jobLock) {
+                paused.getChildrenKeys("/job/instances");
+            }
+        });
+        resumer.setDaemon(true);
+        resumer.start();
+        while (Thread.State.BLOCKED != resumer.getState() && resumer.isAlive()) {
+            Thread.sleep(10L);
+        }
+        deregistered.countDown();
+        reader.join(10000L);
+        resumer.join(10000L);
+        assertFalse(reader.isAlive());
+        assertFalse(resumer.isAlive());
+        assertThat(states, is(Arrays.asList(State.LOST, State.RECONNECTED)));
+    }
+    
     @Test
     void assertRenewExpiredSessionWhenChecked() throws InterruptedException {
         NamingService pausedNamingClient = server.createNamingClient();

@@ -338,7 +338,7 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
         return "/".equals(normalized) || read(findDocument(normalized).getLatestContent(), normalized).getNodes().containsKey(normalized);
     }
     
-    // Anything read after others removed the ephemeral nodes of this session is only returned once the jobs have registered again.
+    // The thread which finds that others removed the ephemeral nodes of this session, and renews it, only returns what it reads once the jobs have registered again.
     private NacosDocumentContent read(final NacosDocumentContent content, final String key) {
         return content.getReaped().contains(sessions.getId()) && renewExpiredSession(sessions.getId()) ? findDocument(key).getContent() : content;
     }
@@ -644,15 +644,24 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     }
     
     // Another client removed the ephemeral nodes of this one, for example after a long pause of the process.
-    private synchronized boolean renewExpiredSession(final String expiredSessionId) {
+    // The listeners are called without the lock of the registry center. They take the locks of the jobs, and a thread which holds one of them,
+    // such as the one which resumes a job, may read the registry center and have to renew the session.
+    private boolean renewExpiredSession(final String expiredSessionId) {
+        if (!replaceExpiredSession(expiredSessionId)) {
+            return false;
+        }
+        // The jobs register their instances again, as after a ZooKeeper session expired.
+        fireConnectionStateChanged(State.LOST);
+        fireConnectionStateChanged(State.RECONNECTED);
+        return true;
+    }
+    
+    private synchronized boolean replaceExpiredSession(final String expiredSessionId) {
         if (!expiredSessionId.equals(sessions.getId())) {
             return false;
         }
         log.warn("Elastic job: the nacos session expired, others removed its ephemeral nodes.");
         sessions.renew();
-        // The jobs register their instances again, as after a ZooKeeper session expired.
-        fireConnectionStateChanged(State.LOST);
-        fireConnectionStateChanged(State.RECONNECTED);
         return true;
     }
     
