@@ -114,6 +114,10 @@ import static org.mockito.Mockito.when;
 @MockitoSettings(strictness = Strictness.LENIENT)
 class ElasticJobExecutorTest {
     
+    // The execution timeout of the tests which wait for it to elapse. It is counted from before a sharding item is marked as started, and an item which is not marked
+    // by then is never run, so it must be long enough for a slow machine.
+    private static final long SHORT_TIMEOUT_MILLISECONDS = 1000L;
+    
     @Mock
     private FooJob fooJob;
     
@@ -541,7 +545,7 @@ class ElasticJobExecutorTest {
         prepareForIsNotMisfire(jobFacade, createMultipleShardingContexts());
         StuckJob stuckJob = new StuckJob(false, 0);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(50L, null);
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, null);
         try {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
@@ -714,7 +718,7 @@ class ElasticJobExecutorTest {
         StuckJob stuckJob = new StuckJob(false, 0, 1);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
         doThrow(new JobSystemException("error handler failure")).when(jobErrorHandler).handleException(any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(50L, null);
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, null);
         try {
             assertDoesNotThrow(executor::execute);
             assertTrue(stuckJob.awaitInterrupted());
@@ -734,7 +738,7 @@ class ElasticJobExecutorTest {
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         StuckJob stuckJob = new StuckJob(false, 0);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(50L, null);
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, null);
         try {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
@@ -744,15 +748,15 @@ class ElasticJobExecutorTest {
             verify(jobFacade).afterJobExecuted(shardingContexts);
             verify(jobFacade, never()).postJobStatusTraceEvent(shardingContexts.getTaskId(), State.TASK_FINISHED, "");
             verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR),
-                    argThat(message -> message.startsWith("{0=") && message.contains("timed out after 50 milliseconds")));
+                    argThat(message -> message.startsWith("{0=") && message.contains("timed out after " + SHORT_TIMEOUT_MILLISECONDS + " milliseconds")));
             List<JobExecutionEvent> completeEvents = getPostedCompleteEvents();
             assertThat(completeEvents.size(), is(1));
             assertFalse(completeEvents.get(0).isSuccess());
             assertThat(completeEvents.get(0).getShardingItem(), is(0));
-            assertThat(completeEvents.get(0).getFailureCause(), containsString("timed out after 50 milliseconds"));
+            assertThat(completeEvents.get(0).getFailureCause(), containsString("timed out after " + SHORT_TIMEOUT_MILLISECONDS + " milliseconds"));
             JobExecutionTimeoutException actualCause = getHandledTimeoutExceptions().get(0);
             assertThat(actualCause.getShardingItem(), is(0));
-            assertThat(actualCause.getTimeoutMillis(), is(50L));
+            assertThat(actualCause.getTimeoutMillis(), is(SHORT_TIMEOUT_MILLISECONDS));
         } finally {
             stuckJob.release();
         }
@@ -770,7 +774,7 @@ class ElasticJobExecutorTest {
         JobRegistry.getInstance().setJobRunning("test_job", true);
         try {
             // The failover variant, as only a failover job completes the failover of a sharding item which returns.
-            ElasticJobExecutor executor = createExecutorWithTimeout(50L, null, true);
+            ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, null, true);
             try {
                 executor.execute();
                 assertTrue(stuckJob.awaitInterrupted());
@@ -825,7 +829,7 @@ class ElasticJobExecutorTest {
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         StuckJob stuckJob = new StuckJob(false, 0);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(50L, null);
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, null);
         try {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
@@ -845,14 +849,14 @@ class ElasticJobExecutorTest {
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         StuckJob stuckJob = new StuckJob(false, 0);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(50L, null);
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, null);
         try {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
             // The job is running, as registering its begin does in the registry center, which the mock of the job facade does not do.
             JobRegistry.getInstance().setJobRunning("test_job", true);
             // The scheduler of the job is created again in this JVM, so it has a new executor, which must not run the stuck sharding item on another thread.
-            ElasticJobExecutor createdAgainExecutor = createExecutorWithTimeout(50L, null);
+            ElasticJobExecutor createdAgainExecutor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, null);
             createdAgainExecutor.execute();
             verify(jobFacade).setMisfire(shardingContexts.getShardingItemParameters().keySet());
             verify(jobItemExecutor, times(1)).process(any(), any(), any(), argThat(context -> 0 == context.getShardingItem()));
@@ -939,7 +943,7 @@ class ElasticJobExecutorTest {
             Uninterruptibles.awaitUninterruptibly(fenceCheckReleased);
             return false;
         });
-        ElasticJobExecutor executor = createExecutorWithTimeout(50L, null);
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, null);
         try {
             executor.execute();
             assertTrue(fenceCheckStarted.await(5L, TimeUnit.SECONDS));
@@ -964,7 +968,7 @@ class ElasticJobExecutorTest {
         when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true);
         StuckJob stuckJob = new StuckJob(false, 0);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(50L, null);
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, null);
         try {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
@@ -985,7 +989,7 @@ class ElasticJobExecutorTest {
         StuckJob stuckJob = new StuckJob(false, 0);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
         ElasticJobExecutor executor = createExecutorWithTimeout(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").monitorExecution(false)
-                .jobErrorHandlerType("FOO").executionTimeoutMillis(50L).build());
+                .jobErrorHandlerType("FOO").executionTimeoutMillis(SHORT_TIMEOUT_MILLISECONDS).build());
         try {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
@@ -1006,7 +1010,7 @@ class ElasticJobExecutorTest {
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         StuckJob stuckJob = new StuckJob(false, 0);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(300L, null);
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, null);
         try {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
@@ -1025,7 +1029,7 @@ class ElasticJobExecutorTest {
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         StuckJob stuckJob = new StuckJob(false, 0);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(300L, null);
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, null);
         try {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
@@ -1033,7 +1037,7 @@ class ElasticJobExecutorTest {
             verify(jobFacade, never()).registerJobCompleted(eq(shardingContexts), any());
             verify(jobFacade).registerShardingItemsCompleted(argThat(each -> each.getShardingItemParameters().keySet().equals(Collections.singleton(1))), any());
             verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR),
-                    argThat(message -> message.startsWith("{0=") && message.contains("timed out after 300 milliseconds") && !message.contains(", 1=")));
+                    argThat(message -> message.startsWith("{0=") && message.contains("timed out after " + SHORT_TIMEOUT_MILLISECONDS + " milliseconds") && !message.contains(", 1=")));
             Map<Integer, JobExecutionEvent> completeEvents = getPostedCompleteEvents().stream().collect(Collectors.toMap(JobExecutionEvent::getShardingItem, each -> each));
             assertThat(completeEvents.size(), is(2));
             assertFalse(completeEvents.get(0).isSuccess());
@@ -1054,7 +1058,7 @@ class ElasticJobExecutorTest {
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         StuckJob stuckJob = new StuckJob(false, 0, 1);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(50L, null);
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, null);
         try {
             executor.execute();
             assertTrue(stuckJob.awaitInterrupted());
@@ -1082,7 +1086,7 @@ class ElasticJobExecutorTest {
             }
             return null;
         }).when(jobItemExecutor).process(any(), any(), any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(300L, "SINGLE_THREAD");
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, "SINGLE_THREAD");
         executor.execute();
         List<JobExecutionTimeoutException> actualCauses = getHandledTimeoutExceptions();
         assertThat(actualCauses.size(), is(1));
@@ -1099,7 +1103,7 @@ class ElasticJobExecutorTest {
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         StuckJob stuckJob = new StuckJob(false, 0);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(50L, "SINGLE_THREAD");
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, "SINGLE_THREAD");
         CompletableFuture<Void> round = CompletableFuture.runAsync(executor::execute);
         try {
             verify(jobErrorHandler, timeout(5000L)).handleException(eq("test_job"), any(JobExecutionTimeoutException.class));
@@ -1121,7 +1125,7 @@ class ElasticJobExecutorTest {
             ShardingContext shardingContext = invocation.getArgument(3);
             if (0 == shardingContext.getShardingItem()) {
                 // Ignores the interruption for a while, long enough for the second sharding item to stay queued for a whole timeout.
-                Uninterruptibles.sleepUninterruptibly(600L, TimeUnit.MILLISECONDS);
+                Uninterruptibles.sleepUninterruptibly(3L * SHORT_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS);
                 return null;
             }
             try {
@@ -1135,10 +1139,10 @@ class ElasticJobExecutorTest {
             releaseHandler.await();
             return null;
         }).when(jobErrorHandler).handleException(any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(200L, "SINGLE_THREAD");
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, "SINGLE_THREAD");
         CompletableFuture<Void> round = CompletableFuture.runAsync(executor::execute);
         try {
-            assertTrue(secondInterrupted.await(3L, TimeUnit.SECONDS), "the second sharding item was not interrupted at its deadline, the error handler delays it");
+            assertTrue(secondInterrupted.await(10L, TimeUnit.SECONDS), "the second sharding item was not interrupted at its deadline, the error handler delays it");
         } finally {
             releaseHandler.countDown();
         }
@@ -1161,7 +1165,7 @@ class ElasticJobExecutorTest {
             }
             return null;
         }).when(jobErrorHandler).handleException(any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(50L, "SINGLE_THREAD");
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, "SINGLE_THREAD");
         Thread schedulerThread = new Thread(executor::execute);
         schedulerThread.setDaemon(true);
         schedulerThread.start();
@@ -1194,7 +1198,7 @@ class ElasticJobExecutorTest {
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         StuckJob stuckJob = new StuckJob(false, 0);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(50L, "SINGLE_THREAD");
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, "SINGLE_THREAD");
         try {
             executor.execute();
         } finally {
@@ -1214,7 +1218,7 @@ class ElasticJobExecutorTest {
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         StuckJob stuckJob = new StuckJob(true, 0);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(50L, "SINGLE_THREAD");
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, "SINGLE_THREAD");
         try {
             executor.execute();
         } finally {
@@ -1233,7 +1237,7 @@ class ElasticJobExecutorTest {
         prepareForIsNotMisfire(jobFacade, shardingContexts);
         StuckJob stuckJob = new StuckJob(true, 0);
         doAnswer(stuckJob).doAnswer(invocation -> null).when(jobItemExecutor).process(any(), any(), any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(300L, "SINGLE_THREAD");
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, "SINGLE_THREAD");
         executor.execute();
         verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), anyString());
         stuckJob.release();
@@ -1269,7 +1273,7 @@ class ElasticJobExecutorTest {
             }
             return null;
         }).when(jobErrorHandler).handleException(any(), any());
-        ElasticJobExecutor executor = createExecutorWithTimeout(300L, null);
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, null);
         Thread executeThread = new Thread(executor::execute);
         executeThread.start();
         try {
@@ -1356,7 +1360,7 @@ class ElasticJobExecutorTest {
         StuckJob stuckJob = new StuckJob(false, 0);
         doAnswer(stuckJob).when(jobItemExecutor).process(any(), any(), any(), any());
         doThrow(new JobSystemException("error handler failure")).when(jobErrorHandler).handleException(eq("test_job"), any(JobExecutionTimeoutException.class));
-        ElasticJobExecutor executor = createExecutorWithTimeout(50L, null);
+        ElasticJobExecutor executor = createExecutorWithTimeout(SHORT_TIMEOUT_MILLISECONDS, null);
         try {
             assertThrows(JobSystemException.class, executor::execute);
             assertTrue(stuckJob.awaitInterrupted());
