@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.spring.core.scanner;
 
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.shardingsphere.elasticjob.annotation.ElasticJobConfiguration;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.OneOffJobBootstrap;
@@ -32,6 +33,7 @@ import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
 import org.springframework.context.annotation.ScannedGenericBeanDefinition;
 import org.springframework.core.type.filter.AnnotationTypeFilter;
+import org.springframework.util.ClassUtils;
 
 import java.util.Objects;
 import java.util.Set;
@@ -59,6 +61,7 @@ import java.util.Set;
  * @see ScheduleJobBootstrap
  * @see OneOffJobBootstrap
  */
+@Slf4j
 public class ClassPathJobScanner extends ClassPathBeanDefinitionScanner {
     
     public ClassPathJobScanner(final BeanDefinitionRegistry registry) {
@@ -84,11 +87,8 @@ public class ClassPathJobScanner extends ClassPathBeanDefinitionScanner {
     private void processBeanDefinitions(final Set<BeanDefinitionHolder> beanDefinitions) {
         for (BeanDefinitionHolder holder : beanDefinitions) {
             ScannedGenericBeanDefinition definition = (ScannedGenericBeanDefinition) holder.getBeanDefinition();
-            Class<?> jobClass;
-            try {
-                jobClass = Class.forName(definition.getMetadata().getClassName());
-            } catch (final ClassNotFoundException ex) {
-                // TODO： log
+            Class<?> jobClass = loadClass(definition.getMetadata().getClassName());
+            if (null == jobClass) {
                 continue;
             }
             ElasticJobConfiguration jobAnnotation = findAnnotation(jobClass);
@@ -127,11 +127,11 @@ public class ClassPathJobScanner extends ClassPathBeanDefinitionScanner {
             if (OneOffJobBootstrap.class.getName().equals(className) || ScheduleJobBootstrap.class.getName().equals(className)) {
                 continue;
             }
-            Class<?> jobClass;
-            try {
-                jobClass = Class.forName(className);
-            } catch (final ClassNotFoundException ex) {
-                // TODO： log
+            // A bean definition which holds its class may have it from a class loader which the one of the scan cannot see.
+            Class<?> jobClass = beanDefinition instanceof AbstractBeanDefinition && ((AbstractBeanDefinition) beanDefinition).hasBeanClass()
+                    ? ((AbstractBeanDefinition) beanDefinition).getBeanClass()
+                    : loadClass(className);
+            if (null == jobClass) {
                 continue;
             }
             ElasticJobConfiguration jobAnnotation = findAnnotation(jobClass);
@@ -142,6 +142,16 @@ public class ClassPathJobScanner extends ClassPathBeanDefinitionScanner {
                 continue;
             }
             registerBootstrap(beanName, jobAnnotation);
+        }
+    }
+    
+    // The class is loaded by the class loader which the scan finds it with, and is not initialized.
+    private Class<?> loadClass(final String className) {
+        try {
+            return ClassUtils.forName(className, getResourceLoader().getClassLoader());
+        } catch (final ClassNotFoundException ex) {
+            log.warn("Cannot load class '{}', so no job bootstrap is registered for it if it is a job.", className, ex);
+            return null;
         }
     }
     
