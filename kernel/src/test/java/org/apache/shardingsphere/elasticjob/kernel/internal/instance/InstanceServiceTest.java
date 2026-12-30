@@ -23,6 +23,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -68,6 +69,11 @@ class InstanceServiceTest {
         ReflectionUtils.setFieldValue(instanceService, "instanceNode", instanceNode);
         ReflectionUtils.setFieldValue(instanceService, "jobNodeStorage", jobNodeStorage);
         ReflectionUtils.setFieldValue(instanceService, "serverService", serverService);
+    }
+    
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test

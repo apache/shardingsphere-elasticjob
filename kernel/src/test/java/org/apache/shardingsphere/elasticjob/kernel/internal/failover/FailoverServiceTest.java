@@ -29,6 +29,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStora
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.base.LeaderExecutionCallback;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -91,6 +92,11 @@ class FailoverServiceTest {
         ReflectionUtils.setFieldValue(failoverService, "jobName", "test_job");
         ReflectionUtils.setFieldValue(failoverService, "configService", configService);
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+    }
+    
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test

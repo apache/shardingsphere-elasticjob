@@ -42,6 +42,7 @@ class ServerNodeTest {
     
     @AfterAll
     static void tearDown() {
+        JobRegistry.getInstance().shutdown("test_job");
         JobRegistry.getInstance().shutdown("test_ipv6_job");
     }
     
