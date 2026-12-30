@@ -150,6 +150,7 @@ reconcile 是周期性检查，每 `reconcileIntervalMinutes` 分钟运行一次
 **maxTimeDiffSeconds:**
 
 如果时间误差超过配置秒数则作业启动时将抛异常。
+只有 ZooKeeper 注册中心提供自己的时间。使用 etcd、Nacos 和内存注册中心时，该检查总是通过。
 
 **reconcileIntervalMinutes:**
 

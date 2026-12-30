@@ -68,6 +68,12 @@ Nacos authentication information. They can also be passed as the `digest` argume
   The naming service of Nacos must therefore be enabled, with permission for the account to register instances.
 - Leader election is JVM-local. In a multi-node deployment only one thread per JVM is guaranteed to execute the callback.
 
+## Registry Center Time
+
+The Nacos registry center does not ask the server for its time, so the registry center time is the local time of the job server.
+The `maxTimeDiffSeconds` check of a job therefore always passes with this registry center, and does not detect a wrong clock.
+Synchronize the clocks of the job servers by other means, such as NTP.
+
 ## Usage Examples
 
 ### Java API

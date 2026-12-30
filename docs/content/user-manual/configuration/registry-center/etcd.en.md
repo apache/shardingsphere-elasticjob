@@ -73,6 +73,12 @@ HTTP/2 authority header, used for some special network environment configuration
 - A leader latch, which is used by the leader election, the failover and the distributed-once job listeners, is held by a lease of its own with the same TTL.
   The lease is renewed while the latch is held, so the latch is not released while a task takes longer than the session timeout.
 
+## Registry Center Time
+
+etcd has no API which returns its time, so the registry center time is the local time of the job server.
+The `maxTimeDiffSeconds` check of a job therefore always passes with this registry center, and does not detect a wrong clock.
+Synchronize the clocks of the job servers by other means, such as NTP.
+
 ## Usage Examples
 
 ### Java API

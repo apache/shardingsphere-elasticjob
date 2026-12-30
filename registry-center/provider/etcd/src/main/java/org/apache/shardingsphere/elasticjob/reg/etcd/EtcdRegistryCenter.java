@@ -420,20 +420,10 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
         }
     }
     
+    // etcd has no API which returns its time, and the revision of a key is not one, so the local time is used.
     @Override
     public long getRegistryCenterTime(final String key) {
-        try {
-            persist(key, "");
-            GetResponse response = kvClient.get(toByteSequence(key)).get();
-            if (!response.getKvs().isEmpty()) {
-                return response.getKvs().get(0).getModRevision();
-            }
-            // CHECKSTYLE:OFF
-        } catch (final Exception ex) {
-            // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
-        }
-        throw new RegException(new IllegalStateException("Cannot get registry center time."));
+        return System.currentTimeMillis();
     }
     
     @Override

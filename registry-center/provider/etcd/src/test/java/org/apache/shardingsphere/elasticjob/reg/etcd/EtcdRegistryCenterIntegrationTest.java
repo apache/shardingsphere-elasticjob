@@ -55,6 +55,8 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 
 /**
  * Integration test of {@link EtcdRegistryCenter} against a real etcd.
@@ -116,6 +118,15 @@ class EtcdRegistryCenterIntegrationTest {
         result.init();
         registryCenters.add(result);
         return result;
+    }
+    
+    @Test
+    void assertGetRegistryCenterTimeInMilliseconds() {
+        EtcdRegistryCenter registryCenter = newRegistryCenter(SESSION_TIMEOUT_MILLISECONDS);
+        long before = System.currentTimeMillis();
+        long actual = registryCenter.getRegistryCenterTime("/timeJob/systemTime/current");
+        assertThat(actual, greaterThanOrEqualTo(before));
+        assertThat(actual, lessThanOrEqualTo(System.currentTimeMillis()));
     }
     
     @Test
