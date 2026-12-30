@@ -54,7 +54,9 @@ Spring Boot Starter 的 `session-timeout-milliseconds` 属性与 ZooKeeper 共�
 etcd 的认证信息。如果 etcd 启用了认证，需要配置用户名和密码。
 也可以作为 `RegistryCenterFactory` 的 `digest` 参数（`username:password`）传入，用户名在第一个冒号处结束。
 没有密码的 digest 会被忽略。
-此前的 3.0.6 快照版本也会忽略包含多个冒号的 digest。现在会使用它，因此当 etcd 不接受该凭据时 `init()` 会失败，未启用认证的 etcd 也是如此。
+此前的 3.0.6 快照版本会忽略包含冒号的密码，但末尾的冒号除外：它们曾被静默丢弃，现在是密码的一部分。
+当 etcd 不接受现在发送的凭据时 `init()` 会失败，未启用认证的 etcd 也是如此。
+请删除不属于密码的末尾冒号，例如 `user:pw:` 此前用 `pw` 认证，现在发送 `pw:`。
 
 **authority:**
 
