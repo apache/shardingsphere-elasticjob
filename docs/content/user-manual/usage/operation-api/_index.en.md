@@ -72,6 +72,8 @@ Method signature: `void disable(String jobName, String serverIp)`
   * jobName — Job name
   * serverIp — job server IP address
 
+An `IllegalArgumentException` is thrown, and nothing is written, if a job name is given and the job does not exist.
+
 ### Enable job
 
 Method signature: `void enable(String jobName, String serverIp)`
@@ -79,6 +81,8 @@ Method signature: `void enable(String jobName, String serverIp)`
 * **Parameters:**
   * jobName — Job name
   * serverIp — job server IP address
+
+An `IllegalArgumentException` is thrown, and nothing is written, if a job name is given and the job does not exist.
 
 ### Shutdown scheduling job
 
