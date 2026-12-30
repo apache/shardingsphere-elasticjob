@@ -84,6 +84,11 @@ etcd has no API which returns its time, so the registry center time is the local
 The `maxTimeDiffSeconds` check of a job therefore always passes with this registry center, and does not detect a wrong clock.
 Synchronize the clocks of the job servers by other means, such as NTP.
 
+## Sequential Keys
+
+The number which `persistSequential` and `persistEphemeralSequential` append to a key is derived from the revision of etcd.
+It is unique and increases across instances and restarts, but the numbers are not consecutive, and the first one below a key is not 1.
+
 ## Usage Examples
 
 ### Java API

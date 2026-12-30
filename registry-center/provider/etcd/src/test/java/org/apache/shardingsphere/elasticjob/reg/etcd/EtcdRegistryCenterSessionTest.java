@@ -21,7 +21,9 @@ import io.etcd.jetcd.ByteSequence;
 import io.etcd.jetcd.KV;
 import io.etcd.jetcd.Lease;
 import io.etcd.jetcd.Lock;
+import io.etcd.jetcd.Response;
 import io.etcd.jetcd.Txn;
+import io.etcd.jetcd.kv.GetResponse;
 import io.etcd.jetcd.kv.PutResponse;
 import io.etcd.jetcd.kv.TxnResponse;
 import io.etcd.jetcd.lease.LeaseGrantResponse;
@@ -31,6 +33,7 @@ import io.etcd.jetcd.lock.LockResponse;
 import io.etcd.jetcd.lock.UnlockResponse;
 import io.etcd.jetcd.op.Cmp;
 import io.etcd.jetcd.op.Op;
+import io.etcd.jetcd.options.GetOption;
 import io.etcd.jetcd.options.PutOption;
 import io.etcd.jetcd.support.CloseableClient;
 import io.grpc.stub.StreamObserver;
@@ -123,13 +126,20 @@ class EtcdRegistryCenterSessionTest {
         stubGrant(1L);
         stubSessionKeepAlive(1L);
         startSession();
-        stubPut();
+        GetResponse revisionResponse = mock(GetResponse.class);
+        Response.Header header = mock(Response.Header.class);
+        when(header.getRevision()).thenReturn(10L);
+        when(revisionResponse.getHeader()).thenReturn(header);
+        when(kvClient.get(any(ByteSequence.class), any(GetOption.class))).thenReturn(CompletableFuture.completedFuture(revisionResponse));
+        Txn txn = stubTransaction();
         registryCenter.persistEphemeralSequential("/job/sharding/0/running-");
-        ArgumentCaptor<ByteSequence> keyCaptor = ArgumentCaptor.forClass(ByteSequence.class);
-        ArgumentCaptor<PutOption> optionCaptor = ArgumentCaptor.forClass(PutOption.class);
-        verify(kvClient).put(keyCaptor.capture(), eq(toByteSequence("")), optionCaptor.capture());
-        assertThat(keyCaptor.getValue().toString(StandardCharsets.UTF_8), startsWith("/job/sharding/0/running-"));
-        assertThat(optionCaptor.getValue().getLeaseId(), is(1L));
+        ArgumentCaptor<Op> opCaptor = ArgumentCaptor.forClass(Op.class);
+        verify(txn).Then(opCaptor.capture());
+        ArgumentCaptor<Cmp> cmpCaptor = ArgumentCaptor.forClass(Cmp.class);
+        verify(txn).If(cmpCaptor.capture());
+        ByteSequence actualKey = ByteSequence.from((com.google.protobuf.ByteString) ReflectionUtils.getFieldValue(cmpCaptor.getValue(), "key"));
+        assertThat(actualKey.toString(StandardCharsets.UTF_8), startsWith("/job/sharding/0/running-"));
+        assertThat(((PutOption) ReflectionUtils.getFieldValue(opCaptor.getValue(), "option")).getLeaseId(), is(1L));
     }
     
     @Test
