@@ -17,9 +17,11 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 
+import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.context.TaskContext.MetaInfo;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
@@ -35,6 +37,7 @@ import java.util.Map;
 /**
  * Execution context service.
  */
+@Slf4j
 public final class ExecutionContextService {
     
     private final String jobName;
@@ -74,12 +77,22 @@ public final class ExecutionContextService {
             result = new ShardingContexts(buildTaskId(jobConfig, shardingItems, executionType), jobConfig.getJobName(), jobConfig.getShardingTotalCount(),
                     jobConfig.getJobParameter(), Collections.emptyMap());
         } else {
-            Map<Integer, String> shardingItemParameterMap = new ShardingItemParameters(jobConfig.getShardingItemParameters()).getMap();
+            Map<Integer, String> shardingItemParameterMap = parseShardingItemParameters(jobConfig);
             result = new ShardingContexts(buildTaskId(jobConfig, shardingItems, executionType), jobConfig.getJobName(), jobConfig.getShardingTotalCount(),
                     jobConfig.getJobParameter(), getAssignedShardingItemParameterMap(shardingItems, shardingItemParameterMap));
         }
         result.setFencingTokens(readFencingTokens(shardingItems));
         return result;
+    }
+    
+    // A trigger takes a JobConfigurationException as the removal of the job and ignores it, so a stored value which cannot be parsed is logged here.
+    private Map<Integer, String> parseShardingItemParameters(final JobConfiguration jobConfig) {
+        try {
+            return new ShardingItemParameters(jobConfig.getShardingItemParameters()).getMap();
+        } catch (final JobConfigurationException ex) {
+            log.error("Job '{}' cannot run: {}", jobConfig.getJobName(), ex.getMessage());
+            throw ex;
+        }
     }
     
     // The token of a sharding item is read from its fence, which holds the token together with the job instance of the assignment, as the assignment writes them in one step.

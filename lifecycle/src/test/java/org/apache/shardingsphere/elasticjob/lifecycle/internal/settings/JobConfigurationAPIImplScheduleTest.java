@@ -40,6 +40,13 @@ class JobConfigurationAPIImplScheduleTest {
         assertRejected(JobConfiguration.newBuilder("test_job", 1).cron("0/5 * * * * ?").timeZone("UTC").build());
     }
     
+    @Test
+    void assertUpdateWithMalformedShardingItemParameters() {
+        JobConfigurationPOJO jobConfig = JobConfigurationPOJO.fromJobConfiguration(JobConfiguration.newBuilder("test_job", 1).shardingItemParameters("0=region=east").build());
+        assertThrows(RuntimeException.class, () -> new JobConfigurationAPIImpl(regCenter).updateJobConfiguration(jobConfig));
+        verifyNoInteractions(regCenter);
+    }
+    
     private void assertRejected(final JobConfiguration jobConfig) {
         assertThrows(IllegalArgumentException.class, () -> new JobConfigurationAPIImpl(regCenter).updateJobConfiguration(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
         verifyNoInteractions(regCenter);

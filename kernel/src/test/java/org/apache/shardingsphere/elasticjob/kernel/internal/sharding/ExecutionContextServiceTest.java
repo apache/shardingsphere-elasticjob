@@ -17,10 +17,15 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.google.common.collect.Lists;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
@@ -30,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -40,6 +46,7 @@ import java.util.stream.IntStream;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -172,5 +179,20 @@ class ExecutionContextServiceTest {
         for (int i = 0; i < expected.getShardingItemParameters().size(); i++) {
             assertThat(actual.getShardingItemParameters().get(i), is(expected.getShardingItemParameters().get(i)));
         }
+    }
+    
+    @Test
+    void assertGetShardingContextWithMalformedShardingItemParametersIsLogged() {
+        when(configService.load(false)).thenReturn(JobConfiguration.newBuilder("test_job", 3).shardingItemParameters("0=region=east").monitorExecution(false).build());
+        Logger logger = (Logger) LoggerFactory.getLogger(ExecutionContextService.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            assertThrows(JobConfigurationException.class, () -> executionContextService.getJobShardingContext(Collections.singletonList(0)));
+        } finally {
+            logger.detachAppender(appender);
+        }
+        assertThat(appender.list.stream().filter(each -> Level.ERROR == each.getLevel()).count(), is(1L));
     }
 }

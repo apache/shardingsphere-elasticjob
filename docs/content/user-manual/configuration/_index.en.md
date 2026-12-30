@@ -113,6 +113,10 @@ The sequence numbers and parameters of the Sharding items are separated by equal
 The Sharding sequence number starts from `0` and can't be greater than or equal to the total number of job fragments.
 For example: `0=a,1=b,2=c`
 
+A parameter can not be empty or contain an equal sign or a comma; equal signs at its end are dropped.
+A value which cannot be parsed is rejected with `JobConfigurationException` before the job configuration is stored, and by `JobConfigurationAPI#updateJobConfiguration`.
+A job whose stored value cannot be parsed does not execute, and an error is logged at each trigger which has sharding items to run.
+
 **jobParameter:**
 
 With this parameter, user can pass parameters for the business method of job scheduling, which is used to implement the job with parameters.
