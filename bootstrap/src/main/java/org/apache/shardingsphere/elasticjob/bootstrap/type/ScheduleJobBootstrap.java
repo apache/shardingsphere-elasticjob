@@ -101,7 +101,7 @@ public final class ScheduleJobBootstrap implements JobBootstrap {
     public void schedule() {
         JobConfiguration jobConfig = jobScheduler.getJobConfig();
         Preconditions.checkArgument(jobConfig.isSchedule(), "Either cron or fixedRateMillis must be set.");
-        jobScheduler.getJobScheduleController().scheduleJob(jobConfig);
+        jobScheduler.schedule();
     }
     
     /**

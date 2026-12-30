@@ -69,6 +69,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -786,6 +787,36 @@ public final class JobScheduler {
         JobRegistry.getInstance().setCurrentShardingTotalCount(jobConfig.getJobName(), jobConfig.getShardingTotalCount());
         JobRegistry.getInstance().setCurrentLabel(jobConfig.getJobName(), jobConfig.getLabel());
         setUpFacade.registerStartUpInfo(!jobConfig.isDisabled());
+    }
+    
+    /**
+     * Schedule job with its CRON expression or fixed rate.
+     *
+     * <p>
+     * The job configuration in the registry center may have been changed since this job scheduler was created, so the job is scheduled with that one.
+     * </p>
+     */
+    public void schedule() {
+        // Read first, so that a change which is notified while the job configuration is read, before the job is scheduled, is not lost.
+        JobConfiguration rescheduledJobConfig = jobScheduleController.getRescheduledJobConfig();
+        JobConfiguration storedJobConfig = jobScheduleController.isShutdownStarted() ? null : findStoredJobConfiguration();
+        jobScheduleController.scheduleJob(jobConfig, storedJobConfig, rescheduledJobConfig);
+    }
+    
+    private JobConfiguration findStoredJobConfiguration() {
+        String message = "Failed to read the job configuration of job '{}' from the registry center, the job keeps the schedule it was created with.";
+        try {
+            Optional<JobConfiguration> result = new ConfigurationService(regCenter, jobConfig.getJobName()).findDirectly();
+            if (!result.isPresent()) {
+                log.warn(message, jobConfig.getJobName());
+            }
+            return result.orElse(null);
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn(message, jobConfig.getJobName(), ex);
+            return null;
+        }
     }
     
     /**
