@@ -150,12 +150,18 @@ public final class ShutdownListenerManager extends AbstractListenerManager {
             if (JobRegistry.getInstance().isShutdown(jobName) || !isRemoveInstance(event.getKey(), event.getType())) {
                 return;
             }
-            // Take the connection version before checking whether the job is paused, so that a connection change after this point is noticed by the confirmation.
+            // Take the connection version before checking whether the job has been restored, so that a connection change after this point is noticed by the confirmation.
             OptionalLong connectionVersion = JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName);
             JobScheduleController owner = currentController.get();
-            if (connectionVersion.isPresent() && null != owner && JobRegistry.getInstance().getJobScheduleController(jobName) == owner && !owner.isPaused()) {
+            if (connectionVersion.isPresent() && null != owner && JobRegistry.getInstance().getJobScheduleController(jobName) == owner && !isPausedUntilRestored(owner)) {
                 scheduleShutdownConfirmation(connectionVersion.getAsLong());
             }
+        }
+        
+        // A job which is paused for a lost connection stays paused after the reconnection until it is restored, and its instance may not be registered again, also
+        // when the restoration has failed. A job which is paused by the application only is online, so it is shut down like any other one.
+        private boolean isPausedUntilRestored(final JobScheduleController owner) {
+            return JobRegistry.getInstance().getReconnectionRestorations(jobName).isRestorationOutstanding() && owner.isPaused();
         }
         
         private boolean isRemoveInstance(final String path, final Type eventType) {

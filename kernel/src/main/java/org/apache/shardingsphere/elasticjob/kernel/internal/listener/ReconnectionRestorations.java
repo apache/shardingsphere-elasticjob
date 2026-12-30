@@ -64,6 +64,17 @@ public final class ReconnectionRestorations {
     
     private Abandonment abandonment;
     
+    /**
+     * Judge whether the job is still to be restored since its connection to the registry center was lost last, also when a restoration has failed.
+     *
+     * @return whether the job is still to be restored
+     */
+    public boolean isRestorationOutstanding() {
+        synchronized (stateLock) {
+            return !isRestoredSinceLatestLoss();
+        }
+    }
+    
     ReentrantLock getRestorationLock() {
         return restorationLock;
     }
