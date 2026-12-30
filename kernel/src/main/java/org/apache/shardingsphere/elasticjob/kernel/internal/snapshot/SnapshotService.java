@@ -80,6 +80,10 @@ public final class SnapshotService {
                         return;
                     }
                     log.error("ElasticJob: Snapshot service open socket failure, error is: ", ex);
+                    // CHECKSTYLE:OFF
+                } catch (final RuntimeException ex) {
+                    // CHECKSTYLE:ON
+                    log.error("ElasticJob: Snapshot service process request failure, error is: ", ex);
                 }
             }
         }, threadName).start();
@@ -98,10 +102,16 @@ public final class SnapshotService {
             String cmdLine = reader.readLine();
             if (null != cmdLine && cmdLine.startsWith(DUMP_COMMAND) && cmdLine.split("@").length == 2) {
                 String jobName = cmdLine.split("@")[1];
-                String result = dumpJobDirectly(jobName);
-                outputMessage(writer, result);
+                if (isValidJobName(jobName)) {
+                    String result = dumpJobDirectly(jobName);
+                    outputMessage(writer, result);
+                }
             }
         }
+    }
+    
+    private boolean isValidJobName(final String jobName) {
+        return !jobName.contains("/") && !".".equals(jobName) && !"..".equals(jobName);
     }
     
     private void dumpDirectly(final String path, final List<String> result) {

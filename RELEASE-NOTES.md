@@ -76,6 +76,7 @@
 1. Lifecycle: Fixes the issue that the concurrent first use of `RegistryCenterFactory` fails - [#2870](https://github.com/apache/shardingsphere-elasticjob/pull/2870)
 1. Kernel: Fixes the issue that the executions of failover items are recorded as normal executions in the task ID and the tracing - [#2584](https://github.com/apache/shardingsphere-elasticjob/pull/2584)
 1. Kernel: Fixes the issue that a job whose sharding item leaves its thread interrupted keeps its `running` node and is never executed again - [#2590](https://github.com/apache/shardingsphere-elasticjob/pull/2590)
+1. Kernel: Fixes the issue that `SnapshotService` stops serving after a dump request fails - [#2871](https://github.com/apache/shardingsphere-elasticjob/pull/2871)
 1. Registry Center: Fixes the issue that the etcd registry center returns incorrect child keys under a nested path - [#2538](https://github.com/apache/shardingsphere-elasticjob/issues/2538)
 1. Kernel: Fixes the issue that the distributed once listener never calls its once methods, and failover never happens, on the etcd, Nacos and in-memory registry centers - [#2622](https://github.com/apache/shardingsphere-elasticjob/pull/2622)
 1. Kernel: Fixes the issue that a job instance shuts itself down when its instance node is removed by an expired session, the removal is confirmed before the job is shut down - [#2587](https://github.com/apache/shardingsphere-elasticjob/pull/2587)
