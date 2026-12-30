@@ -35,6 +35,11 @@ elasticjob:
     type: RDB
 ```
 
+If `elasticjob.tracing.data-source.url`, `username`, `password` and `driver-class-name` are set, the trace events are stored through a data source of their own.
+The Starter does not register it as a bean, so the `DataSource` beans of the application and the Spring Boot auto configurations depending on them are not affected.
+It is closed together with the application context.
+If the application defines a `DataSource` bean named `tracingDataSource` itself, the tracing uses that one instead.
+
 ## Micrometer and Prometheus
 
 If an application provides a Micrometer `MeterRegistry` bean, the Starter also adds `TracingConfiguration` of type `MICROMETER` to jobs. A Prometheus registry can be used through Micrometer; no Prometheus endpoint is created by ElasticJob itself.
