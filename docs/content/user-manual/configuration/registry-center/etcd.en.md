@@ -24,7 +24,7 @@ etcd is a distributed key-value store system. ElasticJob supports using etcd3 as
 |-------------------------------|:----------|:--------------|:---------------------------------------------------------|
 | serverLists                   | String    |               | etcd server IP list                                      |
 | namespace                     | String    |               | etcd namespace                                           |
-| connectionTimeoutMilliseconds | long      | 5000          | Connection timeout in milliseconds                       |
+| connectionTimeoutMilliseconds | long      | 5000          | Connection and request timeout in milliseconds, see below |
 | sessionTimeoutMilliseconds    | long      | 30000         | Session timeout in milliseconds, see below               |
 | username                      | String    |               | Authentication username                                  |
 | password                      | String    |               | Authentication password                                  |
@@ -36,6 +36,14 @@ etcd is a distributed key-value store system. ElasticJob supports using etcd3 as
 **serverLists:**
 
 Include IP and port, multiple addresses are separated by commas, protocol prefix is required, such as: `http://host1:2379,http://host2:2379`
+
+**connectionTimeoutMilliseconds:**
+
+The time to wait for a connection, and for the answer to a request.
+A request which etcd does not answer in this time is cancelled and ignored, like a request of the ZooKeeper registry center which loses its connection:
+a write may be lost, and a read returns no data.
+The client retries a request which etcd answers as unavailable twice, so such a request can take about three times as long.
+The wait for a leader latch is not limited.
 
 **namespace:**
 
