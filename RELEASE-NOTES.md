@@ -102,6 +102,7 @@
 1. Spring: Fixes the issue that a job wrapped by a JDK dynamic proxy fails on JDK 17+ - [#2877](https://github.com/apache/shardingsphere-elasticjob/pull/2877)
 1. Registry Center: Fixes the issue that `EtcdRegistryCenter` reports every write as an added node, so that a job on etcd does not apply a changed CRON expression, and does not clean up the failover and running information when `failover` or `monitorExecution` is turned off - [#2636](https://github.com/apache/shardingsphere-elasticjob/pull/2636)
 1. Registry Center: Fixes registry center closed-client reads and nested interrupts - [#2551](https://github.com/apache/shardingsphere-elasticjob/pull/2551)
+1. Spring Boot Starter: Fixes the issue that an application with several registry centers and no `elasticjob.jobs` fails to start - [#2878](https://github.com/apache/shardingsphere-elasticjob/pull/2878)
 1. Spring: Fixes the issue that the jobs defined by `@ElasticJobConfiguration` do not get the global tracing configuration, and adds `JobConfigurationCustomizer` - [#2595](https://github.com/apache/shardingsphere-elasticjob/pull/2595)
 1. Registry Center: Fixes closed-client reads and listener removal on `NacosRegistryCenter` close - [#2553](https://github.com/apache/shardingsphere-elasticjob/pull/2553)
 1. Spring: Fixes the issue that the job scanner silently skips job classes which its own class loader cannot load - [#2879](https://github.com/apache/shardingsphere-elasticjob/pull/2879)

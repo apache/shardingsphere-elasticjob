@@ -132,6 +132,8 @@ public class ElasticJobConfig {
 - `fixedRateMillis` 非零时同样创建 `ScheduleJobBootstrap`。`cron` 与 `fixedRateMillis` 互斥。
 - `registryCenter` 可选，用于指定 `CoordinatorRegistryCenter` Bean 名称。
   为空时按类型注入容器中唯一的 `CoordinatorRegistryCenter`。
+  存在多个 `CoordinatorRegistryCenter` Bean 时，需要为每个扫描到的作业设置 `registryCenter`。`elasticjob.jobs` 中的作业无法指定注册中心，
+  需要将其中一个 Bean 标记为 `@Primary`。
 - 作业配置在运行时从注解解析（CGLIB 代理走超类回退）。Bean 定义中仅注册 Bean 引用以保持 Spring AOT 友好，注解类型由 GraalVM 可达性元数据覆盖，原生镜像下仍可工作。
 - 注解属性覆盖 `timeZone`、`jobParameter`、`monitorExecution`、`failover`、`misfire`、
   `maxTimeDiffSeconds`、`reconcileIntervalMinutes`、`jobShardingStrategyType`、

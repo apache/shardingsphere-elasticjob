@@ -133,6 +133,8 @@ Notes:
 - A non-zero `fixedRateMillis` creates a `ScheduleJobBootstrap` as well. `cron` and `fixedRateMillis` are mutually exclusive.
 - `registryCenter` optionally specifies the `CoordinatorRegistryCenter` bean name. When empty, the single
   `CoordinatorRegistryCenter` bean in the context is injected by type.
+  With several `CoordinatorRegistryCenter` beans, set `registryCenter` on every scanned job. The jobs of `elasticjob.jobs` cannot name a registry center,
+  so they need one of the beans to be `@Primary`.
 - Job configuration is resolved at runtime from the annotation (with superclass fallback for CGLIB proxies). Only bean references are registered so bean definitions stay Spring AOT friendly, and the annotation types are covered by GraalVM reachability metadata for native images.
 - Annotation attributes cover `timeZone`, `jobParameter`, `monitorExecution`, `failover`, `misfire`,
   `maxTimeDiffSeconds`, `reconcileIntervalMinutes`, `jobShardingStrategyType`,
