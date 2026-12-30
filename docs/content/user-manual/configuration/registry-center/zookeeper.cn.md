@@ -41,6 +41,11 @@ Apache ZooKeeper 是 ElasticJob 默认且最成熟的注册中心实现。
 
 ZooKeeper 的命名空间，用于隔离不同的作业集群。建议使用有意义的名称，如: `elasticjob`
 
+**maxSleepTimeMilliseconds、maxRetries 和 connectionTimeoutMilliseconds:**
+
+`init()` 等待连接的时间为 `maxSleepTimeMilliseconds` 乘以 `maxRetries`，且不短于连接超时时间（缺省为 15 秒）。
+因此当 `maxRetries` 为 `0`（即 Curator 不重试）时，`init()` 同样可以建立连接。
+
 **digest:**
 
 ZooKeeper 的权限认证信息，格式为 `username:password`。如果 ZooKeeper 启用了 SASL 认证，可以使用此配置项。

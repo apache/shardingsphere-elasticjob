@@ -41,6 +41,11 @@ Include IP and port, multiple addresses are separated by commas, such as: `host1
 
 ZooKeeper namespace for isolating different job clusters. It is recommended to use meaningful names, such as: `elasticjob`
 
+**maxSleepTimeMilliseconds, maxRetries and connectionTimeoutMilliseconds:**
+
+`init()` waits for the connection for `maxSleepTimeMilliseconds` multiplied by `maxRetries`, but at least for the connection timeout,
+which is 15 seconds by default. So `init()` also connects with `maxRetries` set to `0`, which means that Curator does not retry.
+
 **digest:**
 
 ZooKeeper authentication information, format is `username:password`. If ZooKeeper has SASL authentication enabled, you can use this configuration.
