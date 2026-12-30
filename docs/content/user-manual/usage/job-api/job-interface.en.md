@@ -92,6 +92,7 @@ The script path can contain parameters, after the parameters are passed, the job
 The value of `script.command.line` is split into words by blanks, tabs and line breaks. The first word is the program to execute, and the other words are its parameters.
 Single or double quotes group characters into one word and are not part of it, for example, `sh -c "echo hello world"` or `sh run.sh 'a b' '"c"'`.
 A backslash is an ordinary character, so it cannot escape a quote. No shell is involved, so variables, wildcards, pipes and redirections are not interpreted. Use `sh -c "..."` or a script file for them.
+On Windows, Java joins the parameters into one command line and does not preserve the double quotes inside them, so a parameter which contains a double quote may reach the program changed.
 
 The script example is as follows:
 
