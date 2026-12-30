@@ -52,4 +52,20 @@ class EmailJobErrorHandlerPropertiesValidatorTest {
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> TypedSPILoader.getService(JobErrorHandlerPropertiesValidator.class, "EMAIL").validate(new Properties()));
         assertThat(ex.getMessage(), is(String.format("The property `%s` is required.", EmailPropertiesConstants.HOST)));
     }
+    
+    @Test
+    void assertValidateWithInvalidTimeouts() {
+        for (String each : new String[]{EmailPropertiesConstants.CONNECT_TIMEOUT_MILLISECONDS, EmailPropertiesConstants.READ_TIMEOUT_MILLISECONDS}) {
+            Properties properties = new Properties();
+            properties.setProperty(EmailPropertiesConstants.HOST, "host");
+            properties.setProperty(EmailPropertiesConstants.PORT, "465");
+            properties.setProperty(EmailPropertiesConstants.USERNAME, "username");
+            properties.setProperty(EmailPropertiesConstants.PASSWORD, "password");
+            properties.setProperty(EmailPropertiesConstants.FROM, "from@xxx.xx");
+            properties.setProperty(EmailPropertiesConstants.TO, "to@xxx.xx");
+            properties.setProperty(each, "0");
+            IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> TypedSPILoader.getService(JobErrorHandlerPropertiesValidator.class, "EMAIL").validate(properties));
+            assertThat(ex.getMessage(), is(String.format("The property `%s` should be positive.", each)));
+        }
+    }
 }

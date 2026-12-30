@@ -28,6 +28,10 @@ public final class EmailPropertiesConstants {
     
     public static final String DEFAULT_IS_DEBUG = Boolean.FALSE.toString();
     
+    public static final String DEFAULT_CONNECT_TIMEOUT_MILLISECONDS = "3000";
+    
+    public static final String DEFAULT_READ_TIMEOUT_MILLISECONDS = "5000";
+    
     private static final String PREFIX = "email.";
     
     public static final String HOST = PREFIX + "host";
@@ -53,4 +57,8 @@ public final class EmailPropertiesConstants {
     public static final String BCC = PREFIX + "bcc";
     
     public static final String IS_DEBUG = PREFIX + "debug";
+    
+    public static final String CONNECT_TIMEOUT_MILLISECONDS = PREFIX + "connectTimeoutMilliseconds";
+    
+    public static final String READ_TIMEOUT_MILLISECONDS = PREFIX + "readTimeoutMilliseconds";
 }
