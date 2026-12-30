@@ -256,6 +256,21 @@ class FailoverListenerManagerTest {
     }
     
     @Test
+    void assertJobCrashedJobListenerFailsOverRunningItemsOfInstanceWhichHasFailoveringItem() {
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 2).cron("0/1 * * * * ?").failover(true).build());
+        when(failoverService.getFailoveringItems("127.0.0.1@-@1")).thenReturn(Collections.singletonList(0));
+        when(shardingService.getCrashedShardingItems("127.0.0.1@-@1")).thenReturn(Collections.singletonList(1));
+        when(instanceNode.isInstancePath("/test_job/instances/127.0.0.1@-@1")).thenReturn(true);
+        when(instanceNode.getInstanceFullPath()).thenReturn("/test_job/instances");
+        failoverListenerManager.new JobCrashedJobListener().onChange(new DataChangedEvent(Type.DELETED, "/test_job/instances/127.0.0.1@-@1", ""));
+        verify(failoverService).setCrashedFailoverFlagOfFailoveringItem(0, "127.0.0.1@-@1");
+        verify(failoverService).setCrashedFailoverFlag(1, "127.0.0.1@-@1");
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
     void assertJobCrashedJobListenerWhenOtherInstanceShutsDownGracefullyWithAllItemsTakenOverExecutingAndJobHasLabel() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", "gray", "127.0.0.1"));
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
@@ -721,7 +736,7 @@ class FailoverListenerManagerTest {
         verify(failoverService, never()).setCrashedFailoverFlagOfFailoveringItem(1, "127.0.0.1@-@1");
         verify(failoverService).setCrashedFailoverFlagOfFailoveringItem(2, "127.0.0.1@-@1");
         verify(failoverService).failoverIfNecessary();
-        verifyNoInteractions(shardingService);
+        verify(shardingService).getCrashedShardingItems("127.0.0.1@-@1");
     }
     
     @Test

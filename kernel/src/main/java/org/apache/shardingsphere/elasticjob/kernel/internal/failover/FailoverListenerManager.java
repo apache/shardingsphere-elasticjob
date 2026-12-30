@@ -182,11 +182,9 @@ public final class FailoverListenerManager extends AbstractListenerManager {
     private void failoverCrashedInstance(final String jobInstanceId) {
         Collection<Integer> executingItems = instanceService.getGracefulShutdownItems(jobInstanceId);
         List<Integer> failoverItems = failoverService.getFailoveringItems(jobInstanceId);
-        if (!failoverItems.isEmpty()) {
-            failoverFailoveringItems(failoverItems, executingItems, jobInstanceId);
-        } else {
-            failoverCrashedItems(jobInstanceId, executingItems);
-        }
+        // Both, as the job instance may have sharding items running while a failovering node names it, such as one which is left behind.
+        failoverFailoveringItems(failoverItems, executingItems, jobInstanceId);
+        failoverCrashedItems(jobInstanceId, executingItems);
         // Every item of the job instance which is gone may be skipped because it is still executed, and then nothing above has taken the flagged items of others over.
         failoverIfNecessaryForLabelledJob();
         // Nor has ReleasedRunningItemListener, if it took the instance for online by a cache which had not applied the removal yet, as may happen after a reconnect.

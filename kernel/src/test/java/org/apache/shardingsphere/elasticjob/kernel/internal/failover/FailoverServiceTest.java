@@ -885,6 +885,9 @@ class FailoverServiceTest {
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failover");
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/failover");
         verify(jobNodeStorage).removeJobNodeIfExisted("sharding/2/failover");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/0/failovering");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/1/failovering");
+        verify(jobNodeStorage).removeJobNodeIfExisted("sharding/2/failovering");
     }
     
     private FailoverService createFailoverServiceOfJobWithCrashedItem(final String jobName) {
