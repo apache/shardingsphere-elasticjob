@@ -63,6 +63,14 @@ Remove trailing colons which do not belong to the password, for example `user:pw
 
 HTTP/2 authority header, used for some special network environment configurations.
 
+### Failed Requests
+
+A request which etcd rejects, for example because of a missing permission, a request which is too large or a database which has exceeded its quota,
+fails with a `RegException`.
+A request which fails because of the connection to etcd is ignored, as by the ZooKeeper registry center: a write is lost, and a read returns no data.
+So is a request with the session lease after the lease is lost.
+Earlier 3.0.6 snapshots ignored every failed request, so grant the registry center the permissions of its whole namespace before upgrading.
+
 ### Session
 
 - `init()` grants the session lease, and fails if etcd cannot be reached within `connectionTimeoutMilliseconds`.

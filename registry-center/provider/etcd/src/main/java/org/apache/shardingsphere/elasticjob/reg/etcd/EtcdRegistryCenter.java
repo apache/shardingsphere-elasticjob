@@ -247,7 +247,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
+            handleRequestException(ex);
             return null;
         }
     }
@@ -284,7 +284,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
+            handleRequestException(ex);
             return Collections.emptyList();
         }
     }
@@ -305,7 +305,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
+            handleRequestException(ex);
             return false;
         }
     }
@@ -317,7 +317,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
+            handleRequestException(ex);
         }
     }
     
@@ -328,7 +328,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
+            handleRequestException(ex);
         }
     }
     
@@ -339,7 +339,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
+            handleRequestException(ex);
         }
     }
     
@@ -353,7 +353,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
+            handleRequestException(ex);
             return null;
         }
     }
@@ -367,7 +367,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
+            handleRequestException(ex);
         }
     }
     
@@ -380,7 +380,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
+            handleRequestException(ex);
             return false;
         }
     }
@@ -399,7 +399,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
+            handleRequestException(ex);
         }
     }
     
@@ -415,7 +415,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
+            handleRequestException(ex);
             return false;
         }
     }
@@ -530,7 +530,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
                 // CHECKSTYLE:ON
                 listener.close();
                 listener.evictCacheEntries();
-                RegExceptionHandler.handleException(ex);
+                handleRequestException(ex);
             }
         }
     }
@@ -597,6 +597,15 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
                     log.error("Elastic job: etcd connection state listener failed to handle state {}.", state, ex);
                 }
             }
+        }
+    }
+    
+    // Like the ZooKeeper registry center with a lost connection, a request which etcd could not be asked is ignored, but one which etcd has rejected is not.
+    private void handleRequestException(final Exception ex) {
+        if (EtcdRequestFailures.isIgnorable(ex)) {
+            log.debug("Elastic job: ignored exception for: {}", ex.getMessage());
+        } else {
+            RegExceptionHandler.handleException(ex);
         }
     }
     

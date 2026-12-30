@@ -23,6 +23,8 @@ import io.etcd.jetcd.Txn;
 import io.etcd.jetcd.kv.TxnResponse;
 import io.etcd.jetcd.op.Cmp;
 import io.etcd.jetcd.op.Op;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -81,7 +83,7 @@ class EtcdRegistryCenterRemoveIfEqualsTest {
     @Test
     void assertRemoveIfEqualsKeepsDataWhenRegistryCenterIsUnavailable() {
         CompletableFuture<TxnResponse> failed = new CompletableFuture<>();
-        failed.completeExceptionally(new IllegalStateException("The etcd cluster is unavailable."));
+        failed.completeExceptionally(new StatusRuntimeException(Status.UNAVAILABLE));
         mockTransaction(failed);
         assertFalse(registryCenter.removeIfEquals("/job/sharding/0/running", "instance-a"));
         verify(txn).Then(any(Op.class));

@@ -24,6 +24,8 @@ import io.etcd.jetcd.api.Compare;
 import io.etcd.jetcd.kv.TxnResponse;
 import io.etcd.jetcd.op.Cmp;
 import io.etcd.jetcd.op.Op;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -81,7 +83,7 @@ class EtcdRegistryCenterCompareAndSetTest {
     @Test
     void assertCompareAndSetFailsWhenRegistryCenterIsUnavailable() {
         CompletableFuture<TxnResponse> failed = new CompletableFuture<>();
-        failed.completeExceptionally(new IllegalStateException("The etcd cluster is unavailable."));
+        failed.completeExceptionally(new StatusRuntimeException(Status.UNAVAILABLE));
         prepareTransaction(failed);
         assertFalse(registryCenter.compareAndSet("/job/counter", null, "1"));
     }

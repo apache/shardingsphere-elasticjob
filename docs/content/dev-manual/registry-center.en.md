@@ -19,7 +19,7 @@ Registry center, used to register and coordinate the distributed behavior of job
 | NacosRegistryCenterCreator               | Create Nacos registry center                                       |
 | MemoryRegistryCenterCreator              | Create in-memory registry center                                   |
 | ZookeeperCuratorIgnoredExceptionProvider | Ignore the exceptions of ZooKeeper, such as `NoNodeException`      |
-| EtcdIgnoredExceptionProvider             | Ignore the exceptions of etcd                                      |
+| EtcdIgnoredExceptionProvider             | Ignore none, `EtcdRegistryCenter` handles connection failures itself |
 | NacosIgnoredExceptionProvider            | Ignore the exceptions of Nacos                                     |
 
 ## Custom Registry Center

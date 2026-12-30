@@ -19,7 +19,7 @@ weight = 5
 | NacosRegistryCenterCreator               | 创建 Nacos 注册中心                   |
 | MemoryRegistryCenterCreator              | 创建内存注册中心                        |
 | ZookeeperCuratorIgnoredExceptionProvider | 忽略 ZooKeeper 的异常，例如 `NoNodeException` |
-| EtcdIgnoredExceptionProvider             | 忽略 etcd 的异常                     |
+| EtcdIgnoredExceptionProvider             | 不忽略异常，由 `EtcdRegistryCenter` 自行处理连接失败 |
 | NacosIgnoredExceptionProvider            | 忽略 Nacos 的异常                    |
 
 ## 自定义注册中心
