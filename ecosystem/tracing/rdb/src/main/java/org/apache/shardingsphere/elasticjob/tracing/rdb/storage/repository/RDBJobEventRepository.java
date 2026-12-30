@@ -148,20 +148,43 @@ public final class RDBJobEventRepository {
     }
     
     private void createJobExecutionTableAndIndexIfNeeded(final Connection connection) throws SQLException {
-        if (existsTable(connection, TABLE_JOB_EXECUTION_LOG) || existsTable(connection, TABLE_JOB_EXECUTION_LOG.toLowerCase(Locale.ROOT))) {
+        if (existsJobExecutionTable(connection)) {
             return;
         }
-        createJobExecutionTable(connection);
+        createUnlessExists(() -> createJobExecutionTable(connection), () -> existsJobExecutionTable(connection));
     }
     
     private void createJobStatusTraceTableAndIndexIfNeeded(final Connection connection) throws SQLException {
-        if (existsTable(connection, TABLE_JOB_STATUS_TRACE_LOG) || existsTable(connection, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase(Locale.ROOT))) {
-            createJobStatusTraceLogIdUniqueIndexIfNeeded(connection);
-            return;
+        // The index is created together with the table, so it is left to the instance which creates the table.
+        if (!existsJobStatusTraceTable(connection) && createUnlessExists(() -> createJobStatusTraceTable(connection), () -> existsJobStatusTraceTable(connection))) {
+            createTaskIdIndexIfNeeded(connection);
         }
-        createJobStatusTraceTable(connection);
-        createTaskIdIndexIfNeeded(connection);
         createJobStatusTraceLogIdUniqueIndexIfNeeded(connection);
+    }
+    
+    // Another job instance may create the same table or index between the check and the statement, which lets the statement fail.
+    private boolean createUnlessExists(final Creation creation, final ExistenceCheck existenceCheck) throws SQLException {
+        try {
+            creation.run();
+            return true;
+        } catch (final SQLException ex) {
+            try {
+                if (existenceCheck.exists()) {
+                    return false;
+                }
+            } catch (final SQLException checkFailure) {
+                ex.addSuppressed(checkFailure);
+            }
+            throw ex;
+        }
+    }
+    
+    private boolean existsJobExecutionTable(final Connection connection) throws SQLException {
+        return existsTable(connection, TABLE_JOB_EXECUTION_LOG) || existsTable(connection, TABLE_JOB_EXECUTION_LOG.toLowerCase(Locale.ROOT));
+    }
+    
+    private boolean existsJobStatusTraceTable(final Connection connection) throws SQLException {
+        return existsTable(connection, TABLE_JOB_STATUS_TRACE_LOG) || existsTable(connection, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase(Locale.ROOT));
     }
     
     private boolean existsTable(final Connection connection, final String tableName) throws SQLException {
@@ -172,11 +195,15 @@ public final class RDBJobEventRepository {
     }
     
     private void createTaskIdIndexIfNeeded(final Connection connection) throws SQLException {
-        if (existsIndex(connection, TABLE_JOB_STATUS_TRACE_LOG, TASK_ID_STATE_INDEX)
-                || existsIndex(connection, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase(Locale.ROOT), TASK_ID_STATE_INDEX.toLowerCase(Locale.ROOT))) {
+        if (existsTaskIdIndex(connection)) {
             return;
         }
-        createTaskIdAndStateIndex(connection);
+        createUnlessExists(() -> createTaskIdAndStateIndex(connection), () -> existsTaskIdIndex(connection));
+    }
+    
+    private boolean existsTaskIdIndex(final Connection connection) throws SQLException {
+        return existsIndex(connection, TABLE_JOB_STATUS_TRACE_LOG, TASK_ID_STATE_INDEX)
+                || existsIndex(connection, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase(Locale.ROOT), TASK_ID_STATE_INDEX.toLowerCase(Locale.ROOT));
     }
     
     private boolean existsIndex(final Connection connection, final String tableName, final String indexName) throws SQLException {
@@ -522,5 +549,15 @@ public final class RDBJobEventRepository {
             index += Character.charCount(codePoint);
         }
         return str;
+    }
+    
+    private interface Creation {
+        
+        void run() throws SQLException;
+    }
+    
+    private interface ExistenceCheck {
+        
+        boolean exists() throws SQLException;
     }
 }
