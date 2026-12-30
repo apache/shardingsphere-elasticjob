@@ -64,6 +64,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -72,6 +73,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
 
 /**
  * Registry center of etcd.
@@ -94,6 +97,8 @@ import java.util.concurrent.TimeUnit;
  */
 @Slf4j
 public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
+    
+    private static final long LOCK_CHECK_MILLISECONDS = 100L;
     
     private static final int CACHE_LOCK_STRIPE_COUNT = 64;
     
@@ -452,6 +457,11 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     
     @Override
     public void executeInLeader(final String key, final LeaderExecutionCallback callback) {
+        executeInLeader(key, callback, () -> false);
+    }
+    
+    @Override
+    public void executeInLeader(final String key, final LeaderExecutionCallback callback, final BooleanSupplier giveUp) {
         long leaseId = 0L;
         CloseableClient keepAliveClient = null;
         try {
@@ -459,11 +469,15 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             keepAliveClient = leaseClient.keepAlive(leaseId, new EtcdKeepAliveObserver(leaseId, ttl -> {
             }, this::onLockLeaseLost));
             ByteSequence lockKey = toByteSequence(key);
-            LockResponse lockResponse = lock(lockKey, leaseId);
+            Optional<LockResponse> lockResponse = lock(lockKey, leaseId, giveUp);
+            // Revoking the lease below also withdraws the request of a lock which is given up.
+            if (!lockResponse.isPresent()) {
+                return;
+            }
             try {
                 callback.execute();
             } finally {
-                lockClient.unlock(lockResponse.getKey()).get();
+                lockClient.unlock(lockResponse.get().getKey()).get();
             }
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
@@ -480,7 +494,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
         }
     }
     
-    private LockResponse lock(final ByteSequence lockKey, final long leaseId) throws InterruptedException, ExecutionException {
+    private Optional<LockResponse> lock(final ByteSequence lockKey, final long leaseId, final BooleanSupplier giveUp) throws InterruptedException, ExecutionException {
         CompletableFuture<LockResponse> result = lockClient.lock(lockKey, leaseId);
         pendingLocks.add(result);
         try {
@@ -488,7 +502,16 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             if (closed) {
                 result.cancel(false);
             }
-            return result.get();
+            while (true) {
+                try {
+                    return Optional.of(result.get(LOCK_CHECK_MILLISECONDS, TimeUnit.MILLISECONDS));
+                } catch (final TimeoutException ignored) {
+                    if (giveUp.getAsBoolean()) {
+                        result.cancel(false);
+                        return Optional.empty();
+                    }
+                }
+            }
         } finally {
             pendingLocks.remove(result);
         }

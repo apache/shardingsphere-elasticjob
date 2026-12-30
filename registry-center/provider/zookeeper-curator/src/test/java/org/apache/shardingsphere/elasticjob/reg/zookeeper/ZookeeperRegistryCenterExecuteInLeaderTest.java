@@ -112,6 +112,36 @@ class ZookeeperRegistryCenterExecuteInLeaderTest {
         }
     }
     
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertGiveUpWaitForLatch() throws InterruptedException {
+        CountDownLatch holding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Thread holder = new Thread(() -> zkRegCenter.executeInLeader("/give_up_leader", () -> {
+            holding.countDown();
+            try {
+                release.await();
+            } catch (final InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }));
+        holder.setDaemon(true);
+        holder.start();
+        holding.await();
+        AtomicBoolean executed = new AtomicBoolean();
+        try {
+            zkRegCenter.executeInLeader("/give_up_leader", () -> executed.set(true), () -> true);
+            org.junit.jupiter.api.Assertions.assertFalse(executed.get());
+            org.junit.jupiter.api.Assertions.assertFalse(Thread.currentThread().isInterrupted());
+        } finally {
+            release.countDown();
+            holder.join();
+        }
+        // The latch which has been given up does not keep the next one from the leadership.
+        zkRegCenter.executeInLeader("/give_up_leader", () -> executed.set(true), () -> false);
+        org.junit.jupiter.api.Assertions.assertTrue(executed.get());
+    }
+    
     @RequiredArgsConstructor
     private static class SerialOnlyExecutionCallback implements LeaderExecutionCallback {
         

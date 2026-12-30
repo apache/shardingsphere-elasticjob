@@ -504,7 +504,8 @@ public final class ShardingService {
     private boolean blockUntilShardingCompleted() {
         JobConfiguration jobConfig = null;
         BoundedWaitGuard waitGuard = null;
-        while (!leaderService.isLeaderUntilBlock() && (jobNodeStorage.isJobNodeExisted(ShardingNode.NECESSARY) || jobNodeStorage.isJobNodeExisted(ShardingNode.PROCESSING))) {
+        while (!jobNodeStorage.isShutDownWhileUnavailable() && !leaderService.isLeaderUntilBlock()
+                && (jobNodeStorage.isJobNodeExisted(ShardingNode.NECESSARY) || jobNodeStorage.isJobNodeExisted(ShardingNode.PROCESSING))) {
             if (null == waitGuard) {
                 try {
                     jobConfig = configService.load(true);
@@ -520,7 +521,7 @@ public final class ShardingService {
             log.debug("Job '{}' sleep short time until sharding completed.", jobName);
             BlockUtils.waitingShortTime();
         }
-        return true;
+        return !jobNodeStorage.isShutDownWhileUnavailable();
     }
     
     private void waitingOtherShardingItemCompleted() {

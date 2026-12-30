@@ -91,6 +91,7 @@ Earlier 3.0.6 snapshots ignored every failed request, so grant the registry cent
   The registry center notifies its connection state listeners of `LOST` when etcd no longer knows the lease, and already once the lease has not been kept alive for three quarters of its TTL, which is before it can expire unless the responses of the renewals are delayed by more than a quarter of the TTL minus the interval of this check, which is at most a second.
   It notifies `RECONNECTED` once the lease is kept alive again, or, if the lease is lost, once it has granted a new session lease, retrying until etcd is reachable.
   ElasticJob pauses the jobs of the instance and interrupts their running sharding items on `LOST`, and registers the instance again and resumes the jobs on `RECONNECTED`.
+- A job which shuts down after `LOST` and before `RECONNECTED` stops waiting to become the leader or to take over a failed sharding item, so that the shutdown can complete.
 - A leader latch, which is used by the leader election, the failover and the distributed-once job listeners, is held by a lease of its own with the same TTL.
   The lease is renewed while the latch is held, so the latch is not released while a task takes longer than the session timeout.
   A thread which is waiting for a latch when the registry center is closed gets a `RegException`.

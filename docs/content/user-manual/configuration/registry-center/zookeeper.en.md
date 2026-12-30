@@ -62,6 +62,8 @@ Setting this configuration to `false` allows Curator to always connect to ZooKee
 ### Session
 
 - While the connection to ZooKeeper is interrupted, ElasticJob pauses the jobs of the instance, and their running sharding items keep running.
+- A job which shuts down while the connection is interrupted stops waiting to become the leader or to take over a failed sharding item, so that the shutdown can complete.
+- A job which shuts down while the connection is interrupted stops waiting for a leader latch, so that the shutdown can complete. What it would have done while holding the latch is skipped.
 - The session counts as lost once the connection has been interrupted for a quarter of the session timeout, which is before the server can expire it unless its responses arrive more than a twelfth of the session timeout late, or when ZooKeeper reports that it has expired.
   The registry center then notifies its connection state listeners of `LOST`, and ElasticJob interrupts the running sharding items.
 - Once the connection is re-established, the registry center notifies `RECONNECTED`, and ElasticJob registers the instance again and resumes the jobs.

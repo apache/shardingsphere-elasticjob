@@ -18,6 +18,8 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.storage;
 
 import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerNotifierManager;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.base.LeaderExecutionCallback;
 import org.apache.shardingsphere.elasticjob.reg.base.transaction.TransactionOperation;
@@ -294,6 +296,28 @@ public final class JobNodeStorage {
      */
     public void executeInLeader(final String latchNode, final LeaderExecutionCallback callback) {
         regCenter.executeInLeader(jobNodePath.getFullPath(latchNode), callback);
+    }
+    
+    /**
+     * Execute in leader server, unless the job shuts down while the registry center is unavailable before the leader latch is acquired.
+     *
+     * @param latchNode node for leader latch
+     * @param callback execute callback
+     */
+    public void executeInLeaderUnlessShutDownWhileUnavailable(final String latchNode, final LeaderExecutionCallback callback) {
+        regCenter.executeInLeader(jobNodePath.getFullPath(latchNode), callback, this::isShutDownWhileUnavailable);
+    }
+    
+    /**
+     * Judge whether the job is shutting down while the registry center is unavailable.
+     *
+     * <p>A graceful shutdown waits for the job threads, so a job thread must not wait for the registry center then.</p>
+     *
+     * @return whether the job is shutting down while the registry center is unavailable
+     */
+    public boolean isShutDownWhileUnavailable() {
+        JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
+        return null != jobScheduleController && jobScheduleController.isShutdownStarted() && !JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName).isPresent();
     }
     
     /**
