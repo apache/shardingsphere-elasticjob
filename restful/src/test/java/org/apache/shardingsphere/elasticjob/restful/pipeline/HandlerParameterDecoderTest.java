@@ -101,7 +101,25 @@ class HandlerParameterDecoderTest {
         assertThat(actual.getMessage(), is("Missing header value [Trace-Id]."));
     }
     
+    @Test
+    void assertDecodeEmptyOptionalPrimitiveParameter() {
+        Exception actual = assertThrows(IllegalArgumentException.class,
+                () -> channel.writeInbound(new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/primitive?page=")));
+        assertThat(actual.getMessage(), is("Cannot deserialize empty value."));
+    }
+    
     public static class DecoderTestController implements RestfulController {
+        
+        /**
+         * A handle method with an optional primitive parameter.
+         *
+         * @param page int from query
+         * @return decoded value
+         */
+        @Mapping(method = Http.GET, path = "/primitive")
+        public String handlePrimitive(final @Param(source = ParamSource.QUERY, name = "page", required = false) int page) {
+            return String.valueOf(page);
+        }
         
         /**
          * A handle method with optional parameters.
