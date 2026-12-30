@@ -133,7 +133,7 @@ class LeaderServiceTest {
     @Test
     void assertRemoveLeader() {
         leaderService.removeLeader();
-        verify(jobNodeStorage).removeJobNodeIfExisted("leader/election/instance");
+        verify(jobNodeStorage).removeJobNode("leader/election/instance");
     }
     
     @Test

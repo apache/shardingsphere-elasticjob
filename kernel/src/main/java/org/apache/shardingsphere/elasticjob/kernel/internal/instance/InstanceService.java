@@ -112,7 +112,8 @@ public final class InstanceService {
      * Persist job instance.
      */
     public void removeInstance() {
-        jobNodeStorage.removeJobNodeIfExisted(instanceNode.getLocalInstancePath());
+        // Not looked for first, as a registry center which is unreachable may tell that the node does not exist, and then would not remember to remove it.
+        jobNodeStorage.removeJobNode(instanceNode.getLocalInstancePath());
     }
     
     /**

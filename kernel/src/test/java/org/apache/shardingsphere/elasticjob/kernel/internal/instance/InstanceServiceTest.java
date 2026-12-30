@@ -185,7 +185,7 @@ class InstanceServiceTest {
     @Test
     void assertRemoveInstance() {
         instanceService.removeInstance();
-        verify(jobNodeStorage).removeJobNodeIfExisted("instances/127.0.0.1@-@0");
+        verify(jobNodeStorage).removeJobNode("instances/127.0.0.1@-@0");
     }
     
     @Test

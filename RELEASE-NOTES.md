@@ -88,6 +88,7 @@
 1. Failover: Fixes the issue that a sharding item claimed for failover and not started stays claimed by the instance whose job is shut down - [#2894](https://github.com/apache/shardingsphere-elasticjob/pull/2894)
 1. Registry Center: Fixes the issue that the Nacos registry center reports a namespace which Nacos rejects as `Cannot connect` - [#2869](https://github.com/apache/shardingsphere-elasticjob/pull/2869)
 1. Kernel: Fixes the issue that the sharding and leader election wait loops block indefinitely when the registry center never clears the awaited state - [#2546](https://github.com/apache/shardingsphere-elasticjob/pull/2546)
+1. Registry Center: Fixes the issue that a job shut down while ZooKeeper is unreachable stays registered as long as the session of the registry center - [#2895](https://github.com/apache/shardingsphere-elasticjob/pull/2895)
 1. Kernel: Fixes the issue that a job instance which is elected leader while it waits for the sharding skips the sharding and runs without sharding items, so a one-off job is not executed at all and a scheduled job loses one round - [#2792](https://github.com/apache/shardingsphere-elasticjob/issues/2792)
 1. Lifecycle: Fixes the issue that the concurrent first use of `RegistryCenterFactory` fails - [#2870](https://github.com/apache/shardingsphere-elasticjob/pull/2870)
 1. Kernel: Fixes the issue that the executions of failover items are recorded as normal executions in the task ID and the tracing - [#2584](https://github.com/apache/shardingsphere-elasticjob/pull/2584)
