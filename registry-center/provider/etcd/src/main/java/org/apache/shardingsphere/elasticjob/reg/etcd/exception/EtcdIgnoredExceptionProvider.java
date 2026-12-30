@@ -17,20 +17,23 @@
 
 package org.apache.shardingsphere.elasticjob.reg.etcd.exception;
 
-import io.etcd.jetcd.common.exception.EtcdException;
 import org.apache.shardingsphere.elasticjob.reg.exception.IgnoredExceptionProvider;
 
-import java.util.Arrays;
 import java.util.Collection;
-import java.util.concurrent.ExecutionException;
+import java.util.Collections;
 
 /**
  * Etcd ignored exception provider.
+ *
+ * <p>
+ * No exception type of etcd is ignored, as the type does not tell whether etcd could not be reached or has rejected the request.
+ * {@link org.apache.shardingsphere.elasticjob.reg.etcd.EtcdRegistryCenter} ignores the failures of the connection itself.
+ * </p>
  */
 public final class EtcdIgnoredExceptionProvider implements IgnoredExceptionProvider {
     
     @Override
     public Collection<Class<? extends Throwable>> getIgnoredExceptions() {
-        return Arrays.asList(EtcdException.class, ExecutionException.class);
+        return Collections.emptyList();
     }
 }

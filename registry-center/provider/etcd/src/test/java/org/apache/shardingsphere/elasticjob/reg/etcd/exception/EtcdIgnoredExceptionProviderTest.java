@@ -17,24 +17,14 @@
 
 package org.apache.shardingsphere.elasticjob.reg.etcd.exception;
 
-import io.etcd.jetcd.common.exception.EtcdException;
 import org.junit.jupiter.api.Test;
 
-import java.util.Collection;
-
-import static org.hamcrest.CoreMatchers.is;
-import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EtcdIgnoredExceptionProviderTest {
     
-    private final EtcdIgnoredExceptionProvider provider = new EtcdIgnoredExceptionProvider();
-    
     @Test
     void assertGetIgnoredExceptions() {
-        Collection<Class<? extends Throwable>> ignoredExceptions = provider.getIgnoredExceptions();
-        assertThat(ignoredExceptions.size(), is(2));
-        assertTrue(ignoredExceptions.contains(EtcdException.class));
-        assertTrue(ignoredExceptions.contains(java.util.concurrent.ExecutionException.class));
+        assertTrue(new EtcdIgnoredExceptionProvider().getIgnoredExceptions().isEmpty());
     }
 }
