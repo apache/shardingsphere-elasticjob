@@ -25,7 +25,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class ShardingOperateAPIImplTest {
@@ -42,6 +47,7 @@ class ShardingOperateAPIImplTest {
     
     @Test
     void assertDisableSharding() {
+        when(regCenter.getDirectly("/test_job/config")).thenReturn("jobName: test_job\nshardingTotalCount: 3\n");
         shardingOperateAPI.disable("test_job", "0");
         verify(regCenter).persist("/test_job/sharding/0/disabled", "");
     }
@@ -50,5 +56,36 @@ class ShardingOperateAPIImplTest {
     void assertEnableSharding() {
         shardingOperateAPI.enable("test_job", "0");
         verify(regCenter).remove("/test_job/sharding/0/disabled");
+    }
+    
+    @Test
+    void assertDisableUnknownShardingItem() {
+        when(regCenter.getDirectly("/test_job/config")).thenReturn("jobName: test_job\nshardingTotalCount: 3\n");
+        for (String each : new String[]{"abc", "3", "-1", "01", "+1", "", null, "0/instance"}) {
+            assertThrows(IllegalArgumentException.class, () -> shardingOperateAPI.disable("test_job", each));
+        }
+        verify(regCenter, never()).persist(anyString(), anyString());
+    }
+    
+    @Test
+    void assertDisableShardingOfJobWithoutConfiguration() {
+        assertThrows(IllegalArgumentException.class, () -> shardingOperateAPI.disable("test_job", "0"));
+        verify(regCenter, never()).persist(anyString(), anyString());
+    }
+    
+    @Test
+    void assertEnableItemWhichIsNotNumber() {
+        when(regCenter.isExisted("/test_job/sharding/abc")).thenReturn(true);
+        shardingOperateAPI.enable("test_job", "abc");
+        verify(regCenter).remove("/test_job/sharding/abc/disabled");
+        verify(regCenter).remove("/test_job/sharding/abc");
+    }
+    
+    @Test
+    void assertEnableEmptyShardingItem() {
+        assertThrows(IllegalArgumentException.class, () -> shardingOperateAPI.enable("test_job", ""));
+        assertThrows(IllegalArgumentException.class, () -> shardingOperateAPI.enable("test_job", " "));
+        assertThrows(IllegalArgumentException.class, () -> shardingOperateAPI.enable("test_job", "../config"));
+        verifyNoInteractions(regCenter);
     }
 }

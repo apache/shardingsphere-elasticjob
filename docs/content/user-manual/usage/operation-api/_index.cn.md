@@ -126,6 +126,8 @@ ElasticJob 提供了 Java API，可以通过直接对注册中心进行操作的
   * jobName — 作业名称
   * item — 作业分片项
 
+`item` 必须是 `0` 到 `shardingTotalCount - 1` 之间的数字，且作业配置已存在，否则抛出 `IllegalArgumentException`。
+
 ### 启用作业分片
 
 方法签名：`void enable(String jobName, String item)`
@@ -133,6 +135,8 @@ ElasticJob 提供了 Java API，可以通过直接对注册中心进行操作的
 * **Parameters:**
   * jobName — 作业名称
   * item — 作业分片项
+
+早期版本会接受非数字的 `item`，这会使开启了 `failover` 的作业停止执行。对该 `item` 调用启用方法即可将其删除。
 
 ## 作业统计 API
 
