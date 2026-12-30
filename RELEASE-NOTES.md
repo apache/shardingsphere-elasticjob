@@ -89,6 +89,7 @@
 1. Registry Center: Fixes the issue that the etcd registry center does not report the root path as existed - [#2538](https://github.com/apache/shardingsphere-elasticjob/issues/2538)
 1. Tracing: Fixes the issue that the RDB tracing stores nothing when the data source has auto-commit turned off - [#2873](https://github.com/apache/shardingsphere-elasticjob/pull/2873)
 1. Tracing: Fixes the issue that the start and the completion event of a job execution are written in the wrong order - [#2588](https://github.com/apache/shardingsphere-elasticjob/pull/2588)
+1. Kernel: Fixes the issue that a job without a schedule loses a trigger which arrives right after its previous execution ended - [#2902](https://github.com/apache/shardingsphere-elasticjob/pull/2902)
 1. Registry Center: Fixes the issue that the etcd registry center does not revoke the lease created by leader execution - [#2538](https://github.com/apache/shardingsphere-elasticjob/issues/2538)
 1. Kernel: Fixes the issue that the `ROUND_ROBIN` and `SINGLE_SHARDING_BALANCE` sharding strategies fail for job names with some hash codes - [#2874](https://github.com/apache/shardingsphere-elasticjob/pull/2874)
 1. Kernel: Fixes the issue that a burst of manual triggers makes the scheduler thread loop on misfires - [#2589](https://github.com/apache/shardingsphere-elasticjob/pull/2589)
