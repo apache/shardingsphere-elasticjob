@@ -65,6 +65,15 @@ class JobConfigurationAPIImplTest {
     }
     
     @Test
+    void assertUpdateJobConfigurationWithSlashInNewJobName() {
+        JobConfigurationPOJO jobConfig = new JobConfigurationPOJO();
+        jobConfig.setJobName("test/job");
+        jobConfig.setShardingTotalCount(3);
+        assertThrows(IllegalArgumentException.class, () -> jobConfigAPI.updateJobConfiguration(jobConfig));
+        verify(regCenter, never()).update(anyString(), anyString());
+    }
+    
+    @Test
     void assertGetJobConfigNull() {
         when(regCenter.getDirectly("/test_job/config")).thenReturn(null);
         JobConfigurationPOJO actual = jobConfigAPI.getJobConfiguration("test_job");

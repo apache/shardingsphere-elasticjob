@@ -157,4 +157,28 @@ class ConfigurationServiceTest {
             }
         });
     }
+    
+    @Test
+    void assertSetUpJobConfigurationWithSlashInNewJobName() {
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("test/job", 3).cron("0/1 * * * * ?").build();
+        assertThrows(IllegalArgumentException.class, () -> configService.setUpJobConfiguration(ElasticJob.class.getName(), jobConfig));
+        verify(jobNodeStorage, never()).replaceJobNode(anyString(), any());
+        verify(jobNodeStorage, never()).replaceJobRootNode(anyString());
+    }
+    
+    @Test
+    void assertCheckNamesWithSlashOfJobsWhichAreNotStored() {
+        CoordinatorRegistryCenter regCenter = mock(CoordinatorRegistryCenter.class);
+        assertThrows(IllegalArgumentException.class, () -> ConfigurationService.checkNamesWithSlash(regCenter, JobConfiguration.newBuilder("test/job", 3).build()));
+        assertThrows(IllegalArgumentException.class, () -> ConfigurationService.checkNamesWithSlash(regCenter, JobConfiguration.newBuilder("test_job", 3).dependsOn("upstream/job").build()));
+    }
+    
+    // Earlier versions accepted such a name, so a job which is stored under it keeps working.
+    @Test
+    void assertCheckNamesWithSlashOfStoredJobs() {
+        CoordinatorRegistryCenter regCenter = mock(CoordinatorRegistryCenter.class);
+        when(regCenter.isExisted("/test/job/config")).thenReturn(true);
+        when(regCenter.isExisted("/upstream/job/config")).thenReturn(true);
+        ConfigurationService.checkNamesWithSlash(regCenter, JobConfiguration.newBuilder("test/job", 3).dependsOn("upstream/job").build());
+    }
 }

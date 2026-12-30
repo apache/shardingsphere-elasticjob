@@ -17,11 +17,13 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.config;
 
+import com.google.common.base.Preconditions;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErrorHandlerFactory;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionEnvironmentException;
+import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.kernel.infra.time.TimeService;
@@ -29,6 +31,7 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
 
 import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * Configuration service.
@@ -95,6 +98,7 @@ public final class ConfigurationService {
     public JobConfiguration setUpJobConfiguration(final String jobClassName, final JobConfiguration jobConfig) {
         checkConflictJob(jobClassName, jobConfig);
         if (!jobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT) || jobConfig.isOverwrite()) {
+            checkNamesWithSlash(regCenter, jobConfig);
             // Reject invalid job error handler types before they are stored, as every instance reads the stored job configuration.
             JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());
             JobScheduleValidator.validate(jobConfig);
@@ -115,6 +119,23 @@ public final class ConfigurationService {
             return jobConfig;
         }
         return load(false);
+    }
+    
+    /**
+     * Reject a job name, or the name of an upstream job, which contains a slash, unless a job is stored under it already.
+     *
+     * <p>
+     * The data of a job is stored under a node which has its name, so such a name puts the job inside the node of another one.
+     * Earlier versions have accepted such names, so a job which is stored under one of them keeps it.
+     * </p>
+     *
+     * @param regCenter registry center
+     * @param jobConfig job configuration
+     * @throws IllegalArgumentException if no job is stored under a name which contains a slash
+     */
+    public static void checkNamesWithSlash(final CoordinatorRegistryCenter regCenter, final JobConfiguration jobConfig) {
+        Stream.concat(Stream.of(jobConfig.getJobName()), jobConfig.getDependsOn().stream()).filter(each -> each.indexOf('/') >= 0)
+                .forEach(each -> Preconditions.checkArgument(regCenter.isExisted(new JobNodePath(each).getConfigNodePath()), "Job name can not contain '/', but was '%s'.", each));
     }
     
     // The configuration which was stored before is restored, or the one which was written is removed with the root node it has created.

@@ -23,6 +23,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErrorHandlerFactory;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobScheduleValidator;
 import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
@@ -78,6 +79,7 @@ public final class JobConfigurationAPIImpl implements JobConfigurationAPI {
         // Building the job configuration checks cron against fixedRateMillis and the names of upstream jobs, then validation checks the cycles among the jobs
         // and the sharding total counts in item mode against the stored upstream jobs.
         DependencyService.validate(regCenter, jobConfig.toJobConfiguration());
+        ConfigurationService.checkNamesWithSlash(regCenter, jobConfig.toJobConfiguration());
         JobConfigurationPOJO previous = getReadableJobConfiguration(jobConfig.getJobName());
         JobNodePath jobNodePath = new JobNodePath(jobConfig.getJobName());
         String previousYamlContent = regCenter.getDirectly(jobNodePath.getConfigNodePath());
