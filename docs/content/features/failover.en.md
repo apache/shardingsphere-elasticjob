@@ -55,6 +55,8 @@ So the idempotence of the job itself is a prerequisite to ensure the correctness
 
 ## Graceful shutdown
 
+If a job is shut down while ZooKeeper is unreachable and the connection is restored within the session, the removal of its ephemeral nodes is made then, so that the other job instances take over.
+
 When a job instance shuts down gracefully while it is still executing sharding items, the other job instances do not take those items over for as long as the job instance is alive.
 The resharding, which waits for running sharding items as it does for any other job instance (see `maxWaitMillis` in the [configuration](/en/user-manual/configuration/)), assigns them again once they have returned, or once the wait is over.
 If a job instance is assigned a sharding item which is still running, it skips its execution of the job as a whole, not only that sharding item, as it does for any running sharding item when `monitorExecution` is enabled.

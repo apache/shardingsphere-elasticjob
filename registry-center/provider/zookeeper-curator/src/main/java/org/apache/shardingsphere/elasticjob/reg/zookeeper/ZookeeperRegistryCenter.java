@@ -113,6 +113,9 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
      */
     private final Map<String, List<ConnectionStateListener>> connStateListeners = new ConcurrentHashMap<>();
     
+    // The removals which have failed as the connection is lost, with the value which the node is expected to hold, or empty for any value.
+    private final Map<String, Optional<String>> failedRemovals = new ConcurrentHashMap<>();
+    
     private final ScheduledExecutorService sessionLossReporter = Executors.newSingleThreadScheduledExecutor(
             new ThreadFactoryBuilder().setDaemon(true).setNameFormat("elasticjob-zookeeper-session-loss-%d").build());
     
@@ -159,6 +162,12 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
                     });
         }
         client = builder.build();
+        // Added first, so that the failed removals are made before the listeners of the jobs write their nodes again.
+        client.getConnectionStateListenable().addListener((curatorFramework, newState) -> {
+            if (ConnectionState.RECONNECTED == newState) {
+                retryFailedRemovals();
+            }
+        });
         client.start();
         try {
             // The retries may add up to nothing, so init waits for at least the connection timeout.
@@ -366,6 +375,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
      */
     @Override
     public void persistEphemeral(final String key, final String value) {
+        failedRemovals.remove(key);
         try {
             byte[] data = value.getBytes(StandardCharsets.UTF_8);
             for (int i = 0; i < MAX_WRITE_ATTEMPTS; i++) {
@@ -475,6 +485,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         if (isClientClosed()) {
             return false;
         }
+        failedRemovals.remove(key);
         try {
             Stat stat = new Stat();
             byte[] current = readData(key, stat);
@@ -527,7 +538,34 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
             if (isClientClosed()) {
                 return;
             }
+            retryOnReconnection(key, null, ex);
             RegExceptionHandler.handleException(ex);
+        }
+    }
+    
+    // An ephemeral node whose removal is lost with the connection would stay as long as the session, which the application may keep using, so the removal is made again.
+    private void retryOnReconnection(final String key, final String expectedValue, final Exception cause) {
+        if (cause instanceof KeeperException.ConnectionLossException || cause instanceof KeeperException.OperationTimeoutException) {
+            failedRemovals.put(key, Optional.ofNullable(expectedValue));
+        }
+    }
+    
+    // Only the ephemeral nodes of the current session are removed, so a node which another instance has created meanwhile is kept.
+    private void retryFailedRemovals() {
+        for (Entry<String, Optional<String>> each : failedRemovals.entrySet()) {
+            try {
+                Stat stat = new Stat();
+                byte[] data = readData(each.getKey(), stat);
+                if (null != data && client.getZookeeperClient().getZooKeeper().getSessionId() == stat.getEphemeralOwner()
+                        && each.getValue().map(value -> value.equals(new String(data, StandardCharsets.UTF_8))).orElse(true)) {
+                    deleteWithoutResending(each.getKey(), stat.getVersion());
+                }
+                failedRemovals.remove(each.getKey(), each.getValue());
+                // CHECKSTYLE:OFF
+            } catch (final Exception ex) {
+                // CHECKSTYLE:ON
+                log.debug("Elastic job: failed to remove `{}`, try again after the next reconnection.", each.getKey(), ex);
+            }
         }
     }
     
@@ -567,6 +605,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
             if (isClientClosed()) {
                 return false;
             }
+            retryOnReconnection(key, expectedValue, ex);
             RegExceptionHandler.handleException(ex);
             return false;
         }

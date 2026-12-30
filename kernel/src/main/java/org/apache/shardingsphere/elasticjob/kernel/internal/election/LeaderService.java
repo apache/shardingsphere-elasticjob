@@ -118,7 +118,8 @@ public final class LeaderService {
      * Remove leader and trigger leader election.
      */
     public void removeLeader() {
-        jobNodeStorage.removeJobNodeIfExisted(LeaderNode.INSTANCE);
+        // Not looked for first, as a registry center which is unreachable may tell that the node does not exist, and then would not remember to remove it.
+        jobNodeStorage.removeJobNode(LeaderNode.INSTANCE);
     }
     
     /**

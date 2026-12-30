@@ -140,8 +140,6 @@ class JobShutdownHookPluginTest {
         String jobName = "test_job_shutdown_hook_plugin_remove";
         registerJob(jobName);
         when(regCenter.get(getLeaderPath(jobName))).thenReturn("127.0.0.1@-@0");
-        when(regCenter.isExisted(getLeaderPath(jobName))).thenReturn(true);
-        when(regCenter.isExisted(getInstancePath(jobName))).thenReturn(true);
         when(scheduler.getContext()).thenReturn(createContext(jobName, () -> true, true));
         createPlugin().shutdown();
         InOrder inOrder = inOrder(regCenter);
@@ -154,7 +152,6 @@ class JobShutdownHookPluginTest {
         String jobName = "test_job_shutdown_hook_plugin_not_leader";
         registerJob(jobName);
         when(regCenter.get(getLeaderPath(jobName))).thenReturn("127.0.0.1@-@1");
-        when(regCenter.isExisted(getInstancePath(jobName))).thenReturn(true);
         when(scheduler.getContext()).thenReturn(createContext(jobName, () -> true, true));
         createPlugin().shutdown();
         verify(regCenter).remove(getInstancePath(jobName));
@@ -188,7 +185,6 @@ class JobShutdownHookPluginTest {
         String jobName = "test_job_shutdown_hook_plugin_replaced_while_leader_removal";
         registerJob(jobName);
         when(regCenter.get(getLeaderPath(jobName))).thenReturn("127.0.0.1@-@0");
-        when(regCenter.isExisted(getLeaderPath(jobName))).thenReturn(true);
         when(scheduler.getContext()).thenReturn(createContext(jobName, isCurrentForFirstChecks(3), true));
         createPlugin().shutdown();
         verify(regCenter).remove(getLeaderPath(jobName));
@@ -227,8 +223,6 @@ class JobShutdownHookPluginTest {
         String jobName = "test_job_shutdown_hook_plugin_leader_removal_failure";
         registerJob(jobName);
         when(regCenter.get(getLeaderPath(jobName))).thenReturn("127.0.0.1@-@0");
-        when(regCenter.isExisted(getLeaderPath(jobName))).thenReturn(true);
-        when(regCenter.isExisted(getInstancePath(jobName))).thenReturn(true);
         doThrow(new IllegalStateException("Registry center is unavailable.")).when(regCenter).remove(getLeaderPath(jobName));
         when(scheduler.getContext()).thenReturn(createContext(jobName, () -> true, true));
         JobShutdownHookPlugin plugin = createPlugin();
@@ -242,7 +236,6 @@ class JobShutdownHookPluginTest {
         String jobName = "test_job_shutdown_hook_plugin_leader_check_failure";
         registerJob(jobName);
         when(regCenter.get(getLeaderPath(jobName))).thenThrow(new RegException(new IllegalStateException("Registry center is unavailable.")));
-        when(regCenter.isExisted(getInstancePath(jobName))).thenReturn(true);
         when(scheduler.getContext()).thenReturn(createContext(jobName, () -> true, true));
         JobShutdownHookPlugin plugin = createPlugin();
         assertDoesNotThrow(plugin::shutdown);
@@ -255,8 +248,6 @@ class JobShutdownHookPluginTest {
         String jobName = "test_job_shutdown_hook_plugin_instance_removal_failure";
         registerJob(jobName);
         when(regCenter.get(getLeaderPath(jobName))).thenReturn("127.0.0.1@-@0");
-        when(regCenter.isExisted(getLeaderPath(jobName))).thenReturn(true);
-        when(regCenter.isExisted(getInstancePath(jobName))).thenReturn(true);
         doThrow(new IllegalStateException("Registry center is unavailable.")).when(regCenter).remove(getInstancePath(jobName));
         when(scheduler.getContext()).thenReturn(createContext(jobName, () -> true, true));
         JobShutdownHookPlugin plugin = createPlugin();
@@ -272,7 +263,6 @@ class JobShutdownHookPluginTest {
         CoordinatorRegistryCenter registeredRegCenter = mock(CoordinatorRegistryCenter.class);
         JobRegistry.getInstance().registerRegistryCenter(jobName, registeredRegCenter);
         when(registeredRegCenter.get(getLeaderPath(jobName))).thenReturn("127.0.0.1@-@1");
-        when(registeredRegCenter.isExisted(getInstancePath(jobName))).thenReturn(true);
         when(scheduler.getContext()).thenReturn(createContext(jobName, () -> true, false));
         createPlugin().shutdown();
         verify(registeredRegCenter).remove(getInstancePath(jobName));
@@ -285,7 +275,6 @@ class JobShutdownHookPluginTest {
         CoordinatorRegistryCenter registeredRegCenter = mock(CoordinatorRegistryCenter.class);
         JobRegistry.getInstance().registerRegistryCenter(jobName, registeredRegCenter);
         when(registeredRegCenter.get(getLeaderPath(jobName))).thenReturn("127.0.0.1@-@1");
-        when(registeredRegCenter.isExisted(getInstancePath(jobName))).thenReturn(true);
         SchedulerContext context = createContext(jobName, () -> true, true);
         // The context is read for the name of the job, for the ownership, and then for the registry center, which fails, and then again for the executor and for the ownership.
         when(scheduler.getContext()).thenReturn(context, context).thenThrow(new SchedulerException("The scheduler context is not available.")).thenReturn(context);
@@ -341,7 +330,6 @@ class JobShutdownHookPluginTest {
         String jobName = "test_job_shutdown_hook_plugin_jvm_shutting_down";
         registerJob(jobName);
         when(regCenter.get(getLeaderPath(jobName))).thenReturn("127.0.0.1@-@1");
-        when(regCenter.isExisted(getInstancePath(jobName))).thenReturn(true);
         when(scheduler.getContext()).thenReturn(createContext(jobName, () -> true, true));
         Runtime runtime = mock(Runtime.class);
         doThrow(new IllegalStateException("Shutdown in progress")).when(runtime).removeShutdownHook(any(Thread.class));
@@ -468,7 +456,6 @@ class JobShutdownHookPluginTest {
         JobRegistry.getInstance().registerRegistryCenter(JOB_NAME, regCenter);
         if (withJobInstance) {
             JobRegistry.getInstance().addJobInstance(JOB_NAME, new JobInstance("127.0.0.1@-@0", null, "127.0.0.1"));
-            when(regCenter.isExisted(INSTANCE_PATH)).thenReturn(true);
             lenient().when(regCenter.isExisted("/" + JOB_NAME)).thenReturn(true);
         }
     }
