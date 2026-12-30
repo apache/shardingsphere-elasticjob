@@ -151,20 +151,20 @@ public final class EmailJobErrorHandler implements JobErrorHandler {
         mailBody.setContent(content, "text/html; charset=utf-8");
         multipart.addBodyPart(mailBody);
         result.setContent(multipart);
-        if (StringUtils.isNotBlank(to)) {
-            String[] tos = to.split(",");
-            for (String each : tos) {
-                result.addRecipient(Message.RecipientType.TO, new InternetAddress(each));
-            }
-        }
-        if (!Strings.isNullOrEmpty(cc)) {
-            result.addRecipient(Message.RecipientType.CC, new InternetAddress(cc));
-        }
-        if (!Strings.isNullOrEmpty(bcc)) {
-            result.addRecipient(Message.RecipientType.BCC, new InternetAddress(bcc));
-        }
+        addRecipients(result, Message.RecipientType.TO, to);
+        addRecipients(result, Message.RecipientType.CC, cc);
+        addRecipients(result, Message.RecipientType.BCC, bcc);
         result.saveChanges();
         return result;
+    }
+    
+    private void addRecipients(final MimeMessage message, final Message.RecipientType recipientType, final String addresses) throws MessagingException {
+        if (StringUtils.isBlank(addresses)) {
+            return;
+        }
+        for (InternetAddress each : InternetAddress.parse(addresses)) {
+            message.addRecipient(recipientType, each);
+        }
     }
     
     private void sendMessage(final Message message) throws MessagingException {
