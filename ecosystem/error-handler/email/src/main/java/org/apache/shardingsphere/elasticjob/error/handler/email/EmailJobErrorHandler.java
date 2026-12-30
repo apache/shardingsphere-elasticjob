@@ -148,7 +148,7 @@ public final class EmailJobErrorHandler implements JobErrorHandler {
         result.setSentDate(new Date());
         Multipart multipart = new MimeMultipart();
         BodyPart mailBody = new MimeBodyPart();
-        mailBody.setContent(content, "text/html; charset=utf-8");
+        mailBody.setContent(content, "text/plain; charset=utf-8");
         multipart.addBodyPart(mailBody);
         result.setContent(multipart);
         addRecipients(result, Message.RecipientType.TO, to);
