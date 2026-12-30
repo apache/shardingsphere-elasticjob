@@ -83,6 +83,7 @@
 1. Kernel: Fixes the issue that a job whose sharding item leaves its thread interrupted keeps its `running` node and is never executed again - [#2590](https://github.com/apache/shardingsphere-elasticjob/pull/2590)
 1. Kernel: Fixes the issue that `SnapshotService` stops serving after a dump request fails - [#2871](https://github.com/apache/shardingsphere-elasticjob/pull/2871)
 1. Registry Center: Fixes the issue that the etcd registry center returns incorrect child keys under a nested path - [#2538](https://github.com/apache/shardingsphere-elasticjob/issues/2538)
+1. Kernel: Fixes the issue that a job paused by `ScheduleJobBootstrap#pause()` is resumed when the registry center reconnects - [#2899](https://github.com/apache/shardingsphere-elasticjob/pull/2899)
 1. Kernel: Fixes the issue that the distributed once listener never calls its once methods, and failover never happens, on the etcd, Nacos and in-memory registry centers - [#2622](https://github.com/apache/shardingsphere-elasticjob/pull/2622)
 1. RESTful: Fixes the issue that the buffers of requests which are answered with an error are not released - [#2872](https://github.com/apache/shardingsphere-elasticjob/pull/2872)
 1. Kernel: Fixes the issue that a job instance shuts itself down when its instance node is removed by an expired session, the removal is confirmed before the job is shut down - [#2587](https://github.com/apache/shardingsphere-elasticjob/pull/2587)
