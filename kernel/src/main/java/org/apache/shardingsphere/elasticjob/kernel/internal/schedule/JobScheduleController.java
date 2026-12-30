@@ -426,11 +426,8 @@ public final class JobScheduleController {
                 return;
             }
             // A manual trigger never takes the identity of the schedule trigger, so that it is neither mistaken for the schedule nor replaced by it.
-            if (!scheduler.checkExists(jobDetail.getKey())) {
-                scheduler.scheduleJob(jobDetail, createManualTrigger());
-            } else {
-                scheduler.scheduleJob(createManualTrigger());
-            }
+            // Quartz removes the job, which has no schedule, as soon as its previous execution completes, so add the job and the trigger in one step.
+            scheduler.scheduleJob(jobDetail, Collections.singleton(createManualTrigger()), true);
             if (!scheduler.isStarted()) {
                 scheduler.start();
             }
