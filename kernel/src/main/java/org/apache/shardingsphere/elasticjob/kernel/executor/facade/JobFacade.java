@@ -68,6 +68,18 @@ public interface JobFacade {
     void failoverIfNoneClaimed();
     
     /**
+     * Remove the running node of a sharding item if it names the job instance, which executes no sharding item of the job, such as one whose removal has failed, or one
+     * of a scheduler of the job which has been shut down before in this JVM. Such a node would keep the sharding item from being executed.
+     *
+     * @param item sharding item
+     * @param jobInstanceId job instance which executes no sharding item of the job
+     * @return whether a running node which names the job instance has been found
+     */
+    default boolean removeLeftRunningNode(int item, String jobInstanceId) {
+        return false;
+    }
+    
+    /**
      * Register job begin.
      *
      * @param shardingContexts sharding contexts

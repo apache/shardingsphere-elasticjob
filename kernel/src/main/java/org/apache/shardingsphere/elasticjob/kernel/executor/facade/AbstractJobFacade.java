@@ -158,6 +158,15 @@ abstract class AbstractJobFacade implements JobFacade {
         }
     }
     
+    @Override
+    public boolean removeLeftRunningNode(final int item, final String jobInstanceId) {
+        if (!executionService.isRunningOwnedBy(item, jobInstanceId)) {
+            return false;
+        }
+        executionService.releaseRunningNodeIfOwned(item, jobInstanceId);
+        return true;
+    }
+    
     /**
      * Register job begin.
      *

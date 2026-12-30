@@ -102,6 +102,13 @@ public final class ElasticJobExecutor {
     // number has changed since it was retired. The executors of a job hold its counter, so it is kept as long as one of them is.
     private static final LoadingCache<String, AtomicLong> JOB_STOPS = CacheBuilder.newBuilder().weakValues().build(CacheLoader.from(key -> new AtomicLong()));
     
+    // The sharding items which executors in this JVM have written running nodes for, by job name, so that only their nodes are looked at to find the ones which are
+    // left behind.
+    private static final Map<String, Set<Integer>> ITEMS_WITH_WRITTEN_RUNNING_NODES = new ConcurrentHashMap<>();
+    
+    // Held while the running nodes which are left behind are removed, so that no other execution of the job begins meanwhile and writes a node which is then removed.
+    private static final LoadingCache<String, Object> LEFT_RUNNING_NODE_LOCKS = CacheBuilder.newBuilder().weakValues().build(CacheLoader.from(key -> new Object()));
+    
     private final ElasticJob elasticJob;
     
     private final JobFacade jobFacade;
@@ -150,6 +157,8 @@ public final class ElasticJobExecutor {
     
     private final AtomicLong jobStops;
     
+    private final Object leftRunningNodeLock;
+    
     private volatile Object registryCenter;
     
     private volatile Runnable retiredIdleHandler = () -> {
@@ -176,6 +185,7 @@ public final class ElasticJobExecutor {
         JobConfiguration loadedJobConfig = jobFacade.loadJobConfiguration(true);
         executorJobName = loadedJobConfig.getJobName();
         jobStops = JOB_STOPS.getUnchecked(executorJobName);
+        leftRunningNodeLock = LEFT_RUNNING_NODE_LOCKS.getUnchecked(executorJobName);
         executorServiceReloader = new ExecutorServiceReloader(loadedJobConfig);
         try {
             jobErrorHandlerReloader = new JobErrorHandlerReloader(loadedJobConfig);
@@ -221,6 +231,8 @@ public final class ElasticJobExecutor {
         JobInstance localJobInstance = JobRegistry.getInstance().getJobInstance(jobConfig.getJobName());
         String localServerIp = null == localJobInstance ? null : localJobInstance.getServerIp();
         String localJobInstanceId = null == localJobInstance ? null : localJobInstance.getJobInstanceId();
+        // Before the sharding contexts are read, as the sharding waits for the sharding items which seem to be running.
+        removeLeftRunningNodes(jobConfig, localJobInstanceId);
         ShardingContexts shardingContexts = jobFacade.getShardingContexts();
         if (jobConfig.isDependent() && shardingContexts.getShardingItemParameters().isEmpty()) {
             // A dependent job without a ready sharding item has nothing to run, so it is not started, and its listeners are not called. Its failover is still
@@ -314,22 +326,48 @@ public final class ElasticJobExecutor {
         }
     }
     
+    // While no other execution of the job is in progress in this JVM, and no thread of it still runs a sharding item, a running node which names this job instance is
+    // left behind.
+    private void removeLeftRunningNodes(final JobConfiguration jobConfig, final String jobInstanceId) {
+        Set<Integer> items = ITEMS_WITH_WRITTEN_RUNNING_NODES.get(executorJobName);
+        if (null == items || null == jobInstanceId || !jobConfig.isMonitorExecution()) {
+            return;
+        }
+        synchronized (leftRunningNodeLock) {
+            synchronized (RUNNING_LOCK) {
+                if (1 != EXECUTIONS_IN_PROGRESS.getOrDefault(executorJobName, 0) || isProcessingItems(Collections.emptySet()) || hasKeptExecution(executorJobName)) {
+                    return;
+                }
+            }
+            try {
+                // An item stays until no node of this job instance is found, as a removal may not take effect.
+                items.removeIf(each -> !jobFacade.removeLeftRunningNode(each, jobInstanceId));
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                log.warn("Failed to remove the running nodes which are left behind of job '{}', they are removed before a later execution.", jobConfig.getJobName(), ex);
+            }
+        }
+    }
+    
     // The job is running while an execution is in progress, and while a sharding item which an execution kept is still executing. The executions in
     // progress and the running flag are changed under RUNNING_LOCK, so that a sharding item which returns does not reset the flag of an execution which has begun
     // meanwhile.
     // Returns whether the execution has begun. The one of a retired executor does not begin once the job has been shut down, or has listed its processing items.
     private boolean beginExecution() {
-        synchronized (resourceLock) {
-            synchronized (RUNNING_LOCK) {
-                if (retired && (terminated || jobStopsWhenRetired != jobStops.get())) {
-                    return false;
+        synchronized (leftRunningNodeLock) {
+            synchronized (resourceLock) {
+                synchronized (RUNNING_LOCK) {
+                    if (retired && (terminated || jobStopsWhenRetired != jobStops.get())) {
+                        return false;
+                    }
+                    EXECUTIONS_IN_PROGRESS.merge(executorJobName, 1, Integer::sum);
+                    ownExecutions++;
+                    executionThreads.add(Thread.currentThread());
+                    register();
                 }
-                EXECUTIONS_IN_PROGRESS.merge(executorJobName, 1, Integer::sum);
-                ownExecutions++;
-                executionThreads.add(Thread.currentThread());
-                register();
+                return true;
             }
-            return true;
         }
     }
     
@@ -588,6 +626,7 @@ public final class ElasticJobExecutor {
         for (int each : shardingContexts.getShardingItemParameters().keySet()) {
             try {
                 if (jobFacade.isItemAssignedTo(each, jobInstanceId)) {
+                    rememberRunningNode(each);
                     jobFacade.registerRunningNode(each, jobInstanceId);
                 }
                 // CHECKSTYLE:OFF
@@ -1004,6 +1043,7 @@ public final class ElasticJobExecutor {
     // The running node of the sharding item is written by the job instance which the execution belongs to. When the write fails, the node may have been written, so it is
     // released, and the failure is recorded as the error of the sharding item, so that it is reported instead of the sharding item being reported as not finished.
     private boolean registerRunningNode(final ShardingItemExecution execution, final Map<Integer, String> itemErrorMessages) {
+        rememberRunningNode(execution.getItem());
         try {
             return jobFacade.registerRunningNode(execution.getItem(), execution.getJobInstanceId());
             // CHECKSTYLE:OFF
@@ -1013,6 +1053,11 @@ public final class ElasticJobExecutor {
             itemErrorMessages.putIfAbsent(execution.getItem(), ExceptionUtils.transform(ex));
             throw ex;
         }
+    }
+    
+    // Called before the node is written, as a write which fails may have written it.
+    private void rememberRunningNode(final int item) {
+        ITEMS_WITH_WRITTEN_RUNNING_NODES.computeIfAbsent(executorJobName, key -> ConcurrentHashMap.newKeySet()).add(item);
     }
     
     // Whether the registry center connection was available when the execution began, and has not changed since.
