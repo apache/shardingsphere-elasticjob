@@ -237,6 +237,17 @@ class JobScheduleControllerTest {
     }
     
     @Test
+    void assertResumeJobKeepsPauseOnRequest() throws SchedulerException {
+        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
+        jobScheduleController.pauseJobOnRequest();
+        jobScheduleController.pauseJob();
+        jobScheduleController.resumeJob();
+        verify(scheduler, never()).resumeAll();
+        jobScheduleController.resumeJobOnRequest();
+        verify(scheduler).resumeAll();
+    }
+    
+    @Test
     void assertTriggerJobFailure() {
         assertThrows(JobSystemException.class, () -> {
             JobKey jobKey = new JobKey("test_job");

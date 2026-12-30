@@ -105,17 +105,17 @@ public final class ScheduleJobBootstrap implements JobBootstrap {
     }
     
     /**
-     * Pause job.
+     * Pause job. The job stays paused until {@link #resume()} is called, also when the connection to the registry center is lost and restored in the meantime.
      */
     public void pause() {
-        jobScheduler.getJobScheduleController().pauseJob();
+        jobScheduler.getJobScheduleController().pauseJobOnRequest();
     }
     
     /**
      * Resume job.
      */
     public void resume() {
-        jobScheduler.getJobScheduleController().resumeJob();
+        jobScheduler.getJobScheduleController().resumeJobOnRequest();
     }
     
     @Override
