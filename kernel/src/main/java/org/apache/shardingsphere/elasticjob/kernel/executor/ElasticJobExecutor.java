@@ -529,7 +529,7 @@ public final class ElasticJobExecutor {
                     releaseRunningNode(each);
                     handBackFencedFailover(each, shardingContexts, jobInstanceId);
                 } else if (ShardingItemExecution.Outcome.NOT_RUN == outcome) {
-                    releaseRunningNodeOfNotStartedItem(jobConfig, each);
+                    releaseRunningNodeOfNotStartedItem(jobConfig, each, shardingContexts);
                 }
                 itemErrorMessages.putIfAbsent(each.getItem(), getUnfinishedMessage(shardingContexts, each, fenced));
             }
@@ -613,11 +613,16 @@ public final class ElasticJobExecutor {
     // the failover nodes which are left from before failover was disabled. With failover the node is kept, so that the failover of another instance takes the item
     // over once this job instance has left, and nothing is removed for it, not even its failover nodes: the failover node of an item which this job instance took
     // over by failover is what lets another instance take the item over once this job instance has left. When the job is shut down, the node is kept only while the
-    // item is still assigned to the job instance which had it, see isKeptOnShutdown.
-    private void releaseRunningNodeOfNotStartedItem(final JobConfiguration jobConfig, final ShardingItemExecution execution) {
+    // item is still assigned to the job instance which had it, see isKeptOnShutdown. A sharding item which this job instance has claimed for failover is handed back
+    // to the failover items when the job is shut down, as no other job instance may be online to see this one leave.
+    private void releaseRunningNodeOfNotStartedItem(final JobConfiguration jobConfig, final ShardingItemExecution execution, final ShardingContexts shardingContexts) {
         if (!jobConfig.isFailover()) {
             releaseRunningNode(execution);
             completeFailoverOfItem(execution);
+        } else if (isShuttingDown() && ExecutionType.FAILOVER == TaskContext.from(shardingContexts.getTaskId()).getType()) {
+            // The item is flagged before its running node is released, as the other job instances claim the flagged items when a running node is removed.
+            handBackFencedFailover(execution, shardingContexts, execution.getJobInstanceId());
+            releaseRunningNode(execution);
         } else if (jobConfig.isMonitorExecution() && isShuttingDown() && !isKeptOnShutdown(execution)) {
             releaseRunningNode(execution);
         }

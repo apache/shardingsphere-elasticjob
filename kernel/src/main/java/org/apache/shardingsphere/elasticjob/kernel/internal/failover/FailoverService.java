@@ -127,6 +127,24 @@ public final class FailoverService {
         jobNodeStorage.createJobNodeIfNeeded(FailoverNode.getItemsNode(item));
     }
     
+    /**
+     * Hand the sharding items which a job instance has claimed for failover, and is not executing, back to the failover items, as the job instance is shut down and
+     * does not run them. Nothing is done if failover is disabled.
+     *
+     * @param jobInstanceId job instance which is shut down
+     * @param executingItems sharding items which the job instance is still executing
+     */
+    public void handBackClaimedFailoverItems(final String jobInstanceId, final Collection<Integer> executingItems) {
+        if (!isFailoverEnabled()) {
+            return;
+        }
+        for (int each : getFailoverItems(jobInstanceId)) {
+            if (!executingItems.contains(each)) {
+                rearmFailoverItemIfOwned(each, jobInstanceId);
+            }
+        }
+    }
+    
     private boolean isFailoverAssigned(final Integer item) {
         return jobNodeStorage.isJobNodeExisted(FailoverNode.getExecutionFailoverNode(item));
     }
