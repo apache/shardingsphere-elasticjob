@@ -30,7 +30,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * TCP proxy in front of etcd, which drops the client connections on demand, so that one registry center cannot reach etcd while others still can.
+ * TCP proxy in front of etcd, which drops or stalls the client connections on demand, so that one registry center cannot reach etcd while others still can.
  */
 final class EtcdTcpProxy implements Closeable {
     
@@ -45,6 +45,8 @@ final class EtcdTcpProxy implements Closeable {
     private final ExecutorService pipes = Executors.newCachedThreadPool();
     
     private volatile boolean accepting = true;
+    
+    private volatile boolean stalled;
     
     EtcdTcpProxy(final int targetPort) throws IOException {
         this.targetPort = targetPort;
@@ -71,6 +73,13 @@ final class EtcdTcpProxy implements Closeable {
     
     void allowConnections() {
         accepting = true;
+    }
+    
+    /**
+     * Keep the connections open but forward nothing any more, so that the requests through the proxy stay unanswered.
+     */
+    void stallConnections() {
+        stalled = true;
     }
     
     private void acceptConnections() {
@@ -102,8 +111,10 @@ final class EtcdTcpProxy implements Closeable {
             byte[] buffer = new byte[8192];
             int length = input.read(buffer);
             while (-1 != length) {
-                output.write(buffer, 0, length);
-                output.flush();
+                if (!stalled) {
+                    output.write(buffer, 0, length);
+                    output.flush();
+                }
                 length = input.read(buffer);
             }
         } catch (final IOException ignored) {

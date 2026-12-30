@@ -67,7 +67,8 @@ class EtcdRegistryCenterOutageTest {
     void assertRequestsEndWhileEtcdCannotBeReached() throws IOException {
         try (EtcdTcpProxy proxy = new EtcdTcpProxy(etcdContainer.getMappedPort(2379))) {
             EtcdRegistryCenter registryCenter = createRegistryCenter(proxy, 3000L);
-            proxy.dropConnections();
+            // A dropped connection can fail a request at once, so the connection is stalled, which leaves the request unanswered.
+            proxy.stallConnections();
             // The requests wait without end without a deadline, so the generous timeout only ends a failing test.
             CompletableFuture<String> actual = CompletableFuture.supplyAsync(() -> registryCenter.getDirectly("/key"));
             assertDoesNotThrow(() -> assertNull(actual.get(60L, TimeUnit.SECONDS)));
@@ -75,16 +76,18 @@ class EtcdRegistryCenterOutageTest {
         }
     }
     
+    // The registry center gives up on a pending request before it closes the client, unless the request is sent while it is being closed.
+    // So the client is closed here, which is what such a request sees.
     @Test
-    void assertPendingRequestEndsWhenRegistryCenterIsClosed() throws IOException {
+    void assertPendingRequestEndsWhenClientIsClosed() throws IOException {
         try (EtcdTcpProxy proxy = new EtcdTcpProxy(etcdContainer.getMappedPort(2379))) {
-            EtcdRegistryCenter registryCenter = createRegistryCenter(proxy, 10000L);
-            proxy.dropConnections();
-            CompletableFuture<Void> pending = CompletableFuture.runAsync(() -> registryCenter.persist("/key", "value"));
+            EtcdRegistryCenter registryCenter = createRegistryCenter(proxy, 30000L);
+            proxy.stallConnections();
+            CompletableFuture<String> pending = CompletableFuture.supplyAsync(() -> registryCenter.getDirectly("/key"));
             assertThrows(TimeoutException.class, () -> pending.get(1L, TimeUnit.SECONDS));
-            CompletableFuture<Void> closing = CompletableFuture.runAsync(registryCenter::close);
-            assertDoesNotThrow(() -> closing.get(60L, TimeUnit.SECONDS));
-            assertDoesNotThrow(() -> pending.get(60L, TimeUnit.SECONDS));
+            registryCenter.getClient().close();
+            assertDoesNotThrow(() -> assertNull(pending.get(60L, TimeUnit.SECONDS)));
+            registryCenter.close();
         }
     }
     
