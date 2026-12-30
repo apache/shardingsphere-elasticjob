@@ -38,12 +38,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.internal.configuration.plugins.Plugins;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
+import java.nio.channels.ClosedChannelException;
 import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -110,6 +112,19 @@ class EtcdRegistryCenterRequestFailureTest {
     @Test
     void assertRequestWhoseAuthenticationCannotReachEtcdIsIgnored() {
         assertIgnored(new StatusRuntimeException(Status.UNAUTHENTICATED.withCause(new StatusRuntimeException(Status.UNAVAILABLE))));
+    }
+    
+    // gRPC fails a request like this if it notices that the connection is closed before it knows why.
+    @ParameterizedTest
+    @ValueSource(strings = {"channel closed", "Channel closed but for unknown reason"})
+    void assertRequestOfClosedChannelIsIgnored(final String description) {
+        assertIgnored(new StatusRuntimeException(Status.UNKNOWN.withDescription(description).withCause(new ClosedChannelException())));
+    }
+    
+    @Test
+    void assertUnknownFailureWithAnotherCauseThrows() {
+        failRequestsWith(new StatusRuntimeException(Status.UNKNOWN.withDescription("channel closed").withCause(new IllegalStateException())));
+        assertThrows(RegException.class, () -> registryCenter.getDirectly("/key"));
     }
     
     @Test
