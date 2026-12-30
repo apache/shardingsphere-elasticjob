@@ -212,9 +212,8 @@ public final class SetUpFacade {
     // the server before, and it is only restored when this scheduler has written it.
     private void rollbackStartUp(final ServerStatusReplacement serverStatusReplacement) {
         // It is not shared with the other schedulers of the job, and nothing else stops it.
-        if (reconcileService.isRunning()) {
-            reconcileService.stopAsync();
-        }
+        // Not only while it is running, as a service which is still starting is not running yet, and would keep running once it has started.
+        reconcileService.stopAsync();
         // A newer scheduler of the job which is registered meanwhile owns the listeners and the server status of the job, so they are left alone. Once that one has
         // shut down, nothing is registered and nothing else owns them, so the failed scheduler removes them as usual.
         if (null != JobRegistry.getInstance().getJobScheduleController(jobName) && !isCurrentScheduler.getAsBoolean()) {
@@ -317,8 +316,7 @@ public final class SetUpFacade {
                 regCenter.removeDataListeners("/" + this.jobName);
             }
         }
-        if (reconcileService.isRunning()) {
-            reconcileService.stopAsync();
-        }
+        // Not only while it is running, as a service which is still starting is not running yet, and would keep running once it has started.
+        reconcileService.stopAsync();
     }
 }
