@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.lifecycle.internal.reg;
 
 import com.google.common.base.Strings;
+import com.google.common.collect.ImmutableList;
 import com.google.common.hash.HashCode;
 import com.google.common.hash.Hasher;
 import com.google.common.hash.Hashing;
@@ -27,6 +28,7 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.spi.RegistryCenterCreator;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.ServiceLoader;
@@ -41,7 +43,8 @@ public final class RegistryCenterFactory {
     
     private static final Map<HashCode, CoordinatorRegistryCenter> REG_CENTER_REGISTRY = new ConcurrentHashMap<>();
     
-    private static final ServiceLoader<RegistryCenterCreator> CREATOR_LOADER = ServiceLoader.load(RegistryCenterCreator.class);
+    // ServiceLoader is not safe for concurrent use, so the creators are loaded once while the class is initialized.
+    private static final List<RegistryCenterCreator> CREATORS = ImmutableList.copyOf(ServiceLoader.load(RegistryCenterCreator.class));
     
     /**
      * Create a {@link CoordinatorRegistryCenter} or return the existing one if there is one set up with the same {@code connectionString}, {@code namespace} and {@code digest} already.
@@ -78,7 +81,7 @@ public final class RegistryCenterFactory {
     }
     
     private static Optional<RegistryCenterCreator> findCreator(final String connectString, final boolean defaultCreator) {
-        for (RegistryCenterCreator creator : CREATOR_LOADER) {
+        for (RegistryCenterCreator creator : CREATORS) {
             if (creator.supports(connectString) && creator.isDefault() == defaultCreator) {
                 return Optional.of(creator);
             }
