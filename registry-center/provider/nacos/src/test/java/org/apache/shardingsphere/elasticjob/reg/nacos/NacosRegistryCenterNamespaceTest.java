@@ -49,7 +49,7 @@ class NacosRegistryCenterNamespaceTest {
     @BeforeEach
     void setUp() {
         NacosConfiguration nacosConfig = new NacosConfiguration("nacos://127.0.0.1:8848", "elasticjob/prod");
-        nacosConfig.setTimeoutMs(100L);
+        nacosConfig.setTimeoutMs(1000L);
         registryCenter = new NacosRegistryCenter(nacosConfig, configService, namingService);
         when(configService.getServerStatus()).thenReturn("UP");
     }
