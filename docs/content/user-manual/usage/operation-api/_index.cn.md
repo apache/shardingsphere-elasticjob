@@ -65,25 +65,35 @@ ElasticJob 提供了 Java API，可以通过直接对注册中心进行操作的
 
 ### 禁用作业
 
-禁用作业将会导致分布式的其他作业触发重新分片。
-
 方法签名：`void disable(String jobName, String serverIp)`
 
 * **Parameters:**
-  * jobName — 作业名称
-  * serverIp — 作业服务器 IP 地址
+  * jobName — 作业名称；为 `null` 时作用于所有包含该服务器 `servers/<ip>` 节点的作业
+  * serverIp — 作业服务器 IP 地址；为 `null` 时作用于 `jobName` 下的所有服务器
 
-如果指定了作业名称而该作业不存在，将抛出 `IllegalArgumentException`，且不会写入任何数据。
+向注册中心中每个目标作业的 `servers/<ip>` 节点写入 `DISABLED`。该方法不会修改 `config` 节点，因此注册中心中保存的作业配置里的 `disabled` 字段保持不变（例如仍为 `false`）。
+
+`jobName` 和 `serverIp` 至少需要指定一个，两者同时为 `null` 会抛出 `IllegalArgumentException`。如果指定了作业名称而该作业不存在，将抛出 `IllegalArgumentException`，且不会写入任何数据。当作业已存在且同时指定了 `jobName` 和 `serverIp` 时，若 `servers/<ip>` 节点尚不存在则会创建该节点。
+
+正在运行中的作业执行不会被中断。更新 `servers/<ip>` 节点会标记作业在下一次触发时重新分片，被禁用的服务器在下一次分片中不会获得任何分片项。如果启用了 `staticSharding` 且作业已经完成分片，更新 `servers/<ip>` 不会触发重新分片，但被禁用的服务器在后续触发时同样不会获得任何分片项。
+
+`JobConfiguration#disabled` 控制的是实例启动时写入 `servers/<ip>` 的初始状态，而非运行时的禁用操作。作业实例启动或重启时，会按照生效的 `JobConfiguration#disabled`（来自注册中心保存的 `config` 节点，或在 `config` 尚不存在或 `overwrite` 为 `true` 时来自本地配置）将 `servers/<ip>` 覆写为 `DISABLED` 或 `ENABLED`。因此，通过该 API 禁用的服务器在以生效的 `disabled=false` 重启进程后会重新变为启用状态。运行中的实例与注册中心重新连接时，如果 `servers/<ip>` 节点仍然存在则保持原状态不变，仅在节点不存在时（例如断连期间被其他实例当作离线服务器清理后）才按注册中心保存的 `JobConfiguration#disabled` 恢复该节点。
 
 ### 启用作业
 
 方法签名：`void enable(String jobName, String serverIp)`
 
 * **Parameters:**
-  * jobName — 作业名称
-  * serverIp — 作业服务器 IP 地址
+  * jobName — 作业名称；为 `null` 时作用于所有包含该服务器 `servers/<ip>` 节点的作业
+  * serverIp — 作业服务器 IP 地址；为 `null` 时作用于 `jobName` 下的所有服务器
 
-如果指定了作业名称而该作业不存在，将抛出 `IllegalArgumentException`，且不会写入任何数据。
+向注册中心中每个目标作业的 `servers/<ip>` 节点写入 `ENABLED`。该方法不会修改 `config` 节点，因此注册中心中保存的作业配置里的 `disabled` 字段保持不变。
+
+`jobName` 和 `serverIp` 至少需要指定一个，两者同时为 `null` 会抛出 `IllegalArgumentException`。如果指定了作业名称而该作业不存在，将抛出 `IllegalArgumentException`，且不会写入任何数据。当作业已存在且同时指定了 `jobName` 和 `serverIp` 时，若 `servers/<ip>` 节点尚不存在则会创建该节点。
+
+正在运行中的作业执行不会被中断。更新 `servers/<ip>` 节点会标记作业在下一次触发时重新分片，重新启用的服务器在下一次分片中可以再次获得分片项。如果启用了 `staticSharding` 且作业已经完成分片，更新 `servers/<ip>` 不会触发重新分片，重新启用的服务器会恢复执行仍分配给它的分片项。
+
+启动、重启和重连时遵循与 `disable` 相同的 `JobConfiguration#disabled` 规则。重启进程会按生效的 `JobConfiguration#disabled` 覆写 `servers/<ip>`，因此通过该 API 启用的服务器若以生效的 `disabled=true` 重启，会重新变为禁用状态。与注册中心重连时，若 `servers/<ip>` 节点仍然存在则保持原状态不变，仅在节点不存在时才按注册中心保存的 `JobConfiguration#disabled` 写入。
 
 ### 停止调度作业
 
