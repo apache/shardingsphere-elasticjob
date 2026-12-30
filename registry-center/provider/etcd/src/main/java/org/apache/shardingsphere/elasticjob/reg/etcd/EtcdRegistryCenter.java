@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.reg.etcd;
 
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
+import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import io.etcd.jetcd.ByteSequence;
 import io.etcd.jetcd.Client;
 import io.etcd.jetcd.ClientBuilder;
@@ -68,6 +69,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -125,6 +127,8 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     
     private volatile boolean closed;
     
+    private EtcdDeadlineInterceptor deadlineInterceptor;
+    
     public EtcdRegistryCenter(final EtcdConfiguration etcdConfig) {
         this.etcdConfig = etcdConfig;
         Arrays.setAll(cacheLocks, ignored -> new Object());
@@ -134,10 +138,15 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     public void init() {
         log.debug("Elastic job: etcd registry center init, server lists is: {}.", etcdConfig.getServerLists());
         Preconditions.checkArgument(etcdConfig.getSessionTimeoutMilliseconds() > 0L, "Session timeout milliseconds of etcd registry center must be positive.");
+        deadlineInterceptor = new EtcdDeadlineInterceptor(etcdConfig.getConnectionTimeoutMilliseconds());
         try {
             ClientBuilder builder = Client.builder()
                     .endpoints(etcdConfig.getServerLists().split(","))
-                    .connectTimeout(Duration.ofMillis(etcdConfig.getConnectionTimeoutMilliseconds()));
+                    .connectTimeout(Duration.ofMillis(etcdConfig.getConnectionTimeoutMilliseconds()))
+                    .interceptor(deadlineInterceptor)
+                    // The client retries requests on this executor. Its own one is shut down when the client is closed,
+                    // so a request which is waiting for a retry then would never complete. The idle threads of this one end by themselves.
+                    .executorService(Executors.newCachedThreadPool(new ThreadFactoryBuilder().setNameFormat("ElasticJob-Etcd-Client-%d").setDaemon(true).build()));
             if (!Strings.isNullOrEmpty(etcdConfig.getUsername()) && !Strings.isNullOrEmpty(etcdConfig.getPassword())) {
                 builder.user(ByteSequence.from(etcdConfig.getUsername(), StandardCharsets.UTF_8));
                 builder.password(ByteSequence.from(etcdConfig.getPassword(), StandardCharsets.UTF_8));
@@ -194,6 +203,9 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             revokeLease(leaseClient, leaseId, etcdConfig.getConnectionTimeoutMilliseconds());
         }
         lockLeaseIds.clear();
+        if (null != deadlineInterceptor) {
+            deadlineInterceptor.close();
+        }
         if (client != null) {
             client.close();
         }

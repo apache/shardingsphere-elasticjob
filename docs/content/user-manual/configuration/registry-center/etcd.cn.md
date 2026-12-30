@@ -37,6 +37,13 @@ etcd 是一个分布式键值存储系统，ElasticJob 支持使用 etcd3 作为
 
 包括 IP 地址和端口号，多个地址用逗号分隔，需要包含协议前缀，如: `http://host1:2379,http://host2:2379`
 
+**connectionTimeoutMilliseconds：**
+
+等待连接以及等待请求响应的时间。
+etcd 在该时间内没有响应的请求会被取消并忽略，与 ZooKeeper 注册中心丢失连接时的请求一致：写入可能丢失，读取不返回数据。
+客户端会对 etcd 返回不可用的请求重试两次，因此这类请求可能耗时约三倍。
+等待 leader 闩的时间不受限制。
+
 **namespace:**
 
 etcd 的命名空间，用于隔离不同的作业集群。建议使用有意义的名称，如: `elasticjob`
