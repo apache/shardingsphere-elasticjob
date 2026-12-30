@@ -66,6 +66,9 @@ public final class JobScheduleController {
     
     private boolean scheduled;
     
+    // Set while the job is paused on request of the application, which only a request to resume it undoes, guarded by this.
+    private boolean pausedOnRequest;
+    
     // Set when another scheduler of the job replaces this one, or this one fails to start. A superseded scheduler is not the current one of the job, so it must
     // neither run the job nor release the resources which the job shares with the current scheduler.
     private volatile boolean superseded;
@@ -390,11 +393,31 @@ public final class JobScheduleController {
     }
     
     /**
-     * Resume job.
+     * Pause job on request of the application. The job stays paused until {@link #resumeJobOnRequest()} is called.
+     */
+    public synchronized void pauseJobOnRequest() {
+        pausedOnRequest = true;
+        pauseJob();
+    }
+    
+    /**
+     * Resume job on request of the application. While the registry center connection is lost, or the job is being restored after a reconnection, the job stays
+     * paused, and it is resumed once it is restored.
+     */
+    public synchronized void resumeJobOnRequest() {
+        pausedOnRequest = false;
+        // The trigger identity is the name of the job.
+        if (JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(triggerIdentity).isPresent() && !JobRegistry.getInstance().isRegistryCenterRestoring(triggerIdentity)) {
+            resumeJob();
+        }
+    }
+    
+    /**
+     * Resume job, unless it is paused on request of the application, see {@link #pauseJobOnRequest()}.
      */
     public synchronized void resumeJob() {
         try {
-            if (!isShutdownStarted() && !scheduler.isShutdown()) {
+            if (!pausedOnRequest && !isShutdownStarted() && !scheduler.isShutdown()) {
                 scheduler.resumeAll();
             }
         } catch (final SchedulerException ex) {
