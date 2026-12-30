@@ -71,6 +71,7 @@
 1. Kernel: Fixes the issue that the distributed once listener times out although the once method ran, when a registration is cleared before it is read back - [#2624](https://github.com/apache/shardingsphere-elasticjob/pull/2624)
 1. Registry Center: Fixes the issue that the ZooKeeper registry center fails to initialize against a healthy server when `maxRetries` is `0` - [#2867](https://github.com/apache/shardingsphere-elasticjob/pull/2867)
 1. Kernel: Fixes the issue that the trigger flag is removed before the job is triggered - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
+1. Registry Center: Fixes the issue that the data listeners of EtcdRegistryCenter get no events any more after etcd ends their watch, for example after a compaction - [#2892](https://github.com/apache/shardingsphere-elasticjob/pull/2892)
 1. Kernel: Fixes the issue that the job instances of `127.0.0.10` are taken for the ones of `127.0.0.1`, the online job instances are matched by the exact server IP - [#2582](https://github.com/apache/shardingsphere-elasticjob/pull/2582)
 1. Registry Center: Fixes the issue that the etcd and Nacos registry center creators drop the credentials if the password contains a colon - [#2868](https://github.com/apache/shardingsphere-elasticjob/pull/2868)
 1. Kernel: Fixes the issues that a job keeps running or throws an exception after it is shut down or its configuration is removed - [#2549](https://github.com/apache/shardingsphere-elasticjob/issues/2549)
