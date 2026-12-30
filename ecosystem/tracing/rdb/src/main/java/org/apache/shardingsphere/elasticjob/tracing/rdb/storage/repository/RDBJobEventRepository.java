@@ -36,8 +36,11 @@ import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
@@ -64,6 +67,11 @@ public final class RDBJobEventRepository {
     private static final int JOB_EXECUTION_EVENT_LOCK_COUNT = 64;
     
     private static final int STATUS_ID_UNIQUE_MIGRATION_ATTEMPTS = 5;
+    
+    // SQL states of H2, MySQL, PostgreSQL, SQL Server and DB2 for a table which does not exist. Oracle shares its SQL state with other errors.
+    private static final Collection<String> UNDEFINED_TABLE_SQL_STATES = Arrays.asList("42S02", "42S03", "42S04", "42P01", "S0002", "42704");
+    
+    private static final int ORACLE_UNDEFINED_TABLE_ERROR_CODE = 942;
     
     private static final Map<DataSource, RDBJobEventRepository> STORAGE_MAP = new ConcurrentHashMap<>();
     
@@ -167,7 +175,22 @@ public final class RDBJobEventRepository {
     private boolean existsTable(final Connection connection, final String tableName) throws SQLException {
         DatabaseMetaData dbMetaData = connection.getMetaData();
         try (ResultSet resultSet = dbMetaData.getTables(connection.getCatalog(), null, tableName, new String[]{"TABLE"})) {
-            return resultSet.next();
+            if (!resultSet.next()) {
+                return false;
+            }
+        }
+        // The metadata covers every schema, but the statements use the unqualified name, which may not reach the table which was found.
+        return !isUndefinedTable(connection, tableName);
+    }
+    
+    // Any other failure, such as a missing privilege, says that there is a table.
+    private boolean isUndefinedTable(final Connection connection, final String tableName) {
+        try (
+                Statement statement = connection.createStatement();
+                ResultSet ignored = statement.executeQuery("SELECT 1 FROM " + tableName + " WHERE 1 = 0")) {
+            return false;
+        } catch (final SQLException ex) {
+            return UNDEFINED_TABLE_SQL_STATES.contains(ex.getSQLState()) || ORACLE_UNDEFINED_TABLE_ERROR_CODE == ex.getErrorCode();
         }
     }
     
@@ -183,7 +206,7 @@ public final class RDBJobEventRepository {
         DatabaseMetaData dbMetaData = connection.getMetaData();
         try (ResultSet resultSet = dbMetaData.getIndexInfo(connection.getCatalog(), null, tableName, false, false)) {
             while (resultSet.next()) {
-                if (indexName.equals(resultSet.getString("INDEX_NAME"))) {
+                if (indexName.equals(resultSet.getString("INDEX_NAME")) && isInCurrentSchema(connection, resultSet)) {
                     return true;
                 }
             }
@@ -195,12 +218,29 @@ public final class RDBJobEventRepository {
         DatabaseMetaData dbMetaData = connection.getMetaData();
         try (ResultSet resultSet = dbMetaData.getIndexInfo(connection.getCatalog(), null, tableName, false, false)) {
             while (resultSet.next()) {
-                if (columnName.equalsIgnoreCase(resultSet.getString("COLUMN_NAME")) && !resultSet.getBoolean("NON_UNIQUE")) {
+                if (columnName.equalsIgnoreCase(resultSet.getString("COLUMN_NAME")) && !resultSet.getBoolean("NON_UNIQUE") && isInCurrentSchema(connection, resultSet)) {
                     return true;
                 }
             }
         }
         return false;
+    }
+    
+    private boolean isInCurrentSchema(final Connection connection, final ResultSet resultSet) throws SQLException {
+        String schema = findSchema(connection);
+        String actualSchema = resultSet.getString("TABLE_SCHEM");
+        // MySQL Connector/J has no schema by default, its catalog has narrowed the metadata already.
+        // With `databaseTerm=SCHEMA`, it returns the database name as written in the URL, whose case may differ from the one in the metadata.
+        return null == schema || null == actualSchema || schema.equalsIgnoreCase(actualSchema);
+    }
+    
+    private String findSchema(final Connection connection) throws SQLException {
+        try {
+            return connection.getSchema();
+        } catch (final AbstractMethodError | SQLFeatureNotSupportedException ignored) {
+            // Drivers older than JDBC 4.1, such as jTDS, do not implement it.
+            return null;
+        }
     }
     
     private void createJobStatusTraceLogIdUniqueIndexIfNeeded(final Connection connection) throws SQLException {

@@ -6,6 +6,7 @@ chapter = true
 
 使用关系型数据库（RDB）事件追踪时，ElasticJob 会在事件追踪数据源对应的库中自动创建 JOB_EXECUTION_LOG 和 JOB_STATUS_TRACE_LOG 两张表，并在 JOB_STATUS_TRACE_LOG 的 task_id 和 state 字段上创建索引 TASK_ID_STATE_INDEX。
 表和索引只在表不存在时创建，已有的表不会被修改。
+数据库其他 schema 中的同名表，仅当数据源不带 schema 名即可访问时（例如通过 schema 搜索路径）才视为已存在。
 
 下表中的字段长度与各数据库的建表语句一致，字段类型名称因数据库而略有差异，例如 Oracle 的整数字段为 `NUMBER`，PostgreSQL 和 GaussDB 的 `is_success` 为 `BOOLEAN`，SQLServer 的时间字段为 `DATETIME`。
 各数据库的建表语句见 `elasticjob-tracing-rdb` 中的 `META-INF/sql/{数据库类型}.properties`。
