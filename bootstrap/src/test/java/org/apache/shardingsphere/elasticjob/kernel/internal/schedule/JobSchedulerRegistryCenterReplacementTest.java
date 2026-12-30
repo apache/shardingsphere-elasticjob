@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 import org.apache.curator.test.TestingServer;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.ShutdownListenerManager;
+import org.apache.shardingsphere.elasticjob.kernel.internal.listener.ListenerNotifierManager;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
@@ -134,7 +135,7 @@ class JobSchedulerRegistryCenterReplacementTest {
         ZookeeperRegistryCenter oldCenter = createRegistryCenter(oldServer, "old");
         final JobScheduler oldScheduler = new JobScheduler(oldCenter, job, jobConfig);
         // The listeners of the old scheduler react to the removal too, which is not what is tested here.
-        oldCenter.removeDataListeners("/removed_job");
+        removeDataListeners(oldCenter, "removed_job");
         // The registry center is shared with other jobs, which shows that it answers.
         oldCenter.persist("/another_job", "");
         oldCenter.remove("/removed_job");
@@ -223,7 +224,7 @@ class JobSchedulerRegistryCenterReplacementTest {
         triggerOnceShardingIsNecessary(oldCenter, oldScheduler, jobConfig.getJobName());
         assertTrue(started.await(30L, TimeUnit.SECONDS));
         // The listeners of the old scheduler react to the removal too, which is not what is tested here.
-        oldCenter.removeDataListeners("/only_removed_job");
+        removeDataListeners(oldCenter, "only_removed_job");
         oldCenter.remove("/only_removed_job");
         final JobScheduler newScheduler = new JobScheduler(createRegistryCenter(newServer, "new"), job, jobConfig);
         assertTrue(interrupted.await(30L, TimeUnit.SECONDS));
@@ -233,6 +234,13 @@ class JobSchedulerRegistryCenterReplacementTest {
         // The finishing execution may write to the removed job, which it removes again at once.
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> oldCenter.getChildrenKeys("/").isEmpty());
         newScheduler.shutdown();
+    }
+    
+    // The notifications which are queued already still run once the listeners are removed, and one of them may create the job again, so they are run first.
+    private void removeDataListeners(final ZookeeperRegistryCenter registryCenter, final String jobName) {
+        registryCenter.removeDataListeners("/" + jobName);
+        CompletableFuture.runAsync(() -> {
+        }, ListenerNotifierManager.getInstance().getJobNotifyExecutor(jobName)).join();
     }
     
     private boolean isCleanupThread() {
