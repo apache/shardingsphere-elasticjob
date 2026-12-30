@@ -171,7 +171,7 @@ class LeaderServiceTest {
     void assertElectLeaderExecutionCallbackWhenLeaderIsReleasedAndSchedulerIsUnregisteredWhileTheLatchIsWaitedFor() {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
-        LeaderElectionExecutionCallback callback = leaderService.new LeaderElectionExecutionCallback();
+        final LeaderElectionExecutionCallback callback = leaderService.new LeaderElectionExecutionCallback();
         JobRegistry.getInstance().shutdown("test_job");
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", null, "127.0.0.1"));
         when(jobScheduleController.isLeaderReleased()).thenReturn(true);
