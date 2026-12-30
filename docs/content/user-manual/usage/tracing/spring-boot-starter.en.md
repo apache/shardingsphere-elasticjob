@@ -7,6 +7,8 @@ chapter = true
 ElasticJob Spring Boot Starter has already integrated TracingConfiguration configuration.
 What developers need to do is register a bean of DataSource into the Spring IoC Container and set the type of data source.
 Then the Starter will create an instance of TracingConfiguration and register it into the container.
+Without `elasticjob.tracing.data-source.*`, the Starter uses the `DataSource` bean named `dataSource`.
+If there is no bean of that name, it uses the only `DataSource` bean, or the primary one if there are several.
 
 ## Import Maven Dependency
 

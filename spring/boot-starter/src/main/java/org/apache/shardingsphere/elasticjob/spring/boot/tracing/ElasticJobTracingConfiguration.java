@@ -23,6 +23,7 @@ import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfigu
 import org.apache.shardingsphere.elasticjob.tracing.micrometer.config.MicrometerTracingStorageConfiguration;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.ListableBeanFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -64,13 +65,17 @@ public class ElasticJobTracingConfiguration {
         /**
          * Create a bean of tracing configuration.
          *
-         * @param dataSource data source of the application, used when no tracing data source is configured
+         * <p>Without a tracing data source, the {@code DataSource} bean named {@code dataSource} is used, otherwise the only or primary one.</p>
+         *
+         * @param namedDataSource provider of the bean named dataSource
+         * @param dataSources provider of all data source beans
          * @param applicationTracingDataSource bean named tracingDataSource which the application defines itself, preferred to everything else
          * @param tracingProperties tracing properties
          * @return a bean of tracing configuration
          */
         @Bean
-        public TracingConfiguration<DataSource> tracingConfiguration(@Qualifier("dataSource") @Nullable final DataSource dataSource,
+        public TracingConfiguration<DataSource> tracingConfiguration(@Qualifier("dataSource") final ObjectProvider<DataSource> namedDataSource,
+                                                                     final ObjectProvider<DataSource> dataSources,
                                                                      @Qualifier("tracingDataSource") @Nullable final DataSource applicationTracingDataSource,
                                                                      final TracingProperties tracingProperties) {
             if (null != applicationTracingDataSource) {
@@ -80,8 +85,12 @@ public class ElasticJobTracingConfiguration {
                 tracingDataSource = createTracingDataSource(tracingProperties.getDataSource());
                 return new TracingConfiguration<>("RDB", tracingDataSource);
             }
-            if (dataSource == null) {
-                throw new IllegalArgumentException("Neither dataSource nor tracingDataSource bean is required");
+            DataSource dataSource = namedDataSource.getIfAvailable();
+            if (null == dataSource) {
+                dataSource = dataSources.getIfUnique();
+            }
+            if (null == dataSource) {
+                throw new IllegalArgumentException("RDB tracing needs elasticjob.tracing.data-source, or a DataSource bean which is named `dataSource`, the only one or the primary one");
             }
             return new TracingConfiguration<>("RDB", dataSource);
         }
