@@ -17,11 +17,11 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 
-import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobScheduleValidator;
 import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
@@ -40,7 +40,6 @@ import org.quartz.impl.matchers.GroupMatcher;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
-import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -309,7 +308,7 @@ public final class JobScheduleController {
     
     private Trigger createCronTrigger(final String cron, final String timeZoneString) {
         return TriggerBuilder.newTrigger().withIdentity(triggerIdentity).withSchedule(
-                CronScheduleBuilder.cronSchedule(cron).inTimeZone(parseTimeZoneString(timeZoneString)).withMisfireHandlingInstructionDoNothing()).build();
+                CronScheduleBuilder.cronSchedule(cron).inTimeZone(JobScheduleValidator.parseTimeZone(timeZoneString)).withMisfireHandlingInstructionDoNothing()).build();
     }
     
     /**
@@ -340,25 +339,11 @@ public final class JobScheduleController {
     
     private boolean isSameCronTrigger(final CronTrigger trigger, final String cron, final String timeZoneString) {
         // Quartz keeps the CRON expression in upper case.
-        return cron.equalsIgnoreCase(trigger.getCronExpression()) && parseTimeZoneString(timeZoneString).equals(trigger.getTimeZone());
+        return cron.equalsIgnoreCase(trigger.getCronExpression()) && JobScheduleValidator.parseTimeZone(timeZoneString).equals(trigger.getTimeZone());
     }
     
     private boolean isSameFixedRateTrigger(final SimpleTrigger trigger, final long fixedRateMillis) {
         return SimpleTrigger.REPEAT_INDEFINITELY == trigger.getRepeatCount() && fixedRateMillis == trigger.getRepeatInterval();
-    }
-    
-    /**
-     * Get the TimeZone for the time zone specification.
-     *
-     * @param timeZoneString must start with "GMT", such as "GMT+8:00"
-     * @return the specified TimeZone, or the GMT zone if the `timeZoneString` cannot be understood.
-     */
-    private TimeZone parseTimeZoneString(final String timeZoneString) {
-        if (Strings.isNullOrEmpty(timeZoneString)) {
-            return TimeZone.getDefault();
-        }
-        Preconditions.checkArgument(timeZoneString.startsWith("GMT"), "Invalid time zone specification '%s'.", timeZoneString);
-        return TimeZone.getTimeZone(timeZoneString);
     }
     
     /**

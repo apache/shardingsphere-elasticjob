@@ -97,6 +97,7 @@ public final class ConfigurationService {
         if (!jobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT) || jobConfig.isOverwrite()) {
             // Reject invalid job error handler types before they are stored, as every instance reads the stored job configuration.
             JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());
+            JobScheduleValidator.validate(jobConfig);
             // Dependencies are validated where the configuration is stored, so that the configuration which is used is the one validated, even if it is not overwritten.
             DependencyService.validate(regCenter, jobConfig);
             String previousConfig = jobNodeStorage.getJobNodeDataDirectly(ConfigurationNode.ROOT);

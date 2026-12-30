@@ -24,6 +24,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErrorHandlerFactory;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
+import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobScheduleValidator;
 import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.lifecycle.api.JobConfigurationAPI;
@@ -73,6 +74,7 @@ public final class JobConfigurationAPIImpl implements JobConfigurationAPI {
         // Rejects a job error handler type listed more than once, which would stop every instance of the job from executing. It is checked before the registry center
         // is read, so that an invalid configuration is rejected without any access to it.
         JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());
+        JobScheduleValidator.validate(jobConfig.toJobConfiguration());
         // Building the job configuration checks cron against fixedRateMillis and the names of upstream jobs, then validation checks the cycles among the jobs
         // and the sharding total counts in item mode against the stored upstream jobs.
         DependencyService.validate(regCenter, jobConfig.toJobConfiguration());

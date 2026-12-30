@@ -22,6 +22,7 @@ import org.apache.shardingsphere.elasticjob.api.ElasticJob;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.bootstrap.JobBootstrap;
 import org.apache.shardingsphere.elasticjob.kernel.internal.annotation.JobAnnotationBuilder;
+import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduler;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
@@ -34,6 +35,7 @@ public final class ScheduleJobBootstrap implements JobBootstrap {
     private final JobScheduler jobScheduler;
     
     public ScheduleJobBootstrap(final CoordinatorRegistryCenter regCenter, final ElasticJob elasticJob, final JobConfiguration jobConfig) {
+        checkStorable(regCenter, jobConfig);
         jobScheduler = new JobScheduler(regCenter, elasticJob, jobConfig);
     }
     
@@ -53,10 +55,12 @@ public final class ScheduleJobBootstrap implements JobBootstrap {
      */
     public ScheduleJobBootstrap(final CoordinatorRegistryCenter regCenter, final ElasticJob elasticJob, final JobConfiguration jobConfig,
                                 final Iterable<? extends ElasticJobListener> listenerCandidates) {
+        checkStorable(regCenter, jobConfig);
         jobScheduler = new JobScheduler(regCenter, elasticJob, jobConfig, listenerCandidates);
     }
     
     public ScheduleJobBootstrap(final CoordinatorRegistryCenter regCenter, final String elasticJobType, final JobConfiguration jobConfig) {
+        checkStorable(regCenter, jobConfig);
         jobScheduler = new JobScheduler(regCenter, elasticJobType, jobConfig);
     }
     
@@ -74,12 +78,21 @@ public final class ScheduleJobBootstrap implements JobBootstrap {
      */
     public ScheduleJobBootstrap(final CoordinatorRegistryCenter regCenter, final String elasticJobType, final JobConfiguration jobConfig,
                                 final Iterable<? extends ElasticJobListener> listenerCandidates) {
+        checkStorable(regCenter, jobConfig);
         jobScheduler = new JobScheduler(regCenter, elasticJobType, jobConfig, listenerCandidates);
     }
     
     public ScheduleJobBootstrap(final CoordinatorRegistryCenter regCenter, final ElasticJob elasticJob) {
         JobConfiguration jobConfig = JobAnnotationBuilder.generateJobConfiguration(elasticJob.getClass());
+        checkStorable(regCenter, jobConfig);
         jobScheduler = new JobScheduler(regCenter, elasticJob, jobConfig);
+    }
+    
+    // A configuration without a schedule is not to be stored, as the running instances of the job would stop to schedule it. The stored one is used if it is not stored.
+    private static void checkStorable(final CoordinatorRegistryCenter regCenter, final JobConfiguration jobConfig) {
+        if (!jobConfig.isSchedule() && (jobConfig.isOverwrite() || !new ConfigurationService(regCenter, jobConfig.getJobName()).findDirectly().isPresent())) {
+            throw new IllegalArgumentException("Either cron or fixedRateMillis must be set.");
+        }
     }
     
     /**

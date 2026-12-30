@@ -502,14 +502,9 @@ class ScheduleJobBootstrapTest {
     }
     
     @Test
-    void assertScheduleFailedWithoutCronAndFixedRate() {
-        ScheduleJobBootstrap bootstrap = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
-        }, JobConfiguration.newBuilder("testScheduleWithoutCronAndFixedRate", 1).build());
-        try {
-            assertThrows(IllegalArgumentException.class, bootstrap::schedule);
-        } finally {
-            bootstrap.shutdown();
-        }
+    void assertConstructorFailedWithoutCronAndFixedRate() {
+        assertThrows(IllegalArgumentException.class, () -> new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder("testScheduleWithoutCronAndFixedRate", 1).build()));
     }
     
     @Test
