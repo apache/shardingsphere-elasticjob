@@ -84,6 +84,8 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     
     private static final int MAX_REPLACED_VERSIONS = 16;
     
+    private static final long LEADER_LATCH_CLOSED_CHECK_MILLISECONDS = 100L;
+    
     /**
      * The part of the session timeout after which the session of an interrupted connection counts as lost. The client finds its connection interrupted once it has not
      * heard from the server for two thirds of the session timeout at the latest, and the server expires the session once it has not heard from the client for the whole
@@ -707,12 +709,19 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     public void executeInLeader(final String key, final LeaderExecutionCallback callback) {
         try (LeaderLatch latch = new LeaderLatch(client, key)) {
             latch.start();
-            latch.await();
+            awaitLeadership(latch);
             callback.execute();
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
             handleException(ex);
+        }
+    }
+    
+    // Closing the client does not end the wait for a latch, so the client is checked while the latch is waited for.
+    private void awaitLeadership(final LeaderLatch latch) throws InterruptedException {
+        while (!latch.await(LEADER_LATCH_CLOSED_CHECK_MILLISECONDS, TimeUnit.MILLISECONDS)) {
+            Preconditions.checkState(!isClientClosed(), "The registry center is closed.");
         }
     }
     

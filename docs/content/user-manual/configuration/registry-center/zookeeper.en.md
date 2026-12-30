@@ -66,6 +66,8 @@ Setting this configuration to `false` allows Curator to always connect to ZooKee
   The registry center then notifies its connection state listeners of `LOST`, and ElasticJob interrupts the running sharding items.
 - Once the connection is re-established, the registry center notifies `RECONNECTED`, and ElasticJob registers the instance again and resumes the jobs.
 
+A thread which is waiting for a leader latch when the registry center is closed gets a `RegException`, as does `executeInLeader` on a closed registry center.
+
 ## Usage Examples
 
 ### Java API
