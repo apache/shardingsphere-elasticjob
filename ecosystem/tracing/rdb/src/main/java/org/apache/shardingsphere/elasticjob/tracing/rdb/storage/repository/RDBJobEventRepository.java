@@ -130,8 +130,17 @@ public final class RDBJobEventRepository {
         return new DefaultTracingStorageDatabaseType();
     }
     
+    private Connection getConnection() throws SQLException {
+        Connection result = dataSource.getConnection();
+        // Nothing here commits, so a connection without auto commit would have its statements rolled back when it is closed.
+        if (!result.getAutoCommit()) {
+            result.setAutoCommit(true);
+        }
+        return result;
+    }
+    
     private void initTablesAndIndexes() throws SQLException {
-        try (Connection connection = dataSource.getConnection()) {
+        try (Connection connection = getConnection()) {
             createJobExecutionTableAndIndexIfNeeded(connection);
             createJobStatusTraceTableAndIndexIfNeeded(connection);
         }
@@ -333,7 +342,7 @@ public final class RDBJobEventRepository {
             return true;
         }
         try (
-                Connection connection = dataSource.getConnection();
+                Connection connection = getConnection();
                 PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getInsertForJobExecutionLog())) {
             preparedStatement.setString(1, event.getId());
             preparedStatement.setString(2, event.getJobName());
@@ -357,7 +366,7 @@ public final class RDBJobEventRepository {
     }
     
     private boolean addJobExecutionCompleteEvent(final JobExecutionEvent event) {
-        try (Connection connection = dataSource.getConnection()) {
+        try (Connection connection = getConnection()) {
             if (updateJobExecutionCompleteEvent(connection, event)) {
                 return true;
             }
@@ -455,7 +464,7 @@ public final class RDBJobEventRepository {
     public boolean addJobStatusTraceEvent(final JobStatusTraceEvent event) {
         boolean result = false;
         try (
-                Connection connection = dataSource.getConnection();
+                Connection connection = getConnection();
                 PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getInsertForJobStatusTraceLog())) {
             preparedStatement.setString(1, event.getId());
             preparedStatement.setString(2, event.getJobName());
