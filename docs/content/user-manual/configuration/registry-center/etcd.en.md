@@ -78,6 +78,12 @@ HTTP/2 authority header, used for some special network environment configuration
 - A leader latch, which is used by the leader election, the failover and the distributed-once job listeners, is held by a lease of its own with the same TTL.
   The lease is renewed while the latch is held, so the latch is not released while a task takes longer than the session timeout.
 
+## Watches
+
+etcd ends a watch for good, for example if it has compacted the history since the last event of the watched keys while the connection was interrupted.
+The registry center then reads the keys again, reports the keys which have been added, changed and removed since the listener last heard of them,
+and creates the watch again. Changes which have been reverted meanwhile are not reported.
+
 ## Registry Center Time
 
 etcd has no API which returns its time, so the registry center time is the local time of the job server.

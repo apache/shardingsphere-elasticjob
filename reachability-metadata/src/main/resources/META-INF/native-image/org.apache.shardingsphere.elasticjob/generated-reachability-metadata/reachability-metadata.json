@@ -98,7 +98,7 @@
     },
     {
       "condition": {
-        "typeReached": "org.apache.shardingsphere.elasticjob.reg.etcd.EtcdRegistryCenter$EtcdWatchListener"
+        "typeReached": "org.apache.shardingsphere.elasticjob.reg.etcd.EtcdDataWatch"
       },
       "type": "java.util.Properties",
       "methods": [
@@ -1716,7 +1716,7 @@
     },
     {
       "condition": {
-        "typeReached": "org.apache.shardingsphere.elasticjob.reg.etcd.EtcdRegistryCenter$EtcdWatchListener"
+        "typeReached": "org.apache.shardingsphere.elasticjob.reg.etcd.EtcdDataWatch"
       },
       "type": "org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO",
       "methods": [
