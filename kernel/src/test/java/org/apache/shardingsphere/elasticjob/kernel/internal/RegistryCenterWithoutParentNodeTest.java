@@ -39,7 +39,6 @@ import org.quartz.JobBuilder;
 import org.quartz.JobDetail;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
-import org.quartz.Trigger;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -60,6 +59,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anySet;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -177,7 +178,7 @@ class RegistryCenterWithoutParentNodeTest {
         failoverService.setCrashedFailoverFlag(1, "127.0.0.1@-@0");
         failoverService.failoverIfNecessary();
         assertThat(regCenter.get("/" + JOB_NAME + "/sharding/1/failover"), is("127.0.0.1@-@1"));
-        verify(scheduler).scheduleJob(any(JobDetail.class), any(Trigger.class));
+        verify(scheduler).scheduleJob(any(JobDetail.class), anySet(), eq(true));
     }
     
     @Test

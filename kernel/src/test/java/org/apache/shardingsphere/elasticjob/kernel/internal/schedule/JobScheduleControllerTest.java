@@ -65,6 +65,7 @@ import java.util.Set;
 import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -250,52 +251,46 @@ class JobScheduleControllerTest {
     @Test
     void assertTriggerJobFailure() {
         assertThrows(JobSystemException.class, () -> {
-            JobKey jobKey = new JobKey("test_job");
-            when(jobDetail.getKey()).thenReturn(jobKey);
-            when(scheduler.checkExists(jobKey)).thenReturn(true);
-            doThrow(SchedulerException.class).when(scheduler).scheduleJob(any(Trigger.class));
+            when(jobDetail.getKey()).thenReturn(new JobKey("test_job"));
+            doThrow(SchedulerException.class).when(scheduler).scheduleJob(any(JobDetail.class), anySet(), eq(true));
             ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
             ReflectionUtils.setFieldValue(jobScheduleController, "jobDetail", jobDetail);
-            try {
-                jobScheduleController.triggerJob();
-            } finally {
-                verify(jobDetail, times(2)).getKey();
-                verify(scheduler).scheduleJob(any(Trigger.class));
-            }
+            jobScheduleController.triggerJob();
         });
     }
     
+    @SuppressWarnings("unchecked")
     @Test
     void assertTriggerJobSuccess() throws SchedulerException {
         JobKey jobKey = new JobKey("test_job");
         when(jobDetail.getKey()).thenReturn(jobKey);
-        when(scheduler.checkExists(any(JobKey.class))).thenReturn(true);
         ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
         ReflectionUtils.setFieldValue(jobScheduleController, "jobDetail", jobDetail);
         jobScheduleController.triggerJob();
-        verify(jobDetail, times(2)).getKey();
-        final ArgumentCaptor<Trigger> triggerCaptor = ArgumentCaptor.forClass(Trigger.class);
-        verify(scheduler).scheduleJob(triggerCaptor.capture());
-        assertThat(triggerCaptor.getValue().getJobKey(), is(jobKey));
-        assertThat(triggerCaptor.getValue().getKey(), not(TriggerKey.triggerKey("test_job_Trigger")));
-        assertThat(triggerCaptor.getValue().getMisfireInstruction(), is(Trigger.MISFIRE_INSTRUCTION_IGNORE_MISFIRE_POLICY));
+        final ArgumentCaptor<Set<Trigger>> triggersCaptor = ArgumentCaptor.forClass(Set.class);
+        verify(scheduler).scheduleJob(eq(jobDetail), triggersCaptor.capture(), eq(true));
+        Trigger actual = triggersCaptor.getValue().iterator().next();
+        assertThat(actual.getJobKey(), is(jobKey));
+        assertThat(actual.getKey(), not(TRIGGER_KEY));
+        assertThat(actual.getMisfireInstruction(), is(Trigger.MISFIRE_INSTRUCTION_IGNORE_MISFIRE_POLICY));
+        verify(scheduler).start();
     }
     
     @Test
-    void assertTriggerOneOffJobSuccess() throws SchedulerException {
-        JobKey jobKey = new JobKey("test_job");
-        when(jobDetail.getKey()).thenReturn(jobKey);
-        when(scheduler.checkExists(jobDetail.getKey())).thenReturn(false);
-        ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
-        ReflectionUtils.setFieldValue(jobScheduleController, "jobDetail", jobDetail);
-        jobScheduleController.triggerJob();
-        verify(jobDetail, times(3)).getKey();
-        final ArgumentCaptor<Trigger> triggerCaptor = ArgumentCaptor.forClass(Trigger.class);
-        verify(scheduler).scheduleJob(eq(jobDetail), triggerCaptor.capture());
-        assertThat(triggerCaptor.getValue().getJobKey(), is(jobKey));
-        assertThat(triggerCaptor.getValue().getKey(), not(TRIGGER_KEY));
-        assertThat(triggerCaptor.getValue().getMisfireInstruction(), is(Trigger.MISFIRE_INSTRUCTION_IGNORE_MISFIRE_POLICY));
-        verify(scheduler).start();
+    void assertTriggerJobRightAfterPreviousExecution() throws SchedulerException, InterruptedException {
+        Semaphore executions = new Semaphore(0);
+        JobDetail realJobDetail = JobBuilder.newJob(ReleasingJob.class).withIdentity("test_job").build();
+        realJobDetail.getJobDataMap().put("executions", executions);
+        Scheduler realScheduler = createRealScheduler();
+        JobScheduleController realJobScheduleController = new JobScheduleController(realScheduler, realJobDetail, "test_job_Trigger");
+        try {
+            for (int i = 0; i < 1000; i++) {
+                realJobScheduleController.triggerJob();
+                assertTrue(executions.tryAcquire(30L, TimeUnit.SECONDS));
+            }
+        } finally {
+            realScheduler.shutdown();
+        }
     }
     
     @Test
@@ -1075,6 +1070,14 @@ class JobScheduleControllerTest {
     
     private Trigger createFixedRateTrigger(final long fixedRateMillis) {
         return TriggerBuilder.newTrigger().withIdentity(TRIGGER_KEY).withSchedule(SimpleScheduleBuilder.simpleSchedule().withIntervalInMilliseconds(fixedRateMillis).repeatForever()).build();
+    }
+    
+    public static final class ReleasingJob implements Job {
+        
+        @Override
+        public void execute(final JobExecutionContext context) {
+            ((Semaphore) context.getMergedJobDataMap().get("executions")).release();
+        }
     }
     
     public static final class BlockingFirstExecutionJob implements Job {
