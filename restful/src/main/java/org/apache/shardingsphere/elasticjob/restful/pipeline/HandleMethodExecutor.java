@@ -24,7 +24,6 @@ import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpUtil;
-import io.netty.util.ReferenceCountUtil;
 import org.apache.shardingsphere.elasticjob.restful.handler.HandleContext;
 import org.apache.shardingsphere.elasticjob.restful.handler.Handler;
 import org.apache.shardingsphere.elasticjob.restful.serializer.ResponseBodySerializer;
@@ -43,23 +42,19 @@ public final class HandleMethodExecutor extends ChannelInboundHandlerAdapter {
     @Override
     public void channelRead(final ChannelHandlerContext ctx, final Object msg) throws Exception {
         HandleContext<Handler> handleContext = (HandleContext<Handler>) msg;
-        try {
-            Handler handler = handleContext.getMappingContext().payload();
-            Object[] args = handleContext.getArgs();
-            Object handleResult = handler.execute(args);
-            FullHttpResponse httpResponse = handleContext.getHttpResponse();
-            if (null != handleResult) {
-                String mimeType = HttpUtil.getMimeType(handler.getProducing()).toString();
-                ResponseBodySerializer serializer = ResponseBodySerializerFactory.getResponseBodySerializer(mimeType);
-                byte[] bodyBytes = serializer.serialize(handleResult);
-                populateHttpResponse(httpResponse, handler.getProducing(), bodyBytes, handler.getHttpStatusCode());
-            } else {
-                populateHttpResponse(httpResponse, handler.getProducing(), new byte[0], handler.getHttpStatusCode());
-            }
-            ctx.writeAndFlush(httpResponse);
-        } finally {
-            ReferenceCountUtil.release(handleContext.getHttpRequest());
+        Handler handler = handleContext.getMappingContext().payload();
+        Object[] args = handleContext.getArgs();
+        Object handleResult = handler.execute(args);
+        FullHttpResponse httpResponse = handleContext.getHttpResponse();
+        if (null != handleResult) {
+            String mimeType = HttpUtil.getMimeType(handler.getProducing()).toString();
+            ResponseBodySerializer serializer = ResponseBodySerializerFactory.getResponseBodySerializer(mimeType);
+            byte[] bodyBytes = serializer.serialize(handleResult);
+            populateHttpResponse(httpResponse, handler.getProducing(), bodyBytes, handler.getHttpStatusCode());
+        } else {
+            populateHttpResponse(httpResponse, handler.getProducing(), new byte[0], handler.getHttpStatusCode());
         }
+        ctx.writeAndFlush(httpResponse);
     }
     
     private void populateHttpResponse(final FullHttpResponse httpResponse, final String producingContentType, final byte[] bodyBytes, final int statusCode) {
