@@ -222,4 +222,10 @@ class JobStatisticsAPIImplTest {
         JobBriefInfo actual = jobStatisticsAPI.getJobsBriefInfo("ip1").iterator().next();
         assertThat(actual.getInstanceCount(), is(0));
     }
+    
+    @Test
+    void assertGetJobBriefInfoOfJobStoredUnderRejectedName() {
+        when(regCenter.getDirectly("/test@-@job/config")).thenReturn("jobName: test@-@job\nshardingTotalCount: 3\ncron: 0/1 * * * * ?\n");
+        assertThat(jobStatisticsAPI.getJobBriefInfo("test@-@job").getShardingTotalCount(), is(3));
+    }
 }

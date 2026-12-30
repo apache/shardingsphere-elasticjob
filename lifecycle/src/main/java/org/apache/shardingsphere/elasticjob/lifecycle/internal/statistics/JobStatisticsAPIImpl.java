@@ -17,8 +17,8 @@
 
 package org.apache.shardingsphere.elasticjob.lifecycle.internal.statistics;
 
+import com.google.common.base.Strings;
 import lombok.RequiredArgsConstructor;
-import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.infra.env.IpUtils;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
@@ -71,10 +71,11 @@ public final class JobStatisticsAPIImpl implements JobStatisticsAPI {
         if (null == jobConfigYaml) {
             return null;
         }
-        JobConfiguration jobConfig = YamlEngine.unmarshal(jobConfigYaml, JobConfigurationPOJO.class).toJobConfiguration();
-        result.setDescription(jobConfig.getDescription());
+        // The stored fields are read without building the job configuration, which rejects names that earlier versions have accepted.
+        JobConfigurationPOJO jobConfig = YamlEngine.unmarshal(jobConfigYaml, JobConfigurationPOJO.class);
+        result.setDescription(Strings.nullToEmpty(jobConfig.getDescription()));
         result.setCron(jobConfig.getCron());
-        result.setFixedRateMillis(jobConfig.getFixedRateMillis());
+        result.setFixedRateMillis(null == jobConfig.getFixedRateMillis() ? 0L : jobConfig.getFixedRateMillis());
         result.setInstanceCount(getJobInstanceCount(jobName));
         result.setShardingTotalCount(jobConfig.getShardingTotalCount());
         result.setStatus(getJobStatus(jobName));

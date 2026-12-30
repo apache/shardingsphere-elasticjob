@@ -591,6 +591,8 @@ public final class JobConfiguration {
             boolean scheduled = !Strings.isNullOrEmpty(cron) || 0 != fixedRateMillis;
             Preconditions.checkArgument(dependsOn.isEmpty() || !scheduled,
                     "Job '%s' depends on other jobs, so it can not set cron or fixedRateMillis, but cron was '%s' and fixedRateMillis was %s.", jobName, cron, fixedRateMillis);
+            // The task ID joins the job name with other parts by "@-@", and the name has to be read back from it.
+            Preconditions.checkArgument((jobName + "@-@").indexOf("@-@") == jobName.length(), "jobName can not contain '@-@' or end with '@-', but was '%s'.", jobName);
             return new JobConfiguration(jobName, cron, timeZone, fixedRateMillis, shardingTotalCount, shardingItemParameters, jobParameter,
                     monitorExecution, failover, misfire, maxTimeDiffSeconds, reconcileIntervalMinutes,
                     jobShardingStrategyType, jobExecutorThreadPoolSizeProviderType, jobErrorHandlerType, jobListenerTypes,
