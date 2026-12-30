@@ -52,6 +52,17 @@ public final class ReconcileService extends AbstractScheduledService {
     
     @Override
     protected void runOneIteration() {
+        try {
+            reconcile();
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            // An exception thrown out of here would stop the service for good
+            log.error("Elastic Job: reconcile failure, it will be retried in the next iteration.", ex);
+        }
+    }
+    
+    private void reconcile() {
         int reconcileIntervalMinutes = configService.load(true).getReconcileIntervalMinutes();
         if (reconcileIntervalMinutes > 0 && System.currentTimeMillis() - lastReconcileTime >= (long) reconcileIntervalMinutes * 60 * 1000) {
             lastReconcileTime = System.currentTimeMillis();

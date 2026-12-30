@@ -88,6 +88,7 @@
 1. Kernel: Fixes the issue that the `ROUND_ROBIN` and `SINGLE_SHARDING_BALANCE` sharding strategies fail for job names with some hash codes - [#2874](https://github.com/apache/shardingsphere-elasticjob/pull/2874)
 1. Kernel: Fixes the issue that a burst of manual triggers makes the scheduler thread loop on misfires - [#2589](https://github.com/apache/shardingsphere-elasticjob/pull/2589)
 1. Kernel: Fixes the issue that a job without a configured thread pool size provider creates a new thread pool on every execution, each with a JVM shutdown hook which is never released - [#2633](https://github.com/apache/shardingsphere-elasticjob/pull/2633)
+1. Kernel: Fixes the issue that the reconcile task stops for good after one failed read of the registry center - [#2875](https://github.com/apache/shardingsphere-elasticjob/pull/2875)
 1. Registry Center: Fixes the issue that a closed `ZookeeperRegistryCenter` throws an exception instead of returning the not found value on read - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
 1. Kernel: Fixes the issue that a job server whose server node is missing is written as disabled when the connection to the registry center is re-established - [#2592](https://github.com/apache/shardingsphere-elasticjob/pull/2592)
 1. Registry Center: Fixes the issue that `ZookeeperRegistryCenter` throws a null pointer exception when watching a path without cache - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
