@@ -23,7 +23,9 @@ import org.apache.shardingsphere.elasticjob.bootstrap.JobBootstrap;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
+import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.config.SingletonBeanRegistry;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
@@ -104,7 +106,23 @@ public class ScheduleJobBootstrapStartupRunner implements CommandLineRunner, Sma
             return;
         }
         running = false;
-        applicationContext.getBeansOfType(JobBootstrap.class).values().forEach(this::shutdownQuietly);
+        shutdownJobBootstraps();
+    }
+    
+    // Creating a lazy singleton here would register its job in the registry center while the context closes.
+    // A bean which is not a singleton is looked up as before, as that also shuts down the scheduler of its job.
+    private void shutdownJobBootstraps() {
+        SingletonBeanRegistry singletonBeanRegistry = (SingletonBeanRegistry) applicationContext.getAutowireCapableBeanFactory();
+        for (String each : applicationContext.getBeanNamesForType(JobBootstrap.class, true, false)) {
+            if (applicationContext.isSingleton(each) && !singletonBeanRegistry.containsSingleton(each)) {
+                continue;
+            }
+            try {
+                shutdownQuietly(applicationContext.getBean(each, JobBootstrap.class));
+            } catch (final BeansException ex) {
+                log.warn("Failed to get job bootstrap `{}` to shut it down.", each, ex);
+            }
+        }
     }
     
     private Collection<ScheduleJobBootstrap> getJobBootstraps() {
