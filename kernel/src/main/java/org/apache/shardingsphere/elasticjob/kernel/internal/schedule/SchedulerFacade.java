@@ -132,6 +132,10 @@ public final class SchedulerFacade {
     
     // Each removal is tried on its own, so that a failing one does not keep the other from running. A failure is only logged, as the job is released whatever happens.
     private void removeLeaderAndInstance() {
+        JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
+        if (null != jobScheduleController) {
+            jobScheduleController.markLeaderReleased();
+        }
         try {
             if (leaderService.isLeader()) {
                 leaderService.removeLeader();

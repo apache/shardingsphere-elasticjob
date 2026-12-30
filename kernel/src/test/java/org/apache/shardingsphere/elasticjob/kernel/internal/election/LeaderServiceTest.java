@@ -156,4 +156,26 @@ class LeaderServiceTest {
         service.new LeaderElectionExecutionCallback().execute();
         verify(jobNodeStorage, times(0)).fillEphemeralJobNode(ArgumentMatchers.any(), ArgumentMatchers.any());
     }
+    
+    @Test
+    void assertElectionCallbackRemovesLeaderWrittenWhileShutdownReleasesIt() {
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        when(jobScheduleController.isLeaderReleased()).thenReturn(false, true);
+        leaderService.new LeaderElectionExecutionCallback().execute();
+        verify(jobNodeStorage).fillEphemeralJobNode("leader/election/instance", "127.0.0.1@-@0");
+        verify(jobNodeStorage).removeJobNodeIfEquals("leader/election/instance", "127.0.0.1@-@0");
+        JobRegistry.getInstance().shutdown("test_job");
+    }
+    
+    @Test
+    void assertElectLeaderExecutionCallbackWhenLeaderIsReleasedAndSchedulerIsUnregisteredWhileTheLatchIsWaitedFor() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        LeaderElectionExecutionCallback callback = leaderService.new LeaderElectionExecutionCallback();
+        JobRegistry.getInstance().shutdown("test_job");
+        JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", null, "127.0.0.1"));
+        when(jobScheduleController.isLeaderReleased()).thenReturn(true);
+        callback.execute();
+        verify(jobNodeStorage, times(0)).fillEphemeralJobNode(ArgumentMatchers.any(), ArgumentMatchers.any());
+    }
 }

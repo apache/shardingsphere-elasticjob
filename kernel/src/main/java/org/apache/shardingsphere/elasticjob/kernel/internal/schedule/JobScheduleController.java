@@ -81,6 +81,9 @@ public final class JobScheduleController {
     // Set when the shutdown of this scheduler starts. A scheduler which is shut down is not restored, and its listeners are not started again.
     private volatile boolean shutdownStarted;
     
+    // Set once the shutdown of this scheduler removes the leader of the job, which this job instance must not be again from then on.
+    private volatile boolean leaderReleased;
+    
     // Set while an idle scheduler is shut down, see shutdownIfIdle.
     private volatile boolean idleShutdownStarted;
     
@@ -128,6 +131,19 @@ public final class JobScheduleController {
      */
     public boolean isSuperseded() {
         return superseded;
+    }
+    
+    void markLeaderReleased() {
+        leaderReleased = true;
+    }
+    
+    /**
+     * Judge whether the shutdown of this scheduler has given up the leader of the job.
+     *
+     * @return whether this job instance must not be elected as the leader
+     */
+    public boolean isLeaderReleased() {
+        return leaderReleased;
     }
     
     void markShutdownStarted() {

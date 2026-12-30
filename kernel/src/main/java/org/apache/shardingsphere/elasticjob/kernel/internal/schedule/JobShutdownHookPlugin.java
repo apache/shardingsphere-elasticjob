@@ -113,6 +113,8 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
                 log.info("Scheduler of job '{}' is not registered any more, keep the instance and leader in the registry center.", jobName);
                 return;
             }
+            // Read while this scheduler is the registered one, as a registry center call can notify a listener which creates a new scheduler of the job.
+            JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
             CoordinatorRegistryCenter regCenter = findRegCenter(jobName);
             if (null == regCenter) {
                 return;
@@ -121,6 +123,10 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
             // Each removal is tried on its own, so that a failing one does not keep the other from running.
             try {
                 LeaderService leaderService = new LeaderService(regCenter, jobName);
+                // The listeners of the job are still registered, so the removal of the leader would otherwise have this instance elected again.
+                if (null != jobScheduleController) {
+                    jobScheduleController.markLeaderReleased();
+                }
                 // The registry center call can notify a listener which creates a new scheduler of the job, so the ownership is checked again.
                 if (isCurrentScheduler() && leaderService.isLeader()) {
                     if (!isCurrentScheduler()) {

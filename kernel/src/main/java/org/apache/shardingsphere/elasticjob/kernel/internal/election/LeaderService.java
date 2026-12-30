@@ -25,6 +25,7 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.util.BoundedWaitGuard;
 import org.apache.shardingsphere.elasticjob.kernel.infra.util.WaitTimeoutNotifier;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
@@ -132,13 +133,24 @@ public final class LeaderService {
     @RequiredArgsConstructor
     class LeaderElectionExecutionCallback implements LeaderExecutionCallback {
         
+        // Taken before the latch is waited for, as a shutdown removes the scheduler from the job registry before the job instance.
+        private final JobScheduleController jobScheduleController = JobRegistry.getInstance().getJobScheduleController(jobName);
+        
         @Override
         public void execute() {
             JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
-            if (null == jobInstance || hasLeader()) {
+            if (null == jobInstance || isLeaderReleased() || hasLeader()) {
                 return;
             }
             jobNodeStorage.fillEphemeralJobNode(LeaderNode.INSTANCE, jobInstance.getJobInstanceId());
+            // The shutdown may have looked for the leader before the node was written.
+            if (isLeaderReleased()) {
+                jobNodeStorage.removeJobNodeIfEquals(LeaderNode.INSTANCE, jobInstance.getJobInstanceId());
+            }
+        }
+        
+        private boolean isLeaderReleased() {
+            return null != jobScheduleController && jobScheduleController.isLeaderReleased();
         }
     }
 }
