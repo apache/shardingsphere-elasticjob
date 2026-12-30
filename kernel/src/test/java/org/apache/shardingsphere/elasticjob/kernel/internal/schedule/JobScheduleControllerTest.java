@@ -670,6 +670,36 @@ class JobScheduleControllerTest {
     }
     
     @Test
+    void assertScheduleJobWithChangeNotifiedAfterConfigurationWasRead() throws SchedulerException {
+        Scheduler realScheduler = createRealScheduler();
+        JobScheduleController realJobScheduleController =
+                new JobScheduleController(realScheduler, JobBuilder.newJob(BlockingFirstExecutionJob.class).withIdentity("test_job").build(), "test_job_Trigger");
+        try {
+            JobConfiguration rescheduledBeforeRead = realJobScheduleController.getRescheduledJobConfig();
+            realJobScheduleController.rescheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0 0 0 1 1 ? 2099").build());
+            JobConfiguration createdWith = JobConfiguration.newBuilder("test_job", 3).cron("0 0 0 1 1 ? 2097").build();
+            realJobScheduleController.scheduleJob(createdWith, JobConfiguration.newBuilder("test_job", 3).cron("0 0 0 1 1 ? 2098").build(), rescheduledBeforeRead);
+            assertThat(((CronTrigger) realScheduler.getTrigger(TRIGGER_KEY)).getCronExpression(), is("0 0 0 1 1 ? 2099"));
+        } finally {
+            realScheduler.shutdown();
+        }
+    }
+    
+    @Test
+    void assertScheduleJobKeepsScheduleIfStoredCronHasNoFireTimeLeft() throws SchedulerException {
+        Scheduler realScheduler = createRealScheduler();
+        JobScheduleController realJobScheduleController =
+                new JobScheduleController(realScheduler, JobBuilder.newJob(BlockingFirstExecutionJob.class).withIdentity("test_job").build(), "test_job_Trigger");
+        try {
+            realJobScheduleController.scheduleJob(JobConfiguration.newBuilder("test_job", 3).cron("0 0 0 1 1 ? 2099").build(),
+                    JobConfiguration.newBuilder("test_job", 3).cron("0 0 0 1 1 ? 2000").build(), null);
+            assertThat(((CronTrigger) realScheduler.getTrigger(TRIGGER_KEY)).getCronExpression(), is("0 0 0 1 1 ? 2099"));
+        } finally {
+            realScheduler.shutdown();
+        }
+    }
+    
+    @Test
     void assertShutdownJobIfShutdown() throws SchedulerException {
         ReflectionUtils.setFieldValue(jobScheduleController, "scheduler", scheduler);
         when(scheduler.isShutdown()).thenReturn(true);

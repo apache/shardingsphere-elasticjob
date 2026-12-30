@@ -553,6 +553,22 @@ class ScheduleJobBootstrapTest {
         }
     }
     
+    @Test
+    void assertScheduleAppliesCronChangedAfterConstruction() throws SchedulerException {
+        String jobName = "testScheduleWithChangedCron";
+        ScheduleJobBootstrap bootstrap = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
+        }, JobConfiguration.newBuilder(jobName, 1).cron("0 0 0 1 1 ? 2098").build());
+        try {
+            String configPath = "/" + jobName + "/config";
+            regCenter.update(configPath, regCenter.getDirectly(configPath).replace("2098", "2099"));
+            bootstrap.schedule();
+            CronTrigger actual = (CronTrigger) getScheduler(bootstrap).getTrigger(TriggerKey.triggerKey(jobName));
+            assertThat(actual.getCronExpression(), is("0 0 0 1 1 ? 2099"));
+        } finally {
+            bootstrap.shutdown();
+        }
+    }
+    
     private Scheduler getScheduler(final ScheduleJobBootstrap bootstrap) {
         JobScheduler jobScheduler = (JobScheduler) ReflectionUtils.getFieldValue(bootstrap, "jobScheduler");
         return (Scheduler) ReflectionUtils.getFieldValue(jobScheduler.getJobScheduleController(), "scheduler");

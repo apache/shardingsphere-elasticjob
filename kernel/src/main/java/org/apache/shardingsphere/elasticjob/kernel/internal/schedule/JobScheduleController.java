@@ -107,6 +107,9 @@ public final class JobScheduleController {
     // Set when a triggered execution of the job is vetoed because this scheduler is not the current one, so that it is fired again once it is restored.
     private final AtomicBoolean fireVetoed = new AtomicBoolean();
     
+    // The job configuration which rescheduleJob has been given last, guarded by this.
+    private JobConfiguration rescheduledJobConfig;
+    
     /**
      * Mark this scheduler as superseded, it is no longer the current one of the job.
      */
@@ -256,6 +259,36 @@ public final class JobScheduleController {
     }
     
     /**
+     * Schedule job with the job configuration which has been read from the registry center, or with the change of the job configuration which has been given to
+     * {@link #rescheduleJob(JobConfiguration)} since it was read.
+     *
+     * <p>
+     * That job configuration is applied by the rules of {@link #rescheduleJob(JobConfiguration)}. The job configuration which the scheduler has been created with
+     * is used where those rules keep a schedule, or if there is no other job configuration.
+     * </p>
+     *
+     * @param createdWithJobConfig job configuration which the scheduler has been created with
+     * @param storedJobConfig job configuration in the registry center, or null if it could not be read
+     * @param rescheduledBeforeRead {@link #getRescheduledJobConfig()} before the job configuration was read
+     */
+    synchronized void scheduleJob(final JobConfiguration createdWithJobConfig, final JobConfiguration storedJobConfig, final JobConfiguration rescheduledBeforeRead) {
+        JobConfiguration latest = rescheduledJobConfig == rescheduledBeforeRead ? storedJobConfig : rescheduledJobConfig;
+        if (null == latest) {
+            scheduleJob(createdWithJobConfig);
+            return;
+        }
+        // The job is scheduled with the latest configuration at once, so that it never fires by a schedule which has been changed before.
+        scheduleJob(isSchedulable(latest) ? latest : createdWithJobConfig);
+        try {
+            rescheduleJob(latest);
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to apply the job configuration in the registry center to job '{}'.", latest.getJobName(), ex);
+        }
+    }
+    
+    /**
      * Reschedule job.
      * 
      * <p>
@@ -272,6 +305,7 @@ public final class JobScheduleController {
      * @param jobConfig job configuration
      */
     public synchronized void rescheduleJob(final JobConfiguration jobConfig) {
+        rescheduledJobConfig = jobConfig;
         try {
             if (isShutdownStarted() || scheduler.isShutdown()) {
                 return;
@@ -288,6 +322,26 @@ public final class JobScheduleController {
             }
         } catch (final SchedulerException ex) {
             throw new JobSystemException(ex);
+        }
+    }
+    
+    /**
+     * Get the job configuration which {@link #rescheduleJob(JobConfiguration)} has been given last.
+     *
+     * @return job configuration, or null if there is none
+     */
+    synchronized JobConfiguration getRescheduledJobConfig() {
+        return rescheduledJobConfig;
+    }
+    
+    private boolean isSchedulable(final JobConfiguration jobConfig) {
+        try {
+            return jobConfig.isSchedule() && null != createTrigger(jobConfig).getFireTimeAfter(new Date());
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.warn("The schedule of job '{}' in the registry center is invalid.", jobConfig.getJobName(), ex);
+            return false;
         }
     }
     
