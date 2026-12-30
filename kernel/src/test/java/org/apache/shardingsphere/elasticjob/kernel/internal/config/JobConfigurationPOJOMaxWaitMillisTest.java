@@ -18,9 +18,11 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.config;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class JobConfigurationPOJOMaxWaitMillisTest {
     
@@ -33,5 +35,19 @@ class JobConfigurationPOJOMaxWaitMillisTest {
         
         JobConfiguration roundTripped = pojo.toJobConfiguration();
         assertEquals(12345L, roundTripped.getMaxWaitMillis(), "maxWaitMillis should survive a full round trip through JobConfigurationPOJO");
+    }
+    
+    @Test
+    void assertDefaultMaxWaitMillisIsLeftOutOfYaml() {
+        JobConfigurationPOJO pojo = JobConfigurationPOJO.fromJobConfiguration(JobConfiguration.newBuilder("test_job", 1).build());
+        String yaml = YamlEngine.marshal(pojo);
+        assertFalse(yaml.contains("maxWaitMillis"), yaml);
+        assertEquals(60_000L, YamlEngine.unmarshal(yaml, JobConfigurationPOJO.class).toJobConfiguration().getMaxWaitMillis());
+    }
+    
+    @Test
+    void assertNonDefaultMaxWaitMillisIsStoredInYaml() {
+        String yaml = YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(JobConfiguration.newBuilder("test_job", 1).maxWaitMillis(12345L).build()));
+        assertEquals(12345L, YamlEngine.unmarshal(yaml, JobConfigurationPOJO.class).toJobConfiguration().getMaxWaitMillis());
     }
 }
