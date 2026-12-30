@@ -53,8 +53,6 @@ import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegExceptionHandler;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener;
 import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
-import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
-import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent.Type;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
 
 import java.nio.charset.StandardCharsets;
@@ -106,7 +104,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     
     private final Object[] cacheLocks = new Object[CACHE_LOCK_STRIPE_COUNT];
     
-    private final Map<String, List<Watcher>> watches = new ConcurrentHashMap<>();
+    private final EtcdDataWatches dataWatches = new EtcdDataWatches();
     
     private final Map<String, List<ConnectionStateChangedEventListener>> connStateListeners = new ConcurrentHashMap<>();
     
@@ -187,10 +185,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
         }
         cacheWatchListeners.forEach(EtcdCacheWatchListener::close);
         cache.clear();
-        for (List<Watcher> watchList : watches.values()) {
-            watchList.forEach(Watcher::close);
-        }
-        watches.clear();
+        dataWatches.close();
         if (null != session) {
             session.close();
         }
@@ -588,22 +583,12 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     
     @Override
     public void watch(final String key, final DataChangedEventListener listener, final Executor executor) {
-        String prefix = key.endsWith("/") ? key : key + "/";
-        // A listener gets the value of a key which is deleted, which the event of the deletion does not carry.
-        WatchOption option = WatchOption.newBuilder()
-                .withPrefix(toByteSequence(prefix))
-                .withPrevKV(true)
-                .build();
-        Watcher watcher = client.getWatchClient().watch(toByteSequence(prefix), option, new EtcdWatchListener(key, listener, executor));
-        watches.computeIfAbsent(key, k -> new ArrayList<>()).add(watcher);
+        dataWatches.add(key, kvClient, client.getWatchClient(), etcdConfig.getConnectionTimeoutMilliseconds(), listener, executor);
     }
     
     @Override
     public void removeDataListeners(final String key) {
-        List<Watcher> watchList = watches.remove(key);
-        if (watchList != null) {
-            watchList.forEach(Watcher::close);
-        }
+        dataWatches.remove(key);
     }
     
     @Override
@@ -672,63 +657,11 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
         return ByteSequence.from(value, StandardCharsets.UTF_8);
     }
     
-    private Type getTypeFromWatchEvent(final WatchEvent event) {
-        switch (event.getEventType()) {
-            case PUT:
-                // The version counts the writes of a key since it was created. The previous value is only sent to watches which ask for it.
-                return 1L == event.getKeyValue().getVersion() ? Type.ADDED : Type.UPDATED;
-            case DELETE:
-                return Type.DELETED;
-            default:
-                return Type.IGNORED;
-        }
-    }
-    
     private void handleException(final Exception ex) {
         if (ex instanceof InterruptedException) {
             Thread.currentThread().interrupt();
         } else {
             throw new RegException(ex);
-        }
-    }
-    
-    private class EtcdWatchListener implements Watch.Listener {
-        
-        private final String key;
-        
-        private final DataChangedEventListener listener;
-        
-        private final Executor executor;
-        
-        EtcdWatchListener(final String key, final DataChangedEventListener listener, final Executor executor) {
-            this.key = key;
-            this.listener = listener;
-            this.executor = executor;
-        }
-        
-        @Override
-        public void onNext(final WatchResponse response) {
-            for (WatchEvent event : response.getEvents()) {
-                Type type = getTypeFromWatchEvent(event);
-                String eventKey = event.getKeyValue().getKey().toString(StandardCharsets.UTF_8);
-                KeyValue valued = Type.DELETED == type ? event.getPrevKV() : event.getKeyValue();
-                String eventValue = valued.getValue().toString(StandardCharsets.UTF_8);
-                if (executor != null) {
-                    executor.execute(() -> listener.onChange(new DataChangedEvent(type, eventKey, eventValue)));
-                } else {
-                    listener.onChange(new DataChangedEvent(type, eventKey, eventValue));
-                }
-            }
-        }
-        
-        @Override
-        public void onError(final Throwable throwable) {
-            log.error("Watch error for key: {}", key, throwable);
-        }
-        
-        @Override
-        public void onCompleted() {
-            log.debug("Watch completed for key: {}", key);
         }
     }
     

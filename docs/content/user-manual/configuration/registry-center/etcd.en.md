@@ -87,6 +87,12 @@ Earlier 3.0.6 snapshots ignored every failed request, so grant the registry cent
   The lease is renewed while the latch is held, so the latch is not released while a task takes longer than the session timeout.
   A thread which is waiting for a latch when the registry center is closed gets a `RegException`.
 
+## Watches
+
+etcd ends a watch for good, for example if it has compacted the history since the last event of the watched keys while the connection was interrupted.
+The registry center then reads the keys again, reports the keys which have been added, changed and removed since the listener last heard of them,
+and creates the watch again. Changes which have been reverted meanwhile are not reported.
+
 ## Registry Center Time
 
 etcd has no API which returns its time, so the registry center time is the local time of the job server.
