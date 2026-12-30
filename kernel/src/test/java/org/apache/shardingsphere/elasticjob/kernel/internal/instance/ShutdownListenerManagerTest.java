@@ -18,12 +18,14 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.instance;
 
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
+import org.apache.shardingsphere.elasticjob.kernel.internal.listener.RegistryCenterConnectionStateListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.SchedulerFacade;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.listener.ConnectionStateChangedEventListener.State;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent.Type;
 import org.junit.jupiter.api.AfterEach;
@@ -47,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -125,10 +128,22 @@ class ShutdownListenerManagerTest {
     @Test
     void assertRemoveLocalInstancePathForPausedJob() {
         registerJob();
+        lenient().when(jobScheduleController.isPaused()).thenReturn(true);
+        removeLocalInstance();
+        getShutdownConfirmation().run();
+        verify(schedulerFacade).shutdownInstance(jobScheduleController);
+    }
+    
+    @Test
+    void assertRemoveLocalInstancePathForPausedJobWhichIsNotRestoredYet() {
+        registerJob();
         when(jobScheduleController.isPaused()).thenReturn(true);
+        RegistryCenterConnectionStateListener connectionStateListener = new RegistryCenterConnectionStateListener(mock(CoordinatorRegistryCenter.class), "test_job");
+        connectionStateListener.onStateChanged(null, State.UNAVAILABLE);
+        // The connection is available again, while the restoration has ended without restoring the job, as it does when it fails.
+        JobRegistry.getInstance().beginRegistryCenterRestoration("test_job").run();
         removeLocalInstance();
         verifyNoInteractions(confirmationScheduler);
-        verify(schedulerFacade, times(0)).shutdownInstance();
     }
     
     @Test

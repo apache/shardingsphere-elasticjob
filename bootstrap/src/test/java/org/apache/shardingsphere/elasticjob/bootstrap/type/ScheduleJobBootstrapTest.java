@@ -457,6 +457,19 @@ class ScheduleJobBootstrapTest {
         });
     }
     
+    @Test
+    void assertPausedJobShutsDownWhenInstanceRemovedByOthers() {
+        String jobName = "testShutdownPausedJob";
+        ScheduleJobBootstrap bootstrap = createIdleJob(jobName, 30000L);
+        try {
+            bootstrap.pause();
+            regCenter.remove("/" + jobName + "/instances");
+            Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> JobRegistry.getInstance().isShutdown(jobName));
+        } finally {
+            bootstrap.shutdown();
+        }
+    }
+    
     private ScheduleJobBootstrap createIdleJob(final String jobName, final long maxWaitMillis) {
         ScheduleJobBootstrap result = new ScheduleJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
         }, JobConfiguration.newBuilder(jobName, 1).cron("0 0 0 1 1 ? 2099").maxWaitMillis(maxWaitMillis).build());
