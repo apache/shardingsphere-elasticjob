@@ -30,6 +30,7 @@ import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingCont
 import org.apache.shardingsphere.elasticjob.spi.executor.item.type.TypedJobItemExecutor;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -60,18 +61,17 @@ public final class HttpJobExecutor implements TypedJobItemExecutor {
             int responseCode = connection.getResponseCode();
             StringBuilder result = new StringBuilder();
             try (
-                    InputStream inputStream = getConnectionInputStream(jobConfig.getJobName(), connection, responseCode);
+                    InputStream inputStream = getConnectionInputStream(connection, responseCode);
                     BufferedReader bufferedReader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8))) {
                 String line;
                 while (null != (line = bufferedReader.readLine())) {
                     result.append(line);
                 }
             }
-            if (isRequestSucceed(responseCode)) {
-                log.debug("HTTP job execute result : {}", result);
-            } else {
-                log.warn("HTTP job {} executed with response body {}", jobConfig.getJobName(), result);
+            if (!isRequestSucceed(responseCode)) {
+                throw new JobExecutionException("HTTP job %s executed with response code %d and response body %s", jobConfig.getJobName(), responseCode, result);
             }
+            log.debug("HTTP job execute result : {}", result);
         } catch (final IOException ex) {
             throw new JobExecutionException(ex);
         } finally {
@@ -86,6 +86,7 @@ public final class HttpJobExecutor implements TypedJobItemExecutor {
         HttpURLConnection result = (HttpURLConnection) url.openConnection();
         result.setRequestMethod(httpParam.getMethod());
         result.setDoOutput(true);
+        result.setInstanceFollowRedirects(httpParam.isRedirectFollowed());
         result.setConnectTimeout(httpParam.getConnectTimeoutMilliseconds());
         result.setReadTimeout(httpParam.getReadTimeoutMilliseconds());
         if (!Strings.isNullOrEmpty(httpParam.getContentType())) {
@@ -95,16 +96,17 @@ public final class HttpJobExecutor implements TypedJobItemExecutor {
         return result;
     }
     
-    private InputStream getConnectionInputStream(final String jobName, final HttpURLConnection connection, final int code) throws IOException {
-        if (isRequestSucceed(code)) {
+    private InputStream getConnectionInputStream(final HttpURLConnection connection, final int code) throws IOException {
+        if (HttpURLConnection.HTTP_BAD_REQUEST > code) {
             return connection.getInputStream();
         }
-        log.warn("HTTP job {} executed with response code {}", jobName, code);
-        return connection.getErrorStream();
+        InputStream result = connection.getErrorStream();
+        // There is no error stream if the response has no body.
+        return null == result ? new ByteArrayInputStream(new byte[0]) : result;
     }
     
     private boolean isRequestSucceed(final int httpStatusCode) {
-        return HttpURLConnection.HTTP_BAD_REQUEST > httpStatusCode;
+        return HttpURLConnection.HTTP_OK <= httpStatusCode && HttpURLConnection.HTTP_MULT_CHOICE > httpStatusCode;
     }
     
     @Override

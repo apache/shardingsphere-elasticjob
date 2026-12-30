@@ -99,7 +99,7 @@ class HttpJobExecutorTest {
         when(jobConfig.getProps().getProperty(HttpJobProperties.DATA_KEY)).thenReturn("");
         when(jobConfig.getProps().getProperty(HttpJobProperties.CONNECT_TIMEOUT_KEY, "3000")).thenReturn("4000");
         when(jobConfig.getProps().getProperty(HttpJobProperties.READ_TIMEOUT_KEY, "5000")).thenReturn("5000");
-        jobExecutor.process(elasticJob, jobConfig, jobRuntimeService, shardingContext);
+        assertThrows(JobExecutionException.class, () -> jobExecutor.process(elasticJob, jobConfig, jobRuntimeService, shardingContext));
     }
     
     @Test

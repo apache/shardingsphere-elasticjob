@@ -107,6 +107,11 @@ sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCo
 可通过属性配置`http.url`,`http.method`,`http.data`等配置待请求的http信息。
 分片信息以Header形式传递，key为`shardingContext`，值为json格式。
 
+状态码为 `2xx` 的响应表示执行成功，其他状态码都会使作业执行失败：抛出包含状态码和响应内容的 `JobExecutionException`，
+由作业的[错误处理器](/cn/user-manual/configuration/built-in-strategy/error-handler)处理。
+`GET` 和 `HEAD` 请求按 `HttpURLConnection` 的行为跟随重定向，以最终响应的状态码为准。跳转到其他协议的重定向（例如从 `http` 到 `https`）不会被跟随。
+其他请求方法不跟随重定向，因为跟随重定向可能把请求变为不带请求数据的 `GET`。未被跟随的 `3xx` 状态码同样会使作业执行失败，此时请直接配置最终的 URI。
+
 ```java
 
 public class HttpJobMain {

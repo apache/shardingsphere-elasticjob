@@ -90,4 +90,21 @@ class HttpParamTest {
         HttpParam actual = new HttpParam(props);
         assertTrue(actual.isWriteMethod());
     }
+    
+    @Test
+    void assertIsRedirectFollowed() {
+        for (String each : new String[]{"GET", "get", "HEAD", "Head"}) {
+            assertTrue(createHttpParam(each).isRedirectFollowed());
+        }
+        for (String each : new String[]{"POST", "post", "PUT", "DELETE", "PATCH", "OPTIONS"}) {
+            assertFalse(createHttpParam(each).isRedirectFollowed());
+        }
+    }
+    
+    private HttpParam createHttpParam(final String method) {
+        Properties props = new Properties();
+        props.setProperty(HttpJobProperties.URI_KEY, "foo/url");
+        props.setProperty(HttpJobProperties.METHOD_KEY, method);
+        return new HttpParam(props);
+    }
 }
