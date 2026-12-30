@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.executor.facade;
 import com.google.common.base.Strings;
 import com.google.common.base.Throwables;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -29,6 +30,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
@@ -66,6 +68,7 @@ import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStateEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
 
+import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -93,6 +96,9 @@ abstract class AbstractJobFacade implements JobFacade {
     private final String jobName;
     
     private final Collection<ElasticJobListener> elasticJobListeners;
+    
+    // The listeners whose beforeJobExecuted has returned on the thread of an execution and whose afterJobExecuted is still to be called.
+    private final ThreadLocal<Collection<ElasticJobListener>> listenersToCallAfter = new ThreadLocal<>();
     
     private final JobTracingEventBus jobTracingEventBus;
     
@@ -483,24 +489,61 @@ abstract class AbstractJobFacade implements JobFacade {
     /**
      * Call before job executed.
      *
+     * <p>Every listener is called even if one fails, and then the first failure is thrown with the later ones suppressed.</p>
+     *
      * @param shardingContexts sharding contexts
      */
     @Override
     public void beforeJobExecuted(final ShardingContexts shardingContexts) {
-        for (ElasticJobListener each : elasticJobListeners) {
+        Collection<ElasticJobListener> called = new ArrayList<>(elasticJobListeners.size());
+        listenersToCallAfter.set(called);
+        callJobListeners(elasticJobListeners, each -> {
             each.beforeJobExecuted(shardingContexts);
-        }
+            called.add(each);
+        });
     }
     
     /**
      * Call after job executed.
      *
+     * <p>Every listener is called even if one fails, and then the first failure is thrown with the later ones suppressed.</p>
+     *
      * @param shardingContexts sharding contexts
      */
     @Override
     public void afterJobExecuted(final ShardingContexts shardingContexts) {
-        for (ElasticJobListener each : elasticJobListeners) {
-            each.afterJobExecuted(shardingContexts);
+        listenersToCallAfter.remove();
+        callJobListeners(elasticJobListeners, each -> each.afterJobExecuted(shardingContexts));
+    }
+    
+    @Override
+    public void completeJobListeners(final ShardingContexts shardingContexts) {
+        Collection<ElasticJobListener> called = listenersToCallAfter.get();
+        if (null != called) {
+            listenersToCallAfter.remove();
+            callJobListeners(called, each -> each.afterJobExecuted(shardingContexts));
+        }
+    }
+    
+    // A failing listener does not keep the others from being called. The first failure is thrown as it is, also if it is a checked exception which a listener does not declare.
+    @SneakyThrows
+    private void callJobListeners(final Collection<ElasticJobListener> listeners, final Consumer<ElasticJobListener> action) {
+        Throwable firstFailure = null;
+        for (ElasticJobListener each : listeners) {
+            try {
+                action.accept(each);
+                // CHECKSTYLE:OFF
+            } catch (final Throwable ex) {
+                // CHECKSTYLE:ON
+                if (null == firstFailure) {
+                    firstFailure = ex;
+                } else if (firstFailure != ex) {
+                    firstFailure.addSuppressed(ex);
+                }
+            }
+        }
+        if (null != firstFailure) {
+            throw firstFailure;
         }
     }
     

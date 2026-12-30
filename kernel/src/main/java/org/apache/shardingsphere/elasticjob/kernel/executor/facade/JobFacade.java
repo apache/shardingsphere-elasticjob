@@ -297,6 +297,14 @@ public interface JobFacade {
     void afterJobExecuted(ShardingContexts shardingContexts);
     
     /**
+     * Call after job executed on the listeners which have been called before the job on the current thread, unless {@link #afterJobExecuted(ShardingContexts)} has been called
+     * since. It closes the listeners of an execution which is aborted, and does nothing otherwise.
+     *
+     * @param shardingContexts sharding contexts
+     */
+    void completeJobListeners(ShardingContexts shardingContexts);
+    
+    /**
      * Post job execution event.
      *
      * @param jobExecutionEvent job execution event

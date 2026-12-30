@@ -51,6 +51,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -112,6 +113,17 @@ class ElasticJobExecutorRunCompletedTest {
     void tearDown() {
         executors.forEach(ElasticJobExecutor::shutdown);
         JobRegistry.getInstance().shutdown(JOB_NAME);
+    }
+    
+    @Test
+    void assertExecuteCompletesJobListenersAndKeepsTheFailureWhichAbortedTheExecution() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        prepareForIsNotMisfire(jobFacade, shardingContexts);
+        IllegalStateException failure = new IllegalStateException("aborted");
+        doThrow(failure).when(jobFacade).registerJobBegin(shardingContexts);
+        doThrow(new IllegalStateException("listener")).when(jobFacade).completeJobListeners(shardingContexts);
+        assertSame(failure, assertThrows(IllegalStateException.class, elasticJobExecutor::execute));
+        verify(jobFacade).completeJobListeners(shardingContexts);
     }
     
     @Test
