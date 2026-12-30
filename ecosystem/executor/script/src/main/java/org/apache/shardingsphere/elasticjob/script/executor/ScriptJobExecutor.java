@@ -20,6 +20,8 @@ package org.apache.shardingsphere.elasticjob.script.executor;
 import com.google.common.base.Strings;
 import org.apache.commons.exec.CommandLine;
 import org.apache.commons.exec.DefaultExecutor;
+import org.apache.commons.exec.PumpStreamHandler;
+import org.apache.commons.exec.StreamPumper;
 import org.apache.shardingsphere.elasticjob.api.ElasticJob;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
@@ -30,9 +32,14 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemExce
 import org.apache.shardingsphere.elasticjob.kernel.infra.json.GsonFactory;
 import org.apache.shardingsphere.elasticjob.script.props.ScriptJobProperties;
 
+import java.io.File;
+import java.io.FilterInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 
 /**
@@ -46,7 +53,7 @@ public final class ScriptJobExecutor implements TypedJobItemExecutor {
         words.add(GsonFactory.getGson().toJson(shardingContext));
         CommandLine commandLine = createCommandLine(words);
         try {
-            new DefaultExecutor().execute(commandLine);
+            new OutputKeptOpenExecutor().execute(commandLine);
         } catch (final IOException ex) {
             throw new JobSystemException("Execute script failure.", ex);
         }
@@ -125,5 +132,119 @@ public final class ScriptJobExecutor implements TypedJobItemExecutor {
     @Override
     public String getType() {
         return "SCRIPT";
+    }
+    
+    /*
+     * A process which the script left running keeps the output of the script open, so the end of the output must not be waited for without limit. The output is copied by daemon threads, which may go
+     * on after the job has returned, so closing it is left to them. The Java runtime may close it by itself once the script has exited, and the process then fails to write to it.
+     */
+    private static final class OutputKeptOpenExecutor extends DefaultExecutor {
+        
+        private OutputKeptOpenExecutor() {
+            setStreamHandler(new OutputCopyStreamHandler());
+        }
+        
+        @Override
+        protected Process launch(final CommandLine command, final Map env, final File dir) throws IOException {
+            return new OutputKeptOpenProcess(super.launch(command, env, dir));
+        }
+    }
+    
+    private static final class OutputCopyStreamHandler extends PumpStreamHandler {
+        
+        private static final long OUTPUT_WAIT_MILLISECONDS = 1000L;
+        
+        private OutputCopyStreamHandler() {
+            super(System.out, System.err);
+        }
+        
+        @Override
+        protected Thread createPump(final InputStream inputStream, final OutputStream outputStream, final boolean closeWhenExhausted) {
+            StreamPumper pumper = new StreamPumper(inputStream, outputStream, closeWhenExhausted);
+            Thread result = new Thread(() -> {
+                pumper.run();
+                ((ProcessOutput) inputStream).closeSource();
+            }, "Exec Stream Pumper");
+            result.setDaemon(true);
+            return result;
+        }
+        
+        @Override
+        protected void stopThread(final Thread thread, final long timeout) {
+            if (null == thread) {
+                return;
+            }
+            try {
+                thread.join(OUTPUT_WAIT_MILLISECONDS);
+            } catch (final InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+    
+    private static final class OutputKeptOpenProcess extends Process {
+        
+        private final Process process;
+        
+        private final InputStream output;
+        
+        private final InputStream error;
+        
+        private OutputKeptOpenProcess(final Process process) {
+            this.process = process;
+            output = new ProcessOutput(process.getInputStream());
+            error = new ProcessOutput(process.getErrorStream());
+        }
+        
+        @Override
+        public OutputStream getOutputStream() {
+            return process.getOutputStream();
+        }
+        
+        @Override
+        public InputStream getInputStream() {
+            return output;
+        }
+        
+        @Override
+        public InputStream getErrorStream() {
+            return error;
+        }
+        
+        @Override
+        public int waitFor() throws InterruptedException {
+            return process.waitFor();
+        }
+        
+        @Override
+        public int exitValue() {
+            return process.exitValue();
+        }
+        
+        @Override
+        public void destroy() {
+            process.destroy();
+        }
+    }
+    
+    /*
+     * Output of the script process. DefaultExecutor closes it as soon as the process has exited, which is left to the thread which copies it.
+     */
+    private static final class ProcessOutput extends FilterInputStream {
+        
+        private ProcessOutput(final InputStream source) {
+            super(source);
+        }
+        
+        private void closeSource() {
+            try {
+                in.close();
+            } catch (final IOException ignored) {
+            }
+        }
+        
+        @Override
+        public void close() {
+        }
     }
 }
