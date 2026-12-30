@@ -61,7 +61,7 @@ Maven 坐标：
 | email.bcc                        | 密送邮箱地址                             | 否       | null                     |
 | email.debug                      | 是否开启调试模式                         | 否       | false                    |
 | email.connectTimeoutMilliseconds | 与邮件服务器建立连接的超时时间           | 否       | 3000 毫秒                |
-| email.readTimeoutMilliseconds    | 从邮件服务器读取及向其写入数据的超时时间 | 否       | 5000 毫秒                |
+| email.readTimeoutMilliseconds    | 每次读写邮件服务器数据的超时时间         | 否       | 5000 毫秒                |
 
 ## 企业微信通知策略
 

@@ -47,6 +47,8 @@ public final class EmailJobErrorHandler implements JobErrorHandler {
     
     private Session session;
     
+    private WriteTimeoutSocketFactory socketFactory;
+    
     private String subject;
     
     private String from;
@@ -68,6 +70,7 @@ public final class EmailJobErrorHandler implements JobErrorHandler {
         String sslTrust = props.getProperty(EmailPropertiesConstants.SSL_TRUST);
         Properties sessionProps = createSessionProperties(host, port, isUseSSL, isDebug, sslTrust);
         setTimeouts(sessionProps, props);
+        setSocketFactory(sessionProps, props);
         session = Session.getInstance(sessionProps, getSessionAuthenticator(username, password));
         subject = props.getProperty(EmailPropertiesConstants.SUBJECT, EmailPropertiesConstants.DEFAULT_SUBJECT);
         from = props.getProperty(EmailPropertiesConstants.FROM);
@@ -84,8 +87,7 @@ public final class EmailJobErrorHandler implements JobErrorHandler {
         result.put("mail.transport.protocol", "smtp");
         result.setProperty("mail.debug", Boolean.toString(isDebug));
         if (isUseSSL) {
-            result.setProperty("mail.smtp.socketFactory.class", "javax.net.ssl.SSLSocketFactory");
-            result.setProperty("mail.smtp.socketFactory.fallback", Boolean.FALSE.toString());
+            result.setProperty("mail.smtp.ssl.enable", Boolean.TRUE.toString());
             if (!Strings.isNullOrEmpty(sslTrust)) {
                 result.setProperty("mail.smtp.ssl.trust", sslTrust);
             }
@@ -98,7 +100,17 @@ public final class EmailJobErrorHandler implements JobErrorHandler {
         String readTimeout = props.getProperty(EmailPropertiesConstants.READ_TIMEOUT_MILLISECONDS, EmailPropertiesConstants.DEFAULT_READ_TIMEOUT_MILLISECONDS);
         sessionProps.setProperty("mail.smtp.connectiontimeout", connectTimeout);
         sessionProps.setProperty("mail.smtp.timeout", readTimeout);
-        sessionProps.setProperty("mail.smtp.writetimeout", readTimeout);
+    }
+    
+    /*
+     * The property mail.smtp.writetimeout of JavaMail is not used: JavaMail does not close the socket if the TLS handshake fails, and the non-daemon thread which it starts for the write timeout of
+     * each socket then stays alive.
+     */
+    private void setSocketFactory(final Properties sessionProps, final Properties props) {
+        socketFactory = new WriteTimeoutSocketFactory(Integer.parseInt(
+                props.getProperty(EmailPropertiesConstants.READ_TIMEOUT_MILLISECONDS, EmailPropertiesConstants.DEFAULT_READ_TIMEOUT_MILLISECONDS)));
+        sessionProps.put("mail.smtp.socketFactory", socketFactory);
+        sessionProps.setProperty("mail.smtp.socketFactory.fallback", Boolean.FALSE.toString());
     }
     
     private Authenticator getSessionAuthenticator(final String username, final String password) {
@@ -159,6 +171,8 @@ public final class EmailJobErrorHandler implements JobErrorHandler {
         try (Transport transport = session.getTransport()) {
             transport.connect();
             transport.sendMessage(message, message.getAllRecipients());
+        } finally {
+            socketFactory.closeSocket();
         }
     }
     

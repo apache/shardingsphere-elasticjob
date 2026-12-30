@@ -61,7 +61,7 @@ Configuration:
 | email.bcc                        | Blind carbon copy email address                                        | No       | null                     |
 | email.debug                      | Whether to enable debug mode                                           | No       | false                    |
 | email.connectTimeoutMilliseconds | The timeout period for establishing a connection with the email server | No       | 3000 milliseconds        |
-| email.readTimeoutMilliseconds    | The timeout period for reading from and writing to the email server    | No       | 5000 milliseconds        |
+| email.readTimeoutMilliseconds    | The timeout period for each read from and write to the email server    | No       | 5000 milliseconds        |
 
 ## Wechat Enterprise Notification Strategy
 

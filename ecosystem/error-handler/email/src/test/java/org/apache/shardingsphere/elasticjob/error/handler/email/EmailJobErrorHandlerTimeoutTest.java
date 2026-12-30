@@ -60,7 +60,6 @@ class EmailJobErrorHandlerTimeoutTest {
         Properties actual = ((Session) ReflectionUtils.getFieldValue(handler, "session")).getProperties();
         assertThat(actual.getProperty("mail.smtp.connectiontimeout"), is("3000"));
         assertThat(actual.getProperty("mail.smtp.timeout"), is("5000"));
-        assertThat(actual.getProperty("mail.smtp.writetimeout"), is("5000"));
     }
     
     @Test
@@ -73,7 +72,6 @@ class EmailJobErrorHandlerTimeoutTest {
         Properties actual = ((Session) ReflectionUtils.getFieldValue(handler, "session")).getProperties();
         assertThat(actual.getProperty("mail.smtp.connectiontimeout"), is("100"));
         assertThat(actual.getProperty("mail.smtp.timeout"), is("200"));
-        assertThat(actual.getProperty("mail.smtp.writetimeout"), is("200"));
     }
     
     private Properties createProperties(final int port) {
