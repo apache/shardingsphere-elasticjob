@@ -29,6 +29,7 @@ import io.etcd.jetcd.Lock;
 import io.etcd.jetcd.Watch;
 import io.etcd.jetcd.Watch.Watcher;
 import io.etcd.jetcd.kv.GetResponse;
+import io.etcd.jetcd.kv.TxnResponse;
 import io.etcd.jetcd.lock.LockResponse;
 import io.etcd.jetcd.op.Cmp;
 import io.etcd.jetcd.op.CmpTarget;
@@ -67,9 +68,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Registry center of etcd.
@@ -109,8 +110,6 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     private final Map<String, List<ConnectionStateChangedEventListener>> connStateListeners = new ConcurrentHashMap<>();
     
     private final Set<Long> lockLeaseIds = ConcurrentHashMap.newKeySet();
-    
-    private final AtomicLong sequenceCounter = new AtomicLong(0);
     
     @Getter
     private Client client;
@@ -346,10 +345,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     @Override
     public String persistSequential(final String key, final String value) {
         try {
-            long seq = sequenceCounter.incrementAndGet();
-            String sequentialKey = key + String.format("%010d", seq);
-            kvClient.put(toByteSequence(sequentialKey), toByteSequence(value)).get();
-            return sequentialKey;
+            return createSequentialKey(key, value, PutOption.DEFAULT);
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
@@ -361,13 +357,27 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     @Override
     public void persistEphemeralSequential(final String key) {
         try {
-            long seq = sequenceCounter.incrementAndGet();
-            String sequentialKey = key + String.format("%010d", seq);
-            kvClient.put(toByteSequence(sequentialKey), toByteSequence(""), PutOption.newBuilder().withLeaseId(session.getLeaseId()).build()).get();
+            createSequentialKey(key, "", PutOption.newBuilder().withLeaseId(session.getLeaseId()).build());
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
             handleRequestException(ex);
+        }
+    }
+    
+    // The number of a key is greater than the revision of etcd before the key is created, and the creation increases the revision at least to that number.
+    // So a key which is created after another one has a greater number, whichever instance creates it, also after a restart or the removal of the other one.
+    private String createSequentialKey(final String key, final String value, final PutOption putOption) throws InterruptedException, ExecutionException {
+        long number = kvClient.get(toByteSequence(key), GetOption.newBuilder().withCountOnly(true).build()).get().getHeader().getRevision() + 1L;
+        while (true) {
+            String result = key + String.format("%010d", number);
+            ByteSequence byteKey = toByteSequence(result);
+            TxnResponse response = kvClient.txn().If(toComparison(byteKey, null)).Then(Op.put(byteKey, toByteSequence(value), putOption)).commit().get();
+            if (response.isSucceeded()) {
+                return result;
+            }
+            // Another client has taken the number. The revision does not have to have passed it, if the key has been created otherwise.
+            number = Math.max(number, response.getHeader().getRevision()) + 1L;
         }
     }
     

@@ -90,6 +90,11 @@ etcd 没有返回其时间的 API，因此注册中心时间即作业服务器�
 所以使用该注册中心时，作业的 `maxTimeDiffSeconds` 检查总是通过，无法发现错误的时钟。
 请通过 NTP 等其他方式同步各作业服务器的时钟。
 
+## 顺序节点
+
+`persistSequential` 和 `persistEphemeralSequential` 追加到键后的序号由 etcd 的 revision 推导。
+该序号在不同实例之间以及重启前后唯一且递增，但并不连续，某个键下的第一个序号也不是 1。
+
 ## 使用示例
 
 ### Java API
