@@ -46,7 +46,7 @@ Include IP and port, multiple addresses are separated by commas.
 
 | Name                              | Data Type  | Default Value  | Description                                                                         |
 |-----------------------------------|:-----------|:---------------|:------------------------------------------------------------------------------------|
-| jobName                           | String     |                | Job name                                                                            |
+| jobName                           | String     |                | Job name. A new one can not contain `/`                                             |
 | shardingTotalCount                | int        |                | Sharding total count                                                                |
 | cron                              | String     |                | CRON expression, control the job trigger time                                       |
 | timeZone                          | String     |                | time zone of CRON                                                                   |
