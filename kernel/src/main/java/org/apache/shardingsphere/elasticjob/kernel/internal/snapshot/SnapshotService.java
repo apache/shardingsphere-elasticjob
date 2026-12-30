@@ -31,6 +31,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -38,23 +39,23 @@ import java.util.Optional;
  */
 @Slf4j
 public final class SnapshotService {
-    
+
     public static final String DUMP_COMMAND = "dump@";
-    
+
     private final int port;
-    
+
     private final CoordinatorRegistryCenter regCenter;
-    
+
     private ServerSocket serverSocket;
-    
+
     private volatile boolean closed;
-    
+
     public SnapshotService(final CoordinatorRegistryCenter regCenter, final int port) {
         Preconditions.checkArgument(port >= 0 && port <= 0xFFFF, "Port value out of range: " + port);
         this.regCenter = regCenter;
         this.port = port;
     }
-    
+
     /**
      * Start to listen.
      */
@@ -65,12 +66,12 @@ public final class SnapshotService {
             log.error("ElasticJob: Snapshot service listen failure, error is: ", ex);
         }
     }
-    
+
     private int openSocket(final int port) throws IOException {
         closed = false;
         serverSocket = new ServerSocket(port);
         int localPort = serverSocket.getLocalPort();
-        String threadName = String.format("elasticjob-snapshot-service-%d", localPort);
+        String threadName = String.format(Locale.ROOT, "elasticjob-snapshot-service-%d", localPort);
         new Thread(() -> {
             while (!closed) {
                 try {
@@ -89,11 +90,11 @@ public final class SnapshotService {
         }, threadName).start();
         return localPort;
     }
-    
+
     private boolean isIgnoredException() {
         return serverSocket.isClosed();
     }
-    
+
     private void process(final Socket socket) throws IOException {
         try (
                 BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()));
@@ -109,11 +110,11 @@ public final class SnapshotService {
             }
         }
     }
-    
+
     private boolean isValidJobName(final String jobName) {
         return !jobName.contains("/") && !".".equals(jobName) && !"..".equals(jobName);
     }
-    
+
     private void dumpDirectly(final String path, final List<String> result) {
         for (String each : regCenter.getChildrenKeys(path)) {
             String nodePath = path + "/" + each;
@@ -127,13 +128,13 @@ public final class SnapshotService {
             dumpDirectly(nodePath, result);
         }
     }
-    
+
     /**
      * Dump job.
-     * 
+     *
      * <p>Every node is dumped as {@code path | value}, with the value read from the registry center directly.
      * If the value read through the cache is different, the node is dumped as {@code path | value | path | cache value}.</p>
-     * 
+     *
      * @param jobName job's name
      * @return dump job's info
      */
@@ -143,7 +144,7 @@ public final class SnapshotService {
         dumpDirectly(path, result);
         return String.join("\n", SensitiveInfoUtils.filterSensitiveIps(result)) + "\n";
     }
-    
+
     /**
      * Dump job.
      * @param instanceIp job instance ip addr
@@ -168,12 +169,12 @@ public final class SnapshotService {
             return sb.toString();
         }
     }
-    
+
     private void outputMessage(final BufferedWriter outputWriter, final String msg) throws IOException {
         outputWriter.append(msg);
         outputWriter.flush();
     }
-    
+
     /**
      * Close listener.
      */

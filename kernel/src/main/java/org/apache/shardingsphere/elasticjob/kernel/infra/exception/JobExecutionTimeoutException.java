@@ -19,6 +19,8 @@ package org.apache.shardingsphere.elasticjob.kernel.infra.exception;
 
 import lombok.Getter;
 
+import java.util.Locale;
+
 /**
  * Job execution timeout exception.
  *
@@ -29,15 +31,15 @@ import lombok.Getter;
  */
 @Getter
 public final class JobExecutionTimeoutException extends RuntimeException {
-    
+
     private static final long serialVersionUID = 4610383285215209353L;
-    
+
     private final int shardingItem;
-    
+
     private final long timeoutMillis;
-    
+
     public JobExecutionTimeoutException(final String jobName, final int shardingItem, final long timeoutMillis) {
-        super(String.format("Execution of sharding item %d of job '%s' timed out after %d milliseconds.", shardingItem, jobName, timeoutMillis));
+        super(String.format(Locale.ROOT, "Execution of sharding item %d of job '%s' timed out after %d milliseconds.", shardingItem, jobName, timeoutMillis));
         this.shardingItem = shardingItem;
         this.timeoutMillis = timeoutMillis;
     }

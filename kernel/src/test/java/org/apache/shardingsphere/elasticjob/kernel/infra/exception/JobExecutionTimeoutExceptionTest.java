@@ -18,17 +18,34 @@
 package org.apache.shardingsphere.elasticjob.kernel.infra.exception;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+import java.util.Locale;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 
 class JobExecutionTimeoutExceptionTest {
-    
+
     @Test
     void assertGetMessage() {
         assertThat(new JobExecutionTimeoutException("test_job", 1, 5000L).getMessage(), is("Execution of sharding item 1 of job 'test_job' timed out after 5000 milliseconds."));
     }
-    
+
+    @ParameterizedTest
+    @CsvSource({"ar, EG", "fa, IR", "bn, BD"})
+    void assertGetMessageUsesAsciiDigits(final String language, final String country) {
+        Locale previousLocale = Locale.getDefault(Locale.Category.FORMAT);
+        Locale.setDefault(Locale.Category.FORMAT, new Locale(language, country));
+        try {
+            assertThat(new JobExecutionTimeoutException("test_job", 1, 5000L).getMessage(),
+                    is("Execution of sharding item 1 of job 'test_job' timed out after 5000 milliseconds."));
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, previousLocale);
+        }
+    }
+
     @Test
     void assertGetShardingItemAndTimeoutMillis() {
         JobExecutionTimeoutException actual = new JobExecutionTimeoutException("test_job", 1, 5000L);

@@ -22,9 +22,13 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemExce
 import org.apache.shardingsphere.elasticjob.spi.executor.error.handler.JobErrorHandler;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.MockedStatic;
+
+import java.util.Locale;
 
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
@@ -41,9 +45,9 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 
 class WaitTimeoutNotifierTest {
-    
+
     private static final String EXPECTED_MESSAGE = "Job 'job' waited more than 1000 ms for sharding to complete; giving up to avoid indefinite blocking.";
-    
+
     @Test
     void assertNotifyTimeoutWithoutJobErrorHandlerType() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("job", 1).maxWaitMillis(1000L).build();
@@ -52,7 +56,7 @@ class WaitTimeoutNotifierTest {
             mockedStatic.verifyNoInteractions();
         }
     }
-    
+
     @Test
     void assertNotifyTimeoutWithBlankJobErrorHandlerType() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("job", 1).maxWaitMillis(1000L).jobErrorHandlerType(" , ").build();
@@ -61,7 +65,7 @@ class WaitTimeoutNotifierTest {
             mockedStatic.verifyNoInteractions();
         }
     }
-    
+
     @Test
     void assertNotifyTimeoutWithSingleType() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("job", 1).maxWaitMillis(1000L).jobErrorHandlerType("FOO").build();
@@ -69,14 +73,29 @@ class WaitTimeoutNotifierTest {
         assertThat(actual.getCause(), instanceOf(IllegalStateException.class));
         assertThat(actual.getCause().getMessage(), is(EXPECTED_MESSAGE));
     }
-    
+
+    @ParameterizedTest
+    @CsvSource({"ar, EG", "fa, IR", "bn, BD"})
+    void assertNotifyTimeoutUsesAsciiDigits(final String language, final String country) {
+        Locale previousLocale = Locale.getDefault(Locale.Category.FORMAT);
+        Locale.setDefault(Locale.Category.FORMAT, new Locale(language, country));
+        try {
+            JobConfiguration jobConfig = JobConfiguration.newBuilder("job", 1).maxWaitMillis(1000L).jobErrorHandlerType("FOO").build();
+            JobSystemException actual = assertThrows(JobSystemException.class, () -> WaitTimeoutNotifier.notifyTimeout("job", jobConfig, "sharding to complete"));
+            assertThat(actual.getCause(), instanceOf(IllegalStateException.class));
+            assertThat(actual.getCause().getMessage(), is(EXPECTED_MESSAGE));
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, previousLocale);
+        }
+    }
+
     @Test
     void assertNotifyTimeoutWithMultipleTypes() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("job", 1).maxWaitMillis(1000L).jobErrorHandlerType("BAR,FOO").build();
         JobSystemException actual = assertThrows(JobSystemException.class, () -> WaitTimeoutNotifier.notifyTimeout("job", jobConfig, "sharding to complete"));
         assertThat(actual.getCause().getMessage(), is(EXPECTED_MESSAGE));
     }
-    
+
     @Test
     void assertNotifyTimeoutInvokesAndClosesAllJobErrorHandlers() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("job", 1).maxWaitMillis(1000L).jobErrorHandlerType("FIRST, SECOND").build();
@@ -98,7 +117,7 @@ class WaitTimeoutNotifierTest {
             verify(second).close();
         }
     }
-    
+
     @Test
     void assertNotifyTimeoutInvokesAndClosesAllJobErrorHandlersEvenIfSomeFail() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("job", 1).maxWaitMillis(1000L).jobErrorHandlerType("FIRST,SECOND").build();
@@ -116,7 +135,7 @@ class WaitTimeoutNotifierTest {
             verify(second).close();
         }
     }
-    
+
     @Test
     void assertNotifyTimeoutWithDuplicatedTypes() {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("job", 1).maxWaitMillis(1000L).jobErrorHandlerType("FOO,foo").build();

@@ -23,6 +23,7 @@ import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErr
 import org.apache.shardingsphere.elasticjob.spi.executor.error.handler.JobErrorHandler;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Notifies the job's configured error handlers when a bounded coordination wait loop
@@ -30,10 +31,10 @@ import java.util.List;
  */
 @Slf4j
 public final class WaitTimeoutNotifier {
-    
+
     private WaitTimeoutNotifier() {
     }
-    
+
     /**
      * Notify of a bounded-wait timeout.
      *
@@ -42,7 +43,7 @@ public final class WaitTimeoutNotifier {
      * @param waitDescription description of what was being waited for, for logging
      */
     public static void notifyTimeout(final String jobName, final JobConfiguration jobConfig, final String waitDescription) {
-        String message = String.format("Job '%s' waited more than %d ms for %s; giving up to avoid indefinite blocking.",
+        String message = String.format(Locale.ROOT, "Job '%s' waited more than %d ms for %s; giving up to avoid indefinite blocking.",
                 jobName, jobConfig.getMaxWaitMillis(), waitDescription);
         log.error(message);
         List<String> types = JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());
