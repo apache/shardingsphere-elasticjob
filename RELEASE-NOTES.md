@@ -82,6 +82,7 @@
 1. Registry Center: Fixes the issue that the data listeners of EtcdRegistryCenter get no events any more after etcd ends their watch, for example after a compaction - [#2892](https://github.com/apache/shardingsphere-elasticjob/pull/2892)
 1. Kernel: Fixes the issue that the job instances of `127.0.0.10` are taken for the ones of `127.0.0.1`, the online job instances are matched by the exact server IP - [#2582](https://github.com/apache/shardingsphere-elasticjob/pull/2582)
 1. Registry Center: Fixes the issue that the etcd and Nacos registry center creators drop the credentials if the password contains a colon - [#2868](https://github.com/apache/shardingsphere-elasticjob/pull/2868)
+1. Failover: Fixes the issue that the running sharding items of a crashed instance are not failed over when a failovering node names that instance - [#2893](https://github.com/apache/shardingsphere-elasticjob/pull/2893)
 1. Kernel: Fixes the issues that a job keeps running or throws an exception after it is shut down or its configuration is removed - [#2549](https://github.com/apache/shardingsphere-elasticjob/issues/2549)
 1. Kernel: Fixes the issue that the instance that owns a sharding item is read from a stale cache of the registry center - [#2583](https://github.com/apache/shardingsphere-elasticjob/pull/2583)
 1. Registry Center: Fixes the issue that the Nacos registry center reports a namespace which Nacos rejects as `Cannot connect` - [#2869](https://github.com/apache/shardingsphere-elasticjob/pull/2869)

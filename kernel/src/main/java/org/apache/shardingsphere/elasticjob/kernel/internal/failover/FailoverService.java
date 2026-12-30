@@ -400,6 +400,8 @@ public final class FailoverService {
     public void removeFailoverInfo() {
         for (String each : jobNodeStorage.getJobNodeChildrenKeys(ShardingNode.ROOT)) {
             jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getExecutionFailoverNode(Integer.parseInt(each)));
+            // An execution which is failing over does not complete its failover once failover is disabled, so this node would be left behind.
+            jobNodeStorage.removeJobNodeIfExisted(FailoverNode.getExecutingFailoverNode(Integer.parseInt(each)));
         }
     }
     
