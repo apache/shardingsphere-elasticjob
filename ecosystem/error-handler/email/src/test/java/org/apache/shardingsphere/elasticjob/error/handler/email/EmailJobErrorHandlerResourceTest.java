@@ -32,6 +32,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Collections;
@@ -74,11 +75,14 @@ class EmailJobErrorHandlerResourceTest {
             server.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
             final CompletableFuture<Socket> connection = CompletableFuture.supplyAsync(() -> acceptAndStopReadingAtData(server));
             EmailJobErrorHandler handler = new EmailJobErrorHandler();
-            handler.init(createProperties(server.getLocalPort(), false));
+            Properties props = createProperties(server.getLocalPort(), false);
+            props.setProperty(EmailPropertiesConstants.READ_TIMEOUT_MILLISECONDS, "2000");
+            handler.init(props);
             // The message is larger than the socket buffers, so writing it cannot complete.
             RuntimeException cause = new RuntimeException(String.join("", Collections.nCopies(16 * 1024 * 1024, "x")));
             assertTimeoutPreemptively(Duration.ofSeconds(30L), () -> handler.handleException("test_job", cause));
-            assertThat(cause.getSuppressed()[0], instanceOf(MessagingException.class));
+            // A read timeout would not be a SocketException, so this is the write which was cut off.
+            assertThat(((MessagingException) cause.getSuppressed()[0]).getNextException(), instanceOf(SocketException.class));
             connection.join().close();
         }
     }
