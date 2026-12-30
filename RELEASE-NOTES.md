@@ -122,6 +122,7 @@
 1. Registry Center: Fixes the issue that `ZookeeperRegistryCenter` throws a null pointer exception when watching a path without cache - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
 1. Registry Center: Fixes the issue that `EtcdRegistryCenter#remove` also removes the keys with the same prefix, such as `/job2` for `/job` - [#2593](https://github.com/apache/shardingsphere-elasticjob/pull/2593)
 1. Spring: Fixes the issue that a job wrapped by a JDK dynamic proxy fails on JDK 17+ - [#2877](https://github.com/apache/shardingsphere-elasticjob/pull/2877)
+1. Registry Center: Fixes the deadlock between resuming a job and renewing an expired Nacos session - [#2915](https://github.com/apache/shardingsphere-elasticjob/pull/2915)
 1. Registry Center: Fixes the issue that `EtcdRegistryCenter` reports every write as an added node, so that a job on etcd does not apply a changed CRON expression, and does not clean up the failover and running information when `failover` or `monitorExecution` is turned off - [#2636](https://github.com/apache/shardingsphere-elasticjob/pull/2636)
 1. Registry Center: Fixes registry center closed-client reads and nested interrupts - [#2551](https://github.com/apache/shardingsphere-elasticjob/pull/2551)
 1. Spring Boot Starter: Fixes the issue that an application with several registry centers and no `elasticjob.jobs` fails to start - [#2878](https://github.com/apache/shardingsphere-elasticjob/pull/2878)
