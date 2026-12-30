@@ -88,7 +88,10 @@ public final class EmailJobErrorHandler implements JobErrorHandler {
         result.setProperty("mail.debug", Boolean.toString(isDebug));
         if (isUseSSL) {
             result.setProperty("mail.smtp.ssl.enable", Boolean.TRUE.toString());
-            if (!Strings.isNullOrEmpty(sslTrust)) {
+            // JavaMail does not verify by default that the certificate belongs to the host. A server trusted by email.ssl.trust is not verified.
+            if (Strings.isNullOrEmpty(sslTrust)) {
+                result.setProperty("mail.smtp.ssl.checkserveridentity", Boolean.TRUE.toString());
+            } else {
                 result.setProperty("mail.smtp.ssl.trust", sslTrust);
             }
         }

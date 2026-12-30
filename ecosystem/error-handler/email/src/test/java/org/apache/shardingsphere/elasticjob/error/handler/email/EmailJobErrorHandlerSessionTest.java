@@ -39,6 +39,19 @@ class EmailJobErrorHandlerSessionTest {
         assertThat(second.getProperties().containsKey("mail.smtp.ssl.enable"), is(false));
     }
     
+    @Test
+    void assertServerIdentityIsCheckedUnlessSslTrustIsConfigured() {
+        Properties props = new Properties();
+        props.setProperty(EmailPropertiesConstants.HOST, "smtp.example.com");
+        props.setProperty(EmailPropertiesConstants.PORT, "465");
+        EmailJobErrorHandler handler = new EmailJobErrorHandler();
+        handler.init(props);
+        assertThat(((Session) ReflectionUtils.getFieldValue(handler, "session")).getProperties().getProperty("mail.smtp.ssl.checkserveridentity"), is("true"));
+        props.setProperty(EmailPropertiesConstants.SSL_TRUST, "smtp.example.com");
+        handler.init(props);
+        assertThat(((Session) ReflectionUtils.getFieldValue(handler, "session")).getProperties().containsKey("mail.smtp.ssl.checkserveridentity"), is(false));
+    }
+    
     private Session createSession(final String host, final int port, final String username, final String password, final boolean useSsl, final String connectTimeout, final String readTimeout) {
         Properties props = new Properties();
         props.setProperty(EmailPropertiesConstants.HOST, host);

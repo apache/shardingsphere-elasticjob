@@ -54,6 +54,7 @@ Configuration:
 | email.username                   | Email server username                                                  | Yes      | -                        |
 | email.password                   | Email server password                                                  | Yes      | -                        |
 | email.useSsl                     | Whether to enable SSL encrypted transmission                           | No       | true                     |
+| email.ssl.trust                  | Hosts to trust without certificate check                               | No       | -                        |
 | email.subject                    | Email Subject                                                          | No       | ElasticJob error message |
 | email.from                       | Sender email address                                                   | Yes      | -                        |
 | email.to                         | Recipient's email address, multiple addresses separated by commas      | Yes      | -                        |
@@ -62,6 +63,14 @@ Configuration:
 | email.debug                      | Whether to enable debug mode                                           | No       | false                    |
 | email.connectTimeoutMilliseconds | The timeout period for establishing a connection with the email server | No       | 3000 milliseconds        |
 | email.readTimeoutMilliseconds    | The timeout period for each read from and write to the email server    | No       | 5000 milliseconds        |
+
+If `email.useSsl` is `true` and `email.ssl.trust` is not set, the certificate of the server has to be trusted by the JVM and issued for `email.host`.
+On Java 16 and later, only the DNS names of the certificate are matched, or its common name if it has none, so configure `email.host` with a host name rather than an IP address.
+
+`email.ssl.trust` is a list of hosts separated by blanks, or `*` for every host. The certificate of a listed host is not checked at all, and a host which is not listed is rejected.
+Such a connection can be intercepted by a man in the middle, who then gets the username and the password.
+
+Upgrade note: earlier versions did not check that the certificate was issued for `email.host`. A server with such a certificate is now rejected. Set `email.host` to a name in the certificate, or replace the certificate, rather than turning the check off with `email.ssl.trust`.
 
 ## Wechat Enterprise Notification Strategy
 
