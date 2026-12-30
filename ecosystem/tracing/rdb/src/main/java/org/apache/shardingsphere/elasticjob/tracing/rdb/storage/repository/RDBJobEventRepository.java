@@ -40,6 +40,7 @@ import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -147,14 +148,14 @@ public final class RDBJobEventRepository {
     }
     
     private void createJobExecutionTableAndIndexIfNeeded(final Connection connection) throws SQLException {
-        if (existsTable(connection, TABLE_JOB_EXECUTION_LOG) || existsTable(connection, TABLE_JOB_EXECUTION_LOG.toLowerCase())) {
+        if (existsTable(connection, TABLE_JOB_EXECUTION_LOG) || existsTable(connection, TABLE_JOB_EXECUTION_LOG.toLowerCase(Locale.ROOT))) {
             return;
         }
         createJobExecutionTable(connection);
     }
     
     private void createJobStatusTraceTableAndIndexIfNeeded(final Connection connection) throws SQLException {
-        if (existsTable(connection, TABLE_JOB_STATUS_TRACE_LOG) || existsTable(connection, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase())) {
+        if (existsTable(connection, TABLE_JOB_STATUS_TRACE_LOG) || existsTable(connection, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase(Locale.ROOT))) {
             createJobStatusTraceLogIdUniqueIndexIfNeeded(connection);
             return;
         }
@@ -171,7 +172,8 @@ public final class RDBJobEventRepository {
     }
     
     private void createTaskIdIndexIfNeeded(final Connection connection) throws SQLException {
-        if (existsIndex(connection, TABLE_JOB_STATUS_TRACE_LOG, TASK_ID_STATE_INDEX) || existsIndex(connection, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase(), TASK_ID_STATE_INDEX.toLowerCase())) {
+        if (existsIndex(connection, TABLE_JOB_STATUS_TRACE_LOG, TASK_ID_STATE_INDEX)
+                || existsIndex(connection, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase(Locale.ROOT), TASK_ID_STATE_INDEX.toLowerCase(Locale.ROOT))) {
             return;
         }
         createTaskIdAndStateIndex(connection);
@@ -210,7 +212,7 @@ public final class RDBJobEventRepository {
         for (int i = 0; i < STATUS_ID_UNIQUE_MIGRATION_ATTEMPTS; i++) {
             try {
                 if (existsUniqueIndex(connection, TABLE_JOB_STATUS_TRACE_LOG, JOB_STATUS_TRACE_LOG_ID_COLUMN)
-                        || existsUniqueIndex(connection, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase(), JOB_STATUS_TRACE_LOG_ID_COLUMN)) {
+                        || existsUniqueIndex(connection, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase(Locale.ROOT), JOB_STATUS_TRACE_LOG_ID_COLUMN)) {
                     return;
                 }
                 deduplicateJobStatusTraceEvents(connection);
@@ -293,7 +295,7 @@ public final class RDBJobEventRepository {
                 return true;
             }
         }
-        try (ResultSet resultSet = dbMetaData.getColumns(connection.getCatalog(), null, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase(), columnName)) {
+        try (ResultSet resultSet = dbMetaData.getColumns(connection.getCatalog(), null, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase(Locale.ROOT), columnName)) {
             return resultSet.next();
         }
     }

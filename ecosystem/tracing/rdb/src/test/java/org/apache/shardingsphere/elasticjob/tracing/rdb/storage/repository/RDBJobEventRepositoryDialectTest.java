@@ -29,10 +29,14 @@ import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.impl.DB2Tra
 import org.apache.shardingsphere.infra.spi.ShardingSphereServiceLoader;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.mockito.MockedStatic;
 
 import javax.sql.DataSource;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
@@ -44,6 +48,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -51,6 +56,7 @@ import java.util.concurrent.Future;
 
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -62,6 +68,7 @@ import static org.mockito.Mockito.when;
  *
  * <p>H2 reports its own product name in any compatibility mode, so it is replaced by the one of the database to be simulated.</p>
  */
+@Isolated
 class RDBJobEventRepositoryDialectTest {
     
     private static final String ORACLE_TABLE_WITH_NOT_NULL_ORIGINAL_TASK_ID = "CREATE TABLE JOB_STATUS_TRACE_LOG (id VARCHAR(40) NOT NULL, job_name VARCHAR(100) NOT NULL, "
@@ -209,6 +216,114 @@ class RDBJobEventRepositoryDialectTest {
     void assertDB2AddJobStatusTraceEvent() throws SQLException {
         setUpDataSource("jdbc:h2:mem:db2_status;MODE=DB2", "DB2");
         assertAddJobStatusTraceEvent(RDBJobEventRepository.getInstance(dataSource));
+    }
+    
+    @Test
+    @ResourceLock(Resources.LOCALE)
+    void assertPostgreSQLSecondStartWithEnglishLocale() throws SQLException {
+        assertPostgreSQLSecondStartWithLocale(Locale.ENGLISH, "postgresql_locale_en");
+    }
+    
+    @Test
+    @ResourceLock(Resources.LOCALE)
+    void assertPostgreSQLSecondStartWithTurkishLocale() throws SQLException {
+        assertPostgreSQLSecondStartWithLocale(new Locale("tr", "TR"), "postgresql_locale_tr");
+    }
+    
+    @Test
+    @ResourceLock(Resources.LOCALE)
+    void assertPostgreSQLSecondStartWithAzerbaijaniLocale() throws SQLException {
+        assertPostgreSQLSecondStartWithLocale(new Locale("az", "AZ"), "postgresql_locale_az");
+    }
+    
+    @Test
+    @ResourceLock(Resources.LOCALE)
+    void assertPostgreSQLTaskIdIndexCheckWithTurkishLocale() throws SQLException, ReflectiveOperationException {
+        assertPostgreSQLTaskIdIndexCheckWithLocale(new Locale("tr", "TR"), "postgresql_task_index_tr");
+    }
+    
+    @Test
+    @ResourceLock(Resources.LOCALE)
+    void assertPostgreSQLTaskIdIndexCheckWithAzerbaijaniLocale() throws SQLException, ReflectiveOperationException {
+        assertPostgreSQLTaskIdIndexCheckWithLocale(new Locale("az", "AZ"), "postgresql_task_index_az");
+    }
+    
+    private void assertPostgreSQLSecondStartWithLocale(final Locale locale, final String databaseName) throws SQLException {
+        String jdbcUrl = "jdbc:h2:mem:" + databaseName + ";DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1";
+        Locale originalLocale = Locale.getDefault();
+        setUpDataSource(jdbcUrl, "PostgreSQL");
+        HikariDataSource secondDataSource = createHikariDataSource(jdbcUrl);
+        try {
+            Locale.setDefault(locale);
+            RDBJobEventRepository firstRepository = RDBJobEventRepository.getInstance(dataSource);
+            preparedSQLs.clear();
+            DataSource secondProxy = createProxy(DataSource.class, secondDataSource, "PostgreSQL");
+            RDBJobEventRepository secondRepository = RDBJobEventRepository.getInstance(secondProxy);
+            assertThat(secondRepository, is(not(firstRepository)));
+            assertThat(preparedSQLs.stream().filter(this::isCreateTableOrIndexSQL).count(), is(0L));
+            assertTrue(existsIndex("job_status_trace_log", "task_id_state_index"));
+            JobExecutionEvent startEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", ExecutionSource.NORMAL_TRIGGER, 0);
+            assertTrue(secondRepository.addJobExecutionEvent(startEvent));
+            assertTrue(secondRepository.addJobStatusTraceEvent(createJobStatusTraceEvent(State.TASK_RUNNING)));
+            assertThat(countRows("SELECT COUNT(*) FROM job_execution_log"), is(1));
+            assertThat(countRows("SELECT COUNT(*) FROM job_status_trace_log"), is(1));
+        } finally {
+            Locale.setDefault(originalLocale);
+            secondDataSource.close();
+        }
+    }
+    
+    private void assertPostgreSQLTaskIdIndexCheckWithLocale(final Locale locale, final String databaseName) throws SQLException, ReflectiveOperationException {
+        String jdbcUrl = "jdbc:h2:mem:" + databaseName + ";DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1";
+        Locale originalLocale = Locale.getDefault();
+        setUpDataSource(jdbcUrl, "PostgreSQL");
+        try {
+            Locale.setDefault(locale);
+            RDBJobEventRepository repository = RDBJobEventRepository.getInstance(dataSource);
+            preparedSQLs.clear();
+            Method method = RDBJobEventRepository.class.getDeclaredMethod("createTaskIdIndexIfNeeded", Connection.class);
+            method.setAccessible(true);
+            try (Connection connection = dataSource.getConnection()) {
+                method.invoke(repository, connection);
+            } catch (final InvocationTargetException ex) {
+                if (ex.getCause() instanceof SQLException) {
+                    throw (SQLException) ex.getCause();
+                }
+                throw ex;
+            }
+            assertThat(preparedSQLs.stream().filter(this::isCreateIndexSQL).count(), is(0L));
+        } finally {
+            Locale.setDefault(originalLocale);
+        }
+    }
+    
+    private boolean isCreateTableOrIndexSQL(final String sql) {
+        String upperCaseSQL = sql.trim().toUpperCase(Locale.ROOT);
+        return upperCaseSQL.startsWith("CREATE TABLE") || isCreateIndexSQL(upperCaseSQL);
+    }
+    
+    private boolean isCreateIndexSQL(final String sql) {
+        String upperCaseSQL = sql.trim().toUpperCase(Locale.ROOT);
+        return upperCaseSQL.startsWith("CREATE INDEX") || upperCaseSQL.startsWith("CREATE UNIQUE INDEX");
+    }
+    
+    private int countRows(final String sql) throws SQLException {
+        try (
+                Connection connection = hikariDataSource.getConnection();
+                PreparedStatement preparedStatement = connection.prepareStatement(sql);
+                ResultSet resultSet = preparedStatement.executeQuery()) {
+            resultSet.next();
+            return resultSet.getInt(1);
+        }
+    }
+    
+    private HikariDataSource createHikariDataSource(final String jdbcUrl) {
+        HikariDataSource result = new HikariDataSource();
+        result.setDriverClassName(org.h2.Driver.class.getName());
+        result.setJdbcUrl(jdbcUrl);
+        result.setUsername("sa");
+        result.setPassword("");
+        return result;
     }
     
     private void assertAddJobStatusTraceEvent(final RDBJobEventRepository repository) throws SQLException {
