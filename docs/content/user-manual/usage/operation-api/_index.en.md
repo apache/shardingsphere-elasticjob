@@ -127,6 +127,8 @@ Method signature: `void disable(String jobName, String item)`
   * jobName — Job name
   * item — Job sharding item
 
+`item` must be a number from `0` to `shardingTotalCount - 1` of a job whose configuration is stored, otherwise `IllegalArgumentException` is thrown.
+
 ### Enable job sharding
 
 Method signature: `void enable(String jobName, String item)`
@@ -134,6 +136,8 @@ Method signature: `void enable(String jobName, String item)`
 * **Parameters:**
   * jobName — Job name
   * item — Job sharding item
+
+Earlier versions accepted an `item` which is not a number, which stops a job with `failover` enabled. Enabling that `item` removes it.
 
 ## Job statistics API
 
