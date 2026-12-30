@@ -60,4 +60,5 @@ The resharding, which waits for running sharding items as it does for any other 
 If a job instance is assigned a sharding item which is still running, it skips its execution of the job as a whole, not only that sharding item, as it does for any running sharding item when `monitorExecution` is enabled.
 If the job instance ends before they return, failover takes them over.
 The sharding items which the job instance has not started yet are taken over as usual.
+The sharding items which it has claimed for failover and not started are handed back, so that a job instance which comes online later runs them.
 

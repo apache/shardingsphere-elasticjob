@@ -23,7 +23,9 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
@@ -118,6 +120,7 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
                 return;
             }
             persistGracefulShutdown(regCenter, jobName);
+            handBackClaimedFailoverItems(regCenter, jobName);
             // Each removal is tried on its own, so that a failing one does not keep the other from running.
             try {
                 LeaderService leaderService = new LeaderService(regCenter, jobName);
@@ -170,6 +173,25 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
         } catch (final RuntimeException | SchedulerException ex) {
             // CHECKSTYLE:ON
             log.warn("Failed to persist the graceful shutdown of job '{}', its sharding items which are still executing may be taken over by another instance.", jobName, ex);
+        }
+    }
+    
+    // A sharding item which this job instance has claimed for failover, and has not started, is not run any more. Other job instances take it over when they see this
+    // instance leave, but none may be online, so it is handed back to the failover items. While a run of the job is in progress, the run deals with its own items.
+    private void handBackClaimedFailoverItems(final CoordinatorRegistryCenter regCenter, final String jobName) {
+        JobInstance jobInstance = JobRegistry.getInstance().getJobInstance(jobName);
+        if (null == jobInstance || JobRegistry.getInstance().isJobRunning(jobName) || !JobRegistry.getInstance().findAvailableRegistryCenterConnectionVersion(jobName).isPresent()) {
+            return;
+        }
+        try {
+            Object executor = scheduler.getContext().get(EXECUTOR_CONTEXT_KEY);
+            if (executor instanceof ElasticJobExecutor) {
+                new FailoverService(regCenter, jobName).handBackClaimedFailoverItems(jobInstance.getJobInstanceId(), ((ElasticJobExecutor) executor).getProcessingItems());
+            }
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException | SchedulerException ex) {
+            // CHECKSTYLE:ON
+            log.warn("Failed to hand back the failover items of job '{}', which may stay claimed by this job instance.", jobName, ex);
         }
     }
     
