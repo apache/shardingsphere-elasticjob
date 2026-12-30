@@ -133,6 +133,7 @@
 1. Kernel: Fixes the issue that the reconcile task stops for good after one failed read of the registry center - [#2875](https://github.com/apache/shardingsphere-elasticjob/pull/2875)
 1. Registry Center: Fixes the issue that a closed `ZookeeperRegistryCenter` throws an exception instead of returning the not found value on read - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
 1. Kernel: Fixes the issue that a job server whose server node is missing is written as disabled when the connection to the registry center is re-established - [#2592](https://github.com/apache/shardingsphere-elasticjob/pull/2592)
+1. Kernel: Fixes the issue that a graceful shutdown never completes when ZooKeeper or etcd is lost while a job thread waits for the leader election or the failover - [#2914](https://github.com/apache/shardingsphere-elasticjob/pull/2914)
 1. Kernel: Fixes the issue that the JVM shutdown hooks of the job executor thread pools are not removed after the jobs are shut down - [#2876](https://github.com/apache/shardingsphere-elasticjob/pull/2876)
 1. Registry Center: Fixes the issue that `ZookeeperRegistryCenter` throws a null pointer exception when watching a path without cache - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
 1. Registry Center: Fixes the issue that `EtcdRegistryCenter#remove` also removes the keys with the same prefix, such as `/job2` for `/job` - [#2593](https://github.com/apache/shardingsphere-elasticjob/pull/2593)
