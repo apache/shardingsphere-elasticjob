@@ -35,8 +35,9 @@ public final class NacosRegistryCenterCreator implements RegistryCenterCreator {
     public CoordinatorRegistryCenter create(final String connectString, final String namespace, final String digest) {
         NacosConfiguration nacosConfig = new NacosConfiguration(connectString, namespace);
         if (!Strings.isNullOrEmpty(digest)) {
-            String[] parts = digest.split(":");
-            if (parts.length == 2) {
+            // The user name ends at the first colon, the password may contain colons. A digest without a password is ignored.
+            String[] parts = digest.split(":", 2);
+            if (parts.length == 2 && !parts[1].isEmpty()) {
                 nacosConfig.setUsername(parts[0]);
                 nacosConfig.setPassword(parts[1]);
             }

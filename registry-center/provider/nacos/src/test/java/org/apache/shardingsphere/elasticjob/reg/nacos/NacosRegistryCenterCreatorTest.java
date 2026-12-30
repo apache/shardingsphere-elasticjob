@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class NacosRegistryCenterCreatorTest {
     
@@ -61,5 +62,19 @@ class NacosRegistryCenterCreatorTest {
         NacosRegistryCenter registryCenter = (NacosRegistryCenter) creator.create("nacos://127.0.0.1:8848", "test", "nacos:nacos");
         assertThat(registryCenter.getNacosConfig().getUsername(), is("nacos"));
         assertThat(registryCenter.getNacosConfig().getPassword(), is("nacos"));
+    }
+    
+    @Test
+    void assertCreateWithColonsInPassword() {
+        NacosRegistryCenter registryCenter = (NacosRegistryCenter) creator.create("nacos://127.0.0.1:8848", "test", "user:p:w:");
+        assertThat(registryCenter.getNacosConfig().getUsername(), is("user"));
+        assertThat(registryCenter.getNacosConfig().getPassword(), is("p:w:"));
+    }
+    
+    @Test
+    void assertCreateWithEmptyPassword() {
+        NacosRegistryCenter registryCenter = (NacosRegistryCenter) creator.create("nacos://127.0.0.1:8848", "test", "user:");
+        assertNull(registryCenter.getNacosConfig().getUsername());
+        assertNull(registryCenter.getNacosConfig().getPassword());
     }
 }

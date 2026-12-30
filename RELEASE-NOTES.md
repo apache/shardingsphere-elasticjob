@@ -72,6 +72,7 @@
 1. Registry Center: Fixes the issue that the ZooKeeper registry center fails to initialize against a healthy server when `maxRetries` is `0` - [#2867](https://github.com/apache/shardingsphere-elasticjob/pull/2867)
 1. Kernel: Fixes the issue that the trigger flag is removed before the job is triggered - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
 1. Kernel: Fixes the issue that the job instances of `127.0.0.10` are taken for the ones of `127.0.0.1`, the online job instances are matched by the exact server IP - [#2582](https://github.com/apache/shardingsphere-elasticjob/pull/2582)
+1. Registry Center: Fixes the issue that the etcd and Nacos registry center creators drop the credentials if the password contains a colon - [#2868](https://github.com/apache/shardingsphere-elasticjob/pull/2868)
 1. Kernel: Fixes the issues that a job keeps running or throws an exception after it is shut down or its configuration is removed - [#2549](https://github.com/apache/shardingsphere-elasticjob/issues/2549)
 1. Kernel: Fixes the issue that the instance that owns a sharding item is read from a stale cache of the registry center - [#2583](https://github.com/apache/shardingsphere-elasticjob/pull/2583)
 1. Kernel: Fixes the issue that the sharding and leader election wait loops block indefinitely when the registry center never clears the awaited state - [#2546](https://github.com/apache/shardingsphere-elasticjob/pull/2546)

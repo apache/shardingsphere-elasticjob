@@ -57,7 +57,9 @@ Note that this is distinct from the ElasticJob `namespace`, which is mapped to t
 
 **username and password:**
 
-Nacos authentication information. They can also be passed as the `digest` argument (`username:password`) of `RegistryCenterFactory`.
+Nacos authentication information. They can also be passed as the `digest` argument (`username:password`) of `RegistryCenterFactory`, where the user name ends at the first colon. A digest without a password is ignored.
+Earlier 3.0.6 snapshots ignored a password containing a colon, except trailing colons, which were silently dropped and are now part of the password.
+Remove trailing colons which do not belong to the password, for example `user:pw:` authenticated with `pw` before and sends `pw:` now.
 
 **Notes and limitations:**
 

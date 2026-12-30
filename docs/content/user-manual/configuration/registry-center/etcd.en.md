@@ -53,6 +53,11 @@ The Spring Boot Starter property `session-timeout-milliseconds` is shared with Z
 **username and password:**
 
 etcd authentication information. If etcd has authentication enabled, you need to configure both username and password.
+They can also be passed as the `digest` argument (`username:password`) of `RegistryCenterFactory`, where the user name ends at the first colon.
+A digest without a password is ignored.
+Earlier 3.0.6 snapshots ignored a password containing a colon, except trailing colons, which were silently dropped and are now part of the password.
+`init()` fails if etcd does not accept the credentials which are sent now, which includes an etcd with authentication disabled.
+Remove trailing colons which do not belong to the password, for example `user:pw:` authenticated with `pw` before and sends `pw:` now.
 
 **authority:**
 

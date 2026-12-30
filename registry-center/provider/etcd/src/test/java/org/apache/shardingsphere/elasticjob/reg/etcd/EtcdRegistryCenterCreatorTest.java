@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class EtcdRegistryCenterCreatorTest {
     
@@ -50,5 +51,19 @@ class EtcdRegistryCenterCreatorTest {
     @Test
     void assertIsNotDefault() {
         assertThat(creator.isDefault(), is(false));
+    }
+    
+    @Test
+    void assertCreateWithColonsInPassword() {
+        EtcdConfiguration actual = ((EtcdRegistryCenter) creator.create("http://localhost:2379", "test", "user:p:w:")).getEtcdConfig();
+        assertThat(actual.getUsername(), is("user"));
+        assertThat(actual.getPassword(), is("p:w:"));
+    }
+    
+    @Test
+    void assertCreateWithEmptyPassword() {
+        EtcdConfiguration actual = ((EtcdRegistryCenter) creator.create("http://localhost:2379", "test", "user:")).getEtcdConfig();
+        assertNull(actual.getUsername());
+        assertNull(actual.getPassword());
     }
 }

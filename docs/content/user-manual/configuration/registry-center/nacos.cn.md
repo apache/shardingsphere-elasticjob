@@ -57,7 +57,9 @@ Nacos 租户（命名空间 ID），用于隔离开发、测试、生产等不�
 
 **username 和 password:**
 
-Nacos 认证信息，也可以作为 `RegistryCenterFactory` 的 `digest` 参数（`username:password`）传入。
+Nacos 认证信息，也可以作为 `RegistryCenterFactory` 的 `digest` 参数（`username:password`）传入，用户名在第一个冒号处结束。没有密码的 digest 会被忽略。
+此前的 3.0.6 快照版本会忽略包含冒号的密码，但末尾的冒号除外：它们曾被静默丢弃，现在是密码的一部分。
+请删除不属于密码的末尾冒号，例如 `user:pw:` 此前用 `pw` 认证，现在发送 `pw:`。
 
 **注意事项与限制：**
 
