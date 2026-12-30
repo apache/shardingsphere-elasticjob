@@ -138,7 +138,11 @@ public final class JobConfigurationAPIImpl implements JobConfigurationAPI {
     
     @Override
     public void removeJobConfiguration(final String jobName) {
+        // The path of an empty name is the root of the namespace, so removing it would remove every job. The Nacos registry center trims paths, so a blank name is the root too.
+        Preconditions.checkArgument(!Strings.isNullOrEmpty(jobName) && !jobName.trim().isEmpty(), "jobName can not be empty.");
         JobConfigurationPOJO jobConfig = getJobConfiguration(jobName);
+        // A name with '/' is a node inside another job, unless a job has been stored under it.
+        Preconditions.checkArgument(jobName.indexOf('/') < 0 || null != jobConfig, "jobName '%s' contains '/' and no job is stored under it.", jobName);
         regCenter.remove("/" + jobName);
         if (null != jobConfig && null != jobConfig.getDependsOn() && !jobConfig.getDependsOn().isEmpty()) {
             // Removed from the downstream jobs of its upstream jobs after its data, so that they do not keep the marker of a job which no longer exists, and a listener
