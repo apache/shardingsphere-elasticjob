@@ -65,8 +65,10 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -123,6 +125,9 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     
     private EtcdSession session;
     
+    // The requests of locks which are being waited for.
+    private final Set<CompletableFuture<LockResponse>> pendingLocks = ConcurrentHashMap.newKeySet();
+    
     private volatile boolean closed;
     
     public EtcdRegistryCenter(final EtcdConfiguration etcdConfig) {
@@ -155,6 +160,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             RegExceptionHandler.handleException(ex);
         }
         startSession();
+        closed = false;
     }
     
     private void startSession() {
@@ -190,6 +196,8 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
         if (null != session) {
             session.close();
         }
+        // The client does not complete the request of a lock which is waiting when it is closed, so release the waiting threads.
+        pendingLocks.forEach(each -> each.cancel(false));
         for (Long leaseId : lockLeaseIds) {
             revokeLease(leaseClient, leaseId, etcdConfig.getConnectionTimeoutMilliseconds());
         }
@@ -435,7 +443,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             keepAliveClient = leaseClient.keepAlive(leaseId, new EtcdKeepAliveObserver(leaseId, ttl -> {
             }, this::onLockLeaseLost));
             ByteSequence lockKey = toByteSequence(key);
-            LockResponse lockResponse = lockClient.lock(lockKey, leaseId).get();
+            LockResponse lockResponse = lock(lockKey, leaseId);
             try {
                 callback.execute();
             } finally {
@@ -453,6 +461,20 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
                 revokeLease(leaseClient, leaseId, etcdConfig.getConnectionTimeoutMilliseconds());
                 lockLeaseIds.remove(leaseId);
             }
+        }
+    }
+    
+    private LockResponse lock(final ByteSequence lockKey, final long leaseId) throws InterruptedException, ExecutionException {
+        CompletableFuture<LockResponse> result = lockClient.lock(lockKey, leaseId);
+        pendingLocks.add(result);
+        try {
+            // close() may have passed the pending requests before this one was added.
+            if (closed) {
+                result.cancel(false);
+            }
+            return result.get();
+        } finally {
+            pendingLocks.remove(result);
         }
     }
     

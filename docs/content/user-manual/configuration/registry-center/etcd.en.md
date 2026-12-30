@@ -77,6 +77,7 @@ HTTP/2 authority header, used for some special network environment configuration
   ElasticJob pauses the jobs of the instance and interrupts their running sharding items on `LOST`, and registers the instance again and resumes the jobs on `RECONNECTED`.
 - A leader latch, which is used by the leader election, the failover and the distributed-once job listeners, is held by a lease of its own with the same TTL.
   The lease is renewed while the latch is held, so the latch is not released while a task takes longer than the session timeout.
+  A thread which is waiting for a latch when the registry center is closed gets a `RegException`.
 
 ## Registry Center Time
 
