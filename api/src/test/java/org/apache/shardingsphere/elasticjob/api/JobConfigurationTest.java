@@ -144,6 +144,13 @@ class JobConfigurationTest {
     }
     
     @Test
+    void assertBuildWithTaskIdDelimiterInJobName() {
+        assertThrows(IllegalArgumentException.class, () -> JobConfiguration.newBuilder("test@-@job", 3).build());
+        assertThrows(IllegalArgumentException.class, () -> JobConfiguration.newBuilder("test_job@-", 3).build());
+        assertThat(JobConfiguration.newBuilder("@-test@job", 3).build().getJobName(), is("@-test@job"));
+    }
+    
+    @Test
     void assertBuildWithEmptyJobName() {
         assertThrows(IllegalArgumentException.class, () -> JobConfiguration.newBuilder("", 3).cron("0/1 * * * * ?").build());
     }

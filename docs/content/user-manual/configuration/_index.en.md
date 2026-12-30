@@ -103,6 +103,10 @@ It covers the intervals that a CRON expression cannot express, such as 90 second
 Note that the CRON expression `30 1/3 * * * ?` does not trigger a job every 90 seconds. It triggers a job at second 30 of every third minute, which is every 180 seconds.
 Use `fixedRateMillis` with `90000` for the interval of 90 seconds.
 
+**jobName:**
+
+A job name can not contain `@-@` or end with `@-`, as `@-@` separates the job name from the other parts of a task ID.
+
 **shardingItemParameters:**
 
 The sequence numbers and parameters of the Sharding items are separated by equal sign, and multiple key-value pairs are separated by commas.

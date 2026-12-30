@@ -63,6 +63,7 @@
 1. Kernel: Fixes the issue that a new job whose name contains `/` is stored inside the node of another job - [#2885](https://github.com/apache/shardingsphere-elasticjob/pull/2885)
 1. Executor: Fixes the issue that the script job passes the quote characters of quoted arguments to the script - [#2863](https://github.com/apache/shardingsphere-elasticjob/pull/2863)
 1. Registry Center: Fixes the issue that Nacos can report `UNAVAILABLE` only after the connection is back, while the server does not answer the status query of the client - [#2844](https://github.com/apache/shardingsphere-elasticjob/issues/2844)
+1. API: Fixes the issue that a job whose name contains `@-@` is accepted and then never runs - [#2886](https://github.com/apache/shardingsphere-elasticjob/pull/2886)
 1. Kernel: Fixes the issue that, when an instance is shut down gracefully, another instance takes over the sharding items which it is still executing, so that one item runs on two instances at the same time. The items are taken over after the shut down instance is gone - [#2643](https://github.com/apache/shardingsphere-elasticjob/issues/2643)
 1. Error Handler: Fixes the issue that the DINGTALK and WECHAT error handlers send `Content-Encoding: UTF-8` - [#2864](https://github.com/apache/shardingsphere-elasticjob/pull/2864)
 1. Kernel: Fixes the issue that shutting down a job scheduler also shuts down a new scheduler of the same job which is created while the old one is shutting down - [#2639](https://github.com/apache/shardingsphere-elasticjob/issues/2639)
