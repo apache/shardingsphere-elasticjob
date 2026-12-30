@@ -10,6 +10,7 @@ chapter = true
 1. Run the jar file containing ElasticJob and business code. It is not limited to the startup mode of jar or war.
 1. When the job server is configured with multiple network cards, the network card address can be specified by setting the system variable `elasticjob.preferred.network.interface`
 or specify network addresses by setting the system variable `elasticjob.preferred.network.ip`. ElasticJob obtains the first non-loopback available IPv4 address in the network card list by default, and uses an IPv6 address if there is no available IPv4 address. See "IPv6" below.
+   An address is available if its network card is up. It does not need to answer ping.
    To specify the IP address of the job server directly, see "Job server IP and job instance labels" below.
 
 ## Job server IP and job instance labels

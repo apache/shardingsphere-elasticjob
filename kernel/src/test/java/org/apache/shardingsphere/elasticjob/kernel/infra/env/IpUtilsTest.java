@@ -46,11 +46,17 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class IpUtilsTest {
+    
+    private static final String NO_AVAILABLE_IP_MESSAGE = "No available IP address found on the network interfaces."
+            + " Specify it by system property `elasticjob.instance.ip` or environment variable `ELASTICJOB_INSTANCE_IP`.";
     
     private Object originalCachedIpAddress;
     
@@ -165,10 +171,13 @@ class IpUtilsTest {
     }
     
     @Test
-    void assertGetIpFallbackToIpv6WhenIpv4IsNotReachable() throws IOException {
+    void assertGetIpWithAddressWhichDoesNotAnswerPing() throws IOException {
         InetAddress ipv4Address = mockIp4Address("192.0.2.10");
-        when(ipv4Address.isReachable(100)).thenReturn(false);
-        assertThat(detectIp(mockNetworkInterface("eth0", ipv4Address, mockIp6Address("2001:db8:0:0:0:0:0:1"))), is("2001:db8::1"));
+        InetAddress ipv6Address = mockIp6Address("2001:db8:0:0:0:0:0:1");
+        assertThat(detectIp(mockNetworkInterface("eth0", ipv4Address, ipv6Address)), is("192.0.2.10"));
+        assertThat(detectIp(mockNetworkInterface("eth0", ipv6Address)), is("2001:db8::1"));
+        verify(ipv4Address, never()).isReachable(anyInt());
+        verify(ipv6Address, never()).isReachable(anyInt());
     }
     
     @Test
@@ -210,16 +219,8 @@ class IpUtilsTest {
         System.setProperty(IpUtils.PREFERRED_NETWORK_IPV6, "true");
         assertThat(detectIp(networkInterface), is("2001:db8::2"));
         HostException actual = assertThrows(HostException.class, () -> detectIp(mockNetworkInterface("eth0", unusableAddress)));
-        assertThat(actual.getMessage(), is("ip is null"));
+        assertThat(actual.getMessage(), is(NO_AVAILABLE_IP_MESSAGE));
         assertNull(ReflectionUtils.getStaticFieldValue(IpUtils.class, "cachedIpAddress"));
-    }
-    
-    @Test
-    void assertGetIpIgnoreUnreachableIpv6Address() throws IOException {
-        InetAddress unreachableAddress = mockIp6Address("2001:db8:0:0:0:0:0:1");
-        when(unreachableAddress.isReachable(100)).thenReturn(false);
-        assertThat(detectIp(mockNetworkInterface("eth0", unreachableAddress, mockIp6Address("2001:db8:0:0:0:0:0:2"))), is("2001:db8::2"));
-        assertThrows(HostException.class, () -> detectIp(mockNetworkInterface("eth0", unreachableAddress)));
     }
     
     @Test
@@ -227,7 +228,7 @@ class IpUtilsTest {
         InetAddress loopbackAddress = mockIp4Address("127.0.0.1");
         when(loopbackAddress.isLoopbackAddress()).thenReturn(true);
         HostException actual = assertThrows(HostException.class, () -> detectIp(mockNetworkInterface("lo0", loopbackAddress)));
-        assertThat(actual.getMessage(), is("ip is null"));
+        assertThat(actual.getMessage(), is(NO_AVAILABLE_IP_MESSAGE));
         assertThrows(HostException.class, () -> detectIp());
         assertNull(ReflectionUtils.getStaticFieldValue(IpUtils.class, "cachedIpAddress"));
     }
@@ -329,14 +330,12 @@ class IpUtilsTest {
         InetAddress address1 = mock(Inet4Address.class);
         when(address1.isLoopbackAddress()).thenReturn(false);
         when(address1.isAnyLocalAddress()).thenReturn(false);
-        when(address1.isReachable(100)).thenReturn(true);
         when(address1.getHostAddress()).thenReturn("10.10.0.1");
         Vector<InetAddress> addresses1 = new Vector<>();
         addresses1.add(address1);
         InetAddress address2 = mock(Inet4Address.class);
         when(address2.isLoopbackAddress()).thenReturn(false);
         when(address2.isAnyLocalAddress()).thenReturn(false);
-        when(address2.isReachable(100)).thenReturn(true);
         when(address2.getHostAddress()).thenReturn("192.168.99.100");
         Vector<InetAddress> addresses2 = new Vector<>();
         addresses2.add(address2);
@@ -391,7 +390,6 @@ class IpUtilsTest {
     private InetAddress mockIp4Address(final String hostAddress) throws IOException {
         InetAddress result = mock(Inet4Address.class);
         when(result.getHostAddress()).thenReturn(hostAddress);
-        when(result.isReachable(100)).thenReturn(true);
         return result;
     }
     
@@ -404,7 +402,6 @@ class IpUtilsTest {
     private InetAddress mockIp6Address(final String hostAddress) throws IOException {
         InetAddress result = mock(Inet6Address.class);
         when(result.getHostAddress()).thenReturn(hostAddress);
-        when(result.isReachable(100)).thenReturn(true);
         return result;
     }
     

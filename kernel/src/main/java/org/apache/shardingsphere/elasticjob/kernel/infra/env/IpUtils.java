@@ -21,7 +21,6 @@ import com.google.common.net.InetAddresses;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
-import java.io.IOException;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
@@ -93,7 +92,8 @@ public final class IpUtils {
             // A link-local IPv4 address, which a host gets without DHCP, is the last resort.
             result = findIp(false, true);
         }
-        cachedIpAddress = result.orElseThrow(() -> new HostException("ip is null"));
+        cachedIpAddress = result.orElseThrow(() -> new HostException(String.format(
+                "No available IP address found on the network interfaces. Specify it by system property `%s` or environment variable `%s`.", INSTANCE_IP, INSTANCE_IP_ENV)));
         return cachedIpAddress;
     }
     
@@ -207,12 +207,8 @@ public final class IpUtils {
     }
     
     private static boolean isValidAddress(final InetAddress inetAddress, final boolean ipv6, final boolean linkLocalAllowed) {
-        try {
-            return ipv6 == isIp6Address(inetAddress) && !inetAddress.isLoopbackAddress() && !inetAddress.isAnyLocalAddress()
-                    && (linkLocalAllowed || !inetAddress.isLinkLocalAddress()) && !(ipv6 && inetAddress.isMulticastAddress()) && inetAddress.isReachable(100);
-        } catch (final IOException ex) {
-            return false;
-        }
+        return ipv6 == isIp6Address(inetAddress) && !inetAddress.isLoopbackAddress() && !inetAddress.isAnyLocalAddress()
+                && (linkLocalAllowed || !inetAddress.isLinkLocalAddress()) && !(ipv6 && inetAddress.isMulticastAddress());
     }
     
     private static boolean isIp6Address(final InetAddress ipAddress) {

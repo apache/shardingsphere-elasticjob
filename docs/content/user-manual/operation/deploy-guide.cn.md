@@ -10,6 +10,7 @@ chapter = true
 1. 运行包含 ElasticJob 和业务代码的 jar 文件。不限于 jar 或 war 的启动方式。
 1. 当作业服务器配置多网卡时，可通过设置系统变量 `elasticjob.preferred.network.interface` 指定网卡地址或
  `elasticjob.preferred.network.ip` 指定IP。 ElasticJob 默认获取网卡列表中第一个非回环可用 IPv4 地址，没有可用的 IPv4 地址时使用 IPv6 地址，详见下文的“IPv6”。
+   网卡处于启用状态时其地址即为可用，不要求该地址能够响应 ping。
    如果需要直接指定作业服务器 IP，请参考下文的“作业服务器 IP 和作业实例标签”。
 
 ## 作业服务器 IP 和作业实例标签
