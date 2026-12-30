@@ -49,6 +49,9 @@ When using `RegistryCenterFactory` (SPI), the `nacos://` prefix is required so t
 **namespace:**
 
 ElasticJob namespace, mapped to the Nacos config group for isolating different job clusters. It is recommended to use meaningful names, such as: `elasticjob`.
+Nacos restricts the characters of a config group: the client accepts letters, digits, `_`, `-`, `.` and `:`,
+and the parameter check of the server, which is on by default, accepts the same characters, but only ASCII letters and digits, and at most 128 characters.
+`init()` fails at once if Nacos reports an invalid parameter, such as the namespace or the `tenant`, and the message contains the reason given by Nacos.
 
 **tenant:**
 

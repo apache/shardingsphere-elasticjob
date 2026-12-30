@@ -75,6 +75,7 @@
 1. Registry Center: Fixes the issue that the etcd and Nacos registry center creators drop the credentials if the password contains a colon - [#2868](https://github.com/apache/shardingsphere-elasticjob/pull/2868)
 1. Kernel: Fixes the issues that a job keeps running or throws an exception after it is shut down or its configuration is removed - [#2549](https://github.com/apache/shardingsphere-elasticjob/issues/2549)
 1. Kernel: Fixes the issue that the instance that owns a sharding item is read from a stale cache of the registry center - [#2583](https://github.com/apache/shardingsphere-elasticjob/pull/2583)
+1. Registry Center: Fixes the issue that the Nacos registry center reports a namespace which Nacos rejects as `Cannot connect` - [#2869](https://github.com/apache/shardingsphere-elasticjob/pull/2869)
 1. Kernel: Fixes the issue that the sharding and leader election wait loops block indefinitely when the registry center never clears the awaited state - [#2546](https://github.com/apache/shardingsphere-elasticjob/pull/2546)
 1. Kernel: Fixes the issue that a job instance which is elected leader while it waits for the sharding skips the sharding and runs without sharding items, so a one-off job is not executed at all and a scheduled job loses one round - [#2792](https://github.com/apache/shardingsphere-elasticjob/issues/2792)
 1. Lifecycle: Fixes the issue that the concurrent first use of `RegistryCenterFactory` fails - [#2870](https://github.com/apache/shardingsphere-elasticjob/pull/2870)

@@ -49,6 +49,9 @@ ElasticJob 的 namespace 映射为 Nacos 配置的 group。
 **namespace:**
 
 ElasticJob 命名空间，映射为 Nacos 配置 group，用于隔离不同的作业集群。建议使用有意义的名称，如：`elasticjob`。
+Nacos 限制配置分组的字符：客户端接受字母、数字、`_`、`-`、`.` 和 `:`，
+服务端的参数校验（缺省开启）接受相同的字符，但字母和数字仅限 ASCII，且最多 128 个字符。
+如果 Nacos 报告非法参数（例如命名空间或 `tenant`），`init()` 会立即失败，异常信息包含 Nacos 给出的原因。
 
 **tenant:**
 

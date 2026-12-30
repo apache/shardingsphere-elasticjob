@@ -189,17 +189,20 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
                 if ("UP".equals(configService.getServerStatus())) {
                     // The naming client reports UP while it is still connecting, so ask the server.
                     namingService.getAllInstances(NacosSessions.SERVICE_NAME, getGroup(), false);
+                    checkConfigGroup();
                     return;
                 }
             } catch (final NacosException ex) {
+                if (isInvalidParameter(ex)) {
+                    // An invalid parameter is rejected however often it is tried.
+                    discardClients();
+                    throw new RegException(new IllegalArgumentException(
+                            String.format("Nacos rejects a parameter (the namespace `%s` is used as the config group): %s", nacosConfig.getNamespace(), ex.getErrMsg()), ex));
+                }
                 failure = ex;
             }
             if (System.currentTimeMillis() >= deadline || Thread.currentThread().isInterrupted()) {
-                // Leave the registry center as before init, so that init can be tried again.
-                closed = true;
-                shutDownClients();
-                configService = null;
-                namingService = null;
+                discardClients();
                 throw new RegException(new IllegalStateException("Cannot connect to the nacos server " + nacosConfig.getServerLists(), failure));
             }
             try {
@@ -208,6 +211,30 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
                 Thread.currentThread().interrupt();
             }
         }
+    }
+    
+    // The config client checks the group itself, and may reject one which the naming service of the server accepts.
+    private void checkConfigGroup() throws NacosException {
+        try {
+            configService.getConfig(JOBS_DATA_ID, getGroup(), nacosConfig.getTimeoutMs());
+        } catch (final NacosException ex) {
+            if (isInvalidParameter(ex)) {
+                throw ex;
+            }
+            log.debug("Elastic job: cannot read the nacos config of the job names.", ex);
+        }
+    }
+    
+    private boolean isInvalidParameter(final NacosException ex) {
+        return NacosException.INVALID_PARAM == ex.getErrCode() || NacosException.CLIENT_INVALID_PARAM == ex.getErrCode();
+    }
+    
+    // Leaves the registry center as before init, so that init can be tried again.
+    private void discardClients() {
+        closed = true;
+        shutDownClients();
+        configService = null;
+        namingService = null;
     }
     
     @Override
