@@ -23,6 +23,7 @@ import io.grpc.StatusRuntimeException;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
+import java.nio.channels.ClosedChannelException;
 import java.util.concurrent.RejectedExecutionException;
 
 /**
@@ -43,6 +44,7 @@ final class EtcdRequestFailures {
             return true;
         }
         Status.Code code = null;
+        boolean channelClosed = false;
         for (Throwable each = ex; null != each; each = each.getCause()) {
             // The jetcd client of a closed registry center rejects the request, or a watch, whose client tells that it is closed.
             if (each instanceof RejectedExecutionException || each instanceof ClosedClientException) {
@@ -52,7 +54,11 @@ final class EtcdRequestFailures {
             if (each instanceof StatusRuntimeException) {
                 code = ((StatusRuntimeException) each).getStatus().getCode();
             }
+            if (each instanceof ClosedChannelException) {
+                channelClosed = true;
+            }
         }
-        return Status.Code.UNAVAILABLE == code || Status.Code.DEADLINE_EXCEEDED == code || Status.Code.CANCELLED == code;
+        // gRPC reports UNKNOWN for a lost connection if it notices that the channel is closed before it knows why. A status which etcd sends has no cause.
+        return Status.Code.UNAVAILABLE == code || Status.Code.DEADLINE_EXCEEDED == code || Status.Code.CANCELLED == code || Status.Code.UNKNOWN == code && channelClosed;
     }
 }
