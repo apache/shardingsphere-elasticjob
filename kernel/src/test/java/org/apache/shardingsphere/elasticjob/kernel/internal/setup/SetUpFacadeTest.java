@@ -281,8 +281,8 @@ class SetUpFacadeTest {
     
     @Test
     void assertTearDown() {
-        when(reconcileService.isRunning()).thenReturn(true);
         setUpFacade.tearDown();
+        // The mock is not running, as a service which is still starting is not.
         verify(reconcileService).stopAsync();
         verify(regCenter).removeDataListeners("/test_job");
         verify(regCenter).removeConnStateListener("/test_job");
@@ -300,7 +300,6 @@ class SetUpFacadeTest {
     
     @Test
     void assertTearDownRemovesNoListenersWhenSchedulerIsReplaced() {
-        when(reconcileService.isRunning()).thenReturn(true);
         createSetUpFacade(() -> false).tearDown(true);
         verify(listenerManager).stopDependencyListeners();
         verify(regCenter, never()).removeConnStateListener(anyString());
@@ -328,7 +327,6 @@ class SetUpFacadeTest {
     
     @Test
     void assertRegisterStartUpInfoStopsReconcileServiceWhenItFails() {
-        when(reconcileService.isRunning()).thenReturn(false, true);
         doThrow(new IllegalStateException("Cannot remove the offline servers.")).when(serverService).removeOfflineServers();
         assertThrows(IllegalStateException.class, () -> setUpFacade.registerStartUpInfo(true));
         verify(reconcileService).stopAsync();

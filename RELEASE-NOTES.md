@@ -133,6 +133,7 @@
 1. Registry Center: Fixes registry center closed-client reads and nested interrupts - [#2551](https://github.com/apache/shardingsphere-elasticjob/pull/2551)
 1. Spring Boot Starter: Fixes the issue that an application with several registry centers and no `elasticjob.jobs` fails to start - [#2878](https://github.com/apache/shardingsphere-elasticjob/pull/2878)
 1. Spring: Fixes the issue that the jobs defined by `@ElasticJobConfiguration` do not get the global tracing configuration, and adds `JobConfigurationCustomizer` - [#2595](https://github.com/apache/shardingsphere-elasticjob/pull/2595)
+1. Kernel: Fixes the issue that the `ReconcileService` of a job keeps running when the job is shut down while the service is starting - [#2916](https://github.com/apache/shardingsphere-elasticjob/pull/2916)
 1. Registry Center: Fixes closed-client reads and listener removal on `NacosRegistryCenter` close - [#2553](https://github.com/apache/shardingsphere-elasticjob/pull/2553)
 1. Spring: Fixes the issue that the job scanner silently skips job classes which its own class loader cannot load - [#2879](https://github.com/apache/shardingsphere-elasticjob/pull/2879)
 1. Registry Center: Fixes the issue that the Nacos registry center skips sharding items and lists no children once more than 20 paths have been listed, the nodes of a job are stored in one config now - [#2626](https://github.com/apache/shardingsphere-elasticjob/pull/2626)
