@@ -66,6 +66,8 @@ ZooKeeper 的权限认证信息，格式为 `username:password`。如果 ZooKeep
   此时注册中心通知连接状态监听器 `LOST`，ElasticJob 中断正在运行的分片项。
 - 连接恢复后，注册中心通知 `RECONNECTED`，ElasticJob 重新注册实例并恢复作业。
 
+注册中心关闭时仍在等待闩的线程会收到 `RegException`，在已关闭的注册中心上调用 `executeInLeader` 也一样。
+
 ## 使用示例
 
 ### Java API

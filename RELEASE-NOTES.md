@@ -119,6 +119,7 @@
 1. Registry Center: Fixes the issue that EtcdRegistryCenter throws RegException for some requests which fail because the connection to etcd is lost - [#2905](https://github.com/apache/shardingsphere-elasticjob/pull/2905)
 1. Kernel: Fixes the issue that the `ROUND_ROBIN` and `SINGLE_SHARDING_BALANCE` sharding strategies fail for job names with some hash codes - [#2874](https://github.com/apache/shardingsphere-elasticjob/pull/2874)
 1. Kernel: Fixes the issue that a burst of manual triggers makes the scheduler thread loop on misfires - [#2589](https://github.com/apache/shardingsphere-elasticjob/pull/2589)
+1. Registry Center: Fixes the issue that `ZookeeperRegistryCenter#executeInLeader` never returns once the registry center is closed - [#2913](https://github.com/apache/shardingsphere-elasticjob/pull/2913)
 1. Kernel: Fixes the issue that a job without a configured thread pool size provider creates a new thread pool on every execution, each with a JVM shutdown hook which is never released - [#2633](https://github.com/apache/shardingsphere-elasticjob/pull/2633)
 1. Kernel: Fixes the issue that the reconcile task stops for good after one failed read of the registry center - [#2875](https://github.com/apache/shardingsphere-elasticjob/pull/2875)
 1. Registry Center: Fixes the issue that a closed `ZookeeperRegistryCenter` throws an exception instead of returning the not found value on read - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)

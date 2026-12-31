@@ -17,20 +17,24 @@
 
 package org.apache.shardingsphere.elasticjob.reg.zookeeper;
 
+import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
 import org.apache.shardingsphere.elasticjob.test.util.EmbedTestingServer;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.util.Collections;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ZookeeperRegistryCenterClosedTest {
     
@@ -94,6 +98,14 @@ class ZookeeperRegistryCenterClosedTest {
     @Test
     void assertRemoveIfEqualsReturnsFalse() {
         assertFalse(zkRegCenter.removeIfEquals("/test", "test"));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertExecuteInLeaderFails() {
+        AtomicBoolean executed = new AtomicBoolean();
+        assertThrows(RegException.class, () -> zkRegCenter.executeInLeader("/test/latch", () -> executed.set(true)));
+        assertFalse(executed.get());
     }
     
     @Test

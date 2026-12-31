@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.reg.zookeeper;
 
 import lombok.RequiredArgsConstructor;
 import org.apache.shardingsphere.elasticjob.reg.base.LeaderExecutionCallback;
+import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.test.util.EmbedTestingServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -30,6 +31,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.hamcrest.CoreMatchers.instanceOf;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class ZookeeperRegistryCenterExecuteInLeaderTest {
     
@@ -63,6 +69,47 @@ class ZookeeperRegistryCenterExecuteInLeaderTest {
         }
         executorService.shutdown();
         countDownLatch.await();
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertExecuteInLeaderFailsWhenRegistryCenterIsClosedWhileWaitingForLatch() throws InterruptedException {
+        ZookeeperRegistryCenter waiting = new ZookeeperRegistryCenter(
+                new ZookeeperConfiguration(EMBED_TESTING_SERVER.getConnectionString(), ZookeeperRegistryCenterExecuteInLeaderTest.class.getName()));
+        waiting.init();
+        CountDownLatch holding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Thread holder = new Thread(() -> zkRegCenter.executeInLeader("/closed_leader", () -> {
+            holding.countDown();
+            try {
+                release.await();
+            } catch (final InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }));
+        holder.setDaemon(true);
+        holder.start();
+        AtomicBoolean executed = new AtomicBoolean();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread waiter = new Thread(() -> waiting.executeInLeader("/closed_leader", () -> executed.set(true)));
+        waiter.setDaemon(true);
+        waiter.setUncaughtExceptionHandler((thread, ex) -> failure.set(ex));
+        try {
+            holding.await();
+            waiter.start();
+            // The waiter is in line for the latch once its node is there.
+            while (2 > zkRegCenter.getNumChildren("/closed_leader")) {
+                Thread.sleep(10L);
+            }
+            waiting.close();
+            waiter.join(10000L);
+            assertFalse(waiter.isAlive());
+            assertFalse(executed.get());
+            assertThat(failure.get(), instanceOf(RegException.class));
+        } finally {
+            release.countDown();
+            holder.join();
+        }
     }
     
     @RequiredArgsConstructor
