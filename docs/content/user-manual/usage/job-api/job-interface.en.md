@@ -94,6 +94,10 @@ Single or double quotes group characters into one word and are not part of it, f
 A backslash is an ordinary character, so it cannot escape a quote. No shell is involved, so variables, wildcards, pipes and redirections are not interpreted. Use `sh -c "..."` or a script file for them.
 On Windows, Java joins the parameters into one command line and does not preserve the double quotes inside them, so a parameter which contains a double quote may reach the program changed.
 
+A sharding item is done when the script process has exited, even if a process which the script started in the background is still running.
+The standard output and standard error of the script are copied to those of the job instance, and after the script has exited, the job waits at most one second for each of them to end.
+Redirect the output of a background process, for example `daemon > daemon.log 2>&1 &`. Otherwise its output may be lost, and the process may be terminated when it writes after the script has exited, as the pipe is closed by then.
+
 The script example is as follows:
 
 ```bash
