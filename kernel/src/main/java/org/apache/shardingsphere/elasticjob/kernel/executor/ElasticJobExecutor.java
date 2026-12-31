@@ -264,6 +264,27 @@ public final class ElasticJobExecutor {
         if (ExecutionType.FAILOVER == TaskContext.from(shardingContexts.getTaskId()).getType() && !shardingContexts.getShardingItemParameters().isEmpty()) {
             jobFacade.postJobFailoverEvent(new JobFailoverEvent(jobConfig.getJobName(), shardingContexts.getShardingItemParameters().size()));
         }
+        // A listener which has been called before the job is called after it too, also if the execution is aborted, for example by a job error handler which throws.
+        try {
+            executeWithListeners(jobConfig, shardingContexts, jobErrorHandler, connectionVersion, localServerIp, localJobInstanceId);
+        } finally {
+            completeJobListeners(jobConfig.getJobName(), shardingContexts);
+        }
+    }
+    
+    // The exception which has aborted the execution is kept, so the one of a listener is only logged.
+    private void completeJobListeners(final String jobName, final ShardingContexts shardingContexts) {
+        try {
+            jobFacade.completeJobListeners(shardingContexts);
+            // CHECKSTYLE:OFF
+        } catch (final Throwable cause) {
+            // CHECKSTYLE:ON
+            log.error("Failed to call the listeners of job '{}' after its execution was aborted.", jobName, cause);
+        }
+    }
+    
+    private void executeWithListeners(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final JobErrorHandler jobErrorHandler,
+                                      final long connectionVersion, final String localServerIp, final String localJobInstanceId) {
         try {
             jobFacade.beforeJobExecuted(shardingContexts);
             // CHECKSTYLE:OFF

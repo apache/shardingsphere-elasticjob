@@ -930,6 +930,51 @@ class ShardingJobFacadeTest {
     }
     
     @Test
+    void assertBeforeJobExecutedCallsEveryListenerWhenListenersFail() {
+        IllegalStateException first = new IllegalStateException("first");
+        IllegalStateException second = new IllegalStateException("second");
+        doThrow(first).doThrow(second).when(caller).before();
+        IllegalStateException actual = assertThrows(IllegalStateException.class,
+                () -> shardingJobFacade.beforeJobExecuted(new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap())));
+        verify(caller, times(2)).before();
+        assertSame(first, actual);
+        assertSame(second, actual.getSuppressed()[0]);
+    }
+    
+    @Test
+    void assertAfterJobExecutedCallsEveryListenerWhenListenersFail() {
+        IllegalStateException first = new IllegalStateException("first");
+        IllegalStateException second = new IllegalStateException("second");
+        doThrow(first).doThrow(second).when(caller).after();
+        IllegalStateException actual = assertThrows(IllegalStateException.class,
+                () -> shardingJobFacade.afterJobExecuted(new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap())));
+        verify(caller, times(2)).after();
+        assertSame(first, actual);
+        assertSame(second, actual.getSuppressed()[0]);
+    }
+    
+    @Test
+    void assertCompleteJobListenersCallsTheListenersWhichWereCalledBeforeTheJob() {
+        doThrow(new IllegalStateException("first")).doNothing().when(caller).before();
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap());
+        assertThrows(IllegalStateException.class, () -> shardingJobFacade.beforeJobExecuted(shardingContexts));
+        orderResult.setLength(0);
+        shardingJobFacade.completeJobListeners(shardingContexts);
+        shardingJobFacade.completeJobListeners(shardingContexts);
+        verify(caller).after();
+        assertThat(orderResult.toString(), is("l1"));
+    }
+    
+    @Test
+    void assertCompleteJobListenersDoesNothingAfterJobExecuted() {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap());
+        shardingJobFacade.beforeJobExecuted(shardingContexts);
+        shardingJobFacade.afterJobExecuted(shardingContexts);
+        shardingJobFacade.completeJobListeners(shardingContexts);
+        verify(caller, times(2)).after();
+    }
+    
+    @Test
     void assertPostJobExecutionEvent() {
         shardingJobFacade.postJobExecutionEvent(null);
         verify(jobTracingEventBus).post(null);

@@ -68,6 +68,16 @@ The constructor arguments are the timeouts in milliseconds for waiting for all s
 They must be positive; use `Long.MAX_VALUE` to wait without a time limit.
 For details, see [Distributed Listener Configuration](/en/user-manual/configuration/#distributed-listener-configuration).
 
+## Listener Failures
+
+The listeners of a job are called one by one in the order of `order()`.
+A listener which throws an exception does not keep the other listeners from being called, both before and after the job.
+The first exception is then passed to the job error handler, with the later ones as its suppressed exceptions.
+An error handler which throws, such as `THROW`, stops the execution when `beforeJobExecuted` has failed, so the job does not run.
+Whenever an execution is aborted, by such a handler or by any other failure, `afterJobExecuted` is still called on each listener whose `beforeJobExecuted` returned normally, and not on the listener which failed.
+So `afterJobExecuted` does not tell that the job has run or succeeded: a distributed listener registers the sharding items of the instance as completed then,
+and `doAfterJobExecutedAtLastCompleted` runs once all the sharding items are registered.
+
 ## Spring Bean
 
 A listener does not have to be registered by SPI. In a Spring container, a bean of `ElasticJobListener` is used by the jobs whose job listener types contain the type of the bean.

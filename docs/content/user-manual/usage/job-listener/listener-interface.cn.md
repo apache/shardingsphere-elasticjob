@@ -67,6 +67,15 @@ public class MyDistributeOnceJobListener extends AbstractDistributeOnceElasticJo
 构造参数分别是等待所有分片开始和等待所有分片完成的超时时间（毫秒），必须为正数；如需不限时等待，请使用 `Long.MAX_VALUE`。
 详情请参见[分布式监听器配置项](/cn/user-manual/configuration/#分布式监听器配置项)。
 
+## 监听器异常
+
+作业的监听器按 `order()` 的顺序依次调用。
+无论在作业执行前还是执行后，某个监听器抛出异常都不会影响其他监听器被调用。
+随后第一个异常交给作业错误处理器，之后的异常作为其 suppressed 异常。
+如果错误处理器抛出异常（例如 `THROW`），`beforeJobExecuted` 失败时本次执行会终止，作业不会运行。
+无论执行因这类处理器还是其他故障而终止，`beforeJobExecuted` 正常返回的监听器仍会收到 `afterJobExecuted`，失败的监听器不会收到。
+因此 `afterJobExecuted` 不代表作业已经运行或执行成功：此时分布式监听器会将本实例的分片项登记为已完成，全部分片项登记完成后执行 `doAfterJobExecutedAtLastCompleted`。
+
 ## Spring Bean
 
 监听器不一定要通过 SPI 注册。在 Spring 容器中，`ElasticJobListener` 类型的 Bean 会被作业监听器类型中包含该 Bean 类型的作业使用。
