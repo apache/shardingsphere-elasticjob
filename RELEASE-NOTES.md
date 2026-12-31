@@ -114,6 +114,7 @@
 1. Tracing: Fixes the issue that the RDB tracing fails to find its existing tables and index on subsequent starts on databases that fold unquoted identifiers to lower case, such as PostgreSQL, when the default JVM locale is Turkish or Azerbaijani - [#2810](https://github.com/apache/shardingsphere-elasticjob/issues/2810)
 1. Tracing: Fixes the issue that the start and the completion event of a job execution are written in the wrong order - [#2588](https://github.com/apache/shardingsphere-elasticjob/pull/2588)
 1. Kernel: Fixes the issue that a job without a schedule loses a trigger which arrives right after its previous execution ended - [#2902](https://github.com/apache/shardingsphere-elasticjob/pull/2902)
+1. Kernel: Fixes the issue that a job whose configuration was stored without its root node never runs on the memory, etcd and Nacos registry centers - [#2912](https://github.com/apache/shardingsphere-elasticjob/pull/2912)
 1. Registry Center: Fixes the issue that the etcd registry center does not revoke the lease created by leader execution - [#2538](https://github.com/apache/shardingsphere-elasticjob/issues/2538)
 1. Registry Center: Fixes the issue that EtcdRegistryCenter throws RegException for some requests which fail because the connection to etcd is lost - [#2905](https://github.com/apache/shardingsphere-elasticjob/pull/2905)
 1. Kernel: Fixes the issue that the `ROUND_ROBIN` and `SINGLE_SHARDING_BALANCE` sharding strategies fail for job names with some hash codes - [#2874](https://github.com/apache/shardingsphere-elasticjob/pull/2874)

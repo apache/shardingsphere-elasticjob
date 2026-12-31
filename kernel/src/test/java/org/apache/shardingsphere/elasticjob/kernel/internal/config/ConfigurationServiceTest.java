@@ -129,6 +129,16 @@ class ConfigurationServiceTest {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").overwrite(false).build();
         JobConfiguration actual = configService.setUpJobConfiguration(ElasticJob.class.getName(), jobConfig);
         assertThat(actual, not(jobConfig));
+        verify(jobNodeStorage).replaceJobRootNode(ElasticJob.class.getName());
+    }
+    
+    @Test
+    void assertSetUpJobConfigurationKeepsExistedJobRootNode() {
+        when(jobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT)).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly(ConfigurationNode.ROOT)).thenReturn(YamlConstants.getJobYaml());
+        when(jobNodeStorage.getJobRootNodeData()).thenReturn(ElasticJob.class.getName());
+        configService.setUpJobConfiguration(ElasticJob.class.getName(), JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        verify(jobNodeStorage, never()).replaceJobRootNode(anyString());
     }
     
     @Test

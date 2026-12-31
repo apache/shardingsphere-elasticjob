@@ -118,7 +118,12 @@ public final class ConfigurationService {
             jobNodeStorage.replaceJobRootNode(jobClassName);
             return jobConfig;
         }
-        return load(false);
+        JobConfiguration result = load(false);
+        // The root node is missing if the job configuration has been stored without setting the job up, and the job does not run without it.
+        if (StringUtils.isBlank(jobNodeStorage.getJobRootNodeData())) {
+            jobNodeStorage.replaceJobRootNode(jobClassName);
+        }
+        return result;
     }
     
     /**
