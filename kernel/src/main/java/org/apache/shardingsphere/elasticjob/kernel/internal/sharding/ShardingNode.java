@@ -55,6 +55,9 @@ public final class ShardingNode {
     
     static final String PROCESSING = LEADER_ROOT + "/processing";
     
+    // Filled while the last sharding has failed in the sharding strategy.
+    static final String FAILED = LEADER_ROOT + "/failed";
+    
     static final String FINISHED_ROOT = LEADER_ROOT + "/finished";
     
     static final String FENCING_TOKEN = LEADER_ROOT + "/fencing-token";

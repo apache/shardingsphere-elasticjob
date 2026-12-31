@@ -85,6 +85,14 @@ class ConfigurationServiceTest {
     }
     
     @Test
+    void assertSetUpJobConfigurationWithUnknownShardingStrategyType() {
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").jobShardingStrategyType("ROUND_ROBINN").overwrite(true).build();
+        assertThrows(RuntimeException.class, () -> configService.setUpJobConfiguration(ElasticJob.class.getName(), jobConfig));
+        verify(jobNodeStorage, never()).replaceJobNode(anyString(), any());
+        verify(jobNodeStorage, never()).replaceJobRootNode(anyString());
+    }
+    
+    @Test
     void assertSetUpJobConfigurationJobConfigurationForJobConflict() {
         assertThrows(JobConfigurationException.class, () -> {
             when(jobNodeStorage.isJobRootNodeExisted()).thenReturn(true);
