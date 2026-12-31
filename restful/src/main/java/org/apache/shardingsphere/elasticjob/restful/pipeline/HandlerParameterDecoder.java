@@ -137,9 +137,15 @@ public final class HandlerParameterDecoder extends ChannelInboundHandlerAdapter 
     }
     
     private Object deserializeBuiltInType(final Class<?> targetType, final String value) {
-        Preconditions.checkArgument(!value.isEmpty(), "Cannot deserialize empty value.");
+        if (null == value) {
+            return null;
+        }
         if (String.class.equals(targetType)) {
             return value;
+        }
+        if (value.isEmpty()) {
+            Preconditions.checkArgument(!targetType.isPrimitive(), "Cannot deserialize empty value.");
+            return null;
         }
         if (Boolean.class.equals(targetType) || boolean.class.equals(targetType)) {
             return Boolean.parseBoolean(value);

@@ -42,6 +42,7 @@ import java.util.Collections;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class HandlerParameterDecoderTest {
     
@@ -75,7 +76,79 @@ class HandlerParameterDecoderTest {
         assertThat(new String(ByteBufUtil.getBytes(httpResponse.content())), is("ok"));
     }
     
+    @Test
+    void assertDecodeMissingOptionalParameters() {
+        channel.writeInbound(new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/optional"));
+        FullHttpResponse httpResponse = channel.readOutbound();
+        assertThat(httpResponse.status().code(), is(200));
+        assertThat(new String(ByteBufUtil.getBytes(httpResponse.content())), is("null,null,null,null"));
+    }
+    
+    @Test
+    void assertDecodeEmptyOptionalParameters() {
+        FullHttpRequest httpRequest = new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/optional?keyword=&page=");
+        httpRequest.headers().set("Trace-Id", "").set("Retry", "");
+        channel.writeInbound(httpRequest);
+        FullHttpResponse httpResponse = channel.readOutbound();
+        assertThat(httpResponse.status().code(), is(200));
+        assertThat(new String(ByteBufUtil.getBytes(httpResponse.content())), is(",null,,null"));
+    }
+    
+    @Test
+    void assertDecodeMissingRequiredHeader() {
+        Exception actual = assertThrows(IllegalArgumentException.class,
+                () -> channel.writeInbound(new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/required")));
+        assertThat(actual.getMessage(), is("Missing header value [Trace-Id]."));
+    }
+    
+    @Test
+    void assertDecodeEmptyOptionalPrimitiveParameter() {
+        Exception actual = assertThrows(IllegalArgumentException.class,
+                () -> channel.writeInbound(new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/primitive?page=")));
+        assertThat(actual.getMessage(), is("Cannot deserialize empty value."));
+    }
+    
     public static class DecoderTestController implements RestfulController {
+        
+        /**
+         * A handle method with an optional primitive parameter.
+         *
+         * @param page int from query
+         * @return decoded value
+         */
+        @Mapping(method = Http.GET, path = "/primitive")
+        public String handlePrimitive(final @Param(source = ParamSource.QUERY, name = "page", required = false) int page) {
+            return String.valueOf(page);
+        }
+        
+        /**
+         * A handle method with optional parameters.
+         *
+         * @param keyword string from query
+         * @param page    integer from query
+         * @param traceId string from header
+         * @param retry   integer from header
+         * @return decoded values
+         */
+        @Mapping(method = Http.GET, path = "/optional")
+        public String handleOptional(
+                                     final @Param(source = ParamSource.QUERY, name = "keyword", required = false) String keyword,
+                                     final @Param(source = ParamSource.QUERY, name = "page", required = false) Integer page,
+                                     final @Param(source = ParamSource.HEADER, name = "Trace-Id", required = false) String traceId,
+                                     final @Param(source = ParamSource.HEADER, name = "Retry", required = false) Integer retry) {
+            return keyword + "," + page + "," + traceId + "," + retry;
+        }
+        
+        /**
+         * A handle method with a required header.
+         *
+         * @param traceId string from header
+         * @return OK
+         */
+        @Mapping(method = Http.GET, path = "/required")
+        public String handleRequired(final @Param(source = ParamSource.HEADER, name = "Trace-Id") String traceId) {
+            return "ok";
+        }
         
         /**
          * A handle method for decode testing.
