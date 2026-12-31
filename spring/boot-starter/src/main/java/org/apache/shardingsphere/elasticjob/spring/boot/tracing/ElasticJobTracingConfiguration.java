@@ -21,6 +21,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.apache.shardingsphere.elasticjob.tracing.micrometer.config.MicrometerTracingStorageConfiguration;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -55,42 +56,50 @@ public class ElasticJobTracingConfiguration {
     
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnProperty(name = "elasticjob.tracing.type", havingValue = "RDB")
-    static class RDBTracingConfiguration {
+    static class RDBTracingConfiguration implements DisposableBean {
         
-        /**
-         * Create a bean of tracing DataSource.
-         *
-         * @param tracingProperties tracing Properties
-         * @return tracing DataSource
-         */
-        @Bean("tracingDataSource")
-        public DataSource tracingDataSource(final TracingProperties tracingProperties) {
-            TracingDataSourceProperties dataSource = tracingProperties.getDataSource();
-            if (dataSource == null) {
-                return null;
-            }
-            HikariDataSource tracingDataSource = new HikariDataSource();
-            tracingDataSource.setJdbcUrl(dataSource.getUrl());
-            tracingDataSource.setUsername(dataSource.getUsername());
-            tracingDataSource.setPassword(dataSource.getPassword());
-            tracingDataSource.setDriverClassName(dataSource.getDriverClassName());
-            return tracingDataSource;
-        }
+        // Not a bean, as a second DataSource bean makes the auto configurations of Spring Boot which need a single one back off.
+        private HikariDataSource tracingDataSource;
         
         /**
          * Create a bean of tracing configuration.
          *
-         * @param dataSource required by constructor
-         * @param tracingDataSource tracing ataSource
+         * @param dataSource data source of the application, used when no tracing data source is configured
+         * @param applicationTracingDataSource bean named tracingDataSource which the application defines itself, preferred to everything else
+         * @param tracingProperties tracing properties
          * @return a bean of tracing configuration
          */
         @Bean
         public TracingConfiguration<DataSource> tracingConfiguration(@Qualifier("dataSource") @Nullable final DataSource dataSource,
-                                                                     @Qualifier("tracingDataSource") @Nullable final DataSource tracingDataSource) {
-            if (dataSource == null && tracingDataSource == null) {
+                                                                     @Qualifier("tracingDataSource") @Nullable final DataSource applicationTracingDataSource,
+                                                                     final TracingProperties tracingProperties) {
+            if (null != applicationTracingDataSource) {
+                return new TracingConfiguration<>("RDB", applicationTracingDataSource);
+            }
+            if (null != tracingProperties.getDataSource()) {
+                tracingDataSource = createTracingDataSource(tracingProperties.getDataSource());
+                return new TracingConfiguration<>("RDB", tracingDataSource);
+            }
+            if (dataSource == null) {
                 throw new IllegalArgumentException("Neither dataSource nor tracingDataSource bean is required");
             }
-            return new TracingConfiguration<>("RDB", null == tracingDataSource ? dataSource : tracingDataSource);
+            return new TracingConfiguration<>("RDB", dataSource);
+        }
+        
+        private HikariDataSource createTracingDataSource(final TracingDataSourceProperties properties) {
+            HikariDataSource result = new HikariDataSource();
+            result.setJdbcUrl(properties.getUrl());
+            result.setUsername(properties.getUsername());
+            result.setPassword(properties.getPassword());
+            result.setDriverClassName(properties.getDriverClassName());
+            return result;
+        }
+        
+        @Override
+        public void destroy() {
+            if (null != tracingDataSource) {
+                tracingDataSource.close();
+            }
         }
     }
     

@@ -35,6 +35,11 @@ elasticjob:
     type: RDB
 ```
 
+配置了 `elasticjob.tracing.data-source.url`、`username`、`password` 和 `driver-class-name` 时，事件追踪数据通过独立的数据源存储。
+Starter 不会将它注册为 Bean，因此应用的 `DataSource` Bean 以及依赖它们的 Spring Boot 自动配置不受影响。
+该数据源随 Spring 容器一同关闭。
+如果应用自行定义了名为 `tracingDataSource` 的 `DataSource` Bean，事件追踪改用该 Bean。
+
 ## Micrometer 与 Prometheus
 
 应用提供 Micrometer `MeterRegistry` Bean 时，Starter 会同时为作业添加类型为 `MICROMETER` 的 `TracingConfiguration`。Prometheus 导出由应用提供的 Prometheus registry 完成，ElasticJob 本身不创建 HTTP endpoint。

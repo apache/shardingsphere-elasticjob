@@ -93,7 +93,7 @@ class ElasticJobTracingConfigurationTest {
                         "elasticjob.tracing.data-source.password=password",
                         "elasticjob.tracing.data-source.driver-class-name=org.h2.Driver")
                 .run(context -> {
-                    HikariDataSource tracingDataSource = context.getBean("tracingDataSource", HikariDataSource.class);
+                    HikariDataSource tracingDataSource = (HikariDataSource) context.getBean(TracingConfiguration.class).getTracingStorageConfiguration().getStorage();
                     assertEquals("jdbc:h2:mem:tracing_binding;DB_CLOSE_DELAY=-1", tracingDataSource.getJdbcUrl());
                     assertEquals("sa", tracingDataSource.getUsername());
                     assertEquals("password", tracingDataSource.getPassword());
