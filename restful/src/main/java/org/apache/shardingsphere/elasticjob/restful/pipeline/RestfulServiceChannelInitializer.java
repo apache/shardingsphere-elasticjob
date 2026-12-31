@@ -18,16 +18,24 @@
 package org.apache.shardingsphere.elasticjob.restful.pipeline;
 
 import io.netty.channel.Channel;
+import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInitializer;
 import io.netty.channel.ChannelPipeline;
 import io.netty.handler.codec.http.HttpObjectAggregator;
 import io.netty.handler.codec.http.HttpServerCodec;
+import io.netty.handler.codec.http.HttpServerKeepAliveHandler;
+import io.netty.handler.timeout.IdleStateEvent;
+import io.netty.handler.timeout.IdleStateHandler;
 import org.apache.shardingsphere.elasticjob.restful.NettyRestfulServiceConfiguration;
+
+import java.util.concurrent.TimeUnit;
 
 /**
  * Initialize channel pipeline.
  */
 public final class RestfulServiceChannelInitializer extends ChannelInitializer<Channel> {
+    
+    private static final long IDLE_TIMEOUT_SECONDS = 60L;
     
     private final ContextInitializationInboundHandler contextInitializationInboundHandler;
     
@@ -53,7 +61,9 @@ public final class RestfulServiceChannelInitializer extends ChannelInitializer<C
     @Override
     protected void initChannel(final Channel channel) {
         ChannelPipeline pipeline = channel.pipeline();
+        pipeline.addLast("idleConnectionCloser", new IdleConnectionCloser(TimeUnit.SECONDS.toMillis(IDLE_TIMEOUT_SECONDS)));
         pipeline.addLast("codec", new HttpServerCodec());
+        pipeline.addLast("keepAlive", new HttpServerKeepAliveHandler());
         pipeline.addLast("aggregator", new HttpObjectAggregator(1024 * 1024));
         pipeline.addLast("contextInitialization", contextInitializationInboundHandler);
         pipeline.addLast("filterChain", filterChainInboundHandler);
@@ -61,5 +71,17 @@ public final class RestfulServiceChannelInitializer extends ChannelInitializer<C
         pipeline.addLast("handlerParameterDecoder", handlerParameterDecoder);
         pipeline.addLast("handleMethodExecutor", handleMethodExecutor);
         pipeline.addLast("exceptionHandling", exceptionHandling);
+    }
+    
+    static final class IdleConnectionCloser extends IdleStateHandler {
+        
+        IdleConnectionCloser(final long idleTimeoutMillis) {
+            super(true, 0L, 0L, idleTimeoutMillis, TimeUnit.MILLISECONDS);
+        }
+        
+        @Override
+        protected void channelIdle(final ChannelHandlerContext ctx, final IdleStateEvent evt) {
+            ctx.close();
+        }
     }
 }
