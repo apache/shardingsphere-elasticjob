@@ -40,6 +40,8 @@ import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledForJreRange;
+import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
@@ -210,6 +212,17 @@ class JobSchedulerTest {
         inOrder.verify(setUpFacade).stopRestoration();
         inOrder.verify(setUpFacade).tearDown(true);
         inOrder.verify(setUpFacade).shutdownFinished();
+    }
+    
+    // Since JDK 19 a thread group is removed by the garbage collector.
+    @Test
+    @EnabledForJreRange(max = JRE.JAVA_18)
+    void assertShutdownRemovesThreadGroupOfQuartzScheduler() {
+        stubJobConfiguration("thread_group_job");
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("thread_group_job"));
+        assertTrue(hasThreadGroupOfQuartzScheduler("thread_group_job"));
+        jobScheduler.shutdown();
+        Awaitility.await().atMost(10, TimeUnit.SECONDS).until(() -> !hasThreadGroupOfQuartzScheduler("thread_group_job"));
     }
     
     // A restoration which the shutdown did not wait for may still write the nodes of the instance, so they are not removed before it has ended.
@@ -1886,6 +1899,13 @@ class JobSchedulerTest {
             }
         }
         return result;
+    }
+    
+    private boolean hasThreadGroupOfQuartzScheduler(final String jobName) {
+        ThreadGroup parent = Thread.currentThread().getThreadGroup();
+        ThreadGroup[] threadGroups = new ThreadGroup[parent.activeGroupCount() + 1];
+        int count = parent.enumerate(threadGroups);
+        return Arrays.stream(threadGroups, 0, count).anyMatch(each -> each.getName().startsWith("QuartzScheduler:" + jobName + "_"));
     }
     
     // A job configuration which is saved in the registry center is kept by the job scheduler instead of the one it is created with, unless that one overwrites it.
