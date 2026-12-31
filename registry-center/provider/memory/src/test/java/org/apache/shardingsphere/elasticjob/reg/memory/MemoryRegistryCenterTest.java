@@ -27,13 +27,11 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.internal.configuration.plugins.Plugins;
 
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -352,15 +350,23 @@ class MemoryRegistryCenterTest {
     }
     
     @Test
-    void assertCache() throws ReflectiveOperationException {
-        registryCenter.persist("/job/config", "cached");
-        registryCenter.addCacheData("/job");
-        assertThat(registryCenter.get("/job/config"), is("cached"));
-        Map<?, ?> cache = (Map<?, ?>) Plugins.getMemberAccessor().get(MemoryRegistryCenter.class.getDeclaredField("cache"), registryCenter);
-        assertThat(cache.get("/job/config"), is("cached"));
-        registryCenter.persist("/job/servers/1", "s");
-        assertThat(registryCenter.get("/job/servers/1"), is("s"));
-        registryCenter.evictCacheData("/job");
-        assertThat(registryCenter.get("/job/config"), is("cached"));
+    void assertCachedReadsSeeChangesFromAnotherRegistryCenterInSameNamespace() {
+        MemoryRegistryCenter another = new MemoryRegistryCenter(new MemoryConfiguration(namespace));
+        try {
+            another.init();
+            registryCenter.persist("/job/config", "old");
+            registryCenter.addCacheData("/job");
+            assertThat(registryCenter.get("/job/config"), is("old"));
+            another.update("/job/config", "new");
+            assertThat(registryCenter.get("/job/config"), is("new"));
+            registryCenter.persist("/job/servers/1", "s");
+            assertThat(registryCenter.get("/job/servers/1"), is("s"));
+            another.remove("/job/servers/1");
+            assertThat(registryCenter.get("/job/servers/1"), is(nullValue()));
+            registryCenter.evictCacheData("/job");
+            assertThat(registryCenter.get("/job/config"), is("new"));
+        } finally {
+            another.close();
+        }
     }
 }

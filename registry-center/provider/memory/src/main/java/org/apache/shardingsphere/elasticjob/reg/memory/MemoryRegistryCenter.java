@@ -64,10 +64,6 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     @Getter(AccessLevel.PROTECTED)
     private final MemoryConfiguration memoryConfig;
     
-    private final Map<String, String> cache = new ConcurrentHashMap<>();
-    
-    private final Set<String> cachedPrefixes = ConcurrentHashMap.newKeySet();
-    
     private final Set<String> watchedKeys = ConcurrentHashMap.newKeySet();
     
     private final Map<String, List<ConnectionStateChangedEventListener>> connStateListeners = new ConcurrentHashMap<>();
@@ -88,8 +84,6 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
         for (String each : new ArrayList<>(getEphemeralOwners().keySet())) {
             removeIfOwned(each);
         }
-        cache.clear();
-        cachedPrefixes.clear();
         CopyOnWriteArrayList<MemoryWatcher> watchers = NAMESPACE_WATCHERS.get(memoryConfig.getNamespace());
         if (null != watchers) {
             watchers.removeIf(each -> each.getOwner() == this);
@@ -99,10 +93,6 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     
     @Override
     public String get(final String key) {
-        String cachedValue = cache.get(key);
-        if (null != cachedValue) {
-            return cachedValue;
-        }
         return getDirectly(key);
     }
     
@@ -150,7 +140,6 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     @Override
     public void persist(final String key, final String value) {
         String previous = getDataMap().put(key, value);
-        refreshCacheIfWatched(key, value);
         fireEvent(key, null == previous ? Type.ADDED : Type.UPDATED, value);
     }
     
@@ -167,7 +156,6 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
             previous = data.put(key, value);
             getEphemeralOwners().put(key, this);
         }
-        refreshCacheIfWatched(key, value);
         fireEvent(key, null == previous ? Type.ADDED : Type.UPDATED, value);
     }
     
@@ -196,7 +184,6 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
                 getEphemeralOwners().put(key, this);
             }
         }
-        refreshCacheIfWatched(key, value);
         fireEvent(key, null == expectedValue ? Type.ADDED : Type.UPDATED, value);
         return true;
     }
@@ -231,7 +218,6 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
             }
             getEphemeralOwners().remove(key);
         }
-        cache.remove(key);
         fireEvent(key, Type.DELETED, expectedValue);
         return true;
     }
@@ -263,7 +249,6 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
         if (null == removed) {
             return;
         }
-        cache.remove(key);
         fireEvent(key, Type.DELETED, removed);
     }
     
@@ -309,20 +294,12 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     
     @Override
     public void addCacheData(final String cachePath) {
-        String prefix = cachePath.endsWith("/") ? cachePath : cachePath + "/";
-        cachedPrefixes.add(prefix);
-        for (Map.Entry<String, String> entry : getDataMap().entrySet()) {
-            if (entry.getKey().startsWith(prefix)) {
-                cache.put(entry.getKey(), entry.getValue());
-            }
-        }
+        // The namespace map is already in memory. A local copy would miss changes from other registry centers.
     }
     
     @Override
     public void evictCacheData(final String cachePath) {
-        String prefix = cachePath.endsWith("/") ? cachePath : cachePath + "/";
-        cachedPrefixes.remove(prefix);
-        cache.keySet().removeIf(each -> each.startsWith(prefix));
+        // There is no local copy to evict.
     }
     
     @Override
@@ -362,15 +339,6 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     
     private CopyOnWriteArrayList<MemoryWatcher> getWatcherList() {
         return NAMESPACE_WATCHERS.computeIfAbsent(memoryConfig.getNamespace(), ignored -> new CopyOnWriteArrayList<>());
-    }
-    
-    private void refreshCacheIfWatched(final String key, final String value) {
-        for (String prefix : cachedPrefixes) {
-            if (key.startsWith(prefix)) {
-                cache.put(key, value);
-                break;
-            }
-        }
     }
     
     private void fireEvent(final String eventKey, final Type type, final String value) {
