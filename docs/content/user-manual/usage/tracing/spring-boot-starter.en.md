@@ -73,7 +73,8 @@ The Micrometer listener exports the following meters:
 - `elasticjob.job.status`: Counter, tags `job.name`, `state`, `execution.type`.
 - `elasticjob.job.trigger.delay`: Timer, seconds, tag `job.name`.
 - `elasticjob.job.executor.active`, `elasticjob.job.executor.pool`, `elasticjob.job.executor.queue`: Gauges, tag `job.name`.
-- `elasticjob.job.executor.rejected` and `elasticjob.job.unexecuted`: Counters, tag `job.name` and status/tag context.
+- `elasticjob.job.executor.rejected`: Counter, tag `job.name`. Sharding item tasks rejected by the job executor thread pool.
+- `elasticjob.job.unexecuted`: Counter, tags `job.name`, `state`, `execution.type`. Incremented in addition to `elasticjob.job.status` when `state` is `TASK_ERROR`, `TASK_DROPPED`, `TASK_FAILED`, `TASK_LOST`, `TASK_KILLED`, `TASK_GONE`, `TASK_GONE_BY_OPERATOR`, `TASK_UNREACHABLE` or `TASK_UNKNOWN`.
 - `elasticjob.job.executions.running`: Gauge, tag `job.name`. Sharding item executions which have started and not completed yet.
 - `elasticjob.job.last.execution.timestamp`: Gauge, epoch seconds, tags `job.name`, `result` (`success` or `failure`). Completion time of the latest execution.
 - `elasticjob.job.execution.failures`: Counter, tags `job.name`, `exception`. The `exception` tag is the simple class name of the failure cause, never its message. At most 20 distinct names are kept per job, others are tagged `other`.

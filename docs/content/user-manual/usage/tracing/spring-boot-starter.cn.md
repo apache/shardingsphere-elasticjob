@@ -73,7 +73,8 @@ Micrometer listener 会导出以下指标：
 - `elasticjob.job.status`：Counter，标签 `job.name`、`state`、`execution.type`。
 - `elasticjob.job.trigger.delay`：Timer，单位秒，标签 `job.name`。
 - `elasticjob.job.executor.active`、`elasticjob.job.executor.pool`、`elasticjob.job.executor.queue`：Gauge，标签 `job.name`。
-- `elasticjob.job.executor.rejected`、`elasticjob.job.unexecuted`：Counter，标签 `job.name`及状态上下文。
+- `elasticjob.job.executor.rejected`：Counter，标签 `job.name`。被作业线程池拒绝的分片项任务数。
+- `elasticjob.job.unexecuted`：Counter，标签 `job.name`、`state`、`execution.type`。当 `state` 为 `TASK_ERROR`、`TASK_DROPPED`、`TASK_FAILED`、`TASK_LOST`、`TASK_KILLED`、`TASK_GONE`、`TASK_GONE_BY_OPERATOR`、`TASK_UNREACHABLE` 或 `TASK_UNKNOWN` 时，除 `elasticjob.job.status` 外也会递增。
 - `elasticjob.job.executions.running`：Gauge，标签 `job.name`。已开始但尚未完成的分片项执行数。
 - `elasticjob.job.last.execution.timestamp`：Gauge，单位为 epoch 秒，标签 `job.name`、`result`（`success` 或 `failure`）。最近一次执行的完成时间。
 - `elasticjob.job.execution.failures`：Counter，标签 `job.name`、`exception`。`exception` 为失败原因的简单类名，不包含异常信息。每个作业最多保留 20 个不同的名称，其余记为 `other`。
