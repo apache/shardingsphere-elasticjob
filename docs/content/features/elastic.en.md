@@ -111,7 +111,7 @@ Node details description:
 | misfire         | NO             | Whether to restart the missed task                                                                                                 |
 | disabled        | NO             | Whether to disable this shard                                                                                                      |
 
-A job with a single shard item and the `SINGLE_SHARDING_BALANCE` sharding strategy also writes two nodes directly under the job name node: `next-job-instance-ip`, the server IP of the instance which runs the shard item next, and `fenced-next-job-instance-ip`, the server IP which a version that writes the `fence` node has written there last. While such a version writes the next one, the latter holds the old and the new server IP, separated by a comma. A server IP in `next-job-instance-ip` which the latter does not hold has been written by a version without fencing tokens, and it then decides which instance runs the shard item.
+A job with a single shard item and the `SINGLE_SHARDING_BALANCE` sharding strategy also writes two nodes directly under the job name node: `next-job-instance-ip`, the server IP of the instance which runs the shard item next (if several instances have this IP, the `fence` node names the one which runs it), and `fenced-next-job-instance-ip`, the server IP which a version that writes the `fence` node has written there last. While such a version writes the next one, the latter holds the old and the new server IP, separated by a comma. A server IP in `next-job-instance-ip` which the latter does not hold has been written by a version without fencing tokens, and it then decides which instance runs the shard item.
 
 ### servers node
 
