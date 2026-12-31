@@ -36,6 +36,7 @@ import javax.mail.internet.MimeMessage;
 import javax.mail.internet.MimeMultipart;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.Properties;
 
@@ -144,7 +145,7 @@ public final class EmailJobErrorHandler implements JobErrorHandler {
     private Message createMessage(final String content) throws MessagingException {
         MimeMessage result = new MimeMessage(session);
         result.setFrom(new InternetAddress(from));
-        result.setSubject(subject);
+        result.setSubject(subject, StandardCharsets.UTF_8.name());
         result.setSentDate(new Date());
         Multipart multipart = new MimeMultipart();
         BodyPart mailBody = new MimeBodyPart();
