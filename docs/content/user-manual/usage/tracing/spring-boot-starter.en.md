@@ -37,7 +37,7 @@ elasticjob:
     type: RDB
 ```
 
-If `elasticjob.tracing.data-source.url`, `username`, `password` and `driver-class-name` are set, the trace events are stored through a data source of their own.
+If `elasticjob.tracing.data-source.url`, `username` and `password` are set, the trace events are stored through a data source of their own. `elasticjob.tracing.data-source.driver-class-name` is optional; when it is omitted, the driver is inferred from the JDBC URL.
 The Starter does not register it as a bean, so the `DataSource` beans of the application and the Spring Boot auto configurations depending on them are not affected.
 It is closed together with the application context.
 If the application defines a `DataSource` bean named `tracingDataSource` itself, the tracing uses that one instead.
@@ -73,7 +73,8 @@ The Micrometer listener exports the following meters:
 - `elasticjob.job.status`: Counter, tags `job.name`, `state`, `execution.type`.
 - `elasticjob.job.trigger.delay`: Timer, seconds, tag `job.name`.
 - `elasticjob.job.executor.active`, `elasticjob.job.executor.pool`, `elasticjob.job.executor.queue`: Gauges, tag `job.name`.
-- `elasticjob.job.executor.rejected` and `elasticjob.job.unexecuted`: Counters, tag `job.name` and status/tag context.
+- `elasticjob.job.executor.rejected`: Counter, tag `job.name`. Sharding item tasks rejected by the job executor thread pool.
+- `elasticjob.job.unexecuted`: Counter, tags `job.name`, `state`, `execution.type`. Incremented in addition to `elasticjob.job.status` when `state` is `TASK_ERROR`, `TASK_DROPPED`, `TASK_FAILED`, `TASK_LOST`, `TASK_KILLED`, `TASK_GONE`, `TASK_GONE_BY_OPERATOR`, `TASK_UNREACHABLE` or `TASK_UNKNOWN`.
 - `elasticjob.job.executions.running`: Gauge, tag `job.name`. Sharding item executions which have started and not completed yet.
 - `elasticjob.job.last.execution.timestamp`: Gauge, epoch seconds, tags `job.name`, `result` (`success` or `failure`). Completion time of the latest execution.
 - `elasticjob.job.execution.failures`: Counter, tags `job.name`, `exception`. The `exception` tag is the simple class name of the failure cause, never its message. At most 20 distinct names are kept per job, others are tagged `other`.

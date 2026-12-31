@@ -65,25 +65,35 @@ Method signature: `void trigger(String jobName)`
 
 ### Disable job
 
-Disabling a job will cause other distributed jobs to trigger resharding.
-
 Method signature: `void disable(String jobName, String serverIp)`
 
 * **Parameters:**
-  * jobName — Job name
-  * serverIp — job server IP address
+  * jobName — Job name, or `null` to address `serverIp` in every job that has a `servers/<ip>` node for it
+  * serverIp — Job server IP address, or `null` to address every server of `jobName`
 
-An `IllegalArgumentException` is thrown, and nothing is written, if a job name is given and the job does not exist.
+Writes `DISABLED` to the `servers/<ip>` node of each target job in the registry center. It does not modify the `config` node, so `disabled` in the stored job configuration stays unchanged (for example, `false`).
+
+At least one of `jobName` and `serverIp` must be non-null; passing `null` for both throws `IllegalArgumentException`. An `IllegalArgumentException` is thrown, and nothing is written, if a job name is given and the job does not exist. When both `jobName` and `serverIp` are given for an existing job, `servers/<ip>` is created if it does not exist yet.
+
+Running executions are not interrupted. Updating `servers/<ip>` marks the job for resharding at the next trigger, and the disabled server receives no sharding items at the next sharding. If `staticSharding` is enabled and the job has already been sharded, updating `servers/<ip>` does not trigger resharding, though the disabled server still receives no sharding items on subsequent triggers.
+
+`JobConfiguration#disabled` controls what a starting instance writes to `servers/<ip>`, rather than runtime disabling. When a job instance starts or restarts, it overwrites its `servers/<ip>` node with `DISABLED` or `ENABLED` according to the effective `JobConfiguration#disabled` (read from the stored `config` node, or from the local configuration when `config` does not exist yet or `overwrite` is `true`). As a result, a server disabled through this API is enabled again when its process restarts with effective `disabled=false`. When a running instance reconnects to the registry center, it keeps an existing `servers/<ip>` node unchanged and writes the status from the stored `JobConfiguration#disabled` only if the node is absent, for example because another instance removed it as an offline server during the disconnection.
 
 ### Enable job
 
 Method signature: `void enable(String jobName, String serverIp)`
 
 * **Parameters:**
-  * jobName — Job name
-  * serverIp — job server IP address
+  * jobName — Job name, or `null` to address `serverIp` in every job that has a `servers/<ip>` node for it
+  * serverIp — Job server IP address, or `null` to address every server of `jobName`
 
-An `IllegalArgumentException` is thrown, and nothing is written, if a job name is given and the job does not exist.
+Writes `ENABLED` to the `servers/<ip>` node of each target job in the registry center. It does not modify the `config` node, so `disabled` in the stored job configuration stays unchanged.
+
+At least one of `jobName` and `serverIp` must be non-null; passing `null` for both throws `IllegalArgumentException`. An `IllegalArgumentException` is thrown, and nothing is written, if a job name is given and the job does not exist. When both `jobName` and `serverIp` are given for an existing job, `servers/<ip>` is created if it does not exist yet.
+
+Running executions are not interrupted. Updating `servers/<ip>` marks the job for resharding at the next trigger, so the enabled server can receive sharding items again at the next sharding. If `staticSharding` is enabled and the job has already been sharded, updating `servers/<ip>` does not trigger resharding, and the enabled server resumes any sharding items still assigned to it.
+
+Startup, restart, and reconnect follow the same `JobConfiguration#disabled` rules as `disable`. Restarting the process overwrites `servers/<ip>` from the effective `JobConfiguration#disabled`, so a server enabled through this API is disabled again if it restarts with effective `disabled=true`. Reconnecting to the registry center keeps an existing `servers/<ip>` node unchanged and writes the status from the stored `JobConfiguration#disabled` only if the node is absent.
 
 ### Shutdown scheduling job
 

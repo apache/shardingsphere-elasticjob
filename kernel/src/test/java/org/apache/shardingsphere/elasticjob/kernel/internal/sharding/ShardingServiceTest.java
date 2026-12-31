@@ -313,6 +313,7 @@ class ShardingServiceTest {
                 .thenThrow(new AssertionError("Job instances must be read once before and once after waiting for the sharding."));
         when(jobNodeStorage.isJobNodeExisted("leader/sharding/necessary")).thenReturn(true, true, false);
         when(jobNodeStorage.isJobNodeExisted("leader/sharding/processing")).thenReturn(true, false);
+        when(jobNodeStorage.isJobNodeExisted("leader/sharding/failed")).thenReturn(false);
         when(leaderService.isLeaderUntilBlock()).thenReturn(false);
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
         shardingService.shardingIfNecessary();

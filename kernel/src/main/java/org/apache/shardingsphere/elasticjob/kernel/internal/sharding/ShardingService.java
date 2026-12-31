@@ -71,6 +71,8 @@ public final class ShardingService {
     // How many times the leader server shards for one call, so that job servers or a job configuration which keep changing do not keep it sharding. The sharding flag is kept for the next fire then.
     private static final int MAX_SHARDING_ROUNDS = 3;
     
+    private static final long FAILED_SHARDING_RETRY_WAIT_MILLISECONDS = 1000L;
+    
     private final String jobName;
     
     private final JobNodeStorage jobNodeStorage;
@@ -204,6 +206,11 @@ public final class ShardingService {
      * </p>
      * 
      * <p>
+     * If the sharding strategy cannot be found or throws an exception, the previous sharding result is kept and the sharding flag stays, so that the leader server tries again
+     * at its next fire. The job servers which are waiting give it a short time to do so, and then go on with the previous sharding result.
+     * </p>
+     *
+     * <p>
      * A job with a label is only sharded to the available job servers which have the label.
      * If there is none, the leader server does not wait for the sharding items which are still running,
      * the sharding items are not assigned to any job server, and the sharding flag is kept for the next job server with the label.
@@ -316,12 +323,23 @@ public final class ShardingService {
         }
     }
     
-    // Returns the fences which the sharding has written, by sharding item, or null if the sharding result has not been written. The sharding flag is set again then, as the sharding
-    // flag is also removed by the sharding result which another leader server writes in the meantime, and this sharding has not written its result.
+    // Returns the fences which the sharding has written, by sharding item, or null if the sharding result has not been written. The sharding flag is kept if the sharding strategy fails.
+    // Otherwise it is set again then, as the sharding flag is also removed by the sharding result which another leader server writes in the meantime, and this sharding has not written
+    // its result.
     private Map<Integer, String> writeShardingResult(final JobConfiguration jobConfig, final List<JobInstance> eligibleJobInstances) {
         int shardingTotalCount = jobConfig.getShardingTotalCount();
-        JobShardingStrategy jobShardingStrategy = TypedSPILoader.getService(JobShardingStrategy.class, jobConfig.getJobShardingStrategyType());
-        Map<JobInstance, List<Integer>> shardingResults = jobShardingStrategy.sharding(eligibleJobInstances, jobName, shardingTotalCount);
+        Map<JobInstance, List<Integer>> shardingResults;
+        try {
+            JobShardingStrategy jobShardingStrategy = TypedSPILoader.getService(JobShardingStrategy.class, jobConfig.getJobShardingStrategyType());
+            shardingResults = jobShardingStrategy.sharding(eligibleJobInstances, jobName, shardingTotalCount);
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            log.error("Job '{}' is not sharded, as its sharding strategy '{}' failed. The previous sharding result is kept.", jobName, jobConfig.getJobShardingStrategyType(), ex);
+            jobNodeStorage.fillEphemeralJobNode(ShardingNode.FAILED, "");
+            return null;
+        }
+        jobNodeStorage.removeJobNodeIfExisted(ShardingNode.FAILED);
         // With failover disabled nothing runs a failover, so a failover node which is left behind does not keep a fence.
         Set<Integer> failingOverItems = jobConfig.isFailover() ? getFailingOverItems(shardingTotalCount) : Collections.emptySet();
         Map<Integer, String> result = replaceFences(shardingTotalCount, shardingResults, failingOverItems);
@@ -500,10 +518,12 @@ public final class ShardingService {
         }
     }
     
-    // Returns true if the wait is over, because the sharding flags are gone or this job server is the leader server now, and false if the wait is given up.
+    // Returns true if the wait is over, because the sharding flags are gone or this job server is the leader server now, and false if the wait is given up,
+    // also because the leader server has failed to shard.
     private boolean blockUntilShardingCompleted() {
         JobConfiguration jobConfig = null;
         BoundedWaitGuard waitGuard = null;
+        BoundedWaitGuard failedWaitGuard = null;
         while (!jobNodeStorage.isShutDownWhileUnavailable() && !leaderService.isLeaderUntilBlock()
                 && (jobNodeStorage.isJobNodeExisted(ShardingNode.NECESSARY) || jobNodeStorage.isJobNodeExisted(ShardingNode.PROCESSING))) {
             if (null == waitGuard) {
@@ -513,6 +533,15 @@ public final class ShardingService {
                     return false;
                 }
                 waitGuard = BoundedWaitGuard.start(jobConfig.getMaxWaitMillis());
+            }
+            // The leader server which has failed to shard tries again at its next fire, which may be this one, so it is given a short time to start.
+            if (!jobNodeStorage.isJobNodeExisted(ShardingNode.FAILED) || jobNodeStorage.isJobNodeExisted(ShardingNode.PROCESSING)) {
+                failedWaitGuard = null;
+            } else if (null == failedWaitGuard) {
+                failedWaitGuard = BoundedWaitGuard.start(FAILED_SHARDING_RETRY_WAIT_MILLISECONDS);
+            } else if (failedWaitGuard.shouldGiveUp() && !failedWaitGuard.isInterrupted()) {
+                log.warn("Job '{}' goes on with the previous sharding result, as the leader server has failed to shard.", jobName);
+                return false;
             }
             if (waitGuard.shouldGiveUp()) {
                 WaitTimeoutNotifier.notifyTimeout(jobName, jobConfig, waitGuard.isInterrupted() ? "sharding to complete (interrupted)" : "sharding to complete");

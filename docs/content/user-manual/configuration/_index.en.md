@@ -178,6 +178,9 @@ Less than `1` means no repair is performed.
 **jobShardingStrategyType:**
 
 For details, see [Job Sharding Strategy](/en/user-manual/configuration/built-in-strategy/sharding).
+A type which the instance that stores the job configuration cannot find is rejected, and the stored configuration is left unchanged.
+`JobConfigurationAPI#updateJobConfiguration` does not check the type.
+If the strategy cannot be found or throws an exception while the job is sharded, the job keeps running with the previous sharding result, and the sharding is tried again at the next fire.
 
 **jobExecutorThreadPoolSizeProviderType:**
 
