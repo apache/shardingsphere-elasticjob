@@ -52,6 +52,7 @@
 
 ### Bug Fixes
 
+1. Doc: Fixes the favicon, broken badges and dead links on the documentation website - [#2927](https://github.com/apache/shardingsphere-elasticjob/pull/2927)
 1. Error Handler: Fixes the issue that the EMAIL error handler throws `AddressException` and sends no notification when `email.cc` or `email.bcc` contains a comma-separated list of addresses - [#2696](https://github.com/apache/shardingsphere-elasticjob/issues/2696)
 1. Kernel: Fixes the issue that a job instance which goes online while the leader is sharding is not assigned sharding items until the next change, because the sharding result removes the sharding flag which the change would have set. The same holds for a job instance which goes offline, and for a change of the sharding total count or of the label. The leader now shards again at once if they changed while it sharded - [#2830](https://github.com/apache/shardingsphere-elasticjob/issues/2830)
 1. Lifecycle: Fixes the issue that `removeJobConfiguration` with an empty job name removes every job of the namespace - [#2882](https://github.com/apache/shardingsphere-elasticjob/pull/2882)
