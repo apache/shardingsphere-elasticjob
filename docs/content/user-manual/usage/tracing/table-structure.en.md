@@ -6,6 +6,7 @@ chapter = true
 
 When the relational database (RDB) tracing is used, ElasticJob automatically creates two tables `JOB_EXECUTION_LOG` and `JOB_STATUS_TRACE_LOG` in the database of the tracing data source, and creates the index `TASK_ID_STATE_INDEX` on the `task_id` and `state` columns of `JOB_STATUS_TRACE_LOG`.
 The tables and the index are only created when the tables do not exist, and existing tables are never altered.
+A table of the same name in another schema of the database counts only if the data source reaches it without a schema name, for example through the schema search path.
 
 The column lengths below are the same as the DDL of every database, while the type names vary slightly between databases, for example Oracle uses `NUMBER` for integer columns, `is_success` is `BOOLEAN` in PostgreSQL and GaussDB, and SQLServer uses `DATETIME` for time columns.
 The DDL of each database is defined in `META-INF/sql/{database type}.properties` of `elasticjob-tracing-rdb`.

@@ -113,6 +113,7 @@
 1. Kernel: Fixes the issue that a job paused by `ScheduleJobBootstrap#pause()` is resumed when the registry center reconnects - [#2899](https://github.com/apache/shardingsphere-elasticjob/pull/2899)
 1. Kernel: Fixes the issue that the distributed once listener never calls its once methods, and failover never happens, on the etcd, Nacos and in-memory registry centers - [#2622](https://github.com/apache/shardingsphere-elasticjob/pull/2622)
 1. RESTful: Fixes the issue that the buffers of requests which are answered with an error are not released - [#2872](https://github.com/apache/shardingsphere-elasticjob/pull/2872)
+1. Tracing: Fixes the issue that RDB tracing creates no tables in its own schema if another schema of the database already has them - [#2923](https://github.com/apache/shardingsphere-elasticjob/pull/2923)
 1. Kernel: Fixes the issue that a CRON change made between the `ScheduleJobBootstrap` constructor and `schedule()` is ignored - [#2900](https://github.com/apache/shardingsphere-elasticjob/pull/2900)
 1. Kernel: Fixes the issue that a job instance shuts itself down when its instance node is removed by an expired session, the removal is confirmed before the job is shut down - [#2587](https://github.com/apache/shardingsphere-elasticjob/pull/2587)
 1. Registry Center: Fixes the issue that the etcd registry center does not report the root path as existed - [#2538](https://github.com/apache/shardingsphere-elasticjob/issues/2538)
