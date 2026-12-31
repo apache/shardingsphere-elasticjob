@@ -21,12 +21,14 @@ import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIf;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.DockerImageName;
 
+import java.io.IOException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -104,6 +106,80 @@ class EtcdRegistryCenterLockCloseTest {
         registryCenter.executeInLeader("/leader/again", () -> executed.set(true));
         assertThat(executed.get(), is(true));
         registryCenter.close();
+    }
+    
+    @Test
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertGiveUpWaitForLatch() throws InterruptedException {
+        EtcdRegistryCenter holder = createRegistryCenter();
+        EtcdRegistryCenter waiter = createRegistryCenter();
+        CountDownLatch holding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        final CompletableFuture<Void> held = CompletableFuture.runAsync(() -> holder.executeInLeader("/leader/given_up", () -> {
+            holding.countDown();
+            try {
+                release.await();
+            } catch (final InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }));
+        holding.await();
+        AtomicBoolean executed = new AtomicBoolean();
+        waiter.executeInLeader("/leader/given_up", () -> executed.set(true), () -> true);
+        assertThat(executed.get(), is(false));
+        assertThat(Thread.currentThread().isInterrupted(), is(false));
+        release.countDown();
+        held.join();
+        // The request which has been given up neither holds the lock nor queues for it any more.
+        holder.executeInLeader("/leader/given_up", () -> executed.set(true));
+        assertThat(executed.get(), is(true));
+        assertThat(holder.getChildrenKeys("/leader/given_up").size(), is(0));
+        holder.close();
+        waiter.close();
+    }
+    
+    @Test
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertGiveUpWaitForLatchWhenEtcdCannotBeReached() throws IOException, InterruptedException {
+        EtcdRegistryCenter holder = createRegistryCenter();
+        CountDownLatch holding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        final CompletableFuture<Void> held = CompletableFuture.runAsync(() -> holder.executeInLeader("/leader/unreachable", () -> {
+            holding.countDown();
+            try {
+                release.await();
+            } catch (final InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }));
+        holding.await();
+        try (EtcdTcpProxy proxy = new EtcdTcpProxy(etcdContainer.getMappedPort(2379))) {
+            EtcdRegistryCenter waiter = new EtcdRegistryCenter(new EtcdConfiguration(proxy.getServerLists(), "test"));
+            waiter.init();
+            AtomicBoolean executed = new AtomicBoolean();
+            AtomicBoolean dropped = new AtomicBoolean();
+            try {
+                // The connection is dropped once the wait for the lock is going on, and the wait is given up then.
+                waiter.executeInLeader("/leader/unreachable", () -> executed.set(true), () -> {
+                    if (!dropped.getAndSet(true)) {
+                        proxy.dropConnections();
+                    }
+                    return true;
+                });
+            } catch (final RegException ignored) {
+                // The lock request may fail by itself before it is given up.
+            }
+            assertThat(dropped.get(), is(true));
+            assertThat(executed.get(), is(false));
+            waiter.close();
+        } finally {
+            release.countDown();
+            held.join();
+        }
+        AtomicBoolean acquired = new AtomicBoolean();
+        holder.executeInLeader("/leader/unreachable", () -> acquired.set(true));
+        assertThat(acquired.get(), is(true));
+        holder.close();
     }
     
     private EtcdRegistryCenter createRegistryCenter() {

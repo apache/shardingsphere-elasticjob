@@ -160,7 +160,7 @@ public final class FailoverService {
      */
     public void failoverIfNecessary() {
         if (needFailover()) {
-            jobNodeStorage.executeInLeader(FailoverNode.LATCH, new FailoverLeaderExecutionCallback());
+            jobNodeStorage.executeInLeaderUnlessShutDownWhileUnavailable(FailoverNode.LATCH, new FailoverLeaderExecutionCallback());
         }
     }
     

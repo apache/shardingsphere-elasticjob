@@ -73,7 +73,7 @@ class LeaderServiceTest {
     @Test
     void assertElectLeader() {
         leaderService.electLeader();
-        verify(jobNodeStorage).executeInLeader(eq("leader/election/latch"), ArgumentMatchers.<LeaderElectionExecutionCallback>any());
+        verify(jobNodeStorage).executeInLeaderUnlessShutDownWhileUnavailable(eq("leader/election/latch"), ArgumentMatchers.<LeaderElectionExecutionCallback>any());
     }
     
     @Test
@@ -83,7 +83,7 @@ class LeaderServiceTest {
         when(jobNodeStorage.isJobNodeExisted("leader/election/instance")).thenReturn(true);
         when(jobNodeStorage.getJobNodeData("leader/election/instance")).thenReturn("127.0.0.1@-@0");
         assertTrue(leaderService.isLeaderUntilBlock());
-        verify(jobNodeStorage, times(0)).executeInLeader(eq("leader/election/latch"), ArgumentMatchers.<LeaderElectionExecutionCallback>any());
+        verify(jobNodeStorage, times(0)).executeInLeaderUnlessShutDownWhileUnavailable(eq("leader/election/latch"), ArgumentMatchers.<LeaderElectionExecutionCallback>any());
         JobRegistry.getInstance().shutdown("test_job");
     }
     
@@ -91,14 +91,14 @@ class LeaderServiceTest {
     void assertIsLeaderUntilBlockWithoutLeaderAndAvailableServers() {
         when(jobNodeStorage.isJobNodeExisted("leader/election/instance")).thenReturn(false);
         assertFalse(leaderService.isLeaderUntilBlock());
-        verify(jobNodeStorage, times(0)).executeInLeader(eq("leader/election/latch"), ArgumentMatchers.<LeaderElectionExecutionCallback>any());
+        verify(jobNodeStorage, times(0)).executeInLeaderUnlessShutDownWhileUnavailable(eq("leader/election/latch"), ArgumentMatchers.<LeaderElectionExecutionCallback>any());
     }
     
     @Test
     void assertIsLeaderUntilBlockWithoutLeaderWithAvailableServers() {
         when(jobNodeStorage.isJobNodeExisted("leader/election/instance")).thenReturn(false, true);
         assertFalse(leaderService.isLeaderUntilBlock());
-        verify(jobNodeStorage, times(0)).executeInLeader(eq("leader/election/latch"), ArgumentMatchers.<LeaderElectionExecutionCallback>any());
+        verify(jobNodeStorage, times(0)).executeInLeaderUnlessShutDownWhileUnavailable(eq("leader/election/latch"), ArgumentMatchers.<LeaderElectionExecutionCallback>any());
     }
     
     @Test
@@ -111,7 +111,7 @@ class LeaderServiceTest {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).build());
         when(jobNodeStorage.getJobNodeData("leader/election/instance")).thenReturn("127.0.0.1@-@0");
         assertTrue(leaderService.isLeaderUntilBlock());
-        verify(jobNodeStorage).executeInLeader(eq("leader/election/latch"), ArgumentMatchers.<LeaderElectionExecutionCallback>any());
+        verify(jobNodeStorage).executeInLeaderUnlessShutDownWhileUnavailable(eq("leader/election/latch"), ArgumentMatchers.<LeaderElectionExecutionCallback>any());
         JobRegistry.getInstance().shutdown("test_job");
     }
     
@@ -177,5 +177,15 @@ class LeaderServiceTest {
         when(jobScheduleController.isLeaderReleased()).thenReturn(true);
         callback.execute();
         verify(jobNodeStorage, times(0)).fillEphemeralJobNode(ArgumentMatchers.any(), ArgumentMatchers.any());
+    }
+    
+    @Test
+    @org.junit.jupiter.api.Timeout(value = 30, threadMode = org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertIsLeaderUntilBlockStopsWhenJobShutsDownWhileRegistryCenterIsUnavailable() {
+        org.mockito.Mockito.lenient().when(serverService.hasAvailableServers()).thenReturn(true);
+        when(jobNodeStorage.isShutDownWhileUnavailable()).thenReturn(true);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        assertFalse(leaderService.isLeaderUntilBlock());
+        JobRegistry.getInstance().shutdown("test_job");
     }
 }

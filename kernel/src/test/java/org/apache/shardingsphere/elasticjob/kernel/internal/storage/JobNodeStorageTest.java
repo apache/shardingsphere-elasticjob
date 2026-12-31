@@ -256,4 +256,26 @@ class JobNodeStorageTest {
         assertThat(jobNodeStorage.getRegistryCenterTime(), is(0L));
         verify(regCenter).getRegistryCenterTime("/test_job/systemTime/current");
     }
+    
+    @Test
+    void assertGiveUpLeaderLatchOnlyWhenShuttingDownWhileRegistryCenterIsUnavailable() {
+        org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry jobRegistry = org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry.getInstance();
+        org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController controller =
+                mock(org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController.class);
+        jobRegistry.registerJob("test_job", controller);
+        try {
+            jobNodeStorage.executeInLeaderUnlessShutDownWhileUnavailable("leader/latch", () -> {
+            });
+            org.mockito.ArgumentCaptor<java.util.function.BooleanSupplier> giveUp = org.mockito.ArgumentCaptor.forClass(java.util.function.BooleanSupplier.class);
+            verify(regCenter).executeInLeader(org.mockito.ArgumentMatchers.eq("/test_job/leader/latch"), any(), giveUp.capture());
+            when(controller.isShutdownStarted()).thenReturn(false, true);
+            jobRegistry.markRegistryCenterUnavailable("test_job");
+            assertFalse(giveUp.getValue().getAsBoolean());
+            assertTrue(giveUp.getValue().getAsBoolean());
+            jobRegistry.beginRegistryCenterRestoration("test_job").run();
+            assertFalse(giveUp.getValue().getAsBoolean());
+        } finally {
+            jobRegistry.shutdown("test_job");
+        }
+    }
 }

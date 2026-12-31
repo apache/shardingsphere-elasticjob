@@ -39,9 +39,11 @@ import java.util.concurrent.TimeUnit;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
 
 /**
  * The job instance which waits for the leader to complete the sharding, and is elected as the leader because the leader has gone, shards by itself.
@@ -58,13 +60,15 @@ class ShardingServiceLeaderChangeTest {
     
     private final JobNodePath jobNodePath = new JobNodePath(JOB_NAME);
     
+    private final JobScheduleController jobScheduleController = mock(JobScheduleController.class);
+    
     private ShardingService shardingService;
     
     @BeforeEach
     void setUp() {
         regCenter.init();
         JobRegistry.getInstance().addJobInstance(JOB_NAME, LOCAL_JOB_INSTANCE);
-        JobRegistry.getInstance().registerJob(JOB_NAME, mock(JobScheduleController.class));
+        JobRegistry.getInstance().registerJob(JOB_NAME, jobScheduleController);
         new ConfigurationService(regCenter, JOB_NAME).setUpJobConfiguration("TestJob", JobConfiguration.newBuilder(JOB_NAME, 3).build());
         shardingService = new ShardingService(regCenter, JOB_NAME);
         regCenter.persist(jobNodePath.getFullPath("servers/127.0.0.1"), ServerStatus.ENABLED.name());
@@ -116,6 +120,16 @@ class ShardingServiceLeaderChangeTest {
         for (int i = 0; i < 3; i++) {
             assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i))), is(grayJobInstance.getJobInstanceId()));
         }
+    }
+    
+    @Test
+    void assertStopWaitingForShardingWhenJobShutsDownWhileRegistryCenterIsUnavailable() throws InterruptedException {
+        final Thread worker = startWorkerAndAwaitItWaiting();
+        when(jobScheduleController.isShutdownStarted()).thenReturn(true);
+        JobRegistry.getInstance().markRegistryCenterUnavailable(JOB_NAME);
+        worker.join(TimeUnit.SECONDS.toMillis(10L));
+        assertFalse(worker.isAlive());
+        assertTrue(shardingService.isNeedSharding());
     }
     
     // The leader is alive and sharding, so the worker waits for the sharding to complete. It asks whether it is the leader before it waits, when it starts to wait, and after

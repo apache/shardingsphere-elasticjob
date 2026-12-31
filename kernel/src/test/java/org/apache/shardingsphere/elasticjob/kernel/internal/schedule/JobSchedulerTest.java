@@ -1066,7 +1066,7 @@ class JobSchedulerTest {
         try {
             assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, jobConfiguration));
             // The restored scheduler runs the election, as there is no leader and its server is enabled.
-            verify(regCenter).executeInLeader(eq("/leader_job/leader/election/latch"), any());
+            verify(regCenter).executeInLeader(eq("/leader_job/leader/election/latch"), any(), any());
         } finally {
             oldScheduler.shutdown();
         }

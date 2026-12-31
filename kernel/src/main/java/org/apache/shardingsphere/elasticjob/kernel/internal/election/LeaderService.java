@@ -59,7 +59,7 @@ public final class LeaderService {
      */
     public void electLeader() {
         log.debug("Elect a new leader now.");
-        jobNodeStorage.executeInLeader(LeaderNode.LATCH, new LeaderElectionExecutionCallback());
+        jobNodeStorage.executeInLeaderUnlessShutDownWhileUnavailable(LeaderNode.LATCH, new LeaderElectionExecutionCallback());
         log.debug("Leader election completed.");
     }
     
@@ -75,7 +75,7 @@ public final class LeaderService {
     public boolean isLeaderUntilBlock() {
         JobConfiguration jobConfig = null;
         BoundedWaitGuard waitGuard = null;
-        while (!hasLeader() && serverService.hasAvailableServers()) {
+        while (!jobNodeStorage.isShutDownWhileUnavailable() && !hasLeader() && serverService.hasAvailableServers()) {
             if (null == waitGuard) {
                 try {
                     jobConfig = configService.load(true);
@@ -94,7 +94,8 @@ public final class LeaderService {
                 electLeader();
             }
         }
-        return isLeader();
+        // Asked first, as reading an unreachable registry center takes long.
+        return !jobNodeStorage.isShutDownWhileUnavailable() && isLeader();
     }
     
     /**

@@ -23,6 +23,7 @@ import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListene
 
 import java.util.List;
 import java.util.concurrent.Executor;
+import java.util.function.BooleanSupplier;
 
 /**
  * Coordinator registry center.
@@ -98,6 +99,19 @@ public interface CoordinatorRegistryCenter extends RegistryCenter {
      * @param callback callback of leader
      */
     void executeInLeader(String key, LeaderExecutionCallback callback);
+    
+    /**
+     * Execute in leader, and give up the wait for the leadership once told to.
+     *
+     * <p>A registry center which does not override this keeps waiting, as {@link #executeInLeader(String, LeaderExecutionCallback)} does.</p>
+     *
+     * @param key key
+     * @param callback callback of leader, which is not executed if the wait is given up
+     * @param giveUp asked repeatedly on the calling thread while it waits for the leadership, tells whether to give up the wait
+     */
+    default void executeInLeader(String key, LeaderExecutionCallback callback, BooleanSupplier giveUp) {
+        executeInLeader(key, callback);
+    }
     
     /**
      * Watch changes of a key.

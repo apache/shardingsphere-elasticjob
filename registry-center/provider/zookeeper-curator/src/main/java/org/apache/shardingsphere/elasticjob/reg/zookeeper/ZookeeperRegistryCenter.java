@@ -70,6 +70,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 /**
  * Registry center of ZooKeeper.
@@ -84,7 +85,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     
     private static final int MAX_REPLACED_VERSIONS = 16;
     
-    private static final long LEADER_LATCH_CLOSED_CHECK_MILLISECONDS = 100L;
+    private static final long LEADER_LATCH_CHECK_MILLISECONDS = 100L;
     
     /**
      * The part of the session timeout after which the session of an interrupted connection counts as lost. The client finds its connection interrupted once it has not
@@ -707,10 +708,16 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     
     @Override
     public void executeInLeader(final String key, final LeaderExecutionCallback callback) {
+        executeInLeader(key, callback, () -> false);
+    }
+    
+    @Override
+    public void executeInLeader(final String key, final LeaderExecutionCallback callback, final BooleanSupplier giveUp) {
         try (LeaderLatch latch = new LeaderLatch(client, key)) {
             latch.start();
-            awaitLeadership(latch);
-            callback.execute();
+            if (awaitLeadership(latch, giveUp)) {
+                callback.execute();
+            }
             // CHECKSTYLE:OFF
         } catch (final Exception ex) {
             // CHECKSTYLE:ON
@@ -719,10 +726,14 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     }
     
     // Closing the client does not end the wait for a latch, so the client is checked while the latch is waited for.
-    private void awaitLeadership(final LeaderLatch latch) throws InterruptedException {
-        while (!latch.await(LEADER_LATCH_CLOSED_CHECK_MILLISECONDS, TimeUnit.MILLISECONDS)) {
+    private boolean awaitLeadership(final LeaderLatch latch, final BooleanSupplier giveUp) throws InterruptedException {
+        while (!latch.await(LEADER_LATCH_CHECK_MILLISECONDS, TimeUnit.MILLISECONDS)) {
+            if (giveUp.getAsBoolean()) {
+                return false;
+            }
             Preconditions.checkState(!isClientClosed(), "The registry center is closed.");
         }
+        return true;
     }
     
     @Override
