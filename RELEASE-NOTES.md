@@ -216,6 +216,7 @@
 1. RESTful: Fixes the issue that the event loop threads keep running if the port cannot be bound, and that `shutdown` fails if the service was not started - [#2761](https://github.com/apache/shardingsphere-elasticjob/issues/2761)
 1. Kernel: The dump command now uses UTF-8 for the request and the output instead of the JVM default charset. Upgrade the dump client and all job instances together if job names or dump output contain non-ASCII characters - [#2748](https://github.com/apache/shardingsphere-elasticjob/issues/2748)
 1. Kernel: Fixes the issue that a tracing configuration stored in the registry center by 3.0.4 and earlier cannot be read because `YamlTracingConfiguration` moved to a new package in 3.0.5. Newly stored configurations continue to use the 3.0.5 class name - [#2816](https://github.com/apache/shardingsphere-elasticjob/issues/2816)
+1. Registry Center: Fixes the issue that ZooKeeper keeps sending changes to a job which has shut down - [#2819](https://github.com/apache/shardingsphere-elasticjob/issues/2819)
 
 ## 3.0.5
 

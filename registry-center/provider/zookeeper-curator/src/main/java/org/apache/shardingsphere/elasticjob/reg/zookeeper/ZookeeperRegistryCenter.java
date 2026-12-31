@@ -39,6 +39,7 @@ import org.apache.curator.framework.state.ConnectionState;
 import org.apache.curator.framework.state.ConnectionStateListener;
 import org.apache.curator.retry.ExponentialBackoffRetry;
 import org.apache.curator.utils.CloseableUtils;
+import org.apache.curator.utils.ZKPaths;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.base.LeaderExecutionCallback;
 import org.apache.shardingsphere.elasticjob.reg.base.transaction.TransactionOperation;
@@ -51,6 +52,7 @@ import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent.Type;
 import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListener;
 import org.apache.zookeeper.CreateMode;
 import org.apache.zookeeper.KeeperException;
+import org.apache.zookeeper.Watcher;
 import org.apache.zookeeper.ZooDefs;
 import org.apache.zookeeper.data.ACL;
 import org.apache.zookeeper.data.Stat;
@@ -87,6 +89,9 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     
     private static final long LEADER_LATCH_CHECK_MILLISECONDS = 100L;
     
+    // Added to the longest sleep between two retries, before the removal of a server watch is made again.
+    private static final long WATCH_REMOVAL_REPEAT_MARGIN_MILLISECONDS = 1000L;
+    
     /**
      * The part of the session timeout after which the session of an interrupted connection counts as lost. The client finds its connection interrupted once it has not
      * heard from the server for two thirds of the session timeout at the latest, and the server expires the session once it has not heard from the client for the whole
@@ -105,6 +110,12 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
      * Caches which only serve the watches of the paths which have no cache, so that such a watch is in effect even before its path exists.
      */
     private final Map<String, CuratorCache> watchCaches = new ConcurrentHashMap<>();
+    
+    // Held while a cache is started or a server watch is removed, so that a removal cannot reach the server after the watch of a newer cache of the same path.
+    private final Object serverWatchLock = new Object();
+    
+    // The paths whose server watch the server has not confirmed as removed yet, with the last request to remove it. They are sent again after a reconnection.
+    private final Map<String, Object> pendingWatchRemovals = new ConcurrentHashMap<>();
     
     /**
      * Data listener list.
@@ -169,6 +180,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         client.getConnectionStateListenable().addListener((curatorFramework, newState) -> {
             if (ConnectionState.RECONNECTED == newState) {
                 retryFailedRemovals();
+                pendingWatchRemovals.keySet().forEach(this::removeServerWatchesAndRepeat);
             }
         });
         client.start();
@@ -683,18 +695,21 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     
     @Override
     public void addCacheData(final String cachePath) {
-        CuratorCache cache = CuratorCache.build(client, cachePath);
-        try {
-            cache.start();
-            // CHECKSTYLE:OFF
-        } catch (final Exception ex) {
-            // CHECKSTYLE:ON
-            RegExceptionHandler.handleException(ex);
-        }
-        CuratorCache previous = caches.put(cachePath + "/", cache);
-        // A cache of the same path which is replaced is closed, otherwise its watches keep running.
-        if (null != previous) {
-            previous.close();
+        synchronized (serverWatchLock) {
+            CuratorCache cache = CuratorCache.build(client, cachePath);
+            try {
+                cache.start();
+                // CHECKSTYLE:OFF
+            } catch (final Exception ex) {
+                // CHECKSTYLE:ON
+                RegExceptionHandler.handleException(ex);
+            }
+            pendingWatchRemovals.remove(cachePath);
+            CuratorCache previous = caches.put(cachePath + "/", cache);
+            // A cache of the same path which is replaced is closed, otherwise its watches keep running.
+            if (null != previous) {
+                previous.close();
+            }
         }
     }
     
@@ -703,6 +718,41 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         CuratorCache cache = caches.remove(cachePath + "/");
         if (null != cache) {
             cache.close();
+            removeServerWatchesAndRepeat(cachePath);
+        }
+    }
+    
+    // Curator may send the request which adds a watch again after a connection loss, even once the cache is closed, so that it arrives after the removal.
+    // The removal is therefore made once more, when Curator has had the time to send such a request.
+    private void removeServerWatchesAndRepeat(final String path) {
+        removeServerWatches(path);
+        if (!sessionLossReporter.isShutdown()) {
+            sessionLossReporter.schedule(() -> removeServerWatches(path), zkConfig.getMaxSleepTimeMilliseconds() + WATCH_REMOVAL_REPEAT_MARGIN_MILLISECONDS, TimeUnit.MILLISECONDS);
+        }
+    }
+    
+    // Closing a cache only removes its watcher in the client, so the server is asked to drop its watch unless another cache still watches the path.
+    private void removeServerWatches(final String path) {
+        synchronized (serverWatchLock) {
+            if (isClientClosed() || caches.containsKey(path + "/") || watchCaches.containsKey(path + "/")) {
+                return;
+            }
+            Object removal = new Object();
+            pendingWatchRemovals.put(path, removal);
+            try {
+                // Curator is bypassed, as it sends a request again after a connection loss, when a newer cache may watch the path.
+                // The request is asynchronous, so that shutting a job down does not wait for a registry center which is unreachable.
+                client.getZookeeperClient().getZooKeeper().removeAllWatches(ZKPaths.fixForNamespace(client.getNamespace(), path), Watcher.WatcherType.Any, false,
+                        (resultCode, ignoredPath, ignoredContext) -> {
+                            if (KeeperException.Code.OK.intValue() == resultCode || KeeperException.Code.NOWATCHER.intValue() == resultCode) {
+                                pendingWatchRemovals.remove(path, removal);
+                            }
+                        }, null);
+                // CHECKSTYLE:OFF
+            } catch (final Exception ex) {
+                // CHECKSTYLE:ON
+                log.debug("Elastic job: failed to remove the watch of `{}`, try again after the next reconnection.", path, ex);
+            }
         }
     }
     
@@ -764,11 +814,14 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         if (null != result) {
             return result;
         }
-        return watchCaches.computeIfAbsent(key + "/", ignored -> {
-            CuratorCache watchCache = CuratorCache.build(client, key);
-            watchCache.start();
-            return watchCache;
-        });
+        synchronized (serverWatchLock) {
+            return watchCaches.computeIfAbsent(key + "/", ignored -> {
+                CuratorCache watchCache = CuratorCache.build(client, key);
+                watchCache.start();
+                pendingWatchRemovals.remove(key);
+                return watchCache;
+            });
+        }
     }
     
     @Override
@@ -782,6 +835,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         CuratorCache watchCache = watchCaches.remove(key + "/");
         if (null != watchCache) {
             watchCache.close();
+            removeServerWatchesAndRepeat(key);
         }
     }
     
