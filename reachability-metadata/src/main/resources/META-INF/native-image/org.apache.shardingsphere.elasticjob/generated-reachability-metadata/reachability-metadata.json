@@ -537,7 +537,7 @@
         {
           "name": "setMaxWaitMillis",
           "parameterTypes": [
-            "long"
+            "java.lang.Long"
           ]
         },
         {
@@ -681,7 +681,7 @@
         {
           "name": "setMaxWaitMillis",
           "parameterTypes": [
-            "long"
+            "java.lang.Long"
           ]
         },
         {
@@ -835,7 +835,7 @@
         {
           "name": "setMaxWaitMillis",
           "parameterTypes": [
-            "long"
+            "java.lang.Long"
           ]
         },
         {
@@ -1077,7 +1077,7 @@
         {
           "name": "setMaxWaitMillis",
           "parameterTypes": [
-            "long"
+            "java.lang.Long"
           ]
         },
         {
@@ -1229,7 +1229,7 @@
         {
           "name": "setMaxWaitMillis",
           "parameterTypes": [
-            "long"
+            "java.lang.Long"
           ]
         },
         {
@@ -1523,7 +1523,7 @@
         {
           "name": "setMaxWaitMillis",
           "parameterTypes": [
-            "long"
+            "java.lang.Long"
           ]
         },
         {
@@ -1661,7 +1661,7 @@
         {
           "name": "setMaxWaitMillis",
           "parameterTypes": [
-            "long"
+            "java.lang.Long"
           ]
         },
         {

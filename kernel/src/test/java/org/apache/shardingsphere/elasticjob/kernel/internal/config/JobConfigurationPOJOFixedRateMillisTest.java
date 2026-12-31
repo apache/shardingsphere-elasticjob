@@ -36,7 +36,6 @@ class JobConfigurationPOJOFixedRateMillisTest {
             + "fixedRateMillis: 500\n"
             + "jobName: test_job\n"
             + "maxTimeDiffSeconds: -1\n"
-            + "maxWaitMillis: 60000\n"
             + "misfire: false\n"
             + "monitorExecution: false\n"
             + "overwrite: false\n"

@@ -227,6 +227,7 @@ A change of `shardingTotalCount` or `label` still triggers resharding.
 **maxWaitMillis:**
 
 The maximum time in milliseconds that the sharding and leader election wait loops block while waiting for the registry center state to change. The limit applies to each wait separately. When it elapses, or the waiting thread is interrupted, the wait stops, the situation is reported to the job error handler, and the job continues. Defaults to `60000`.
+ElasticJob 3.0.5 and earlier cannot read a job configuration which sets another value. Upgrade all the instances of a job, and any other client that reads its configuration from the registry center, before setting it.
 
 **shutdownAfterLastFire:**
 

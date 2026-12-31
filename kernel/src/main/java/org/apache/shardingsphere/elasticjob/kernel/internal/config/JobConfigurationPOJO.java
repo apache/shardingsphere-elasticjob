@@ -39,6 +39,8 @@ import java.util.Properties;
 @Setter
 public final class JobConfigurationPOJO {
     
+    private static final long DEFAULT_MAX_WAIT_MILLIS = 60_000L;
+    
     private String jobName;
     
     private String cron;
@@ -92,7 +94,13 @@ public final class JobConfigurationPOJO {
     
     private boolean staticSharding;
     
-    private long maxWaitMillis = 60_000L;
+    /**
+     * Max milliseconds which the wait loops block, {@code null} while it is the default.
+     *
+     * <p>Nullable so that the default is left out of the YAML stored in the registry center,
+     * which keeps the configuration readable by versions that do not know this field.</p>
+     */
+    private Long maxWaitMillis;
     
     /**
      * Whether to shut down the job after its cron expression has fired for the last time.
@@ -137,6 +145,15 @@ public final class JobConfigurationPOJO {
     }
     
     /**
+     * Get max wait milliseconds.
+     *
+     * @return max wait milliseconds, null if it is the default, so that it is not written to the registry center
+     */
+    public Long getMaxWaitMillis() {
+        return Long.valueOf(DEFAULT_MAX_WAIT_MILLIS).equals(maxWaitMillis) ? null : maxWaitMillis;
+    }
+    
+    /**
      * Convert to job configuration.
      *
      * @return job configuration
@@ -149,7 +166,7 @@ public final class JobConfigurationPOJO {
                 .maxTimeDiffSeconds(maxTimeDiffSeconds).reconcileIntervalMinutes(reconcileIntervalMinutes)
                 .jobShardingStrategyType(jobShardingStrategyType).jobExecutorThreadPoolSizeProviderType(jobExecutorThreadPoolSizeProviderType)
                 .jobErrorHandlerType(jobErrorHandlerType).jobListenerTypes(jobListenerTypes.toArray(new String[]{})).description(description)
-                .disabled(disabled).overwrite(overwrite).label(label).staticSharding(staticSharding).maxWaitMillis(maxWaitMillis)
+                .disabled(disabled).overwrite(overwrite).label(label).staticSharding(staticSharding).maxWaitMillis(null == maxWaitMillis ? DEFAULT_MAX_WAIT_MILLIS : maxWaitMillis)
                 .shutdownAfterLastFire(Boolean.TRUE.equals(shutdownAfterLastFire))
                 .executionTimeoutMillis(null == executionTimeoutMillis ? 0L : executionTimeoutMillis)
                 .dependsOn(null == dependsOn ? new String[]{} : dependsOn.toArray(new String[]{}))
