@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.instance;
 
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -35,6 +36,11 @@ class InstanceNodeTest {
     static void setUp() {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0"));
         instanceNode = new InstanceNode("test_job");
+    }
+    
+    @AfterAll
+    static void tearDown() {
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test

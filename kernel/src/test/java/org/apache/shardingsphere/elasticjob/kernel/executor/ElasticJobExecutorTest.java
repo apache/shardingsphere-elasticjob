@@ -168,6 +168,7 @@ class ElasticJobExecutorTest {
         }
         clearExecutionsInProgress();
         ((Map<?, ?>) ReflectionUtils.getStaticFieldValue(ElasticJobExecutor.class, "ACTIVE_EXECUTORS")).clear();
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     private JobConfiguration createJobConfiguration() {

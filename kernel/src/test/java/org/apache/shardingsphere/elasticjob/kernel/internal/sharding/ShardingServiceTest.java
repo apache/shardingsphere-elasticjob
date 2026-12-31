@@ -38,6 +38,7 @@ import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.base.transaction.TransactionOperation;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -147,6 +148,11 @@ class ShardingServiceTest {
             String fence = fences.get(invocation.<String>getArgument(0).replace("/instance", "/fence"));
             return null == fence ? null : ItemFence.parse(fence).getJobInstanceId();
         });
+    }
+    
+    @AfterEach
+    void tearDown() {
+        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -1616,7 +1622,6 @@ class ShardingServiceTest {
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/2/instance")).thenReturn("127.0.0.1@-@0");
         when(jobNodeStorage.getJobNodeData("instances/127.0.0.1@-@0")).thenReturn("jobInstanceId: 127.0.0.1@-@0\nserverIp: 127.0.0.1\n");
         assertThat(shardingService.getShardingItems("127.0.0.1@-@0"), is(Arrays.asList(0, 2)));
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -1662,7 +1667,6 @@ class ShardingServiceTest {
         when(jobNodeStorage.getJobNodeData("instances/127.0.0.1@-@0")).thenReturn("jobInstanceId: 127.0.0.1@-@0\nserverIp: 127.0.0.1\n");
         assertThat(shardingService.getLocalShardingItems(), is(Collections.<Integer>emptyList()));
         verify(jobNodeStorage, times(0)).getJobNodeDataDirectly("sharding/0/instance");
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -1675,7 +1679,6 @@ class ShardingServiceTest {
         JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         assertThat(shardingService.getLocalShardingItems(), is(Collections.<Integer>emptyList()));
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -1689,7 +1692,6 @@ class ShardingServiceTest {
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/2/instance")).thenReturn("127.0.0.1@-@0");
         when(jobNodeStorage.getJobNodeData("instances/127.0.0.1@-@0")).thenReturn("jobInstanceId: 127.0.0.1@-@0\nserverIp: 127.0.0.1\n");
         assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 2)));
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -1834,7 +1836,6 @@ class ShardingServiceTest {
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/2/instance")).thenReturn("127.0.0.1@-@0");
         lenient().when(jobNodeStorage.isJobNodeExisted("sharding/2/running")).thenReturn(true);
         assertThat(shardingService.getCrashedShardingItems("127.0.0.1@-@0"), is(Arrays.asList(0, 2)));
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     @Test
@@ -1850,7 +1851,6 @@ class ShardingServiceTest {
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/2/instance")).thenReturn("2001:db8::1@-@0");
         when(jobNodeStorage.isJobNodeExisted("sharding/2/running")).thenReturn(true);
         assertThat(shardingService.getCrashedShardingItems("2001:db8::1@-@0"), is(Arrays.asList(0, 2)));
-        JobRegistry.getInstance().shutdown("test_job");
     }
     
     // The registry center is modelled by its nodes, and a transaction adds its nodes over the ones which exist, as the registry centers which do not fail it do. A failover claims
