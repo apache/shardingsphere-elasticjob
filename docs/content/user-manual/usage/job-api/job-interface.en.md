@@ -116,6 +116,9 @@ sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCo
 The http information to be requested can be configured through the properties of `http.url`, `http.method`, `http.data`, etc.
 Sharding information is transmitted in the form of Header, the key is `shardingContext`, and the value is in json format.
 
+The response body is only used for logging. At most its first 4096 characters are read, for the `DEBUG` log of a successful response or for the message of the exception of a failed one. The rest of the body is not read, and the connection is closed.
+A successful response body is not read at all unless `DEBUG` is enabled, so the job does not wait for the endpoint to finish sending it. An endpoint should finish its work before it sends the response.
+
 A response with a `2xx` status code is a success. Any other status code fails the job: a `JobExecutionException` with the status code and the response body is thrown,
 so that the [error handler](/en/user-manual/configuration/built-in-strategy/error-handler) of the job handles it.
 `GET` and `HEAD` requests follow redirects as `HttpURLConnection` does, and the status code of the final response counts. A redirect to another protocol, such as from `http` to `https`, is not followed.
