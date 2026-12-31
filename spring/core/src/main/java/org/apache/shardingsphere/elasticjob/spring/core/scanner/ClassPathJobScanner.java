@@ -42,6 +42,7 @@ import java.util.Set;
  * A {@link ClassPathBeanDefinitionScanner} that registers job bootstraps by {@code basePackage}.
  *
  * <p>
+ * A class which only has an annotation that is itself annotated with {@code @ElasticJobConfiguration} is not a job of the scan.
  * Schedule jobs (with {@code cron} or {@code fixedRateMillis}) are registered as {@link ScheduleJobBootstrap} with init method {@code schedule}.
  * One-off jobs (without {@code cron} and {@code fixedRateMillis}) are registered as {@link OneOffJobBootstrap} without init method.
  * Both are registered with destroy method {@code shutdown}, because Spring does not infer the destroy method of a bean definition registered here.
@@ -75,7 +76,8 @@ public class ClassPathJobScanner extends ClassPathBeanDefinitionScanner {
      */
     @Override
     protected Set<BeanDefinitionHolder> doScan(final String... basePackages) {
-        addIncludeFilter(new AnnotationTypeFilter(ElasticJobConfiguration.class));
+        // Without meta-annotations, as the job configuration is not read through them, so a job found through one would be a bean without a bootstrap.
+        addIncludeFilter(new AnnotationTypeFilter(ElasticJobConfiguration.class, false));
         Set<BeanDefinitionHolder> beanDefinitions = super.doScan(basePackages);
         if (!beanDefinitions.isEmpty()) {
             processBeanDefinitions(beanDefinitions);
