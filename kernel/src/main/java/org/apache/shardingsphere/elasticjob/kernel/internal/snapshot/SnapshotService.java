@@ -50,9 +50,7 @@ public final class SnapshotService {
     
     private final CoordinatorRegistryCenter regCenter;
     
-    private ServerSocket serverSocket;
-    
-    private volatile boolean closed;
+    private volatile ServerSocket serverSocket;
     
     public SnapshotService(final CoordinatorRegistryCenter regCenter, final int port) {
         Preconditions.checkArgument(port >= 0 && port <= 0xFFFF, "Port value out of range: " + port);
@@ -72,35 +70,32 @@ public final class SnapshotService {
     }
     
     private int openSocket(final int port) throws IOException {
-        closed = false;
-        serverSocket = new ServerSocket(port);
-        int localPort = serverSocket.getLocalPort();
+        ServerSocket openedSocket = new ServerSocket(port);
+        serverSocket = openedSocket;
+        int localPort = openedSocket.getLocalPort();
         String threadName = String.format(Locale.ROOT, "elasticjob-snapshot-service-%d", localPort);
-        new Thread(this::serve, threadName).start();
+        new Thread(() -> serve(openedSocket), threadName).start();
         return localPort;
     }
     
-    private void serve() {
+    private void serve(final ServerSocket openedSocket) {
         int acceptFailures = 0;
-        while (!closed) {
+        while (!openedSocket.isClosed()) {
             Socket socket;
             try {
-                socket = serverSocket.accept();
+                socket = openedSocket.accept();
                 acceptFailures = 0;
-            } catch (final IOException ex) {
-                if (isIgnoredException()) {
+                // CHECKSTYLE:OFF
+            } catch (final IOException | RuntimeException ex) {
+                // CHECKSTYLE:ON
+                if (openedSocket.isClosed()) {
                     return;
                 }
                 if (0 == acceptFailures % ACCEPT_FAILURES_PER_LOG) {
                     log.error("ElasticJob: Snapshot service open socket failure, {} failures in a row, error is: ", acceptFailures + 1, ex);
                 }
                 acceptFailures++;
-                try {
-                    Thread.sleep(Math.min(MAX_ACCEPT_BACKOFF_MILLIS, 50L * acceptFailures));
-                } catch (final InterruptedException ignored) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
+                pauseAfterAcceptFailure(acceptFailures);
                 continue;
             }
             try {
@@ -113,8 +108,12 @@ public final class SnapshotService {
         }
     }
     
-    private boolean isIgnoredException() {
-        return serverSocket.isClosed();
+    private void pauseAfterAcceptFailure(final int acceptFailures) {
+        try {
+            Thread.sleep(Math.min(MAX_ACCEPT_BACKOFF_MILLIS, 50L * acceptFailures));
+        } catch (final InterruptedException ignored) {
+            // A request may leave the interrupt flag set. It stays cleared here, because only closing the socket stops the service.
+        }
     }
     
     private void process(final Socket socket) throws IOException {
@@ -201,7 +200,6 @@ public final class SnapshotService {
      * Close listener.
      */
     public void close() {
-        closed = true;
         if (null != serverSocket && !serverSocket.isClosed()) {
             try {
                 serverSocket.close();
