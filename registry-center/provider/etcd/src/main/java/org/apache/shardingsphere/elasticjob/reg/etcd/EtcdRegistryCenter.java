@@ -63,6 +63,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -389,7 +390,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     private String createSequentialKey(final String key, final String value, final PutOption putOption) throws InterruptedException, ExecutionException {
         long number = kvClient.get(toByteSequence(key), GetOption.newBuilder().withCountOnly(true).build()).get().getHeader().getRevision() + 1L;
         while (true) {
-            String result = key + String.format("%010d", number);
+            String result = key + String.format(Locale.ROOT, "%010d", number);
             ByteSequence byteKey = toByteSequence(result);
             TxnResponse response = kvClient.txn().If(toComparison(byteKey, null)).Then(Op.put(byteKey, toByteSequence(value), putOption)).commit().get();
             if (response.isSucceeded()) {
