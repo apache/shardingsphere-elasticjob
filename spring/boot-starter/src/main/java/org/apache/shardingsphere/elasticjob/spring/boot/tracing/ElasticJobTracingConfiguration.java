@@ -33,6 +33,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.lang.Nullable;
+import org.springframework.util.StringUtils;
 
 import javax.sql.DataSource;
 
@@ -100,7 +101,9 @@ public class ElasticJobTracingConfiguration {
             result.setJdbcUrl(properties.getUrl());
             result.setUsername(properties.getUsername());
             result.setPassword(properties.getPassword());
-            result.setDriverClassName(properties.getDriverClassName());
+            if (StringUtils.hasText(properties.getDriverClassName())) {
+                result.setDriverClassName(properties.getDriverClassName());
+            }
             return result;
         }
         

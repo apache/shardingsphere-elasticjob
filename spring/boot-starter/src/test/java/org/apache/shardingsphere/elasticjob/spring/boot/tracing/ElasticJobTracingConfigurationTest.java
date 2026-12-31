@@ -26,6 +26,8 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.beans.factory.support.RootBeanDefinition;
 
+import java.sql.Connection;
+
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -102,4 +104,16 @@ class ElasticJobTracingConfigurationTest {
                 });
     }
     
+    @Test
+    void assertTracingDataSourceWithoutDriverClassName() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(ElasticJobTracingConfiguration.class)
+                .withPropertyValues("elasticjob.tracing.type=RDB", "elasticjob.tracing.data-source.url=jdbc:h2:mem:no_driver", "elasticjob.tracing.data-source.username=sa")
+                .run(context -> {
+                    HikariDataSource tracingDataSource = (HikariDataSource) context.getBean(TracingConfiguration.class).getTracingStorageConfiguration().getStorage();
+                    try (Connection connection = tracingDataSource.getConnection()) {
+                        assertEquals("jdbc:h2:mem:no_driver", connection.getMetaData().getURL());
+                    }
+                });
+    }
 }
