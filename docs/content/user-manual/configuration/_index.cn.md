@@ -183,6 +183,8 @@ reconcile 是周期性检查，每 `reconcileIntervalMinutes` 分钟运行一次
 **jobExecutorThreadPoolSizeProviderType:**
 
 详情请参见[内置线程池策略列表](/cn/user-manual/configuration/built-in-strategy/thread-pool)。
+保存作业配置的实例找不到的类型会被拒绝，已保存的作业配置保持不变。
+`JobConfigurationAPI#updateJobConfiguration` 不检查该类型。
 
 **jobErrorHandlerType:**
 
@@ -193,6 +195,9 @@ reconcile 是周期性检查，每 `reconcileIntervalMinutes` 分钟运行一次
 **jobListenerTypes:**
 
 详情请参见[作业监听器](/cn/user-manual/usage/job-listener)。
+保存作业配置的实例找不到的类型会被拒绝，已保存的作业配置保持不变。
+`JobConfigurationAPI#updateJobConfiguration` 不检查这些类型。
+作业类型（例如 `SCRIPT`）同样在保存作业的任何数据之前检查。
 
 **props:**
 
