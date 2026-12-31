@@ -31,10 +31,10 @@ import java.util.Locale;
  */
 @Slf4j
 public final class WaitTimeoutNotifier {
-
+    
     private WaitTimeoutNotifier() {
     }
-
+    
     /**
      * Notify of a bounded-wait timeout.
      *

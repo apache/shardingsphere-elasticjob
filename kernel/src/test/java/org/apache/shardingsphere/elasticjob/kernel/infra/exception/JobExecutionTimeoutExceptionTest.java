@@ -27,12 +27,12 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 
 class JobExecutionTimeoutExceptionTest {
-
+    
     @Test
     void assertGetMessage() {
         assertThat(new JobExecutionTimeoutException("test_job", 1, 5000L).getMessage(), is("Execution of sharding item 1 of job 'test_job' timed out after 5000 milliseconds."));
     }
-
+    
     @ParameterizedTest
     @CsvSource({"ar, EG", "fa, IR", "bn, BD"})
     void assertGetMessageUsesAsciiDigits(final String language, final String country) {
@@ -45,7 +45,7 @@ class JobExecutionTimeoutExceptionTest {
             Locale.setDefault(Locale.Category.FORMAT, previousLocale);
         }
     }
-
+    
     @Test
     void assertGetShardingItemAndTimeoutMillis() {
         JobExecutionTimeoutException actual = new JobExecutionTimeoutException("test_job", 1, 5000L);
