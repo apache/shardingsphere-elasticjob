@@ -54,6 +54,7 @@ Maven 坐标：
 | email.username                   | 邮件服务器用户名                         | 是       | -                        |
 | email.password                   | 邮件服务器密码                           | 是       | -                        |
 | email.useSsl                     | 是否启用 SSL 加密传输                    | 否       | true                     |
+| email.ssl.trust                  | 无需校验证书即信任的主机                     | 否       | -                        |
 | email.subject                    | 邮件主题                                 | 否       | ElasticJob error message |
 | email.from                       | 发送方邮箱地址                           | 是       | -                        |
 | email.to                         | 接收方邮箱地址，多个地址用英文逗号分隔    | 是       | -                        |
@@ -62,6 +63,14 @@ Maven 坐标：
 | email.debug                      | 是否开启调试模式                         | 否       | false                    |
 | email.connectTimeoutMilliseconds | 与邮件服务器建立连接的超时时间           | 否       | 3000 毫秒                |
 | email.readTimeoutMilliseconds    | 每次读写邮件服务器数据的超时时间         | 否       | 5000 毫秒                |
+
+当 `email.useSsl` 为 `true` 且未配置 `email.ssl.trust` 时，服务器证书必须受 JVM 信任，并且是签发给 `email.host` 的。
+在 Java 16 及以上版本中，只匹配证书中的 DNS 名称（没有 DNS 名称时匹配通用名称 CN），因此 `email.host` 应配置为主机名而不是 IP 地址。
+
+`email.ssl.trust` 是以空白字符分隔的主机列表，`*` 表示所有主机。列表中主机的证书完全不会被校验，不在列表中的主机会被拒绝。
+这样的连接可能被中间人拦截，从而泄露用户名和密码。
+
+升级说明：之前的版本不校验证书是否签发给 `email.host`，现在使用此类证书的服务器会被拒绝。请将 `email.host` 配置为证书中的名称，或更换证书，而不是用 `email.ssl.trust` 关闭校验。
 
 ## 企业微信通知策略
 
