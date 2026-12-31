@@ -176,6 +176,9 @@ reconcile 是周期性检查，每 `reconcileIntervalMinutes` 分钟运行一次
 **jobShardingStrategyType:**
 
 详情请参见[内置分片策略列表](/cn/user-manual/configuration/built-in-strategy/sharding)。
+保存作业配置的实例找不到的类型会被拒绝，已保存的作业配置保持不变。
+`JobConfigurationAPI#updateJobConfiguration` 不检查该类型。
+分片时如果找不到策略或策略抛出异常，作业沿用上次的分片结果继续运行，并在下次触发时重新分片。
 
 **jobExecutorThreadPoolSizeProviderType:**
 
