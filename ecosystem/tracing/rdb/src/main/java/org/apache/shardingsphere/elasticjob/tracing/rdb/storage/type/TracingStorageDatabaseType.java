@@ -57,6 +57,15 @@ public interface TracingStorageDatabaseType extends TypedSPI {
     }
     
     /**
+     * Judge whether a character column can store the NUL character.
+     *
+     * @return NUL character can be stored or not
+     */
+    default boolean isNulCharacterSupported() {
+        return true;
+    }
+    
+    /**
      * Get duplicate record error code.
      * 
      * @return duplicate record error code

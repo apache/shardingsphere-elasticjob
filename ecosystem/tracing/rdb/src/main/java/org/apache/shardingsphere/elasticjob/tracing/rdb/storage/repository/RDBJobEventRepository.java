@@ -56,6 +56,8 @@ import java.util.stream.Stream;
 @Slf4j
 public final class RDBJobEventRepository {
     
+    private static final char REPLACEMENT_CHARACTER = 0xFFFD;
+    
     private static final String TABLE_JOB_EXECUTION_LOG = "JOB_EXECUTION_LOG";
     
     private static final String TABLE_JOB_STATUS_TRACE_LOG = "JOB_STATUS_TRACE_LOG";
@@ -468,7 +470,7 @@ public final class RDBJobEventRepository {
         try (PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getUpdateForJobExecutionLogForFailure())) {
             preparedStatement.setBoolean(1, event.isSuccess());
             preparedStatement.setTimestamp(2, new Timestamp(event.getCompleteTime().getTime()));
-            preparedStatement.setString(3, truncateString(event.getFailureCause()));
+            preparedStatement.setString(3, toStorableText(event.getFailureCause()));
             preparedStatement.setString(4, event.getId());
             return preparedStatement.executeUpdate() > 0;
         }
@@ -515,7 +517,7 @@ public final class RDBJobEventRepository {
             preparedStatement.setString(5, event.getIp());
             preparedStatement.setInt(6, event.getShardingItem());
             preparedStatement.setString(7, event.getSource().toString());
-            preparedStatement.setString(8, truncateString(event.getFailureCause()));
+            preparedStatement.setString(8, toStorableText(event.getFailureCause()));
             preparedStatement.setBoolean(9, event.isSuccess());
             preparedStatement.setTimestamp(10, new Timestamp(event.getStartTime().getTime()));
             preparedStatement.execute();
@@ -543,7 +545,7 @@ public final class RDBJobEventRepository {
             preparedStatement.setString(6, event.getExecutionType().name());
             preparedStatement.setString(7, getShardingItems(event));
             preparedStatement.setString(8, event.getState().toString());
-            preparedStatement.setString(9, truncateString(event.getMessage()));
+            preparedStatement.setString(9, toStorableText(event.getMessage()));
             preparedStatement.setTimestamp(10, new Timestamp(event.getCreationTime().getTime()));
             preparedStatement.execute();
             result = true;
@@ -565,6 +567,10 @@ public final class RDBJobEventRepository {
     private String getShardingItems(final JobStatusTraceEvent event) {
         // An instance without any sharding item has an empty string here, which Oracle regards as NULL as well.
         return Strings.isNullOrEmpty(event.getShardingItems()) ? "[]" : event.getShardingItems();
+    }
+    
+    private String toStorableText(final String str) {
+        return truncateString(null == str || tracingStorageDatabaseType.isNulCharacterSupported() ? str : str.replace('\0', REPLACEMENT_CHARACTER));
     }
     
     private String truncateString(final String str) {

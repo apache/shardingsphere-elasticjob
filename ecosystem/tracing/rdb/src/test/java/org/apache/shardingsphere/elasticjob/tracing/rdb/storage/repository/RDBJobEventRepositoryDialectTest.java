@@ -197,6 +197,18 @@ class RDBJobEventRepositoryDialectTest {
     }
     
     @Test
+    void assertPostgreSQLReplaceNulCharacter() throws SQLException {
+        setUpDataSource("jdbc:h2:mem:postgresql_nul_character;MODE=PostgreSQL", "PostgreSQL");
+        assertStoredFailureTexts("Nul character not allowed: a" + (char) 0xFFFD + "b.csv");
+    }
+    
+    @Test
+    void assertOracleKeepNulCharacter() throws SQLException {
+        setUpDataSource("jdbc:h2:mem:oracle_nul_character;MODE=Oracle", "Oracle");
+        assertStoredFailureTexts("Nul character not allowed: a\0b.csv");
+    }
+    
+    @Test
     void assertDB2CreateTablesAndIndexes() throws SQLException {
         setUpDataSource("jdbc:h2:mem:db2_create;MODE=DB2", "DB2");
         RDBJobEventRepository.getInstance(dataSource);
@@ -332,6 +344,24 @@ class RDBJobEventRepositoryDialectTest {
         assertTrue(repository.addJobStatusTraceEvent(createJobStatusTraceEvent(State.TASK_FINISHED)));
         assertThat(queryOriginalTaskIds(), is(Collections.nCopies(3, "fake_task_id")));
         assertThat(preparedSQLs.stream().filter(each -> each.toUpperCase().startsWith("SELECT")).count(), is(0L));
+    }
+    
+    private void assertStoredFailureTexts(final String expected) throws SQLException {
+        String text = "Nul character not allowed: a\0b.csv";
+        RDBJobEventRepository repository = RDBJobEventRepository.getInstance(dataSource);
+        JobExecutionEvent startEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", ExecutionSource.NORMAL_TRIGGER, 0);
+        assertTrue(repository.addJobExecutionEvent(startEvent));
+        assertTrue(repository.addJobExecutionEvent(startEvent.executionFailure(text)));
+        assertTrue(repository.addJobStatusTraceEvent(new JobStatusTraceEvent("test_job", "fake_task_id", "fake_slave_id", ExecutionType.READY, "0", State.TASK_ERROR, text)));
+        assertThat(queryText("SELECT failure_cause FROM JOB_EXECUTION_LOG"), is(expected));
+        assertThat(queryText("SELECT message FROM JOB_STATUS_TRACE_LOG"), is(expected));
+    }
+    
+    private String queryText(final String sql) throws SQLException {
+        try (Connection connection = hikariDataSource.getConnection(); Statement statement = connection.createStatement(); ResultSet resultSet = statement.executeQuery(sql)) {
+            assertTrue(resultSet.next());
+            return resultSet.getString(1);
+        }
     }
     
     private JobStatusTraceEvent createJobStatusTraceEvent(final State state) {
