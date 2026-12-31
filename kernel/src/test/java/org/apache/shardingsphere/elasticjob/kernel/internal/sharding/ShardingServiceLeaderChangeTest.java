@@ -169,6 +169,30 @@ class ShardingServiceLeaderChangeTest {
         assertTrue(shardingService.isNeedSharding());
     }
     
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertDoNotRunItemTwiceWhenFailedShardingStrategyWorksAgainForSameFire() {
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        }
+        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), "");
+        shardingService.shardingIfNecessary();
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 1, 2)));
+        // The local instance is elected as the leader, and its retry of the sharding strategy succeeds.
+        regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        shardingService.shardingIfNecessary();
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 1, 2)));
+        assertTrue(shardingService.isNeedSharding());
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.FAILED)));
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.DEFERRED)));
+        // The next fire applies the new sharding result.
+        shardingService.shardingIfNecessary();
+        assertFalse(shardingService.isNeedSharding());
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(1)));
+        assertThat(shardingService.getShardingItems(LEADER_JOB_INSTANCE.getJobInstanceId()), is(Arrays.asList(0, 2)));
+    }
+    
     // The leader is alive and sharding, so the worker waits for the sharding to complete. It asks whether it is the leader before it waits, when it starts to wait, and after
     // each sleep, so it has slept once it has asked three times. The state of its thread is not sampled, as the sampling and the sleeps have the same interval.
     private Thread startWorkerAndAwaitItWaiting() {

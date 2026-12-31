@@ -181,6 +181,7 @@ For details, see [Job Sharding Strategy](/en/user-manual/configuration/built-in-
 A type which the instance that stores the job configuration cannot find is rejected, and the stored configuration is left unchanged.
 `JobConfigurationAPI#updateJobConfiguration` does not check the type.
 If the strategy cannot be found or throws an exception while the job is sharded, the job keeps running with the previous sharding result, and the sharding is tried again at the next fire.
+If another job instance has already gone on with the previous sharding result, the leader server keeps it too for that fire, so that a sharding item does not run twice for one fire.
 
 **jobExecutorThreadPoolSizeProviderType:**
 

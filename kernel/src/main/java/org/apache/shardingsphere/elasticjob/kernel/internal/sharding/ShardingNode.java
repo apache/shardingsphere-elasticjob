@@ -58,6 +58,10 @@ public final class ShardingNode {
     // Filled while the last sharding has failed in the sharding strategy.
     static final String FAILED = LEADER_ROOT + "/failed";
     
+    // Filled when a job instance goes on with the previous sharding result after a failed sharding, so that the leader server does not assign the
+    // sharding items again for the same fire.
+    static final String DEFERRED = LEADER_ROOT + "/deferred";
+    
     static final String FINISHED_ROOT = LEADER_ROOT + "/finished";
     
     static final String FENCING_TOKEN = LEADER_ROOT + "/fencing-token";

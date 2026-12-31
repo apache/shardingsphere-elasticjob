@@ -208,6 +208,7 @@ public final class ShardingService {
      * <p>
      * If the sharding strategy cannot be found or throws an exception, the previous sharding result is kept and the sharding flag stays, so that the leader server tries again
      * at its next fire. The job servers which are waiting give it a short time to do so, and then go on with the previous sharding result.
+     * A job server which has gone on with the previous sharding result makes the leader server keep it for that fire too, so that a sharding item does not run twice for one fire.
      * </p>
      *
      * <p>
@@ -264,6 +265,9 @@ public final class ShardingService {
         boolean processingToRemove = false;
         try {
             for (int round = 1; round <= MAX_SHARDING_ROUNDS; round++) {
+                if (consumeDeferredSharding()) {
+                    return;
+                }
                 if (round > 1) {
                     jobInstances = instanceService.getAvailableJobInstances();
                     if (jobInstances.isEmpty() || !leaderService.isLeaderUntilBlock()) {
@@ -294,6 +298,9 @@ public final class ShardingService {
                 // The processing flag is removed even if the registry center fails after it has applied the change which fills it.
                 processingToRemove = true;
                 jobNodeStorage.fillEphemeralJobNode(ShardingNode.PROCESSING, "");
+                if (consumeDeferredSharding()) {
+                    return;
+                }
                 Map<Integer, String> fences = writeShardingResult(jobConfig, eligibleJobInstances);
                 if (null == fences) {
                     return;
@@ -312,6 +319,18 @@ public final class ShardingService {
                 jobNodeStorage.removeJobNodeIfExisted(ShardingNode.PROCESSING);
             }
         }
+    }
+    
+    // A job instance which has gone on with the previous sharding result has written the deferred flag, so the leader server does not assign the sharding
+    // items again for the same fire. The failed flag is removed too, so that the job instances which wait at the next fire wait for the sharding of the leader server.
+    private boolean consumeDeferredSharding() {
+        if (!jobNodeStorage.isJobNodeExisted(ShardingNode.DEFERRED)) {
+            return false;
+        }
+        jobNodeStorage.removeJobNodeIfExisted(ShardingNode.DEFERRED);
+        jobNodeStorage.removeJobNodeIfExisted(ShardingNode.FAILED);
+        log.warn("Job '{}' goes on with the previous sharding result, as another job instance has already gone on with it for this fire. It is sharded at its next fire.", jobName);
+        return true;
     }
     
     // Returns null if there is no job configuration, because it has been removed or because the registry center returned no data, as there is nothing to shard then.
@@ -524,8 +543,18 @@ public final class ShardingService {
         JobConfiguration jobConfig = null;
         BoundedWaitGuard waitGuard = null;
         BoundedWaitGuard failedWaitGuard = null;
+        boolean checkedFailed = false;
+        // A failure which exists at the first check may be from a previous fire, so the leader server may still retry at this fire after this job instance has gone on.
+        boolean failedAtStart = false;
+        boolean observedProcessing = false;
+        boolean markedDeferred = false;
         while (!jobNodeStorage.isShutDownWhileUnavailable() && !leaderService.isLeaderUntilBlock()
                 && (jobNodeStorage.isJobNodeExisted(ShardingNode.NECESSARY) || jobNodeStorage.isJobNodeExisted(ShardingNode.PROCESSING))) {
+            // The leader server has consumed the deferred flag and kept the previous sharding result, so this job instance goes on with it too.
+            if (markedDeferred && !jobNodeStorage.isJobNodeExisted(ShardingNode.DEFERRED)
+                    && !jobNodeStorage.isJobNodeExisted(ShardingNode.FAILED) && !jobNodeStorage.isJobNodeExisted(ShardingNode.PROCESSING)) {
+                return false;
+            }
             if (null == waitGuard) {
                 try {
                     jobConfig = configService.load(true);
@@ -535,12 +564,25 @@ public final class ShardingService {
                 waitGuard = BoundedWaitGuard.start(jobConfig.getMaxWaitMillis());
             }
             // The leader server which has failed to shard tries again at its next fire, which may be this one, so it is given a short time to start.
-            if (!jobNodeStorage.isJobNodeExisted(ShardingNode.FAILED) || jobNodeStorage.isJobNodeExisted(ShardingNode.PROCESSING)) {
+            boolean failed = jobNodeStorage.isJobNodeExisted(ShardingNode.FAILED);
+            boolean processing = failed && jobNodeStorage.isJobNodeExisted(ShardingNode.PROCESSING);
+            if (!checkedFailed) {
+                checkedFailed = true;
+                failedAtStart = failed;
+            }
+            if (processing) {
+                observedProcessing = true;
+            }
+            if (!failed || processing) {
                 failedWaitGuard = null;
             } else if (null == failedWaitGuard) {
                 failedWaitGuard = BoundedWaitGuard.start(FAILED_SHARDING_RETRY_WAIT_MILLISECONDS);
             } else if (failedWaitGuard.shouldGiveUp() && !failedWaitGuard.isInterrupted()) {
                 log.warn("Job '{}' goes on with the previous sharding result, as the leader server has failed to shard.", jobName);
+                if (deferShardingAfterFailedWait(failedAtStart, observedProcessing, markedDeferred)) {
+                    markedDeferred = true;
+                    continue;
+                }
                 return false;
             }
             if (waitGuard.shouldGiveUp()) {
@@ -550,7 +592,24 @@ public final class ShardingService {
             log.debug("Job '{}' sleep short time until sharding completed.", jobName);
             BlockUtils.waitingShortTime();
         }
+        if (markedDeferred && !jobNodeStorage.isJobNodeExisted(ShardingNode.NECESSARY)) {
+            jobNodeStorage.removeJobNodeIfExisted(ShardingNode.DEFERRED);
+        }
         return !jobNodeStorage.isShutDownWhileUnavailable();
+    }
+    
+    // A failure which this job instance has seen before it started to wait, without seeing the leader server shard, may be left from an earlier fire, so the
+    // leader server may retry at this fire and shard again after this job instance has gone on with the previous sharding result. The deferred flag tells it
+    // to keep the previous sharding result for this fire. Returns whether this job instance has to wait for the leader server to consume the flag.
+    private boolean deferShardingAfterFailedWait(final boolean failedAtStart, final boolean observedProcessing, final boolean markedDeferred) {
+        if (!failedAtStart || observedProcessing) {
+            if (markedDeferred) {
+                jobNodeStorage.removeJobNodeIfExisted(ShardingNode.DEFERRED);
+            }
+            return false;
+        }
+        jobNodeStorage.createJobNodeIfNeeded(ShardingNode.DEFERRED);
+        return jobNodeStorage.isJobNodeExisted(ShardingNode.PROCESSING) || leaderService.isLeaderUntilBlock();
     }
     
     private void waitingOtherShardingItemCompleted() {
