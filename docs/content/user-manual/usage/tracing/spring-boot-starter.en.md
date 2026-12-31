@@ -37,7 +37,7 @@ elasticjob:
     type: RDB
 ```
 
-If `elasticjob.tracing.data-source.url`, `username`, `password` and `driver-class-name` are set, the trace events are stored through a data source of their own.
+If `elasticjob.tracing.data-source.url`, `username` and `password` are set, the trace events are stored through a data source of their own. `elasticjob.tracing.data-source.driver-class-name` is optional; when it is omitted, the driver is inferred from the JDBC URL.
 The Starter does not register it as a bean, so the `DataSource` beans of the application and the Spring Boot auto configurations depending on them are not affected.
 It is closed together with the application context.
 If the application defines a `DataSource` bean named `tracingDataSource` itself, the tracing uses that one instead.
