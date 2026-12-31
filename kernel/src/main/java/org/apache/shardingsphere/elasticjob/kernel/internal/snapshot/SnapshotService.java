@@ -42,6 +42,10 @@ public final class SnapshotService {
     
     public static final String DUMP_COMMAND = "dump@";
     
+    private static final long MAX_ACCEPT_BACKOFF_MILLIS = 1000L;
+    
+    private static final int ACCEPT_FAILURES_PER_LOG = 60;
+    
     private final int port;
     
     private final CoordinatorRegistryCenter regCenter;
@@ -72,23 +76,41 @@ public final class SnapshotService {
         serverSocket = new ServerSocket(port);
         int localPort = serverSocket.getLocalPort();
         String threadName = String.format(Locale.ROOT, "elasticjob-snapshot-service-%d", localPort);
-        new Thread(() -> {
-            while (!closed) {
-                try {
-                    process(serverSocket.accept());
-                } catch (final IOException ex) {
-                    if (isIgnoredException()) {
-                        return;
-                    }
-                    log.error("ElasticJob: Snapshot service open socket failure, error is: ", ex);
-                    // CHECKSTYLE:OFF
-                } catch (final RuntimeException ex) {
-                    // CHECKSTYLE:ON
-                    log.error("ElasticJob: Snapshot service process request failure, error is: ", ex);
-                }
-            }
-        }, threadName).start();
+        new Thread(this::serve, threadName).start();
         return localPort;
+    }
+    
+    private void serve() {
+        int acceptFailures = 0;
+        while (!closed) {
+            Socket socket;
+            try {
+                socket = serverSocket.accept();
+                acceptFailures = 0;
+            } catch (final IOException ex) {
+                if (isIgnoredException()) {
+                    return;
+                }
+                if (0 == acceptFailures % ACCEPT_FAILURES_PER_LOG) {
+                    log.error("ElasticJob: Snapshot service open socket failure, {} failures in a row, error is: ", acceptFailures + 1, ex);
+                }
+                acceptFailures++;
+                try {
+                    Thread.sleep(Math.min(MAX_ACCEPT_BACKOFF_MILLIS, 50L * acceptFailures));
+                } catch (final InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                continue;
+            }
+            try {
+                process(socket);
+                // CHECKSTYLE:OFF
+            } catch (final IOException | RuntimeException ex) {
+                // CHECKSTYLE:ON
+                log.error("ElasticJob: Snapshot service process request failure, error is: ", ex);
+            }
+        }
     }
     
     private boolean isIgnoredException() {
