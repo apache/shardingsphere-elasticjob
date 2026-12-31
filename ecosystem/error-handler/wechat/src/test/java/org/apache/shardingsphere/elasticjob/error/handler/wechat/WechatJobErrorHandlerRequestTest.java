@@ -17,11 +17,18 @@
 
 package org.apache.shardingsphere.elasticjob.error.handler.wechat;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpServer;
 import org.apache.shardingsphere.elasticjob.spi.executor.error.handler.JobErrorHandler;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -31,7 +38,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 
@@ -39,25 +48,42 @@ class WechatJobErrorHandlerRequestTest {
     
     @Test
     void assertRequestDeclaresCharsetInContentType() throws IOException {
-        AtomicReference<Headers> actual = new AtomicReference<>();
+        Headers actual = sendNotification("{\"errcode\":0,\"errmsg\":\"ok\"}");
+        assertThat(actual.getFirst("Content-Type"), is("application/json; charset=UTF-8"));
+        assertThat(actual.getFirst("Content-Encoding"), nullValue());
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"", "<html>login required</html>", "{", "null", "{}", "{\"errcode\":null}", "{\"errcode\":[]}", "{\"errcode\":1}", "{\"errcode\":1,\"errmsg\":{}}"})
+    void assertInvalidResponseLogsNotificationFailure(final String responseBody) throws IOException {
+        Logger logger = (Logger) LoggerFactory.getLogger(WechatJobErrorHandler.class);
+        ListAppender<ILoggingEvent> appender = (ListAppender<ILoggingEvent>) logger.getAppender("WechatJobErrorHandlerTestAppender");
+        appender.list.clear();
+        assertThat(sendNotification(responseBody), notNullValue());
+        assertThat(appender.list.size(), is(1));
+        assertThat(appender.list.get(0).getLevel(), is(Level.ERROR));
+        assertThat(appender.list.get(0).getFormattedMessage(), containsString("failed to send wechat"));
+    }
+    
+    private Headers sendNotification(final String responseBody) throws IOException {
+        AtomicReference<Headers> result = new AtomicReference<>();
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/", exchange -> {
-            actual.set(exchange.getRequestHeaders());
-            byte[] response = "{\"errcode\":0,\"errmsg\":\"ok\"}".getBytes(StandardCharsets.UTF_8);
+            result.set(exchange.getRequestHeaders());
+            byte[] response = responseBody.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, response.length);
             try (OutputStream outputStream = exchange.getResponseBody()) {
                 outputStream.write(response);
             }
         });
+        Properties props = new Properties();
+        props.setProperty(WechatPropertiesConstants.WEBHOOK, String.format("http://%s:%d/send?key=mocked_key", server.getAddress().getHostString(), server.getAddress().getPort()));
         server.start();
-        try {
-            Properties props = new Properties();
-            props.setProperty(WechatPropertiesConstants.WEBHOOK, String.format("http://%s:%d/send?key=mocked_key", server.getAddress().getHostString(), server.getAddress().getPort()));
-            TypedSPILoader.getService(JobErrorHandler.class, "WECHAT", props).handleException("test_job", new RuntimeException("test"));
+        try (JobErrorHandler handler = TypedSPILoader.getService(JobErrorHandler.class, "WECHAT", props)) {
+            handler.handleException("test_job", new RuntimeException("test"));
         } finally {
             server.stop(0);
         }
-        assertThat(actual.get().getFirst("Content-Type"), is("application/json; charset=UTF-8"));
-        assertThat(actual.get().getFirst("Content-Encoding"), nullValue());
+        return result.get();
     }
 }

@@ -19,7 +19,9 @@ package org.apache.shardingsphere.elasticjob.error.handler.dingtalk;
 
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableMap;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.http.client.config.RequestConfig;
@@ -81,16 +83,19 @@ public final class DingtalkJobErrorHandler implements JobErrorHandler {
         try (CloseableHttpResponse response = httpclient.execute(httpPost)) {
             int status = response.getStatusLine().getStatusCode();
             if (HttpURLConnection.HTTP_OK == status) {
-                JsonObject responseMessage = GsonFactory.getGson().fromJson(EntityUtils.toString(response.getEntity()), JsonObject.class);
-                if (!"0".equals(responseMessage.get("errcode").getAsString())) {
-                    log.error("An exception has occurred in Job '{}' but failed to send dingtalk because of: {}", jobName, responseMessage.get("errmsg").getAsString(), cause);
-                } else {
+                JsonObject body = null == response.getEntity() ? null : GsonFactory.getGson().fromJson(EntityUtils.toString(response.getEntity()), JsonObject.class);
+                JsonElement errorCode = null == body ? null : body.get("errcode");
+                if (null != errorCode && errorCode.isJsonPrimitive() && "0".equals(errorCode.getAsString())) {
                     log.info("An exception has occurred in Job '{}', an dingtalk message been sent successful.", jobName, cause);
+                } else {
+                    JsonElement errorMessage = null == body ? null : body.get("errmsg");
+                    String reason = null != errorMessage && errorMessage.isJsonPrimitive() ? errorMessage.getAsString() : "invalid response";
+                    log.error("An exception has occurred in Job '{}' but failed to send dingtalk because of: {}", jobName, reason, cause);
                 }
             } else {
                 log.error("An exception has occurred in Job '{}' but failed to send dingtalk because of: unexpected http response status: {}", jobName, status, cause);
             }
-        } catch (final IOException ex) {
+        } catch (final IOException | JsonParseException ex) {
             cause.addSuppressed(ex);
             log.error("An exception has occurred in Job '{}', but failed to send dingtalk because of", jobName, cause);
         }
