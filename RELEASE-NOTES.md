@@ -95,6 +95,7 @@
 1. Failover: Fixes the issue that the running sharding items of a crashed instance are not failed over when a failovering node names that instance - [#2893](https://github.com/apache/shardingsphere-elasticjob/pull/2893)
 1. Kernel: Fixes the issues that a job keeps running or throws an exception after it is shut down or its configuration is removed - [#2549](https://github.com/apache/shardingsphere-elasticjob/issues/2549)
 1. Executor: Fixes the issue that a SCRIPT job does not finish while a process started by the script keeps its standard output or standard error open - [#2911](https://github.com/apache/shardingsphere-elasticjob/pull/2911)
+1. Spring Boot Starter: Fixes the issue that RDB tracing only finds a DataSource bean named dataSource, and reports a misleading error otherwise - [#2929](https://github.com/apache/shardingsphere-elasticjob/pull/2929)
 1. Kernel: Fixes the issue that the instance that owns a sharding item is read from a stale cache of the registry center - [#2583](https://github.com/apache/shardingsphere-elasticjob/pull/2583)
 1. Failover: Fixes the issue that a sharding item claimed for failover and not started stays claimed by the instance whose job is shut down - [#2894](https://github.com/apache/shardingsphere-elasticjob/pull/2894)
 1. Registry Center: Fixes the issue that the Nacos registry center reports a namespace which Nacos rejects as `Cannot connect` - [#2869](https://github.com/apache/shardingsphere-elasticjob/pull/2869)
