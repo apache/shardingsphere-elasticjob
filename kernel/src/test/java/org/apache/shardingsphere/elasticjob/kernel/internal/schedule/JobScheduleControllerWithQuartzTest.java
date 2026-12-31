@@ -39,6 +39,7 @@ import org.quartz.simpl.SimpleThreadPool;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.TimeZone;
 import java.util.concurrent.CountDownLatch;
@@ -250,7 +251,7 @@ class JobScheduleControllerWithQuartzTest {
     
     private String cronFiringOnceAt(final long epochMillis) {
         ZonedDateTime time = Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault());
-        return String.format("%d %d %d %d %d ? %d", time.getSecond(), time.getMinute(), time.getHour(), time.getDayOfMonth(), time.getMonthValue(), time.getYear());
+        return String.format(Locale.ROOT, "%d %d %d %d %d ? %d", time.getSecond(), time.getMinute(), time.getHour(), time.getDayOfMonth(), time.getMonthValue(), time.getYear());
     }
     
     public static final class RecordingJob implements Job {
