@@ -74,6 +74,7 @@
 1. Kernel: Fixes the issue that shutting down a job scheduler also shuts down a new scheduler of the same job which is created while the old one is shutting down - [#2639](https://github.com/apache/shardingsphere-elasticjob/issues/2639)
 1. Tracing: Fixes the issue that the status events of a job with many sharding items cannot be written, the sharding items in the task ID are written as ranges - [#2579](https://github.com/apache/shardingsphere-elasticjob/pull/2579)
 1. Registry Center: Fixes the issue that EtcdRegistryCenter silently ignores requests which etcd rejects, such as for a missing permission - [#2888](https://github.com/apache/shardingsphere-elasticjob/pull/2888)
+1. Kernel: Fixes the issue that a job with `shardingItemParameters` which cannot be parsed never executed and logged nothing. Such a value is now rejected before it is stored - [#2920](https://github.com/apache/shardingsphere-elasticjob/pull/2920)
 1. Kernel: Fixes the issue that a job instance fails with `ip is null` on a host which does not answer ping to its own addresses - [#2865](https://github.com/apache/shardingsphere-elasticjob/pull/2865)
 1. Kernel: Fixes the issue that the distributed once listener loops forever when the registration is not confirmed by the registry center - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
 1. Registry Center: Fixes the issue that EtcdRegistryCenter creates the same sequential key in different instances or after a restart and overwrites data - [#2889](https://github.com/apache/shardingsphere-elasticjob/pull/2889)

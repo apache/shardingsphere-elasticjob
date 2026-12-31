@@ -27,6 +27,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.config.Configuration
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobScheduleValidator;
 import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingItemParameters;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.lifecycle.api.JobConfigurationAPI;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
@@ -76,6 +77,7 @@ public final class JobConfigurationAPIImpl implements JobConfigurationAPI {
         // is read, so that an invalid configuration is rejected without any access to it.
         JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());
         JobScheduleValidator.validate(jobConfig.toJobConfiguration());
+        new ShardingItemParameters(jobConfig.getShardingItemParameters());
         // Building the job configuration checks cron against fixedRateMillis and the names of upstream jobs, then validation checks the cycles among the jobs
         // and the sharding total counts in item mode against the stored upstream jobs.
         DependencyService.validate(regCenter, jobConfig.toJobConfiguration());

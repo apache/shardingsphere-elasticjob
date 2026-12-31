@@ -191,4 +191,12 @@ class ConfigurationServiceTest {
         when(regCenter.isExisted("/upstream/job/config")).thenReturn(true);
         ConfigurationService.checkNamesWithSlash(regCenter, JobConfiguration.newBuilder("test/job", 3).dependsOn("upstream/job").build());
     }
+    
+    @Test
+    void assertSetUpJobConfigurationWithMalformedShardingItemParameters() {
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").shardingItemParameters("0=region=east").overwrite(true).build();
+        assertThrows(JobConfigurationException.class, () -> configService.setUpJobConfiguration(ElasticJob.class.getName(), jobConfig));
+        verify(jobNodeStorage, never()).replaceJobNode(anyString(), any());
+        verify(jobNodeStorage, never()).replaceJobRootNode(anyString());
+    }
 }

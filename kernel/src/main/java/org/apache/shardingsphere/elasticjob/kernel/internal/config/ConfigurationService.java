@@ -29,6 +29,7 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.kernel.infra.time.TimeService;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.dependency.DependencyService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingItemParameters;
 
 import java.util.Optional;
 import java.util.stream.Stream;
@@ -102,6 +103,8 @@ public final class ConfigurationService {
             // Reject invalid job error handler types before they are stored, as every instance reads the stored job configuration.
             JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());
             JobScheduleValidator.validate(jobConfig);
+            // Sharding item parameters which cannot be parsed would keep every execution from running.
+            new ShardingItemParameters(jobConfig.getShardingItemParameters());
             // Dependencies are validated where the configuration is stored, so that the configuration which is used is the one validated, even if it is not overwritten.
             DependencyService.validate(regCenter, jobConfig);
             String previousConfig = jobNodeStorage.getJobNodeDataDirectly(ConfigurationNode.ROOT);
