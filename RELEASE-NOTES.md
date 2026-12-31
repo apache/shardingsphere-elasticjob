@@ -63,6 +63,7 @@
 1. Kernel: Fixes the issue that a graceful shutdown, such as the one when the JVM exits, never returns when the execution which it waits for takes over a sharding item by failover - [#2840](https://github.com/apache/shardingsphere-elasticjob/issues/2840)
 1. Registry Center: Fixes the issue that the JVM may never exit when the jobs of a Nacos registry center shut down while it renews an expired session - [#2843](https://github.com/apache/shardingsphere-elasticjob/issues/2843)
 1. Kernel: Fixes the issue that a new job whose name contains `/` is stored inside the node of another job - [#2885](https://github.com/apache/shardingsphere-elasticjob/pull/2885)
+1. Kernel: Fixes the issue that a `timeZone` with a GMT offset which cannot be parsed, such as `GMT+8:0`, silently scheduled the job in GMT. Such a value is now rejected, so correct stored configurations which contain one before upgrading - [#2918](https://github.com/apache/shardingsphere-elasticjob/pull/2918)
 1. Executor: Fixes the issue that the script job passes the quote characters of quoted arguments to the script - [#2863](https://github.com/apache/shardingsphere-elasticjob/pull/2863)
 1. Registry Center: Fixes the issue that Nacos can report `UNAVAILABLE` only after the connection is back, while the server does not answer the status query of the client - [#2844](https://github.com/apache/shardingsphere-elasticjob/issues/2844)
 1. API: Fixes the issue that a job whose name contains `@-@` is accepted and then never runs - [#2886](https://github.com/apache/shardingsphere-elasticjob/pull/2886)
