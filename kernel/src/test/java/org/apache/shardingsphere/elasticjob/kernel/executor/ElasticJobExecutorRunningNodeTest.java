@@ -43,6 +43,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -55,6 +57,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -222,6 +225,23 @@ class ElasticJobExecutorRunningNodeTest {
         verify(jobFacade).releaseRunningNodeIfOwned(0, JOB_INSTANCE_ID);
         verify(jobFacade, never()).registerJobCompleted(any(), any());
         verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), contains("Sharding item 0 of job '" + JOB_NAME + "' is not run"));
+    }
+    
+    @ParameterizedTest
+    @CsvSource({"ar, EG", "fa, IR", "bn, BD"})
+    void assertAbandonedAsFencedMessageUsesAsciiDigits(final String language, final String country) {
+        Locale previousLocale = Locale.getDefault(Locale.Category.FORMAT);
+        Locale.setDefault(Locale.Category.FORMAT, new Locale(language, country));
+        try {
+            final ShardingContexts shardingContexts = prepareShardingContexts(ExecutionType.READY, 0);
+            registerJobInstance();
+            ElasticJobExecutor executor = createExecutor(createJobConfiguration(true, true, 0L));
+            when(jobFacade.registerRunningNode(0, JOB_INSTANCE_ID)).thenReturn(false);
+            executor.execute();
+            verify(jobFacade).postJobStatusTraceEvent(eq(shardingContexts.getTaskId()), eq(State.TASK_ERROR), contains("Sharding item 0 of job '" + JOB_NAME + "' is not run"));
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, previousLocale);
+        }
     }
     
     @Test

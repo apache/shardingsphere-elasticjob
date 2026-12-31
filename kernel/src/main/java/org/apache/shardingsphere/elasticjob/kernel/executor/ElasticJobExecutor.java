@@ -59,6 +59,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -665,7 +666,7 @@ public final class ElasticJobExecutor {
                     "Sharding item %d of job '%s' is not run, as it is not confirmed to be assigned to this instance under the current registry center connection.",
                     execution.getItem(), shardingContexts.getJobName()));
         }
-        return ExceptionUtils.transform(new InterruptedException(String.format(
+        return ExceptionUtils.transform(new InterruptedException(String.format(Locale.ROOT,
                 "Sharding item %d of job '%s' has not finished when the job was shut down or its thread was interrupted.", execution.getItem(), shardingContexts.getJobName())));
     }
     
@@ -919,7 +920,7 @@ public final class ElasticJobExecutor {
                 boolean abandoned = each.abandonIfNotStarted();
                 // The job may be shut down by one of its own sharding items, which is only to be interrupted once it has finished doing so.
                 each.getFuture().cancel(abandoned || null == shuttingDownThread || shuttingDownThread != each.getThread());
-                reportFailure(each, new InterruptedException(String.format("Execution of sharding item %d of job '%s' was cancelled, as the thread waiting for it was interrupted.",
+                reportFailure(each, new InterruptedException(String.format(Locale.ROOT, "Execution of sharding item %d of job '%s' was cancelled, as the thread waiting for it was interrupted.",
                         each.getItem(), jobConfig.getJobName())), itemErrorMessages);
             });
         }
@@ -1060,7 +1061,7 @@ public final class ElasticJobExecutor {
         if (execution.abandonAsFenced()) {
             log.warn("Job '{}' sharding item {} is not run, as the registry center connection has changed since the execution began, or the sharding item has "
                     + "been assigned to another job instance.", shardingContexts.getJobName(), execution.getItem());
-            itemErrorMessages.putIfAbsent(execution.getItem(), String.format("Sharding item %d of job '%s' is not run, as the registry center connection "
+            itemErrorMessages.putIfAbsent(execution.getItem(), String.format(Locale.ROOT, "Sharding item %d of job '%s' is not run, as the registry center connection "
                     + "has changed, or the sharding item has been assigned to another job instance.", execution.getItem(), shardingContexts.getJobName()));
         }
         return false;

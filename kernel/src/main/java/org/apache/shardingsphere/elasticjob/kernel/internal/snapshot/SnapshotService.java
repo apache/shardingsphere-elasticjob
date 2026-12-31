@@ -31,6 +31,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -70,7 +71,7 @@ public final class SnapshotService {
         closed = false;
         serverSocket = new ServerSocket(port);
         int localPort = serverSocket.getLocalPort();
-        String threadName = String.format("elasticjob-snapshot-service-%d", localPort);
+        String threadName = String.format(Locale.ROOT, "elasticjob-snapshot-service-%d", localPort);
         new Thread(() -> {
             while (!closed) {
                 try {
@@ -130,10 +131,10 @@ public final class SnapshotService {
     
     /**
      * Dump job.
-     * 
+     *
      * <p>Every node is dumped as {@code path | value}, with the value read from the registry center directly.
      * If the value read through the cache is different, the node is dumped as {@code path | value | path | cache value}.</p>
-     * 
+     *
      * @param jobName job's name
      * @return dump job's info
      */

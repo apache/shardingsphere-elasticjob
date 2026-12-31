@@ -21,16 +21,20 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.util.Arrays;
+import java.util.Locale;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -133,6 +137,24 @@ class SnapshotServiceTest {
             assertThat(SnapshotService.dumpJob("127.0.0.1", port, "test_job"), is("/test_job/config | new-value | /test_job/config | old-value\n"));
         } finally {
             snapshotService.close();
+        }
+    }
+    
+    @ParameterizedTest
+    @CsvSource({"ar, EG", "fa, IR", "bn, BD"})
+    void assertListenUsesAsciiDigitsInThreadName(final String language, final String country) {
+        Locale previousLocale = Locale.getDefault(Locale.Category.FORMAT);
+        Locale.setDefault(Locale.Category.FORMAT, new Locale(language, country));
+        SnapshotService snapshotService = new SnapshotService(regCenter, 0);
+        try {
+            snapshotService.listen();
+            int port = ((ServerSocket) ReflectionUtils.getFieldValue(snapshotService, "serverSocket")).getLocalPort();
+            String expectedThreadName = "elasticjob-snapshot-service-" + port;
+            assertTrue(Thread.getAllStackTraces().keySet().stream().anyMatch(each -> expectedThreadName.equals(each.getName())),
+                    () -> "Expected thread named " + expectedThreadName);
+        } finally {
+            snapshotService.close();
+            Locale.setDefault(Locale.Category.FORMAT, previousLocale);
         }
     }
     
