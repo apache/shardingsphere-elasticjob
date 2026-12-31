@@ -75,6 +75,13 @@ class HttpJobExecutorResponseCodeTest {
     }
     
     @ParameterizedTest
+    @CsvSource({"get, GET", "post, POST", "Post, POST", "pUt, PUT", "DELETE, DELETE"})
+    void assertProcessWithNormalizedMethod(final String method, final String expectedMethod) {
+        process(method, "/200");
+        assertThat(requests, is(Collections.singletonList(expectedMethod + " /200")));
+    }
+    
+    @ParameterizedTest
     @ValueSource(ints = {200, 201, 204, 299})
     void assertProcessWithSuccessfulResponseCode(final int statusCode) {
         assertDoesNotThrow(() -> process("POST", "/" + statusCode));
