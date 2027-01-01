@@ -77,6 +77,16 @@ Notes:
 
 - Put `@ElasticJobConfiguration` on the job class or one of its superclasses. The scanner ignores a class which only has a custom annotation that is itself annotated with `@ElasticJobConfiguration`.
 - The bootstrap bean name defaults to the `jobName` in the annotation, which must differ from the scanned job bean name.
+- The `String` attributes of `@ElasticJobConfiguration`, except `jobName` and `registryCenter`, resolve `${...}` placeholders
+  from the Spring environment, in the same way as `@Scheduled`.
+  These attributes are `cron`, `timeZone`, `shardingItemParameters`, `jobParameter`, `jobShardingStrategyType`,
+  `jobExecutorThreadPoolSizeProviderType`, `jobErrorHandlerType`, `jobListenerTypes`, `description`, `label`, `dependsOn`
+  and the `value` of each `@ElasticJobProp`.
+  A placeholder which cannot be resolved fails the startup of the application.
+  `cron = "${job.cron:}"` with no property creates a `OneOffJobBootstrap`, as an empty `cron` does.
+  The scanner chooses between `ScheduleJobBootstrap` and `OneOffJobBootstrap` with the `Environment` at scan time,
+  before a placeholder configurer adds properties.
+  A literal `${...}` in one of these attributes is resolved as well, so escape it if it is meant as text.
 - `registryCenter` in the annotation optionally specifies the registry center bean name. When empty, the single
   `CoordinatorRegistryCenter` bean is injected by type.
 - Job configuration is resolved at runtime from the annotation (with superclass fallback for CGLIB proxies). Only bean references are registered so bean definitions stay Spring AOT friendly, and the annotation types are covered by GraalVM reachability metadata for native images.

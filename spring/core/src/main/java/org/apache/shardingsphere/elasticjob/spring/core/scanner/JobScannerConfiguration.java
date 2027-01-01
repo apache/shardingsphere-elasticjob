@@ -24,7 +24,9 @@ import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor;
+import org.springframework.context.EnvironmentAware;
 import org.springframework.core.NativeDetector;
+import org.springframework.core.env.Environment;
 import org.springframework.util.Assert;
 
 /**
@@ -33,9 +35,16 @@ import org.springframework.util.Assert;
  */
 @Getter
 @RequiredArgsConstructor
-public class JobScannerConfiguration implements BeanDefinitionRegistryPostProcessor, InitializingBean {
+public class JobScannerConfiguration implements BeanDefinitionRegistryPostProcessor, InitializingBean, EnvironmentAware {
     
     private final String[] basePackages;
+    
+    private Environment environment;
+    
+    @Override
+    public void setEnvironment(final Environment environment) {
+        this.environment = environment;
+    }
     
     @Override
     public void afterPropertiesSet() {
@@ -53,6 +62,9 @@ public class JobScannerConfiguration implements BeanDefinitionRegistryPostProces
         // Registering the annotation config processors at native image runtime would parse the configuration classes again,
         // which cannot read the class files of the auto configuration there.
         classPathJobScanner.setIncludeAnnotationConfig(!NativeDetector.inNativeImage());
+        if (null != environment) {
+            classPathJobScanner.setEnvironment(environment);
+        }
         classPathJobScanner.scan(basePackages);
     }
     

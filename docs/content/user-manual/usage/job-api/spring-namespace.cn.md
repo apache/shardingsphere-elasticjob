@@ -77,6 +77,15 @@ public class AnnotationSimpleJob implements SimpleJob {
 
 - `@ElasticJobConfiguration` 需要标注在作业类或其父类上。如果类上只有一个自定义注解，而该自定义注解标注了 `@ElasticJobConfiguration`，扫描器会忽略这个类。
 - Bootstrap Bean 名称默认为注解中的 `jobName`，且必须与被扫描的作业 Bean 名称不同。
+- `@ElasticJobConfiguration` 中除 `jobName` 和 `registryCenter` 以外的 `String` 属性，会像 `@Scheduled` 一样解析 Spring 环境中的 `${...}` 占位符。
+  这些属性包括 `cron`、`timeZone`、`shardingItemParameters`、`jobParameter`、`jobShardingStrategyType`、
+  `jobExecutorThreadPoolSizeProviderType`、`jobErrorHandlerType`、`jobListenerTypes`、`description`、`label`、`dependsOn`，
+  以及每个 `@ElasticJobProp` 的 `value`。
+  无法解析的占位符会导致应用启动失败。
+  `cron = "${job.cron:}"` 在没有对应属性时会创建 `OneOffJobBootstrap`，与 `cron` 为空时相同。
+  扫描器在扫描时通过 `Environment` 决定创建 `ScheduleJobBootstrap` 还是 `OneOffJobBootstrap`，
+  此时占位符配置器尚未添加属性。
+  这些属性中如果写了字面量 `${...}`，它也会被解析；如果它本意是普通文本，需要转义。
 - 注解中的 `registryCenter` 可指定注册中心 Bean 名称，为空时按类型注入唯一的 `CoordinatorRegistryCenter`。
 - 作业配置在运行时从注解解析（CGLIB 代理走超类回退）。Bean 定义中仅注册 Bean 引用以保持 Spring AOT 友好，注解类型由 GraalVM 可达性元数据覆盖，原生镜像下仍可工作。
 

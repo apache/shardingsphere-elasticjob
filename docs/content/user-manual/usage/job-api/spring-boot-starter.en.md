@@ -131,6 +131,16 @@ Notes:
   If the job bean is already registered via ordinary component scanning, the scanner reuses it and still registers its bootstrap.
 - The bootstrap bean name defaults to the `jobName`, which must differ from the scanned job bean name. A non-empty `cron` creates a `ScheduleJobBootstrap`
   which is scheduled automatically on startup; an empty `cron` creates a `OneOffJobBootstrap` which must be triggered manually.
+- The `String` attributes of `@ElasticJobConfiguration`, except `jobName` and `registryCenter`, resolve `${...}` placeholders
+  from the Spring environment, in the same way as `@Scheduled`.
+  These attributes are `cron`, `timeZone`, `shardingItemParameters`, `jobParameter`, `jobShardingStrategyType`,
+  `jobExecutorThreadPoolSizeProviderType`, `jobErrorHandlerType`, `jobListenerTypes`, `description`, `label`, `dependsOn`
+  and the `value` of each `@ElasticJobProp`.
+  A placeholder which cannot be resolved fails the startup of the application.
+  `cron = "${job.cron:}"` with no property creates a `OneOffJobBootstrap`, as an empty `cron` does.
+  The scanner chooses between `ScheduleJobBootstrap` and `OneOffJobBootstrap` with the `Environment` at scan time,
+  before a placeholder configurer adds properties.
+  A literal `${...}` in one of these attributes is resolved as well, so escape it if it is meant as text.
 - A non-zero `fixedRateMillis` creates a `ScheduleJobBootstrap` as well. `cron` and `fixedRateMillis` are mutually exclusive.
 - `registryCenter` optionally specifies the `CoordinatorRegistryCenter` bean name. When empty, the single
   `CoordinatorRegistryCenter` bean in the context is injected by type.
