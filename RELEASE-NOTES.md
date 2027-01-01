@@ -78,6 +78,7 @@
 1. Executor: Fixes the issue that the script job passes the quote characters of quoted arguments to the script - [#2863](https://github.com/apache/shardingsphere-elasticjob/pull/2863)
 1. Executor: Sends `Content-Length: 0` for HTTP POST and PUT jobs with no request body - [#2705](https://github.com/apache/shardingsphere-elasticjob/issues/2705)
 1. Registry Center: Fixes the issue that Nacos can report `UNAVAILABLE` only after the connection is back, while the server does not answer the status query of the client - [#2844](https://github.com/apache/shardingsphere-elasticjob/issues/2844)
+1. Kernel: Fixes the issue that a job, listener or thread pool size provider type which cannot be found is stored before it is checked - [#2967](https://github.com/apache/shardingsphere-elasticjob/pull/2967)
 1. API: Fixes the issue that a job whose name contains `@-@` is accepted and then never runs - [#2886](https://github.com/apache/shardingsphere-elasticjob/pull/2886)
 1. Kernel: Fixes the issue that, when an instance is shut down gracefully, another instance takes over the sharding items which it is still executing, so that one item runs on two instances at the same time. The items are taken over after the shut down instance is gone - [#2643](https://github.com/apache/shardingsphere-elasticjob/issues/2643)
 1. Kernel: Fixes the issue that a job listener which threw an exception kept the listeners after it from being called, and that an aborted execution did not call `afterJobExecuted` - [#2919](https://github.com/apache/shardingsphere-elasticjob/pull/2919)

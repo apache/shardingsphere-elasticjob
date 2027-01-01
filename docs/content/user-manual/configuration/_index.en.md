@@ -185,6 +185,8 @@ If the strategy cannot be found or throws an exception while the job is sharded,
 **jobExecutorThreadPoolSizeProviderType:**
 
 For details, see [Thread Pool Strategy](/en/user-manual/configuration/built-in-strategy/thread-pool).
+A type which the instance that stores the job configuration cannot find is rejected, and the stored configuration is left unchanged.
+`JobConfigurationAPI#updateJobConfiguration` does not check the type.
 
 **jobErrorHandlerType:**
 
@@ -195,6 +197,9 @@ For details, see [Error Handler Strategy](/en/user-manual/configuration/built-in
 **jobListenerTypes:**
 
 For details, see [Job Listener](/en/user-manual/usage/job-listener).
+A type which the instance that stores the job configuration cannot find is rejected, and the stored configuration is left unchanged.
+`JobConfigurationAPI#updateJobConfiguration` does not check the types.
+The job type, such as `SCRIPT`, is also checked before anything of the job is stored.
 
 **props:**
 

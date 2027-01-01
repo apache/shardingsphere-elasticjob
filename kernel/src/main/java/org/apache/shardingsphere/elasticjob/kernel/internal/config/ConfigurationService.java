@@ -21,6 +21,7 @@ import com.google.common.base.Preconditions;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErrorHandlerFactory;
+import org.apache.shardingsphere.elasticjob.kernel.executor.threadpool.JobExecutorThreadPoolSizeProvider;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionEnvironmentException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.strategy.JobShardingStrategy;
@@ -99,10 +100,26 @@ public final class ConfigurationService {
      * @return accepted job configuration
      */
     public JobConfiguration setUpJobConfiguration(final String jobClassName, final JobConfiguration jobConfig) {
+        return setUpJobConfiguration(jobClassName, jobConfig, () -> {
+        });
+    }
+    
+    /**
+     * Set up job configuration, with a check which only runs if the job configuration is going to be stored.
+     * 
+     * @param jobClassName job class name
+     * @param jobConfig job configuration to be updated
+     * @param checkBeforeStore check of the job configuration, which throws to keep it from being stored
+     * @return accepted job configuration
+     */
+    public JobConfiguration setUpJobConfiguration(final String jobClassName, final JobConfiguration jobConfig, final Runnable checkBeforeStore) {
         checkConflictJob(jobClassName, jobConfig);
         if (!jobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT) || jobConfig.isOverwrite()) {
             // An unknown sharding strategy type would fail the sharding of every instance, so it is looked up before it is stored.
             TypedSPILoader.getService(JobShardingStrategy.class, jobConfig.getJobShardingStrategyType());
+            // Every instance reads the stored job configuration, so an unknown thread pool size provider type would keep all of them from starting.
+            TypedSPILoader.getService(JobExecutorThreadPoolSizeProvider.class, jobConfig.getJobExecutorThreadPoolSizeProviderType());
+            checkBeforeStore.run();
             checkNamesWithSlash(regCenter, jobConfig);
             // Reject invalid job error handler types before they are stored, as every instance reads the stored job configuration.
             JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());
