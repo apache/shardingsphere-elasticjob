@@ -310,7 +310,7 @@ public class ExampleUtils {
 }
 ```
 
-3. `WeCom Notification Policy`, `DingTalk Notification Policy`, and `Email Notification Policy` are not yet available under GraalVM Native Image.
+3. `Email Notification Policy` is not yet available under GraalVM Native Image.
 
 4. The Spring namespace integration module `org.apache.shardingsphere.elasticjob:elasticjob-spring-namespace` is covered by native tests for the registry center tags `elasticjob:memory`, `elasticjob:etcd`, `elasticjob:nacos` and `elasticjob:zookeeper`, for the job scanner `elasticjob:job-scanner`, for the snapshot `elasticjob:snapshot`, and for RDB tracing with `elasticjob:rdb-tracing`. Jobs defined by `elasticjob:job` are covered for one-off, scheduled and non-streaming dataflow jobs with `job-ref`, and for script jobs and HTTP jobs with `job-type` as `SCRIPT` and `HTTP`. Jobs with a custom `job-type`, which is a typed job item executor registered through SPI, are covered by native tests as well. The custom executor in the tests has a public no-argument constructor and needs no additional reachability metadata to run in the native image build.
 
