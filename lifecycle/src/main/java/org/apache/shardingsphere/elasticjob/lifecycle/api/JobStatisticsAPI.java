@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.lifecycle.api;
 import org.apache.shardingsphere.elasticjob.lifecycle.domain.JobBriefInfo;
 
 import java.util.Collection;
+import java.util.stream.Collectors;
 
 /**
  * Job statistics API.
@@ -32,6 +33,15 @@ public interface JobStatisticsAPI {
      * @return jobs total count.
      */
     int getJobsTotalCount();
+    
+    /**
+     * Get all job names in ascending order.
+     *
+     * @return job names
+     */
+    default Collection<String> getAllJobNames() {
+        return getAllJobsBriefInfo().stream().map(JobBriefInfo::getJobName).sorted().collect(Collectors.toList());
+    }
     
     /**
      * Get all jobs brief info.
