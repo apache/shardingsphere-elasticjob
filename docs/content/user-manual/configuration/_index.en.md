@@ -49,7 +49,7 @@ Include IP and port, multiple addresses are separated by commas.
 | jobName                           | String     |                | Job name. A new one can not contain `/`                                             |
 | shardingTotalCount                | int        |                | Sharding total count                                                                |
 | cron                              | String     |                | CRON expression, control the job trigger time                                       |
-| timeZone                          | String     |                | time zone of CRON                                                                   |
+| timeZone                          | String     |                | CRON time zone (region ID or GMT offset)                                            |
 | fixedRateMillis                   | long       | 0 (not set)    | Fixed rate in milliseconds, an alternative to CRON expression, mutually exclusive with cron |
 | shardingItemParameters            | String     |                | Sharding item parameters                                                            |
 | jobParameter                      | String     |                | Job parameter                                                                       |
@@ -78,7 +78,14 @@ Include IP and port, multiple addresses are separated by commas.
 
 **cron and timeZone:**
 
-An invalid CRON expression, or a time zone of a CRON expression which does not start with `GMT` or whose offset cannot be parsed, such as `GMT+8:0` or a value with a trailing blank, is rejected with `IllegalArgumentException` before the configuration is stored.
+Set `timeZone` explicitly so all instances use the same time zone. If it is empty or omitted, each instance uses its JVM default.
+Use `GMT`, a fixed offset such as `GMT+08:00`, or a time zone ID from `ZoneId.getAvailableZoneIds()` such as `UTC`, `Asia/Shanghai` or `America/New_York`.
+Upgrade all instances of the job before using a region ID. Earlier versions reject these IDs.
+
+Quartz follows daylight saving changes for region IDs. In `America/New_York`, `0 30 2 * * ?` skips March 14, 2027, when 02:30 does not exist.
+The expression `0 30 1 * * ?` fires only once on November 7, 2027, when 01:30 occurs twice. A fixed GMT offset does not follow these changes.
+
+An invalid CRON expression, an unknown time zone ID or a malformed offset such as `GMT+8:0` is rejected with `IllegalArgumentException` before the configuration is stored.
 A job whose stored time zone is such a value cannot be scheduled. To correct it, start the job with `overwrite` set to `true` or update the configuration with `JobConfigurationAPI`.
 `ScheduleJobBootstrap` also rejects a configuration which sets neither `cron` nor `fixedRateMillis` if it would be stored, that is, if `overwrite` is `true` or the registry center has no configuration of the job.
 
