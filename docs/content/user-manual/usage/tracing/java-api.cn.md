@@ -24,6 +24,8 @@ ElasticJob 在配置中提供了 TracingConfiguration，内置关系型数据库
     TracingConfiguration tracingConfig = new TracingConfiguration<>("RDB", dataSource);
     // 初始化注册中心
     CoordinatorRegistryCenter regCenter = ...;
+    // 初始化作业
+    ElasticJob job = ...;
     // 初始化作业配置
     JobConfiguration jobConfig = ...;
     jobConfig.getExtraConfigurations().add(tracingConfig);
@@ -34,7 +36,7 @@ ElasticJob 在配置中提供了 TracingConfiguration，内置关系型数据库
             "MICROMETER", new MicrometerTracingStorageConfiguration(meterRegistry));
     jobConfig.getExtraConfigurations().add(micrometerConfig);
 
-    new ScheduleJobBootstrap(regCenter, jobConfig).schedule();
+    new ScheduleJobBootstrap(regCenter, job, jobConfig).schedule();
 ```
 
 指标只写入传入的 `MeterRegistry`，不会由 ElasticJob 发送到任何地方。指标如何经 Prometheus 到达时序数据库，参见 [Spring Boot Starter](/cn/user-manual/usage/tracing/spring-boot-starter/)。

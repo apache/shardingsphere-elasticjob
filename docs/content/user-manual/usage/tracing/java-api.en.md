@@ -24,6 +24,8 @@ Add the `elasticjob-tracing-micrometer` dependency:
     TracingConfiguration tracingConfig = new TracingConfiguration<>("RDB", dataSource);
     // init registry center
     CoordinatorRegistryCenter regCenter = ...;
+    // init job
+    ElasticJob job = ...;
     // init job configuration
     JobConfiguration jobConfig = ...;
     jobConfig.getExtraConfigurations().add(tracingConfig);
@@ -34,7 +36,7 @@ Add the `elasticjob-tracing-micrometer` dependency:
             "MICROMETER", new MicrometerTracingStorageConfiguration(meterRegistry));
     jobConfig.getExtraConfigurations().add(micrometerConfig);
 
-    new ScheduleJobBootstrap(regCenter, jobConfig).schedule();
+    new ScheduleJobBootstrap(regCenter, job, jobConfig).schedule();
 ```
 
 The meters are only written into the supplied `MeterRegistry` and are not sent anywhere by ElasticJob. See [Use Spring Boot Starter](/en/user-manual/usage/tracing/spring-boot-starter/) for how the metrics reach a time-series database through Prometheus.

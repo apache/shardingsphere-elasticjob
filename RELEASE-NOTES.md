@@ -127,6 +127,7 @@
 1. Kernel: Fixes the issue that a paused job ignores `JobOperateAPI#shutdown` and `removeJobConfiguration` - [#2901](https://github.com/apache/shardingsphere-elasticjob/pull/2901)
 1. Tracing: Fixes the issue that RDB tracing stays off for a job instance which creates the tables at the same time as another instance - [#2924](https://github.com/apache/shardingsphere-elasticjob/pull/2924)
 1. Tracing: Fixes the issue that the RDB tracing stores nothing when the data source has auto-commit turned off - [#2873](https://github.com/apache/shardingsphere-elasticjob/pull/2873)
+1. Doc: Adds the missing job instance to the Java tracing example for `ScheduleJobBootstrap` - [#2709](https://github.com/apache/shardingsphere-elasticjob/issues/2709)
 1. Tracing: Fixes the issue that the RDB tracing fails to find its existing tables and index on subsequent starts on databases that fold unquoted identifiers to lower case, such as PostgreSQL, when the default JVM locale is Turkish or Azerbaijani - [#2810](https://github.com/apache/shardingsphere-elasticjob/issues/2810)
 1. Kernel: Fixes the issue that kernel messages and the snapshot service thread name format numbers with localized digits on JDK 9+ when the default JVM locale uses non-ASCII digits such as Arabic, Persian or Bengali - [#2812](https://github.com/apache/shardingsphere-elasticjob/issues/2812)
 1. Tracing: Fixes the issue that the start and the completion event of a job execution are written in the wrong order - [#2588](https://github.com/apache/shardingsphere-elasticjob/pull/2588)
