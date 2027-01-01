@@ -477,7 +477,7 @@ public final class NacosRegistryCenter implements CoordinatorRegistryCenter {
     
     @Override
     public long getRegistryCenterTime(final String key) {
-        return System.currentTimeMillis();
+        return NacosServerTime.get(resolveServerAddr(nacosConfig.getServerLists()), (int) Math.min(nacosConfig.getTimeoutMs(), Integer.MAX_VALUE));
     }
     
     @Override
