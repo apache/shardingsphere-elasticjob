@@ -44,7 +44,9 @@ class UnreachableShutdownTest {
             config.setConnectionTimeoutMilliseconds(500);
             config.setMaxRetries(1);
             config.setBaseSleepTimeMilliseconds(100);
-            config.setMaxSleepTimeMilliseconds(100);
+            // init() waits up to maxSleepTimeMilliseconds * maxRetries for the first connection.
+            // The single retry during the outage still sleeps for the 100 ms base interval.
+            config.setMaxSleepTimeMilliseconds(10_000);
             ZookeeperRegistryCenter regCenter = new ZookeeperRegistryCenter(config);
             regCenter.init();
             OneOffJobBootstrap bootstrap = new OneOffJobBootstrap(regCenter, (SimpleJob) shardingContext -> {
