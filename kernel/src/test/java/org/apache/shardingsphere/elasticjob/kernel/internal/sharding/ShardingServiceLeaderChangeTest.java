@@ -300,6 +300,29 @@ class ShardingServiceLeaderChangeTest {
     
     @Test
     @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertKeepPreviousShardingResultWhenDeferredFireRangeCoversQueuedManualFire() {
+        useMaxWaitMillis(5000L);
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        }
+        long manualFireTime = 1000L;
+        long cronFireTime = 11000L;
+        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), String.valueOf(manualFireTime));
+        // The follower defers for the manual fire, and then gives up again at a later cron fire before the leader runs the queued manual fire.
+        shardingService.shardingIfNecessary(manualFireTime);
+        shardingService.shardingIfNecessary(cronFireTime);
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is("1000:11000"));
+        // The leader then runs the queued manual fire, which is covered by the range, so it keeps the previous result instead of assigning items which the follower has already run.
+        regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        shardingService.shardingIfNecessary(manualFireTime);
+        assertTrue(shardingService.isNeedSharding());
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 1, 2)));
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is("1000:11000"));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void assertRecordDeferredWhenWaitingTimesOutBeforeFailedShardingRetryWait() {
         new ConfigurationService(regCenter, JOB_NAME).setUpJobConfiguration("TestJob", JobConfiguration.newBuilder(JOB_NAME, 3).maxWaitMillis(500L).overwrite(true).build());
         regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
