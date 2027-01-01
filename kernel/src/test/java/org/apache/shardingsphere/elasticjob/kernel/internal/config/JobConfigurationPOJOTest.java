@@ -65,6 +65,12 @@ class JobConfigurationPOJOTest {
             + "staticSharding: false\n";
     
     @Test
+    void assertRegionIdFromYaml() {
+        JobConfigurationPOJO actual = YamlEngine.unmarshal(YAML + "timeZone: Asia/Shanghai\n", JobConfigurationPOJO.class);
+        assertThat(actual.toJobConfiguration().getTimeZone(), is("Asia/Shanghai"));
+    }
+    
+    @Test
     void assertToJobConfiguration() {
         JobConfigurationPOJO pojo = new JobConfigurationPOJO();
         pojo.setJobName("test_job");

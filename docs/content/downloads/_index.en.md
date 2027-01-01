@@ -54,7 +54,7 @@ pgp -ka KEYS
 To verify the binaries/sources you can download the relevant asc files for it from main distribution directory and follow the below guide.
 
 ```shell
-gpg --verify apache-shardingsphere-********.asc apache-shardingsphere-elasticjob-*********
+gpg --verify apache-shardingsphere-elasticjob-********.asc apache-shardingsphere-elasticjob-*********
 ```
 
 or

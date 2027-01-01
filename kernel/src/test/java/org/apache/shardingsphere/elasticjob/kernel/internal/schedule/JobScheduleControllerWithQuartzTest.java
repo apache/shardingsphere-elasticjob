@@ -22,6 +22,8 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.quartz.CronTrigger;
 import org.quartz.Job;
 import org.quartz.JobBuilder;
@@ -37,8 +39,10 @@ import org.quartz.impl.StdSchedulerFactory;
 import org.quartz.simpl.SimpleThreadPool;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.Date;
 import java.util.Locale;
 import java.util.Properties;
 import java.util.TimeZone;
@@ -92,6 +96,36 @@ class JobScheduleControllerWithQuartzTest {
     void tearDown() throws SchedulerException {
         executionRelease.countDown();
         scheduler.shutdown();
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"UTC", "Asia/Shanghai", "America/New_York"})
+    void assertCronTriggerWithRegionId(final String timeZone) throws SchedulerException {
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).cron("0 0 2 * * ?").timeZone(timeZone).build());
+        CronTrigger actual = (CronTrigger) scheduler.getTrigger(TRIGGER_KEY);
+        assertThat(actual.getTimeZone().getID(), is(timeZone));
+    }
+    
+    @Test
+    void assertCronTriggerSkipsMissingLocalTime() throws SchedulerException {
+        CronTrigger trigger = createNewYorkTrigger("0 30 2 * * ?");
+        Date next = trigger.getFireTimeAfter(Date.from(Instant.parse("2027-03-13T07:30:00Z")));
+        assertThat(next.toInstant(), is(Instant.parse("2027-03-15T06:30:00Z")));
+    }
+    
+    @Test
+    void assertCronTriggerFiresOnceAtRepeatedLocalTime() throws SchedulerException {
+        CronTrigger trigger = createNewYorkTrigger("0 30 1 * * ?");
+        Date next = trigger.getFireTimeAfter(Date.from(Instant.parse("2027-11-06T05:30:00Z")));
+        assertThat(next.toInstant().atZone(ZoneId.of("America/New_York")).toLocalDateTime(), is(LocalDateTime.of(2027, 11, 7, 1, 30)));
+        assertThat(trigger.getFireTimeAfter(next).toInstant(), is(Instant.parse("2027-11-08T06:30:00Z")));
+    }
+    
+    private CronTrigger createNewYorkTrigger(final String cron) throws SchedulerException {
+        jobScheduleController.scheduleJob(JobConfiguration.newBuilder(JOB_NAME, 1).cron(cron).timeZone("America/New_York").build());
+        CronTrigger trigger = (CronTrigger) scheduler.getTrigger(TRIGGER_KEY);
+        // Keep the transition dates within the trigger's lifetime regardless of when the test runs.
+        return trigger.getTriggerBuilder().startAt(Date.from(Instant.parse("2027-01-01T00:00:00Z"))).build();
     }
     
     @Test

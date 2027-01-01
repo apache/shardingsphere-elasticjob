@@ -21,15 +21,16 @@ For example:
 
 Type: ODEVITY
 
-Sharding for hash with job name to determine IP asc or desc.
+The registry center returns job instances in descending order of instance ID.
+Before applying average allocation, `ODEVITY` reverses this order if the job name's hash code is even and keeps it if the hash code is odd.
+This helps spread the load more evenly across servers when several jobs run together.
 
-IP address asc if job name' hashcode is odd;
-IP address desc if job name' hashcode is even.
-Used to average assign to job server.
- 
-For example: 
-1. If there are 3 job servers with 2 sharding item, and the hash value of job name is odd, then each server is divided into: 1 = [0], 2 = [1], 3 = [];
-2. If there are 3 job servers with 2 sharding item, and the hash value of job name is even, then each server is divided into: 3 = [0], 2 = [1], 1 = [].
+For three servers with IP addresses `10.0.0.1`, `10.0.0.2` and `10.0.0.3`, the two sharding items are assigned as follows.
+
+| Job name hash code | Instance order | Item 0 | Item 1 |
+| --- | --- | --- | --- |
+| Even | Ascending | `10.0.0.1` | `10.0.0.2` |
+| Odd | Descending | `10.0.0.3` | `10.0.0.2` |
 
 ## Round Robin Strategy
 

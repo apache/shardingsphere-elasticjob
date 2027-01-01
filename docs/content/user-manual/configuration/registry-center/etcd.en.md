@@ -28,7 +28,7 @@ etcd is a distributed key-value store system. ElasticJob supports using etcd3 as
 | sessionTimeoutMilliseconds    | long      | 30000         | Session timeout in milliseconds, see below               |
 | username                      | String    |               | Authentication username                                  |
 | password                      | String    |               | Authentication password                                  |
-| ssl                           | boolean   | false         | Whether to use HTTPS                                     |
+| ssl                           | boolean   | false         | Whether to use TLS, see below                            |
 | authority                     | String    |               | Authority header for HTTP/2                              |
 
 ### Core Configuration Description
@@ -71,6 +71,14 @@ A digest without a password is ignored.
 Earlier 3.0.6 snapshots ignored a password containing a colon, except trailing colons, which were silently dropped and are now part of the password.
 `init()` fails if etcd does not accept the credentials which are sent now, which includes an etcd with authentication disabled.
 Remove trailing colons which do not belong to the password, for example `user:pw:` authenticated with `pw` before and sends `pw:` now.
+
+**ssl:**
+
+The registry center connects with TLS if `ssl` is `true` or an address of `serverLists` starts with `https://`, and then it does so for all addresses.
+The certificate of etcd is verified with the trust store of the JVM, and has to contain the host of the address, or `authority` if it is set.
+To trust a private CA, import it into a trust store and start the JVM with `-Djavax.net.ssl.trustStore` and `-Djavax.net.ssl.trustStorePassword`.
+Client certificates cannot be configured.
+Earlier 3.0.6 snapshots ignored `ssl` and always connected in clear text, so set `ssl` to `false` and use `http://` addresses for an etcd which does not serve TLS.
 
 **authority:**
 
@@ -152,7 +160,7 @@ public class EtcdRegistryCenterExample {
 elasticjob:
   reg-center:
     type: etcd
-    server-lists: http://host1:2379,http://host2:2379
+    server-lists: https://host1:2379,https://host2:2379
     namespace: elasticjob
     connection-timeout-milliseconds: 5000
     session-timeout-milliseconds: 30000
@@ -166,7 +174,7 @@ elasticjob:
 
 ```xml
 <elasticjob:etcd id="regCenter" 
-    server-lists="http://host1:2379,http://host2:2379" 
+    server-lists="https://host1:2379,https://host2:2379" 
     namespace="elasticjob"
     connection-timeout-milliseconds="5000"
     session-timeout-milliseconds="30000"

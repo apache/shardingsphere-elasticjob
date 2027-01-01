@@ -18,6 +18,8 @@ To open listener port using Spring Namespace, refer to [Spring namespace job inf
 
 ## Execute Dump
 
+The command and its output are always encoded in UTF-8. If the job name contains non-ASCII characters, run the command in a UTF-8 terminal.
+
 **Dump to stdout**
 
 ```bash

@@ -73,7 +73,8 @@ public final class EtcdConfiguration {
     private String password;
     
     /**
-     * Whether to use HTTPs.
+     * Whether to connect with TLS, which is also done if an address of the server list starts with {@code https://}.
+     * The certificate of the server is verified with the trust store of the JVM.
      */
     private boolean ssl;
     

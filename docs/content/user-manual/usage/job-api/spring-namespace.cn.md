@@ -209,7 +209,7 @@ public final class SpringMain {
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
-<elasticjob:job xmlns="http://www.springframework.org/schema/beans"
+<beans xmlns="http://www.springframework.org/schema/beans"
        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xmlns:elasticjob="http://shardingsphere.apache.org/schema/elasticjob"
        xsi:schemaLocation="http://www.springframework.org/schema/beans
