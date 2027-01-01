@@ -63,7 +63,7 @@ public final class ScriptJobExecutor implements TypedJobItemExecutor {
     
     /*
      * On Unix a process argument is encoded with the default charset of the JVM, or with its native encoding since JDK 18, which replaces the characters it does not have with "?", for example all but
-     * ASCII ones under the POSIX locale. Windows takes the argument as Unicode. The context is only escaped where one of these encodings lacks a character, because the escapes make the argument longer.
+     * ASCII ones under the POSIX locale. Windows takes the argument as Unicode. The context is escaped only where one of them lacks a character, as the escapes make the argument longer.
      */
     private String toContextArgument(final ShardingContext shardingContext) {
         String json = GsonFactory.getGson().toJson(shardingContext);
