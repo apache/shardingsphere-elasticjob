@@ -27,12 +27,14 @@ import org.apache.shardingsphere.elasticjob.kernel.tracing.yaml.YamlJobEventCall
 import org.apache.shardingsphere.elasticjob.kernel.tracing.yaml.YamlTracingConfiguration;
 import org.apache.shardingsphere.elasticjob.spi.yaml.YamlConfiguration;
 import org.junit.jupiter.api.Test;
+import org.yaml.snakeyaml.error.YAMLException;
 
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class YamlEngineTest {
@@ -54,6 +56,12 @@ class YamlEngineTest {
             + "  type: RDB\n"
             + "jobName: demoJob\n"
             + "shardingTotalCount: 3\n";
+    
+    private static final String JOB_WITH_LEGACY_EXECUTOR_HANDLER_TYPE_YAML = "cron: 0/2 * * * * ?\n"
+            + "jobExecutorServiceHandlerType: SINGLE_THREAD\n"
+            + "jobName: demoJob\n"
+            + "maxTimeDiffSeconds: -1\n"
+            + "shardingTotalCount: 1\n";
     
     @Test
     void assertMarshal() {
@@ -129,5 +137,41 @@ class YamlEngineTest {
         JobConfigurationPOJO reparsed = YamlEngine.unmarshal(actual, JobConfigurationPOJO.class);
         assertThat(reparsed.getJobExtraConfigurations().size(), is(1));
         assertThat(reparsed.getJobExtraConfigurations().iterator().next(), instanceOf(YamlTracingConfiguration.class));
+    }
+    
+    @Test
+    void assertUnmarshalLegacyJobExecutorServiceHandlerType() {
+        JobConfigurationPOJO actual = YamlEngine.unmarshal(JOB_WITH_LEGACY_EXECUTOR_HANDLER_TYPE_YAML, JobConfigurationPOJO.class);
+        assertThat(actual.getJobExecutorThreadPoolSizeProviderType(), is("SINGLE_THREAD"));
+        JobConfiguration jobConfig = actual.toJobConfiguration();
+        assertThat(jobConfig.getJobExecutorThreadPoolSizeProviderType(), is("SINGLE_THREAD"));
+    }
+    
+    @Test
+    void assertUnmarshalPrefersCurrentJobExecutorThreadPoolSizeProviderType() {
+        String legacyFirstYaml = JOB_WITH_LEGACY_EXECUTOR_HANDLER_TYPE_YAML + "jobExecutorThreadPoolSizeProviderType: CPU\n";
+        assertThat(YamlEngine.unmarshal(legacyFirstYaml, JobConfigurationPOJO.class).getJobExecutorThreadPoolSizeProviderType(), is("CPU"));
+        String currentFirstYaml = "cron: 0/2 * * * * ?\n"
+                + "jobExecutorThreadPoolSizeProviderType: CPU\n"
+                + "jobExecutorServiceHandlerType: SINGLE_THREAD\n"
+                + "jobName: demoJob\n"
+                + "shardingTotalCount: 1\n";
+        assertThat(YamlEngine.unmarshal(currentFirstYaml, JobConfigurationPOJO.class).getJobExecutorThreadPoolSizeProviderType(), is("CPU"));
+    }
+    
+    @Test
+    void assertMarshalJobExecutorThreadPoolSizeProviderTypeUsesCurrentProperty() {
+        JobConfigurationPOJO pojo = YamlEngine.unmarshal(JOB_WITH_LEGACY_EXECUTOR_HANDLER_TYPE_YAML, JobConfigurationPOJO.class);
+        String actual = YamlEngine.marshal(pojo);
+        assertTrue(actual.contains("jobExecutorThreadPoolSizeProviderType: SINGLE_THREAD"));
+        assertFalse(actual.contains("jobExecutorServiceHandlerType"));
+        JobConfigurationPOJO reparsed = YamlEngine.unmarshal(actual, JobConfigurationPOJO.class);
+        assertThat(reparsed.getJobExecutorThreadPoolSizeProviderType(), is("SINGLE_THREAD"));
+    }
+    
+    @Test
+    void assertUnmarshalRejectsUnknownProperties() {
+        assertThrows(YAMLException.class, () -> YamlEngine.unmarshal("jobName: demoJob\nunknownProperty: value\n", JobConfigurationPOJO.class));
+        assertThrows(YAMLException.class, () -> YamlEngine.unmarshal("foo: foo\njobExecutorServiceHandlerType: SINGLE_THREAD\n", FooYamlConfiguration.class));
     }
 }
