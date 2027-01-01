@@ -85,6 +85,7 @@ Micrometer listener 会导出以下指标：
 - `elasticjob.job.instances`：Gauge，标签 `job.name`。在线的作业实例数。
 - `elasticjob.job.paused`：Gauge，标签 `job.name`。本实例的作业服务器被禁用时为 1，否则为 0。
 - `elasticjob.job.instances` 和 `elasticjob.job.paused` 在作业每次触发后从注册中心读取并保存在 listener 中，抓取指标时不会读取注册中心。作业不触发时它们不会刷新，读取失败会被忽略。
+- 作业的调度器关闭后，该作业的 Gauge 会被移除；以相同名称重新创建的作业会重新注册它们。Counter 和 Timer 保留。
 
 RDB 追踪和 Micrometer 追踪可以同时运行。需要 Prometheus 输出时，在应用中添加 `micrometer-registry-prometheus` 和 `elasticjob-tracing-micrometer`。
 

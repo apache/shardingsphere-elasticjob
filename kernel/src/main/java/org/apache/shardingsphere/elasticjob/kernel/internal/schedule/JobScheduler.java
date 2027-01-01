@@ -875,6 +875,7 @@ public final class JobScheduler {
             // them again.
             setUpFacade.stopDependencyListeners();
             releaseDistributeOnceListeners();
+            jobFacade.closeTracing();
             setUpFacade.shutdownFinished();
         }
     }
@@ -936,6 +937,7 @@ public final class JobScheduler {
             boolean replaced = prepareExecutorShutdown(null);
             setUpFacade.tearDown(isCurrent());
             shutdownExecutor(replaced);
+            jobFacade.closeTracing();
             // What a failed start has written is dealt with by releaseRegistryCenterWhichIsNotUsed().
             if (!failedToStart && !isCurrent()) {
                 cleanUpLeftRegistryCenter(null, Collections.emptyList());
