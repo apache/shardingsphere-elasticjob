@@ -122,13 +122,20 @@ so that the [error handler](/en/user-manual/configuration/built-in-strategy/erro
 Requests of other methods do not follow redirects, because a followed redirect may turn them into a `GET` without the request data. A `3xx` status code which is not followed fails the job too, configure the final URI in this case.
 
 ```java
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
+import org.apache.shardingsphere.elasticjob.http.props.HttpJobProperties;
+import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 
 public class HttpJobMain {
-    
-    public static void main(String[] args) {
-        
+
+    public static void main(final String[] args) {
+        CoordinatorRegistryCenter regCenter = new ZookeeperRegistryCenter(new ZookeeperConfiguration("localhost:2181", "elastic-job-demo"));
+        regCenter.init();
         new ScheduleJobBootstrap(regCenter, "HTTP", JobConfiguration.newBuilder("javaHttpJob", 1)
-                .setProperty(HttpJobProperties.URI_KEY, "http://xxx.com/execute")
+                .setProperty(HttpJobProperties.URI_KEY, "http://localhost:8080/execute")
                 .setProperty(HttpJobProperties.METHOD_KEY, "POST")
                 .setProperty(HttpJobProperties.DATA_KEY, "source=ejob")
                 .cron("0/5 * * * * ?").shardingItemParameters("0=Beijing").build()).schedule();
