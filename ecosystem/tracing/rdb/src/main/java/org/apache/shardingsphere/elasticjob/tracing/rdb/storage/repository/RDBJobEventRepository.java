@@ -82,6 +82,8 @@ public final class RDBJobEventRepository {
     
     private final TracingStorageDatabaseType tracingStorageDatabaseType;
     
+    private final boolean textLengthInBytes;
+    
     private final RDBStorageSQLMapper sqlMapper;
     
     private final Object[] jobExecutionEventLocks = Stream.generate(Object::new).limit(JOB_EXECUTION_EVENT_LOCK_COUNT).toArray();
@@ -90,7 +92,10 @@ public final class RDBJobEventRepository {
     
     private RDBJobEventRepository(final DataSource dataSource) throws SQLException {
         this.dataSource = dataSource;
-        tracingStorageDatabaseType = getTracingStorageDatabaseType(dataSource);
+        try (Connection connection = dataSource.getConnection()) {
+            tracingStorageDatabaseType = getTracingStorageDatabaseType(connection);
+            textLengthInBytes = tracingStorageDatabaseType.isTextLengthInBytes(connection);
+        }
         sqlMapper = new RDBStorageSQLMapper(SQLPropertiesFactory.getProperties(tracingStorageDatabaseType));
         initTablesAndIndexes();
     }
@@ -123,20 +128,18 @@ public final class RDBJobEventRepository {
         }
     }
     
-    private TracingStorageDatabaseType getTracingStorageDatabaseType(final DataSource dataSource) throws SQLException {
-        try (Connection connection = dataSource.getConnection()) {
-            String databaseProductName = connection.getMetaData().getDatabaseProductName();
-            Collection<TracingStorageDatabaseType> databaseTypes = ShardingSphereServiceLoader.getServiceInstances(TracingStorageDatabaseType.class);
-            // A type registered for the exact product name takes precedence over a type matching a family of product names.
-            for (TracingStorageDatabaseType each : databaseTypes) {
-                if (each.getDatabaseProductName().equals(databaseProductName)) {
-                    return each;
-                }
+    private TracingStorageDatabaseType getTracingStorageDatabaseType(final Connection connection) throws SQLException {
+        String databaseProductName = connection.getMetaData().getDatabaseProductName();
+        Collection<TracingStorageDatabaseType> databaseTypes = ShardingSphereServiceLoader.getServiceInstances(TracingStorageDatabaseType.class);
+        // A type registered for the exact product name takes precedence over a type matching a family of product names.
+        for (TracingStorageDatabaseType each : databaseTypes) {
+            if (each.getDatabaseProductName().equals(databaseProductName)) {
+                return each;
             }
-            for (TracingStorageDatabaseType each : databaseTypes) {
-                if (each.matches(databaseProductName)) {
-                    return each;
-                }
+        }
+        for (TracingStorageDatabaseType each : databaseTypes) {
+            if (each.matches(databaseProductName)) {
+                return each;
             }
         }
         return new DefaultTracingStorageDatabaseType();
@@ -578,7 +581,7 @@ public final class RDBJobEventRepository {
         if (Strings.isNullOrEmpty(str)) {
             return str;
         }
-        if (tracingStorageDatabaseType.isTextLengthInBytes()) {
+        if (textLengthInBytes) {
             return truncateByUtf8Bytes(str, 4000);
         }
         return str.length() > 4000 ? str.substring(0, 4000) : str;

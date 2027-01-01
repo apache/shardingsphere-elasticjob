@@ -56,6 +56,7 @@
 
 ### Bug Fixes
 
+1. Tracing: Fixes the issue that multibyte failure causes and status messages exceeding 4000 bytes cannot be stored on PostgreSQL with `SQL_ASCII` server encoding - [#2990](https://github.com/apache/shardingsphere-elasticjob/issues/2990)
 1. Doc: Fixes the HTTP job property name from `http.url` to `http.uri` in the English and Chinese guides - [#2948](https://github.com/apache/shardingsphere-elasticjob/pull/2948)
 1. Doc: Fixes the favicon, broken badges and dead links on the documentation website - [#2927](https://github.com/apache/shardingsphere-elasticjob/pull/2927)
 1. Doc: Fixes the Spring Boot Starter YAML example for multiple error handlers by placing `jobErrorHandlerType` and `props` under the job name - [#2949](https://github.com/apache/shardingsphere-elasticjob/pull/2949)
