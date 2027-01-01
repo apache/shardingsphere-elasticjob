@@ -140,6 +140,34 @@ class EtcdRegistryCenterIntegrationTest {
     }
     
     @Test
+    void assertSessionSurvivesSilentMember() throws Exception {
+        int port = etcdContainer.getMappedPort(CLIENT_PORT);
+        try (EtcdTcpProxy first = new EtcdTcpProxy(port); EtcdTcpProxy second = new EtcdTcpProxy(port)) {
+            // Force the lease stream through the first endpoint. Both paths reach the same key space.
+            second.dropConnections();
+            EtcdRegistryCenter registryCenter = newRegistryCenter(first.getServerLists() + "," + second.getServerLists(), 10000L);
+            EtcdRegistryCenter observer = newRegistryCenter(30000L);
+            RecordingListener listener = new RecordingListener();
+            registryCenter.addConnectionStateChangedEventListener("/silent", listener);
+            String key = "/silent/instance";
+            registryCenter.persistEphemeral(key, "value");
+            final long leaseId = leaseIdOf(observer, key);
+            // Observe a renewal on the first connection before making the second one available.
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> remainingSeconds(observer.getClient(), leaseId) <= 8L);
+            Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> remainingSeconds(observer.getClient(), leaseId) > 8L);
+            second.allowConnections();
+            first.stallConnections();
+            // The original key must outlive its TTL without a new session or a re-registration.
+            Awaitility.await().during(12L, TimeUnit.SECONDS).atMost(20L, TimeUnit.SECONDS).pollInterval(500L, TimeUnit.MILLISECONDS)
+                    .until(() -> "value".equals(observer.getDirectly(key)));
+            assertThat(leaseIdOf(observer, key), is(leaseId));
+            assertThat(listener.getStates().isEmpty(), is(true));
+            registryCenter.persist("/silent/config", "updated");
+            assertThat(registryCenter.getDirectly("/silent/config"), is("updated"));
+        }
+    }
+    
+    @Test
     void assertEphemeralNodesDisappearAfterSessionTimeoutIfRegistryCenterIsNotClosed() {
         EtcdRegistryCenter registryCenter = newRegistryCenter(SESSION_TIMEOUT_MILLISECONDS);
         EtcdRegistryCenter observer = newRegistryCenter(60000L);
