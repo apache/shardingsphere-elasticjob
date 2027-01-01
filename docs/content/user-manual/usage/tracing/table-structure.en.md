@@ -54,12 +54,13 @@ Through the `task_id`, user can query the life cycle and running track of the jo
 
 ## Format of Task Name and Sharding Items
 
-The format of `task_id` is `{job name}@-@{sharding items}@-@{execution type}@-@{IP}@-@{process ID}`, where the sharding items are all the sharding items executed by the job instance in this run, and the execution type is the same as the `execution_type` column of `JOB_STATUS_TRACE_LOG`.
+The format of `task_id` is `{job name}@-@{sharding items}@-@{execution type}@-@{job instance ID}`, where the sharding items are all the sharding items executed by the job instance in this run, and the execution type is the same as the `execution_type` column of `JOB_STATUS_TRACE_LOG`.
+The job instance ID is `{IP}@-@{process ID}-{random suffix}`, where the random suffix is 8 hexadecimal digits generated once for each JVM.
 When a job instance executes the same sharding items many times, the `task_id` stays the same, and the executions can be told apart by the `creation_time` of `JOB_STATUS_TRACE_LOG`.
 The `sharding_item` column of `JOB_STATUS_TRACE_LOG` uses the same format for sharding items.
 
 Sharding items are sorted and deduplicated, then every 3 or more consecutive sharding items are written as a range `first-last`, and the segments are separated by commas.
-For example, sharding items `0, 1, 2, 3, 5, 7, 8, 9` are written as `0-3,5,7-9`, and the `task_id` looks like `myJob@-@0-3,5,7-9@-@READY@-@192.168.0.1@-@12345`; sharding items `0, 1` are still written as `0,1`.
+For example, sharding items `0, 1, 2, 3, 5, 7, 8, 9` are written as `0-3,5,7-9`, and the `task_id` looks like `myJob@-@0-3,5,7-9@-@READY@-@192.168.0.1@-@12345-53e6b20e`; sharding items `0, 1` are still written as `0,1`.
 The built-in sharding strategies assign each job instance a consecutive range of sharding items plus at most one remaining sharding item, so the length of `task_id` and `sharding_item` hardly grows with the sharding total count.
 Records written by earlier versions list every sharding item, for example `0,1,2` in `task_id` and `[0, 1, 2]` in `sharding_item`.
 
