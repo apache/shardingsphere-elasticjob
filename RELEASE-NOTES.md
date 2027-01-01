@@ -133,6 +133,7 @@
 1. Kernel: Fixes the issue that a job instance which is elected leader while it waits for the sharding skips the sharding and runs without sharding items, so a one-off job is not executed at all and a scheduled job loses one round - [#2792](https://github.com/apache/shardingsphere-elasticjob/issues/2792)
 1. Lifecycle: Fixes the issue that the concurrent first use of `RegistryCenterFactory` fails - [#2870](https://github.com/apache/shardingsphere-elasticjob/pull/2870)
 1. Kernel: Fixes the issue that the leader node can remain after a job is shut down, so that no other instance becomes leader - [#2896](https://github.com/apache/shardingsphere-elasticjob/pull/2896)
+1. Executor: Fixes the issue that the SCRIPT job passes non-ASCII sharding parameters as `?` under a POSIX locale - [#2987](https://github.com/apache/shardingsphere-elasticjob/pull/2987)
 1. Kernel: Fixes the issue that a job which is shut down leaves the thread group of its Quartz scheduler behind on JDK 8 to 18, so that jobs which are created and shut down repeatedly leak memory - [#2822](https://github.com/apache/shardingsphere-elasticjob/issues/2822)
 1. Kernel: Fixes the issue that the executions of failover items are recorded as normal executions in the task ID and the tracing - [#2584](https://github.com/apache/shardingsphere-elasticjob/pull/2584)
 1. Kernel: Fixes the issue that a job whose sharding item leaves its thread interrupted keeps its `running` node and is never executed again - [#2590](https://github.com/apache/shardingsphere-elasticjob/pull/2590)
