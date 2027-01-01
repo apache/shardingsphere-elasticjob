@@ -32,6 +32,17 @@ echo "dump@jobName" | nc <job server IP address> 9888
 echo "dump@jobName" | nc <job server IP address> 9888 > job_debug.txt
 ```
 
+## Connection Limits
+
+The listener has no authentication, so open the port only to hosts which you trust. It limits what a connection may use:
+
+* a command must be complete within 5 seconds and have at most 1024 characters;
+* at most 16 connections are served at a time;
+* the response must be received within 30 seconds.
+
+A connection which exceeds a limit is closed without a response.
+The `dump` method of the operation API fails if it cannot connect within 10 seconds or receives nothing for 60 seconds.
+
 ## Dump Content
 
 Each line of the dump is a node of the job in the registry center, in the format of `path | value`. The value is read from the registry center directly.

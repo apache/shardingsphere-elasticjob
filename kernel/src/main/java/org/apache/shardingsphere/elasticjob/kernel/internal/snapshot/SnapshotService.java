@@ -27,12 +27,25 @@ import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
+import java.io.Reader;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Snapshot service.
@@ -46,11 +59,25 @@ public final class SnapshotService {
     
     private static final int ACCEPT_FAILURES_PER_LOG = 60;
     
+    private static final int MAX_CONNECTIONS = 16;
+    
+    private static final int MAX_COMMAND_LENGTH = 1024;
+    
+    private static final int CONNECT_TIMEOUT_MILLIS = 10_000;
+    
+    private static final int RESPONSE_TIMEOUT_MILLIS = 60_000;
+    
     private final int port;
     
     private final CoordinatorRegistryCenter regCenter;
     
     private volatile ServerSocket serverSocket;
+    
+    private final Set<Socket> connections = ConcurrentHashMap.newKeySet();
+    
+    private long commandTimeoutMillis = 5_000L;
+    
+    private long writeTimeoutMillis = 30_000L;
     
     public SnapshotService(final CoordinatorRegistryCenter regCenter, final int port) {
         Preconditions.checkArgument(port >= 0 && port <= 0xFFFF, "Port value out of range: " + port);
@@ -74,11 +101,31 @@ public final class SnapshotService {
         serverSocket = openedSocket;
         int localPort = openedSocket.getLocalPort();
         String threadName = String.format(Locale.ROOT, "elasticjob-snapshot-service-%d", localPort);
-        new Thread(() -> serve(openedSocket), threadName).start();
+        newDaemonThreadFactory(threadName).newThread(() -> serve(openedSocket, threadName)).start();
         return localPort;
     }
     
-    private void serve(final ServerSocket openedSocket) {
+    private ThreadFactory newDaemonThreadFactory(final String threadName) {
+        return runnable -> {
+            Thread result = new Thread(runnable, threadName);
+            result.setDaemon(true);
+            return result;
+        };
+    }
+    
+    private void serve(final ServerSocket openedSocket, final String threadName) {
+        ThreadPoolExecutor connectionExecutor = new ThreadPoolExecutor(0, MAX_CONNECTIONS, 60L, TimeUnit.SECONDS, new SynchronousQueue<>(), newDaemonThreadFactory(threadName + "-connection"));
+        ScheduledThreadPoolExecutor timeoutExecutor = new ScheduledThreadPoolExecutor(1, newDaemonThreadFactory(threadName + "-timeout"));
+        timeoutExecutor.setRemoveOnCancelPolicy(true);
+        try {
+            acceptConnections(openedSocket, connectionExecutor, timeoutExecutor);
+        } finally {
+            connectionExecutor.shutdown();
+            timeoutExecutor.shutdown();
+        }
+    }
+    
+    private void acceptConnections(final ServerSocket openedSocket, final ThreadPoolExecutor connectionExecutor, final ScheduledExecutorService timeoutExecutor) {
         int acceptFailures = 0;
         while (!openedSocket.isClosed()) {
             Socket socket;
@@ -98,13 +145,41 @@ public final class SnapshotService {
                 pauseAfterAcceptFailure(acceptFailures);
                 continue;
             }
+            connections.add(socket);
+            // The service may have been closed before the connection was added, so close() may not have seen it.
+            if (openedSocket.isClosed()) {
+                closeConnection(socket);
+                return;
+            }
             try {
-                process(socket);
-                // CHECKSTYLE:OFF
-            } catch (final IOException | RuntimeException ex) {
-                // CHECKSTYLE:ON
+                connectionExecutor.execute(() -> serveConnection(openedSocket, socket, timeoutExecutor));
+            } catch (final RejectedExecutionException ignored) {
+                log.warn("ElasticJob: Snapshot service is serving {} connections already, close the new one", MAX_CONNECTIONS);
+                closeConnection(socket);
+            }
+        }
+    }
+    
+    private void serveConnection(final ServerSocket openedSocket, final Socket socket, final ScheduledExecutorService timeoutExecutor) {
+        try {
+            process(socket, timeoutExecutor);
+            // CHECKSTYLE:OFF
+        } catch (final IOException | RuntimeException ex) {
+            // CHECKSTYLE:ON
+            if (!openedSocket.isClosed()) {
                 log.error("ElasticJob: Snapshot service process request failure, error is: ", ex);
             }
+        } finally {
+            closeConnection(socket);
+        }
+    }
+    
+    private void closeConnection(final Socket socket) {
+        connections.remove(socket);
+        try {
+            socket.close();
+        } catch (final IOException ex) {
+            log.warn("ElasticJob: Snapshot service close connection failure, error is: ", ex);
         }
     }
     
@@ -116,20 +191,42 @@ public final class SnapshotService {
         }
     }
     
-    private void process(final Socket socket) throws IOException {
+    private void process(final Socket socket, final ScheduledExecutorService timeoutExecutor) throws IOException {
         try (
                 BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()));
                 BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream()));
                 Socket ignored = socket) {
-            String cmdLine = reader.readLine();
+            Future<?> commandTimeout = closeAfter(socket, commandTimeoutMillis, timeoutExecutor);
+            String cmdLine = readCommand(reader);
+            commandTimeout.cancel(false);
             if (null != cmdLine && cmdLine.startsWith(DUMP_COMMAND) && cmdLine.split("@").length == 2) {
                 String jobName = cmdLine.split("@")[1];
                 if (isValidJobName(jobName)) {
                     String result = dumpJobDirectly(jobName);
+                    Future<?> writeTimeout = closeAfter(socket, writeTimeoutMillis, timeoutExecutor);
                     outputMessage(writer, result);
+                    writeTimeout.cancel(false);
                 }
             }
         }
+    }
+    
+    private Future<?> closeAfter(final Socket socket, final long delayMillis, final ScheduledExecutorService timeoutExecutor) {
+        return timeoutExecutor.schedule(() -> closeConnection(socket), delayMillis, TimeUnit.MILLISECONDS);
+    }
+    
+    private String readCommand(final Reader reader) throws IOException {
+        StringBuilder result = new StringBuilder();
+        int each = reader.read();
+        while (-1 != each && '\n' != each && '\r' != each) {
+            if (MAX_COMMAND_LENGTH == result.length()) {
+                log.warn("ElasticJob: Snapshot service reject a command longer than {} characters", MAX_COMMAND_LENGTH);
+                return null;
+            }
+            result.append((char) each);
+            each = reader.read();
+        }
+        return result.toString();
     }
     
     private boolean isValidJobName(final String jobName) {
@@ -176,7 +273,7 @@ public final class SnapshotService {
      */
     public static String dumpJob(final String instanceIp, final int dumpPort, final String jobName) throws IOException {
         try (
-                Socket socket = new Socket(instanceIp, dumpPort);
+                Socket socket = connect(instanceIp, dumpPort);
                 BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()));
                 BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream()))) {
             writer.write(DUMP_COMMAND + jobName);
@@ -189,6 +286,18 @@ public final class SnapshotService {
             }
             return sb.toString();
         }
+    }
+    
+    private static Socket connect(final String instanceIp, final int dumpPort) throws IOException {
+        Socket result = new Socket();
+        try {
+            result.connect(new InetSocketAddress(InetAddress.getByName(instanceIp), dumpPort), CONNECT_TIMEOUT_MILLIS);
+            result.setSoTimeout(RESPONSE_TIMEOUT_MILLIS);
+        } catch (final IOException ex) {
+            result.close();
+            throw ex;
+        }
+        return result;
     }
     
     private void outputMessage(final BufferedWriter outputWriter, final String msg) throws IOException {
@@ -207,5 +316,6 @@ public final class SnapshotService {
                 log.error("ElasticJob: Snapshot service close failure, error is: ", ex);
             }
         }
+        connections.forEach(this::closeConnection);
     }
 }
