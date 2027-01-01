@@ -18,12 +18,15 @@
 package org.apache.shardingsphere.elasticjob.restful.pipeline;
 
 import io.netty.channel.Channel;
+import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelHandlerContext;
-import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelInitializer;
+import io.netty.channel.ChannelOutboundBuffer;
 import io.netty.channel.ChannelPipeline;
+import io.netty.channel.ChannelPromise;
 import io.netty.handler.codec.http.HttpObjectAggregator;
 import io.netty.handler.codec.http.HttpRequest;
+import io.netty.handler.codec.http.HttpResponse;
 import io.netty.handler.codec.http.HttpServerCodec;
 import io.netty.handler.codec.http.HttpServerKeepAliveHandler;
 import io.netty.handler.codec.http.HttpUtil;
@@ -82,8 +85,8 @@ public final class RestfulServiceChannelInitializer extends ChannelInitializer<C
     /**
      * Close a connection at the second idle event in a row, so after twice the given time.
      *
-     * <p>Netty holds back an idle event while a response is still being sent, but never the first one.
-     * The first one can also come before a request is read which has been waiting for a busy event loop.</p>
+     * <p>The first idle event can come before a request is read which has been waiting for a busy event loop.
+     * A connection with a response which has not been sent completely is kept, as a slow client may not take any of it between two idle events.</p>
      */
     static final class IdleConnectionCloser extends IdleStateHandler {
         
@@ -93,16 +96,21 @@ public final class RestfulServiceChannelInitializer extends ChannelInitializer<C
         
         @Override
         protected void channelIdle(final ChannelHandlerContext ctx, final IdleStateEvent evt) {
-            if (!evt.isFirst()) {
+            if (!evt.isFirst() && !hasPendingResponse(ctx.channel())) {
                 ctx.close();
             }
+        }
+        
+        private boolean hasPendingResponse(final Channel channel) {
+            ChannelOutboundBuffer outboundBuffer = channel.unsafe().outboundBuffer();
+            return null != outboundBuffer && outboundBuffer.totalPendingWriteBytes() > 0L;
         }
     }
     
     /**
-     * Discard everything which is received after a request whose connection will be closed.
+     * Discard everything which is received after the last request of a connection, which the request or its response asks to close.
      */
-    private static final class RequestAfterCloseDiscarder extends ChannelInboundHandlerAdapter {
+    private static final class RequestAfterCloseDiscarder extends ChannelDuplexHandler {
         
         private boolean closeRequested;
         
@@ -121,6 +129,14 @@ public final class RestfulServiceChannelInitializer extends ChannelInitializer<C
                 lastRequestReceived = true;
             }
             ctx.fireChannelRead(msg);
+        }
+        
+        @Override
+        public void write(final ChannelHandlerContext ctx, final Object msg, final ChannelPromise promise) {
+            if (msg instanceof HttpResponse && !HttpUtil.isKeepAlive((HttpResponse) msg)) {
+                lastRequestReceived = true;
+            }
+            ctx.write(msg, promise);
         }
     }
 }

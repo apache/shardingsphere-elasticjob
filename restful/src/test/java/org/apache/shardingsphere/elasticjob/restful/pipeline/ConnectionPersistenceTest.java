@@ -20,6 +20,9 @@ package org.apache.shardingsphere.elasticjob.restful.pipeline;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.http.HttpHeaderNames;
+import io.netty.handler.codec.http.HttpHeaderValues;
+import io.netty.handler.codec.http.HttpResponseStatus;
 import org.apache.shardingsphere.elasticjob.restful.NettyRestfulServiceConfiguration;
 import org.apache.shardingsphere.elasticjob.restful.controller.IndexController;
 import org.apache.shardingsphere.elasticjob.restful.pipeline.RestfulServiceChannelInitializer.IdleConnectionCloser;
@@ -52,6 +55,11 @@ class ConnectionPersistenceTest {
         config.addControllerInstances(new IndexController());
         config.addFilterInstances((httpRequest, httpResponse, filterChain) -> {
             requestCount.incrementAndGet();
+            if (httpRequest.headers().contains("Close-By-Filter")) {
+                httpResponse.headers().set(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE);
+                httpResponse.setStatus(HttpResponseStatus.OK);
+                return;
+            }
             filterChain.next(httpRequest);
         });
         channel = new EmbeddedChannel(new RestfulServiceChannelInitializer(config));
@@ -101,6 +109,15 @@ class ConnectionPersistenceTest {
     }
     
     @Test
+    void assertDiscardRequestAfterFilterRespondsWithConnectionClose() {
+        String response = request("GET / HTTP/1.1\r\nHost: localhost\r\nClose-By-Filter: true\r\n\r\nGET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assertThat(response, containsString(" 200 "));
+        assertThat(response, containsString("connection: close"));
+        assertThat(requestCount.get(), is(1));
+        assertThat(channel.isOpen(), is(false));
+    }
+    
+    @Test
     void assertServePipelinedRequestsOnPersistentConnection() {
         request("GET / HTTP/1.1\r\nHost: localhost\r\n\r\nGET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
         assertThat(requestCount.get(), is(2));
@@ -122,6 +139,21 @@ class ConnectionPersistenceTest {
         assertThat(idleChannel.isOpen(), is(true));
         waitForIdleEvent(idleChannel);
         assertThat(idleChannel.isOpen(), is(false));
+    }
+    
+    @Test
+    void assertKeepIdleConnectionWithPendingResponse() throws InterruptedException {
+        EmbeddedChannel idleChannel = new EmbeddedChannel(new IdleConnectionCloser(100L));
+        idleChannel.write(Unpooled.copiedBuffer("response", StandardCharsets.US_ASCII));
+        for (int i = 0; i < 4; i++) {
+            waitForIdleEvent(idleChannel);
+            assertThat(idleChannel.isOpen(), is(true));
+        }
+        idleChannel.flush();
+        waitForIdleEvent(idleChannel);
+        waitForIdleEvent(idleChannel);
+        assertThat(idleChannel.isOpen(), is(false));
+        idleChannel.finishAndReleaseAll();
     }
     
     private void waitForIdleEvent(final EmbeddedChannel idleChannel) throws InterruptedException {
