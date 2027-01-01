@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.infra.util.WaitTimeoutNotifier;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.YamlEngine;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
@@ -33,6 +34,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.mockito.MockedStatic;
 
 import java.util.Arrays;
 import java.util.List;
@@ -42,9 +44,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
@@ -479,6 +485,108 @@ class ShardingServiceLeaderChangeTest {
         assertFalse(worker.isAlive());
         assertTrue(finished.get());
         assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(1)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertDoNotKeepPreviousShardingResultAtNextFixedRateFire() {
+        useFixedRateMillis(100L);
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        }
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.DEFERRED), "1000");
+        regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        // A fixed rate fire 100 ms later is the next fire, not the fire of the deferred record.
+        shardingService.shardingIfNecessary(1100L);
+        assertFalse(shardingService.isNeedSharding());
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.DEFERRED)));
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(1)));
+        assertThat(shardingService.getShardingItems(LEADER_JOB_INSTANCE.getJobInstanceId()), is(Arrays.asList(0, 2)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertKeepPreviousShardingResultForManualFireWithDifferentInstanceClocks() {
+        useMaxWaitMillis(5000L);
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        }
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.DEFERRED), "1000");
+        regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        // The leader fires 600 ms later for the same manual trigger, as each instance uses its own clock.
+        shardingService.shardingIfNecessary(1600L);
+        assertTrue(shardingService.isNeedSharding());
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 1, 2)));
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is("1000"));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertReshardWhenDeferredRecordHasLaterFireTimeThanLeader() {
+        useMaxWaitMillis(5000L);
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        }
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.DEFERRED), "1600");
+        regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        // A record from a clock which is ahead of the leader is not from the fire of this leader, so the fixed strategy is applied.
+        shardingService.shardingIfNecessary(1000L);
+        assertFalse(shardingService.isNeedSharding());
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.DEFERRED)));
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(1)));
+        assertThat(shardingService.getShardingItems(LEADER_JOB_INSTANCE.getJobInstanceId()), is(Arrays.asList(0, 2)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertRemoveCommittedRecordWhenLeaderThrowsAfterCommit() {
+        useMaxWaitMillis(1000L);
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        }
+        regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        // A non-numeric fencing token makes increaseFencingToken throw after the leader has committed the new result.
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.FENCING_TOKEN), "not-a-number");
+        long fireTime = 1000L;
+        assertThrows(NumberFormatException.class, () -> shardingService.shardingIfNecessary(fireTime));
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.DEFERRED)));
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.FAILED)));
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.PROCESSING)));
+        assertTrue(shardingService.isNeedSharding());
+        // The instance which waits for the failed leader gives up within its bounded wait and notifies the error handler.
+        regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LEADER_JOB_INSTANCE.getJobInstanceId());
+        long start = System.nanoTime();
+        try (MockedStatic<WaitTimeoutNotifier> notifier = mockStatic(WaitTimeoutNotifier.class)) {
+            shardingService.shardingIfNecessary(fireTime);
+            notifier.verify(() -> WaitTimeoutNotifier.notifyTimeout(eq(JOB_NAME), any(JobConfiguration.class), eq("sharding to complete")));
+        }
+        long actual = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        assertTrue(actual < 3000L, () -> "Waited " + actual + " ms");
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertStopWaitingWhenCommittedResultIsNotWritten() {
+        useMaxWaitMillis(300L);
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        long fireTime = 1000L;
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.NECESSARY), "");
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.DEFERRED), "committed:" + fireTime);
+        long start = System.nanoTime();
+        try (MockedStatic<WaitTimeoutNotifier> notifier = mockStatic(WaitTimeoutNotifier.class)) {
+            shardingService.shardingIfNecessary(fireTime);
+            notifier.verify(() -> WaitTimeoutNotifier.notifyTimeout(eq(JOB_NAME), any(JobConfiguration.class), eq("sharding to complete")));
+        }
+        long actual = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        assertTrue(actual < 3000L, () -> "Waited " + actual + " ms");
+    }
+    
+    private void useFixedRateMillis(final long fixedRateMillis) {
+        new ConfigurationService(regCenter, JOB_NAME).setUpJobConfiguration("TestJob", JobConfiguration.newBuilder(JOB_NAME, 3).fixedRateMillis(fixedRateMillis).overwrite(true).build());
     }
     
     private void useMaxWaitMillis(final long maxWaitMillis) {

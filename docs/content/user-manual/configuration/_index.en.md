@@ -236,8 +236,8 @@ A change of `shardingTotalCount` or `label` still triggers resharding.
 **maxWaitMillis:**
 
 The maximum time in milliseconds that the sharding and leader election wait loops block while waiting for the registry center state to change. The limit applies to each wait separately. When it elapses, or the waiting thread is interrupted, the wait stops, the situation is reported to the job error handler, and the job continues. Defaults to `60000`.
-After a wait for another instance to complete sharding stops, the job instance goes on with the previous sharding result. If the sharding strategy had failed, it records the fire so that the leader keeps the previous sharding result for that fire and tries the strategy again at its next fire. If the sharding was healthy and only slow, the leader still writes the new sharding result and assigns the sharding items again.
 ElasticJob 3.0.5 and earlier cannot read a job configuration which sets another value. Upgrade all the instances of a job, and any other client that reads its configuration from the registry center, before setting it.
+After a wait for another instance to complete sharding stops, the job instance goes on with the previous sharding result. If the sharding strategy had failed, it records the fire so that the leader keeps the previous sharding result for that fire and tries the strategy again at its next fire. If the sharding was healthy and only slow, the leader still writes the new sharding result and assigns the sharding items again.
 
 **shutdownAfterLastFire:**
 

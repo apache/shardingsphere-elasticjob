@@ -77,8 +77,12 @@ public final class ShardingService {
     
     private static final String COMMITTED_SHARDING_RESULT_PREFIX = "committed:";
     
-    // Manual triggers and one-off jobs give each job instance its own fire time, a few milliseconds apart, while the next fire of a schedule is at least one second later.
-    private static final long SAME_SHARDING_FIRE_TIME_TOLERANCE_MILLISECONDS = 500L;
+    // A CRON expression fires at least one second apart, so fires within this window are the same fire.
+    private static final long SAME_SCHEDULED_FIRE_TIME_TOLERANCE_MILLISECONDS = 500L;
+    
+    // Manual triggers and one-off jobs give each job instance its own fire time, so clocks of the job instances can differ.
+    // The window stays below the one-second retry wait, so the next fire of a job is not taken for the same fire.
+    private static final long SAME_MANUAL_FIRE_TIME_TOLERANCE_MILLISECONDS = 900L;
     
     private final String jobName;
     
@@ -101,6 +105,10 @@ public final class ShardingService {
     // The label of the job which this sharding service has logged as not owned by any job instance, so that it logs it once for each label instead of at every trigger.
     // It only decides whether to log, the sharding info is cleared whenever no job instance has the label.
     private volatile String noEligibleJobInstanceLabel;
+    
+    // The tolerance of the fire times of this job, read when a fire time is compared, so that a call without any record does not read the configuration again.
+    // A negative value means that it is not read for this call yet.
+    private volatile long sameFireTimeToleranceMilliseconds = -1L;
     
     public ShardingService(final CoordinatorRegistryCenter regCenter, final String jobName) {
         this.jobName = jobName;
@@ -256,6 +264,7 @@ public final class ShardingService {
      * @param scheduledFireTime scheduled fire time in milliseconds
      */
     public void shardingIfNecessary(final long scheduledFireTime) {
+        sameFireTimeToleranceMilliseconds = -1L;
         List<JobInstance> availableJobInstances;
         while (true) {
             availableJobInstances = instanceService.getAvailableJobInstances();
@@ -360,6 +369,28 @@ public final class ShardingService {
         }
     }
     
+    private long getSameFireTimeToleranceMilliseconds() {
+        long result = sameFireTimeToleranceMilliseconds;
+        if (result >= 0L) {
+            return result;
+        }
+        result = resolveSameFireTimeToleranceMilliseconds();
+        sameFireTimeToleranceMilliseconds = result;
+        return result;
+    }
+    
+    private long resolveSameFireTimeToleranceMilliseconds() {
+        JobConfiguration jobConfig = loadJobConfigurationIfExisted();
+        if (null == jobConfig) {
+            return SAME_SCHEDULED_FIRE_TIME_TOLERANCE_MILLISECONDS;
+        }
+        long fixedRateMillis = jobConfig.getFixedRateMillis();
+        if (fixedRateMillis > 0L) {
+            return Math.min(SAME_SCHEDULED_FIRE_TIME_TOLERANCE_MILLISECONDS, fixedRateMillis / 2L);
+        }
+        return Strings.isNullOrEmpty(jobConfig.getCron()) ? SAME_MANUAL_FIRE_TIME_TOLERANCE_MILLISECONDS : SAME_SCHEDULED_FIRE_TIME_TOLERANCE_MILLISECONDS;
+    }
+    
     private boolean isRecordedBefore(final String recordedFireTime, final long scheduledFireTime) {
         Long fireTime = parseRecordedFireTime(recordedFireTime);
         return null == fireTime || isFireTimeBefore(fireTime, scheduledFireTime);
@@ -370,12 +401,13 @@ public final class ShardingService {
         return null != fireTime && isSameFireTime(fireTime, scheduledFireTime);
     }
     
+    // A record from a later clock is not from the fire of this job instance either, so it does not defer this fire.
     private boolean isFireTimeBefore(final long recordedFireTime, final long scheduledFireTime) {
-        return scheduledFireTime - recordedFireTime > SAME_SHARDING_FIRE_TIME_TOLERANCE_MILLISECONDS;
+        return recordedFireTime > scheduledFireTime || scheduledFireTime - recordedFireTime > getSameFireTimeToleranceMilliseconds();
     }
     
     private boolean isSameFireTime(final long recordedFireTime, final long scheduledFireTime) {
-        return Math.abs(recordedFireTime - scheduledFireTime) <= SAME_SHARDING_FIRE_TIME_TOLERANCE_MILLISECONDS;
+        return recordedFireTime <= scheduledFireTime && scheduledFireTime - recordedFireTime <= getSameFireTimeToleranceMilliseconds();
     }
     
     private Long parseRecordedFireTime(final String recordedValue) {
@@ -402,7 +434,7 @@ public final class ShardingService {
     private boolean isCommittedShardingResultForFire(final long scheduledFireTime) {
         String deferred = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.DEFERRED);
         Long recordedFireTime = parseRecordedFireTime(deferred);
-        return isCommittedShardingResult(deferred) && null != recordedFireTime && !isFireTimeBefore(recordedFireTime, scheduledFireTime);
+        return isCommittedShardingResult(deferred) && null != recordedFireTime && isSameFireTime(recordedFireTime, scheduledFireTime);
     }
     
     private String getCommittedShardingResult(final long scheduledFireTime) {
@@ -415,10 +447,13 @@ public final class ShardingService {
             String current = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.DEFERRED);
             if (null != current) {
                 Long recordedFireTime = parseRecordedFireTime(current);
+                if (isCommittedShardingResult(current) && null != recordedFireTime && isSameFireTime(recordedFireTime, scheduledFireTime)) {
+                    return false;
+                }
                 if (isCommittedShardingResult(current) && (null == recordedFireTime || !isFireTimeBefore(recordedFireTime, scheduledFireTime))) {
                     return false;
                 }
-                if (!isCommittedShardingResult(current) && null != recordedFireTime && !isFireTimeBefore(recordedFireTime, scheduledFireTime)) {
+                if (!isCommittedShardingResult(current) && null != recordedFireTime && isSameFireTime(recordedFireTime, scheduledFireTime)) {
                     return jobNodeStorage.isJobNodeExisted(ShardingNode.NECESSARY);
                 }
             }
@@ -445,7 +480,7 @@ public final class ShardingService {
                 if (isCommittedShardingResult(current) && null != recordedFireTime && isSameFireTime(recordedFireTime, scheduledFireTime)) {
                     return true;
                 }
-                if (isCommittedShardingResult(current) && (null == recordedFireTime || isFireTimeBefore(recordedFireTime, scheduledFireTime))) {
+                if (null == recordedFireTime || isFireTimeBefore(recordedFireTime, scheduledFireTime)) {
                     jobNodeStorage.removeJobNodeIfEquals(ShardingNode.DEFERRED, current);
                     continue;
                 }
@@ -465,7 +500,7 @@ public final class ShardingService {
     }
     
     private void keepPreviousShardingResultForDeferredFire(final long scheduledFireTime) {
-        jobNodeStorage.removeJobNodeIfEquals(ShardingNode.FAILED, String.valueOf(scheduledFireTime));
+        jobNodeStorage.removeJobNodeIfExisted(ShardingNode.FAILED);
         log.warn("Job '{}' keeps the previous sharding result for the fire of {}, as another job instance has already gone on with it. It is sharded at its next fire.",
                 jobName, scheduledFireTime);
     }
@@ -499,29 +534,31 @@ public final class ShardingService {
             keepPreviousShardingResultForDeferredFire(scheduledFireTime);
             return null;
         }
-        jobNodeStorage.removeJobNodeIfEquals(ShardingNode.FAILED, String.valueOf(scheduledFireTime));
-        // With failover disabled nothing runs a failover, so a failover node which is left behind does not keep a fence.
-        Set<Integer> failingOverItems = jobConfig.isFailover() ? getFailingOverItems(shardingTotalCount) : Collections.emptySet();
-        Map<Integer, String> result = replaceFences(shardingTotalCount, shardingResults, failingOverItems);
-        if (null == result) {
+        // The commit is removed also when writing the result throws, so that the job instances which wait do not keep waiting for a result which is not written.
+        try {
+            jobNodeStorage.removeJobNodeIfExisted(ShardingNode.FAILED);
+            // With failover disabled nothing runs a failover, so a failover node which is left behind does not keep a fence.
+            Set<Integer> failingOverItems = jobConfig.isFailover() ? getFailingOverItems(shardingTotalCount) : Collections.emptySet();
+            Map<Integer, String> result = replaceFences(shardingTotalCount, shardingResults, failingOverItems);
+            if (null == result) {
+                setReshardingFlagDirectly();
+                return null;
+            }
+            // The sharding assignment decides the sharding items again, so the server IP which the rotation of a single sharding job selected is removed. It is removed after the
+            // fences are replaced: a rotation which has written it before has it removed here, and one which writes it later finds its fence replaced and removes it itself. It is
+            // removed before the necessary flag is removed with the sharding result, so that an instance which sees no resharding reads no stale rotation.
+            jobNodeStorage.removeJobNodeIfExisted(ShardingNode.NEXT_JOB_INSTANCE_IP);
+            resetShardingInfo(shardingTotalCount);
+            // The sharding flag is removed by the last transaction, so that no instance reads the sharding result before all of it is written.
+            if (!Lists.partition(getShardingResultTransactionOperations(shardingResults, result), SHARDING_RESULT_TRANSACTION_SIZE).stream().allMatch(jobNodeStorage::executeInTransactionStrict)) {
+                log.error("Job '{}' sharding transaction failed due to a registry center exception; clearing PROCESSING flag to avoid indefinite blocking of other instances.", jobName);
+                setReshardingFlagDirectly();
+                return null;
+            }
+            return result;
+        } finally {
             removeCommittedShardingResult(scheduledFireTime);
-            setReshardingFlagDirectly();
-            return null;
         }
-        // The sharding assignment decides the sharding items again, so the server IP which the rotation of a single sharding job selected is removed. It is removed after the
-        // fences are replaced: a rotation which has written it before has it removed here, and one which writes it later finds its fence replaced and removes it itself. It is
-        // removed before the necessary flag is removed with the sharding result, so that an instance which sees no resharding reads no stale rotation.
-        jobNodeStorage.removeJobNodeIfExisted(ShardingNode.NEXT_JOB_INSTANCE_IP);
-        resetShardingInfo(shardingTotalCount);
-        // The sharding flag is removed by the last transaction, so that no instance reads the sharding result before all of it is written.
-        if (!Lists.partition(getShardingResultTransactionOperations(shardingResults, result), SHARDING_RESULT_TRANSACTION_SIZE).stream().allMatch(jobNodeStorage::executeInTransactionStrict)) {
-            log.error("Job '{}' sharding transaction failed due to a registry center exception; clearing PROCESSING flag to avoid indefinite blocking of other instances.", jobName);
-            removeCommittedShardingResult(scheduledFireTime);
-            setReshardingFlagDirectly();
-            return null;
-        }
-        removeCommittedShardingResult(scheduledFireTime);
-        return result;
     }
     
     // A failover claim writes the fence of a flagged sharding item before its failover node, and removes the flag last. A sharding item whose fence a claim has written
@@ -687,6 +724,7 @@ public final class ShardingService {
         JobConfiguration jobConfig = null;
         BoundedWaitGuard waitGuard = null;
         BoundedWaitGuard failedWaitGuard = null;
+        BoundedWaitGuard committedWaitGuard = null;
         while (!jobNodeStorage.isShutDownWhileUnavailable() && !leaderService.isLeaderUntilBlock()
                 && (jobNodeStorage.isJobNodeExisted(ShardingNode.NECESSARY) || jobNodeStorage.isJobNodeExisted(ShardingNode.PROCESSING))) {
             // Another job instance has already gone on with the previous sharding result for this fire, so this one goes on with it too.
@@ -727,12 +765,23 @@ public final class ShardingService {
                     WaitTimeoutNotifier.notifyTimeout(jobName, jobConfig, "sharding to complete");
                     return false;
                 }
-                if (isCommittedShardingResultForFire(scheduledFireTime)) {
-                    // The leader server has committed a new result for this fire, so keep waiting for it instead of going on with the previous result.
-                    waitGuard = BoundedWaitGuard.start(jobConfig.getMaxWaitMillis());
+                // The leader server has committed a new result for this fire, so keep waiting for it instead of going on with the previous result.
+                // The wait is bounded, as the leader server may have stopped after it committed the result.
+                boolean committed = isCommittedShardingResultForFire(scheduledFireTime);
+                if (committed && null == committedWaitGuard) {
+                    committedWaitGuard = BoundedWaitGuard.start(Math.max(jobConfig.getMaxWaitMillis(), FAILED_SHARDING_RETRY_WAIT_MILLISECONDS));
                     log.debug("Job '{}' sleeps short time until the committed sharding result is written.", jobName);
                     BlockUtils.waitingShortTime();
                     continue;
+                }
+                if (committed && null != committedWaitGuard && !committedWaitGuard.shouldGiveUp()) {
+                    log.debug("Job '{}' sleeps short time until the committed sharding result is written.", jobName);
+                    BlockUtils.waitingShortTime();
+                    continue;
+                }
+                if (committed) {
+                    WaitTimeoutNotifier.notifyTimeout(jobName, jobConfig, "sharding to complete");
+                    return false;
                 }
                 if (!jobNodeStorage.isJobNodeExisted(ShardingNode.NECESSARY) && !jobNodeStorage.isJobNodeExisted(ShardingNode.PROCESSING)) {
                     return true;
