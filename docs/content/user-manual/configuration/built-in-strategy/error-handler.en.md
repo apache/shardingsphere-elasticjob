@@ -80,6 +80,8 @@ Built-in: No
 
 Send wechat message notification and do not interrupt job
 
+The WeChat Work robot accepts at most 2048 bytes of UTF-8 text. A longer message is cut at the end, keeping the job name and the beginning of the stack trace. The full stack trace is in the log of the job instance.
+
 Maven POM: 
 
 ```xml
