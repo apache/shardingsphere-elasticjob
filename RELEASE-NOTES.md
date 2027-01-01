@@ -155,6 +155,7 @@
 1. Tracing: Fixes the issue that RDB tracing stays off for a job instance which creates the tables at the same time as another instance - [#2924](https://github.com/apache/shardingsphere-elasticjob/pull/2924)
 1. Tracing: Fixes the issue that the RDB tracing stores nothing when the data source has auto-commit turned off - [#2873](https://github.com/apache/shardingsphere-elasticjob/pull/2873)
 1. Doc: Adds the missing job instance to the Java tracing example for `ScheduleJobBootstrap` - [#2709](https://github.com/apache/shardingsphere-elasticjob/issues/2709)
+1. Doc: Aligns the archive name, port, login and Casdoor descriptions of the console with its 3.0.2 release - [#2806](https://github.com/apache/shardingsphere-elasticjob/issues/2806)
 1. Doc: Fixes registry center initialization in the Java HTTP job and dump examples and calls `SnapshotService.listen()` separately - [#2708](https://github.com/apache/shardingsphere-elasticjob/issues/2708)
 1. Tracing: Fixes the issue that the RDB tracing fails to find its existing tables and index on subsequent starts on databases that fold unquoted identifiers to lower case, such as PostgreSQL, when the default JVM locale is Turkish or Azerbaijani - [#2810](https://github.com/apache/shardingsphere-elasticjob/issues/2810)
 1. Kernel: Fixes the issue that kernel messages and the snapshot service thread name format numbers with localized digits on JDK 9+ when the default JVM locale uses non-ASCII digits such as Arabic, Persian or Bengali - [#2812](https://github.com/apache/shardingsphere-elasticjob/issues/2812)
