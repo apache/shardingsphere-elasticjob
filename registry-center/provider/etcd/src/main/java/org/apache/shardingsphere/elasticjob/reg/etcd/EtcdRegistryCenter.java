@@ -161,7 +161,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
                 // so a short lease also needs to move to another member before the transport times out.
                 builder.loadBalancerPolicy(EtcdLoadBalancerProvider.POLICY)
                         .keepaliveTime(EtcdLoadBalancerProvider.KEEP_ALIVE_TIME).keepaliveTimeout(EtcdLoadBalancerProvider.KEEP_ALIVE_TIMEOUT)
-                        .interceptor(new EtcdKeepAliveInterceptor());
+                        .interceptor(new EtcdKeepAliveInterceptor(getLeaseTtlSeconds()));
             }
             if (!Strings.isNullOrEmpty(etcdConfig.getUsername()) && !Strings.isNullOrEmpty(etcdConfig.getPassword())) {
                 builder.user(ByteSequence.from(etcdConfig.getUsername(), StandardCharsets.UTF_8));

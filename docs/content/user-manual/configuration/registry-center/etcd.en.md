@@ -37,6 +37,10 @@ etcd is a distributed key-value store system. ElasticJob supports using etcd3 as
 
 Include IP and port, multiple addresses are separated by commas, protocol prefix is required, such as: `http://host1:2379,http://host2:2379`
 
+Lease failover is enabled only when `serverLists` contains more than one endpoint.
+In that case the client uses round-robin load balancing and HTTP/2 keepalive with a 10-second interval and a 3-second timeout.
+If a member stops responding to lease renewals, the client tries to renew the same lease through another available member.
+
 **connectionTimeoutMilliseconds:**
 
 The time to wait for a connection, and for the answer to a request.

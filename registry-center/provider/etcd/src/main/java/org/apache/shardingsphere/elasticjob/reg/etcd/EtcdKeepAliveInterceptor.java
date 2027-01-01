@@ -26,6 +26,7 @@ import io.grpc.ForwardingClientCall.SimpleForwardingClientCall;
 import io.grpc.ForwardingClientCallListener.SimpleForwardingClientCallListener;
 import io.grpc.Metadata;
 import io.grpc.MethodDescriptor;
+import lombok.RequiredArgsConstructor;
 
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -39,9 +40,18 @@ import java.util.concurrent.atomic.AtomicReference;
  * Cancelling just the stream makes jetcd open another one for the same leases.
  * </p>
  */
+@RequiredArgsConstructor
 final class EtcdKeepAliveInterceptor implements ClientInterceptor {
     
     private static final String KEEP_ALIVE_METHOD = "etcdserverpb.Lease/LeaseKeepAlive";
+    
+    private final long ttlSeconds;
+    
+    private final Deadline.Ticker ticker;
+    
+    EtcdKeepAliveInterceptor(final long ttlSeconds) {
+        this(ttlSeconds, Deadline.getSystemTicker());
+    }
     
     @Override
     public <R, S> ClientCall<R, S> interceptCall(final MethodDescriptor<R, S> method, final CallOptions callOptions, final Channel next) {
@@ -52,7 +62,7 @@ final class EtcdKeepAliveInterceptor implements ClientInterceptor {
         return new KeepAliveCall<>(next.newCall(method, callOptions.withOption(EtcdLoadBalancerProvider.MARK_SILENT, markSilent)), markSilent);
     }
     
-    private static final class KeepAliveCall<R, S> extends SimpleForwardingClientCall<R, S> {
+    private final class KeepAliveCall<R, S> extends SimpleForwardingClientCall<R, S> {
         
         private final AtomicReference<Runnable> markSilent;
         
@@ -80,7 +90,9 @@ final class EtcdKeepAliveInterceptor implements ClientInterceptor {
             Deadline deadline = pending;
             Runnable action = markSilent.get();
             if (null == deadline) {
-                pending = Deadline.after(1L, TimeUnit.SECONDS);
+                // jetcd renews after 1/3 of the TTL and EtcdSession reports loss at 3/4. Use about half of that gap
+                // for the first member and leave the rest for jetcd to reopen the stream and renew on another member.
+                pending = Deadline.after(TimeUnit.SECONDS.toMillis(ttlSeconds) / 5L, TimeUnit.MILLISECONDS, ticker);
             } else if (null != action && deadline.isExpired()) {
                 action.run();
                 cancel("No reply to etcd lease keep alive", null);
