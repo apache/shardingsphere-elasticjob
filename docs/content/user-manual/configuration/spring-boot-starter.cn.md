@@ -326,8 +326,9 @@ elasticjob.tracing.excludeJobNames=job-name-1,job-name-2
 在 properties 文件中，多个作业名称用逗号分隔，不要加方括号。
 `elasticjob.tracing.excludeJobNames=[ job-name ]` 会被当作一个名为 `[ job-name ]` 的作业，实际上没有排除任何作业。
 
-作业是否记录事件追踪会随作业配置一起保存到注册中心。
-对于已经注册过的作业，修改 `includeJobNames` 或 `excludeJobNames` 后，需要以 `overwrite` 为 `true` 启动一次作业才会生效，
+RDB 事件追踪配置会随作业配置一起保存到注册中心。
+对于保存时带有该配置的作业，排除该作业需要以 `overwrite` 为 `true` 启动一次作业才会生效；
+而对于保存时没有该配置的作业，开启事件追踪在下次启动时即生效，
 请参见[指定需要追踪的作业](/cn/user-manual/usage/tracing/spring-boot-starter/#指定需要追踪的作业)。
 
 ## 作业信息导出配置
