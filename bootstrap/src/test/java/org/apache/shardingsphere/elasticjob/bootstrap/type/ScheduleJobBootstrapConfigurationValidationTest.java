@@ -68,7 +68,7 @@ class ScheduleJobBootstrapConfigurationValidationTest {
     
     @Test
     void assertInvalidTimeZoneIsNotStored() {
-        JobConfiguration jobConfig = JobConfiguration.newBuilder("invalid_time_zone_job", 1).cron("0 0 0 1 1 ? 2099").timeZone("UTC").build();
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("invalid_time_zone_job", 1).cron("0 0 0 1 1 ? 2099").timeZone("Not/AZone").build();
         assertThrows(IllegalArgumentException.class, () -> new ScheduleJobBootstrap(regCenter, job, jobConfig));
         assertFalse(regCenter.isExisted("/invalid_time_zone_job"));
     }

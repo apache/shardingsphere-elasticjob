@@ -20,13 +20,27 @@ package org.apache.shardingsphere.elasticjob.spring.boot.job;
 import org.apache.shardingsphere.elasticjob.api.ElasticJob;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 
 class ElasticJobConfigurationPropertiesTest {
+    
+    @Test
+    void assertBindTimeZoneWithRegionId() {
+        Map<String, Object> source = new HashMap<>();
+        source.put("elasticjob.jobs.regionJob.sharding-total-count", "1");
+        source.put("elasticjob.jobs.regionJob.cron", "0 0 2 * * ?");
+        source.put("elasticjob.jobs.regionJob.time-zone", "America/New_York");
+        ElasticJobProperties actual = new Binder(new MapConfigurationPropertySource(source)).bind("elasticjob", ElasticJobProperties.class).get();
+        assertThat(actual.getJobs().get("regionJob").toJobConfiguration("regionJob").getTimeZone(), is("America/New_York"));
+    }
     
     @Test
     void assertToJobConfiguration() {

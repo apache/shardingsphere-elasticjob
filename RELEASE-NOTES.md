@@ -29,6 +29,7 @@
 1. Tracing: Supports multiple tracing configurations for one job and adds a Micrometer tracing module for Prometheus-compatible execution, duration, failure, status, trigger delay, executor pool, running execution, misfire, failover, sharding and instance metrics - [#2237](https://github.com/apache/shardingsphere-elasticjob/issues/2237)
 1. Build: Pins `codecov/codecov-action` to a commit and lets Dependabot update the GitHub Actions - [#2851](https://github.com/apache/shardingsphere-elasticjob/pull/2851)
 1. Kernel: Supports IPv6 addresses of job servers, `elasticjob.preferred.network.ipv6` prefers them on a dual stack host. An IPv4 link-local address is only used if there is no other address, so a host which registered with one although it has another address gets another job server IP - [#2604](https://github.com/apache/shardingsphere-elasticjob/pull/2604)
+1. Kernel: Supports region IDs such as `America/New_York` and `UTC` in `timeZone`. Upgrade all instances of a job before configuring a region ID because earlier versions reject it - [#2722](https://github.com/apache/shardingsphere-elasticjob/issues/2722)
 1. Build: Support building and using ElasticJob with JDK25 - [#2518](https://github.com/apache/shardingsphere-elasticjob/pull/2518)
 1. Spring: The `ElasticJobListener` beans of the Spring container can be used as job listeners - [#2603](https://github.com/apache/shardingsphere-elasticjob/pull/2603)
 1. Build: Bump the JDK requirement for build time from JDK 8 to JDK 17 - [#2509](https://github.com/apache/shardingsphere-elasticjob/issues/2509)

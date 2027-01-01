@@ -72,6 +72,8 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 @EnabledInNativeImage
 class EtcdOperationJavaTest {
     
+    private static final String NAMESPACE = "elasticjob-test-native-etcd-operation-java";
+    
     private static GenericContainer<?> etcdContainer;
     
     private static String serverLists;
@@ -107,9 +109,9 @@ class EtcdOperationJavaTest {
     
     @BeforeEach
     void beforeEach() {
-        firstRegCenter = new EtcdRegistryCenter(new EtcdConfiguration(serverLists, "elasticjob-test-native-etcd-operation-java"));
+        firstRegCenter = new EtcdRegistryCenter(new EtcdConfiguration(serverLists, NAMESPACE));
         firstRegCenter.init();
-        secondRegCenter = new EtcdRegistryCenter(new EtcdConfiguration(serverLists, "elasticjob-test-native-etcd-operation-java"));
+        secondRegCenter = new EtcdRegistryCenter(new EtcdConfiguration(serverLists, NAMESPACE));
         secondRegCenter.init();
     }
     
@@ -117,7 +119,7 @@ class EtcdOperationJavaTest {
     void afterEach() {
         firstRegCenter.close();
         secondRegCenter.close();
-        CoordinatorRegistryCenter cleanupRegCenter = new EtcdRegistryCenter(new EtcdConfiguration(serverLists, "elasticjob-test-native-etcd-operation-cleanup"));
+        CoordinatorRegistryCenter cleanupRegCenter = new EtcdRegistryCenter(new EtcdConfiguration(serverLists, NAMESPACE));
         cleanupRegCenter.init();
         try {
             cleanupRegCenter.remove("/");
