@@ -32,7 +32,9 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,6 +43,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.hamcrest.CoreMatchers.is;
@@ -81,6 +84,8 @@ class ScriptJobExecutorQuotingTest {
     @Test
     void assertShardingContextIsPassedUnchangedUnderUtf8Locale(@TempDir final Path tempDir) throws IOException, InterruptedException {
         assumeFalse(OS.isFamilyWindows());
+        // An operating system without this locale falls back to POSIX, and the context is escaped.
+        assumeTrue(isNativeEncodingUtf8("C.UTF-8"));
         String actual = processInNewJvm(tempDir, "C.UTF-8", "-Dfile.encoding=UTF-8");
         assertThat(actual, is(GsonFactory.getGson().toJson(ContextSender.createShardingContext())));
     }
@@ -105,6 +110,18 @@ class ScriptJobExecutorQuotingTest {
     }
     
     // The encodings of a JVM are fixed when it starts, so the job is executed by a new one.
+    private boolean isNativeEncodingUtf8(final String locale) throws IOException, InterruptedException {
+        ProcessBuilder processBuilder = new ProcessBuilder(Paths.get(System.getProperty("java.home"), "bin", "java").toString(), "-XshowSettings:properties", "-version").redirectErrorStream(true);
+        processBuilder.environment().put("LC_ALL", locale);
+        Process process = processBuilder.start();
+        boolean result;
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+            result = reader.lines().collect(Collectors.toList()).stream().anyMatch(each -> each.trim().equals("sun.jnu.encoding = UTF-8"));
+        }
+        assertThat(process.waitFor(), is(0));
+        return result;
+    }
+    
     private String processInNewJvm(final Path tempDir, final String locale, final String... jvmOptions) throws IOException, InterruptedException {
         Path output = tempDir.resolve("output.txt");
         Path script = tempDir.resolve("context.sh");
