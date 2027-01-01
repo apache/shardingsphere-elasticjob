@@ -83,7 +83,12 @@ Use `GMT`, a fixed offset such as `GMT+08:00`, or a time zone ID from `ZoneId.ge
 Upgrade all instances of the job before using a region ID. Earlier versions reject these IDs.
 
 Quartz follows daylight saving changes for region IDs. In `America/New_York`, `0 30 2 * * ?` skips March 14, 2027, when 02:30 does not exist.
-The expression `0 30 1 * * ?` fires only once on November 7, 2027, when 01:30 occurs twice. A fixed GMT offset does not follow these changes.
+The expression `0 30 1 * * ?` fires only once on November 7, 2027, when 01:30 occurs twice.
+
+For jobs that run hourly or more often, Quartz 2.4.0 skips the first occurrence of the repeated hour.
+In `America/New_York` on November 7, 2027, `0 0/15 * * * ?` goes from 00:45 EDT to 01:00 EST, a gap of 75 minutes.
+The hourly schedule `0 0 * * * ?` goes from 00:00 EDT to 01:00 EST, a gap of 120 minutes.
+Use `UTC` or a fixed GMT offset such as `GMT-05:00` if the job must keep its interval across daylight saving changes.
 
 An invalid CRON expression, an unknown time zone ID or a malformed offset such as `GMT+8:0` is rejected with `IllegalArgumentException` before the configuration is stored.
 A job whose stored time zone is such a value cannot be scheduled. To correct it, start the job with `overwrite` set to `true` or update the configuration with `JobConfigurationAPI`.
