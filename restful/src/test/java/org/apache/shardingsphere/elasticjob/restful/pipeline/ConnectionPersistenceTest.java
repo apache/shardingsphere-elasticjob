@@ -32,6 +32,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
@@ -41,12 +42,18 @@ import static org.hamcrest.MatcherAssert.assertThat;
 
 class ConnectionPersistenceTest {
     
+    private final AtomicInteger requestCount = new AtomicInteger();
+    
     private EmbeddedChannel channel;
     
     @BeforeEach
     void setUp() {
         NettyRestfulServiceConfiguration config = new NettyRestfulServiceConfiguration(0);
         config.addControllerInstances(new IndexController());
+        config.addFilterInstances((httpRequest, httpResponse, filterChain) -> {
+            requestCount.incrementAndGet();
+            filterChain.next(httpRequest);
+        });
         channel = new EmbeddedChannel(new RestfulServiceChannelInitializer(config));
     }
     
@@ -84,18 +91,42 @@ class ConnectionPersistenceTest {
         }
     }
     
-    @Test
-    void assertIdleTimeout() {
-        assertThat(channel.pipeline().get(IdleConnectionCloser.class).getAllIdleTimeInMillis(), is(60000L));
+    @ParameterizedTest
+    @ValueSource(strings = {"HTTP/1.1\r\nHost: localhost\r\nConnection: close", "HTTP/1.0"})
+    void assertDiscardRequestAfterLastRequest(final String versionAndHeader) {
+        String response = request("GET / " + versionAndHeader + "\r\nContent-Length: 2\r\n\r\nab" + "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assertThat(response, containsString(" 200 "));
+        assertThat(requestCount.get(), is(1));
+        assertThat(channel.isOpen(), is(false));
     }
     
     @Test
-    void assertCloseIdleConnection() throws InterruptedException {
+    void assertServePipelinedRequestsOnPersistentConnection() {
+        request("GET / HTTP/1.1\r\nHost: localhost\r\n\r\nGET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assertThat(requestCount.get(), is(2));
+        assertThat(channel.isOpen(), is(true));
+    }
+    
+    @Test
+    void assertIdleCheckInterval() {
+        assertThat(channel.pipeline().get(IdleConnectionCloser.class).getAllIdleTimeInMillis(), is(30000L));
+    }
+    
+    @Test
+    void assertCloseConnectionAtSecondIdleEventInARow() throws InterruptedException {
         EmbeddedChannel idleChannel = new EmbeddedChannel(new IdleConnectionCloser(100L));
+        waitForIdleEvent(idleChannel);
         assertThat(idleChannel.isOpen(), is(true));
-        TimeUnit.MILLISECONDS.sleep(200L);
-        idleChannel.runScheduledPendingTasks();
+        idleChannel.writeInbound("request");
+        waitForIdleEvent(idleChannel);
+        assertThat(idleChannel.isOpen(), is(true));
+        waitForIdleEvent(idleChannel);
         assertThat(idleChannel.isOpen(), is(false));
+    }
+    
+    private void waitForIdleEvent(final EmbeddedChannel idleChannel) throws InterruptedException {
+        TimeUnit.MILLISECONDS.sleep(150L);
+        idleChannel.runScheduledPendingTasks();
     }
     
     private String request(final String request) {

@@ -19,13 +19,18 @@ package org.apache.shardingsphere.elasticjob.restful.pipeline;
 
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelInitializer;
 import io.netty.channel.ChannelPipeline;
 import io.netty.handler.codec.http.HttpObjectAggregator;
+import io.netty.handler.codec.http.HttpRequest;
 import io.netty.handler.codec.http.HttpServerCodec;
 import io.netty.handler.codec.http.HttpServerKeepAliveHandler;
+import io.netty.handler.codec.http.HttpUtil;
+import io.netty.handler.codec.http.LastHttpContent;
 import io.netty.handler.timeout.IdleStateEvent;
 import io.netty.handler.timeout.IdleStateHandler;
+import io.netty.util.ReferenceCountUtil;
 import org.apache.shardingsphere.elasticjob.restful.NettyRestfulServiceConfiguration;
 
 import java.util.concurrent.TimeUnit;
@@ -35,7 +40,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class RestfulServiceChannelInitializer extends ChannelInitializer<Channel> {
     
-    private static final long IDLE_TIMEOUT_SECONDS = 60L;
+    private static final long IDLE_CHECK_SECONDS = 30L;
     
     private final ContextInitializationInboundHandler contextInitializationInboundHandler;
     
@@ -61,8 +66,9 @@ public final class RestfulServiceChannelInitializer extends ChannelInitializer<C
     @Override
     protected void initChannel(final Channel channel) {
         ChannelPipeline pipeline = channel.pipeline();
-        pipeline.addLast("idleConnectionCloser", new IdleConnectionCloser(TimeUnit.SECONDS.toMillis(IDLE_TIMEOUT_SECONDS)));
+        pipeline.addLast("idleConnectionCloser", new IdleConnectionCloser(TimeUnit.SECONDS.toMillis(IDLE_CHECK_SECONDS)));
         pipeline.addLast("codec", new HttpServerCodec());
+        pipeline.addLast("requestAfterCloseDiscarder", new RequestAfterCloseDiscarder());
         pipeline.addLast("keepAlive", new HttpServerKeepAliveHandler());
         pipeline.addLast("aggregator", new HttpObjectAggregator(1024 * 1024));
         pipeline.addLast("contextInitialization", contextInitializationInboundHandler);
@@ -73,15 +79,48 @@ public final class RestfulServiceChannelInitializer extends ChannelInitializer<C
         pipeline.addLast("exceptionHandling", exceptionHandling);
     }
     
+    /**
+     * Close a connection at the second idle event in a row, so after twice the given time.
+     *
+     * <p>Netty holds back an idle event while a response is still being sent, but never the first one.
+     * The first one can also come before a request is read which has been waiting for a busy event loop.</p>
+     */
     static final class IdleConnectionCloser extends IdleStateHandler {
         
-        IdleConnectionCloser(final long idleTimeoutMillis) {
-            super(true, 0L, 0L, idleTimeoutMillis, TimeUnit.MILLISECONDS);
+        IdleConnectionCloser(final long idleCheckMillis) {
+            super(true, 0L, 0L, idleCheckMillis, TimeUnit.MILLISECONDS);
         }
         
         @Override
         protected void channelIdle(final ChannelHandlerContext ctx, final IdleStateEvent evt) {
-            ctx.close();
+            if (!evt.isFirst()) {
+                ctx.close();
+            }
+        }
+    }
+    
+    /**
+     * Discard everything which is received after a request whose connection will be closed.
+     */
+    private static final class RequestAfterCloseDiscarder extends ChannelInboundHandlerAdapter {
+        
+        private boolean closeRequested;
+        
+        private boolean lastRequestReceived;
+        
+        @Override
+        public void channelRead(final ChannelHandlerContext ctx, final Object msg) {
+            if (lastRequestReceived) {
+                ReferenceCountUtil.release(msg);
+                return;
+            }
+            if (msg instanceof HttpRequest) {
+                closeRequested = !HttpUtil.isKeepAlive((HttpRequest) msg);
+            }
+            if (closeRequested && msg instanceof LastHttpContent) {
+                lastRequestReceived = true;
+            }
+            ctx.fireChannelRead(msg);
         }
     }
 }
