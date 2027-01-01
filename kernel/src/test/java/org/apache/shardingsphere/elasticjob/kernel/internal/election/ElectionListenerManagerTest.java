@@ -149,6 +149,16 @@ class ElectionListenerManagerTest {
     }
     
     @Test
+    void assertIgnoreEventOfOtherPathWithoutReadingLeader() {
+        JobRegistry.getInstance().registerRegistryCenter("test_job", regCenter);
+        JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
+        DataChangedEvent event = new DataChangedEvent(Type.ADDED, "/test_job/sharding/0/running", "");
+        electionListenerManager.new LeaderElectionJobListener().onChange(event);
+        electionListenerManager.new LeaderAbdicationJobListener().onChange(event);
+        verifyNoInteractions(leaderService);
+    }
+    
+    @Test
     void assertReplayChangesWhenJobIsShutdown() {
         JobRegistry.getInstance().shutdown("test_job");
         electionListenerManager.replayChanges();
