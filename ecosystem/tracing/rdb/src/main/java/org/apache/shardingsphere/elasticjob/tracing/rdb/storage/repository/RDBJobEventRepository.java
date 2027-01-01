@@ -56,7 +56,8 @@ import java.util.stream.Stream;
 @Slf4j
 public final class RDBJobEventRepository {
     
-    private static final char REPLACEMENT_CHARACTER = 0xFFFD;
+    // An ASCII character, because it takes one byte and exists in every encoding of a database.
+    private static final char NUL_REPLACEMENT = '?';
     
     private static final String TABLE_JOB_EXECUTION_LOG = "JOB_EXECUTION_LOG";
     
@@ -570,7 +571,7 @@ public final class RDBJobEventRepository {
     }
     
     private String toStorableText(final String str) {
-        return truncateString(null == str || tracingStorageDatabaseType.isNulCharacterSupported() ? str : str.replace('\0', REPLACEMENT_CHARACTER));
+        return truncateString(null == str || tracingStorageDatabaseType.isNulCharacterSupported() ? str : str.replace('\0', NUL_REPLACEMENT));
     }
     
     private String truncateString(final String str) {

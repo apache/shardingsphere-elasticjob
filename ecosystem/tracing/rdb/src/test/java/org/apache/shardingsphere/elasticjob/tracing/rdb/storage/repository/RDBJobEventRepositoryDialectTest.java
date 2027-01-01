@@ -199,7 +199,7 @@ class RDBJobEventRepositoryDialectTest {
     @Test
     void assertPostgreSQLReplaceNulCharacter() throws SQLException {
         setUpDataSource("jdbc:h2:mem:postgresql_nul_character;MODE=PostgreSQL", "PostgreSQL");
-        assertStoredFailureTexts("Nul character not allowed: a" + (char) 0xFFFD + "b.csv");
+        assertStoredFailureTexts("Nul character not allowed: a?b.csv");
     }
     
     @Test
@@ -354,6 +354,9 @@ class RDBJobEventRepositoryDialectTest {
         assertTrue(repository.addJobExecutionEvent(startEvent.executionFailure(text)));
         assertTrue(repository.addJobStatusTraceEvent(new JobStatusTraceEvent("test_job", "fake_task_id", "fake_slave_id", ExecutionType.READY, "0", State.TASK_ERROR, text)));
         assertThat(queryText("SELECT failure_cause FROM JOB_EXECUTION_LOG"), is(expected));
+        JobExecutionEvent eventWithoutStart = new JobExecutionEvent("localhost", "127.0.0.1", "other_task_id", "test_job", ExecutionSource.NORMAL_TRIGGER, 0);
+        assertTrue(repository.addJobExecutionEvent(eventWithoutStart.executionFailure(text)));
+        assertThat(queryText("SELECT failure_cause FROM JOB_EXECUTION_LOG WHERE task_id = 'other_task_id'"), is(expected));
         assertThat(queryText("SELECT message FROM JOB_STATUS_TRACE_LOG"), is(expected));
     }
     
@@ -429,6 +432,9 @@ class RDBJobEventRepositoryDialectTest {
             if (Connection.class == type && "prepareStatement".equals(method.getName())) {
                 preparedSQLs.add((String) args[0]);
             }
+            if (PreparedStatement.class == type && "setString".equals(method.getName()) && "PostgreSQL".equals(databaseProductName) && null != args[1] && ((String) args[1]).indexOf('\0') >= 0) {
+                throw new SQLException("invalid byte sequence for encoding \"UTF8\": 0x00");
+            }
             Object result;
             try {
                 result = method.invoke(target, args);
@@ -437,6 +443,9 @@ class RDBJobEventRepositoryDialectTest {
             }
             if (result instanceof Connection) {
                 return createProxy(Connection.class, (Connection) result, databaseProductName);
+            }
+            if (result instanceof PreparedStatement) {
+                return createProxy(PreparedStatement.class, (PreparedStatement) result, databaseProductName);
             }
             if (result instanceof DatabaseMetaData) {
                 return createProxy(DatabaseMetaData.class, (DatabaseMetaData) result, databaseProductName);
