@@ -19,6 +19,8 @@ Built-in: Yes
 
 Throw system exception and interrupt job.
 
+The job is only interrupted if the job instance runs a single sharding item in the execution. If it runs several sharding items, the exception is only logged, and the other sharding items and the rest of the execution go on.
+
 ## Ignore Strategy
 
 Type: IGNORE
