@@ -17,12 +17,18 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.config;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.Calendar;
+import java.util.GregorianCalendar;
+
+import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class JobScheduleValidatorTest {
@@ -37,5 +43,17 @@ class JobScheduleValidatorTest {
     @CsvSource({"GMT,0", "GMT0,0", "GMT+0,0", "GMT-00:00,0", "GMT+8,480", "GMT+08:00,480", "GMT+0830,510", "GMT-3:30,-210"})
     void assertParseTimeZone(final String timeZone, final int offsetMinutes) {
         assertThat(JobScheduleValidator.parseTimeZone(timeZone).getRawOffset(), is(offsetMinutes * 60 * 1000));
+    }
+    
+    @Test
+    void assertCheckCronSupportedWithQuartzLoadedWithGregorianCalendar() {
+        assertDoesNotThrow(() -> JobScheduleValidator.checkCronSupported(new GregorianCalendar().get(Calendar.YEAR) + 100));
+    }
+    
+    @Test
+    void assertCheckCronSupportedWithQuartzLoadedWithImperialCalendar() {
+        // The maximum year of Quartz is the year of the era plus 100 then.
+        IllegalStateException actual = assertThrows(IllegalStateException.class, () -> JobScheduleValidator.checkCronSupported(108));
+        assertThat(actual.getMessage(), containsString("default format locale"));
     }
 }

@@ -81,6 +81,9 @@ Include IP and port, multiple addresses are separated by commas.
 An invalid CRON expression, or a time zone of a CRON expression which does not start with `GMT` or whose offset cannot be parsed, such as `GMT+8:0` or a value with a trailing blank, is rejected with `IllegalArgumentException` before the configuration is stored.
 A job whose stored time zone is such a value cannot be scheduled. To correct it, start the job with `overwrite` set to `true` or update the configuration with `JobConfigurationAPI`.
 `ScheduleJobBootstrap` also rejects a configuration which sets neither `cron` nor `fixedRateMillis` if it would be stored, that is, if `overwrite` is `true` or the registry center has no configuration of the job.
+ElasticJob schedules CRON jobs with Quartz, which takes the current year from the calendar of the default locale when it is loaded.
+The calendar has to be Gregorian, or one such as the Buddhist calendar of `th_TH` whose year is not behind the Gregorian one. With the Japanese imperial calendar, which `ja_JP_JP` and `-Duser.extensions=u-ca-japanese` select, a CRON job is refused with `IllegalStateException`.
+Start such a JVM with `-Duser.extensions=u-ca-gregory` on JDK 11 or later, or without the `JP` variant on JDK 8. `fixedRateMillis` and one-off jobs are not affected.
 
 **fixedRateMillis:**
 

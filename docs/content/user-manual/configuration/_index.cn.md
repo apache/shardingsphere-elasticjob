@@ -82,6 +82,9 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 无效的 CRON 表达式，或 CRON 表达式所用的时区不以 `GMT` 开头或其偏移量无法解析（例如 `GMT+8:0` 或带尾随空格的值），会在配置写入注册中心之前以 `IllegalArgumentException` 拒绝。
 已保存的时区为此类值的作业无法被调度。如需修正，请以 `overwrite` 为 `true` 启动作业，或通过 `JobConfigurationAPI` 更新作业配置。
 如果 `cron` 与 `fixedRateMillis` 均未设置的配置将被写入注册中心，即 `overwrite` 为 `true` 或注册中心没有该作业的配置，`ScheduleJobBootstrap` 同样会拒绝。
+ElasticJob 使用 Quartz 调度 CRON 作业，Quartz 在被加载时从默认区域设置的日历中读取当前年份。
+该日历必须是公历，或 `th_TH` 的佛历这类年份不小于公历年份的日历。使用日本和历（`ja_JP_JP` 和 `-Duser.extensions=u-ca-japanese` 会选用它）时，CRON 作业会以 `IllegalStateException` 被拒绝。
+这样的 JVM 在 JDK 11 及以上请使用 `-Duser.extensions=u-ca-gregory` 启动，在 JDK 8 上请去掉 `JP` 变体。`fixedRateMillis` 作业和一次性作业不受影响。
 
 **fixedRateMillis:**
 

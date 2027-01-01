@@ -24,6 +24,9 @@ import lombok.NoArgsConstructor;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.quartz.CronExpression;
 
+import java.util.Calendar;
+import java.util.GregorianCalendar;
+import java.util.Locale;
 import java.util.TimeZone;
 
 /**
@@ -37,13 +40,37 @@ public final class JobScheduleValidator {
      *
      * @param jobConfig job configuration
      * @throws IllegalArgumentException if the CRON expression or the time zone is invalid
+     * @throws IllegalStateException if Quartz cannot schedule any CRON expression in this JVM
      */
     public static void validate(final JobConfiguration jobConfig) {
         if (Strings.isNullOrEmpty(jobConfig.getCron())) {
             return;
         }
+        // Checked first, as Quartz rejects every expression without a year then.
+        checkCronSupported();
         Preconditions.checkArgument(CronExpression.isValidExpression(jobConfig.getCron()), "Invalid cron expression '%s'.", jobConfig.getCron());
         parseTimeZone(jobConfig.getTimeZone());
+    }
+    
+    /**
+     * Check that Quartz can schedule CRON expressions in this JVM.
+     *
+     * <p>
+     * Quartz takes the current year from the calendar of the default locale when it is loaded. With a calendar which counts the years of an era, such as the Japanese
+     * imperial calendar, that year is far in the past, so Quartz rejects expressions without a year and never fires the other ones.
+     * </p>
+     *
+     * @throws IllegalStateException if Quartz has been loaded with such a calendar
+     */
+    public static void checkCronSupported() {
+        checkCronSupported(CronExpression.MAX_YEAR);
+    }
+    
+    static void checkCronSupported(final int quartzMaxYear) {
+        Preconditions.checkState(quartzMaxYear >= new GregorianCalendar().get(Calendar.YEAR),
+                "Quartz cannot schedule CRON expressions, as the calendar of the default locale was not Gregorian when Quartz was loaded, the default format locale is '%s'. "
+                        + "Start the JVM with a Gregorian calendar, for example with -Duser.extensions=u-ca-gregory on JDK 11 or later.",
+                Locale.getDefault(Locale.Category.FORMAT));
     }
     
     /**
