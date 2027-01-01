@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.script.executor;
 import com.google.common.base.Strings;
 import org.apache.commons.exec.CommandLine;
 import org.apache.commons.exec.DefaultExecutor;
+import org.apache.commons.exec.OS;
 import org.apache.commons.exec.PumpStreamHandler;
 import org.apache.commons.exec.StreamPumper;
 import org.apache.shardingsphere.elasticjob.api.ElasticJob;
@@ -37,6 +38,7 @@ import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -50,7 +52,7 @@ public final class ScriptJobExecutor implements TypedJobItemExecutor {
     @Override
     public void process(final ElasticJob elasticJob, final JobConfiguration jobConfig, final JobRuntimeService jobRuntimeService, final ShardingContext shardingContext) {
         List<String> words = splitWords(getScriptCommandLine(jobConfig.getProps()));
-        words.add(toAsciiJson(shardingContext));
+        words.add(toContextArgument(shardingContext));
         CommandLine commandLine = createCommandLine(words);
         try {
             new OutputKeptOpenExecutor().execute(commandLine);
@@ -60,11 +62,22 @@ public final class ScriptJobExecutor implements TypedJobItemExecutor {
     }
     
     /*
-     * A process argument is encoded with the native encoding of the JVM, which replaces the characters it does not have with "?", for example all but ASCII ones under the POSIX locale. Gson only
-     * writes such characters within strings, where JSON allows to escape each UTF-16 code unit.
+     * On Unix a process argument is encoded with the default charset of the JVM, or with its native encoding since JDK 18, which replaces the characters it does not have with "?", for example all but
+     * ASCII ones under the POSIX locale. Windows takes the argument as Unicode. The context is only escaped where characters would be lost, because the escapes make the argument longer.
      */
-    private String toAsciiJson(final ShardingContext shardingContext) {
+    private String toContextArgument(final ShardingContext shardingContext) {
         String json = GsonFactory.getGson().toJson(shardingContext);
+        return OS.isFamilyWindows() || isEncodable(json) ? json : escapeNonAscii(json);
+    }
+    
+    private boolean isEncodable(final String value) {
+        String nativeEncoding = System.getProperty("sun.jnu.encoding");
+        return Charset.defaultCharset().newEncoder().canEncode(value)
+                && (null == nativeEncoding || !Charset.isSupported(nativeEncoding) || Charset.forName(nativeEncoding).newEncoder().canEncode(value));
+    }
+    
+    // Gson only writes non-ASCII characters within strings, where JSON allows to escape each UTF-16 code unit.
+    private String escapeNonAscii(final String json) {
         StringBuilder result = new StringBuilder(json.length());
         for (char each : json.toCharArray()) {
             if (each < 0x80) {
