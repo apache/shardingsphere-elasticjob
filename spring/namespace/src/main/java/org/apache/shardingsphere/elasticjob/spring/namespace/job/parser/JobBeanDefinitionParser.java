@@ -21,6 +21,7 @@ import com.google.common.base.Strings;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.OneOffJobBootstrap;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
 import org.apache.shardingsphere.elasticjob.spring.core.listener.ElasticJobListenerCandidatesFactoryBean;
+import org.apache.shardingsphere.elasticjob.spring.core.shutdown.JobBootstrapShutdownListener;
 import org.apache.shardingsphere.elasticjob.spring.namespace.job.tag.JobBeanDefinitionTag;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.RuntimeBeanReference;
@@ -57,6 +58,7 @@ public final class JobBeanDefinitionParser extends AbstractBeanDefinitionParser 
         } else {
             factory = BeanDefinitionBuilder.rootBeanDefinition(OneOffJobBootstrap.class);
         }
+        JobBootstrapShutdownListener.register(parserContext.getRegistry());
         factory.setDestroyMethodName("shutdown");
         factory.addConstructorArgReference(element.getAttribute(JobBeanDefinitionTag.REGISTRY_CENTER_REF_ATTRIBUTE));
         String jobType = element.getAttribute(JobBeanDefinitionTag.JOB_TYPE_ATTRIBUTE);

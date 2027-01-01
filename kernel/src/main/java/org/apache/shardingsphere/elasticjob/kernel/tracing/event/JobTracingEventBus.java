@@ -19,9 +19,10 @@ package org.apache.shardingsphere.elasticjob.kernel.tracing.event;
 
 import com.google.common.eventbus.AsyncEventBus;
 import com.google.common.eventbus.EventBus;
-import com.google.common.util.concurrent.MoreExecutors;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.concurrent.BasicThreadFactory;
+import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
+import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobShutdownHookPlugin;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.apache.shardingsphere.elasticjob.spi.tracing.exception.TracingConfigurationException;
 import org.apache.shardingsphere.elasticjob.spi.tracing.listener.TracingListener;
@@ -34,10 +35,11 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executor;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Job tracing event bus.
@@ -45,18 +47,27 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 public final class JobTracingEventBus {
     
-    private static final ExecutorService EXECUTOR_SERVICE;
+    private static final long EXIT_TIMEOUT_SECONDS = 120L;
+    
+    private static final AtomicInteger PENDING_EVENTS = new AtomicInteger();
+    
+    private static final Executor EXECUTOR;
+    
+    private static volatile boolean hasListener;
     
     private final EventBus eventBus;
     
     private final Collection<TracingListener> listeners = new CopyOnWriteArrayList<>();
+    
+    private final AtomicInteger pendingEventsOfBus = new AtomicInteger();
     
     private volatile boolean isRegistered;
     
     private volatile boolean isRuntimeEventRegistered;
     
     static {
-        EXECUTOR_SERVICE = createExecutorService(Runtime.getRuntime().availableProcessors() * 2);
+        EXECUTOR = createExecutor(Runtime.getRuntime().availableProcessors() * 2);
+        Runtime.getRuntime().addShutdownHook(new Thread(JobTracingEventBus::awaitEventsOnExit, "job-event-shutdown"));
     }
     
     public JobTracingEventBus() {
@@ -70,17 +81,61 @@ public final class JobTracingEventBus {
     public JobTracingEventBus(final Collection<TracingConfiguration<?>> tracingConfigs) {
         Map<String, TracingConfiguration<?>> tracingConfigsByType = new LinkedHashMap<>(tracingConfigs.size(), 1);
         tracingConfigs.forEach(each -> tracingConfigsByType.putIfAbsent(each.getType(), each));
-        eventBus = tracingConfigsByType.isEmpty() ? null : new AsyncEventBus(EXECUTOR_SERVICE);
+        eventBus = tracingConfigsByType.isEmpty() ? null : new AsyncEventBus(this::deliver);
         if (null != eventBus) {
             tracingConfigsByType.values().forEach(this::register);
         }
     }
     
-    private static ExecutorService createExecutorService(final int threadSize) {
-        ThreadPoolExecutor threadPoolExecutor = new ThreadPoolExecutor(threadSize, threadSize, 5L, TimeUnit.MINUTES,
-                new LinkedBlockingQueue<>(), new BasicThreadFactory.Builder().namingPattern(String.join("-", "job-event", "%s")).build());
-        threadPoolExecutor.allowCoreThreadTimeOut(true);
-        return MoreExecutors.listeningDecorator(MoreExecutors.getExitingExecutorService(threadPoolExecutor));
+    private void deliver(final Runnable delivery) {
+        pendingEventsOfBus.incrementAndGet();
+        EXECUTOR.execute(() -> {
+            try {
+                delivery.run();
+            } finally {
+                pendingEventsOfBus.decrementAndGet();
+            }
+        });
+    }
+    
+    private static Executor createExecutor(final int threadSize) {
+        ThreadPoolExecutor result = new ThreadPoolExecutor(threadSize, threadSize, 5L, TimeUnit.MINUTES,
+                new LinkedBlockingQueue<>(), new BasicThreadFactory.Builder().namingPattern(String.join("-", "job-event", "%s")).daemon(true).build()) {
+            
+            @Override
+            public void execute(final Runnable command) {
+                PENDING_EVENTS.incrementAndGet();
+                super.execute(command);
+            }
+            
+            @Override
+            protected void afterExecute(final Runnable command, final Throwable cause) {
+                PENDING_EVENTS.decrementAndGet();
+            }
+        };
+        result.allowCoreThreadTimeOut(true);
+        return result;
+    }
+    
+    /*
+     * The JVM runs its shutdown hooks at the same time, and the running jobs post events until they end, so the thread pool is never shut down. Instead, this hook keeps the JVM alive until the job
+     * schedulers are shut down by their hooks, the executions are over and the posted events are delivered. The wait for the schedulers adds nothing to the time of the exit, as the JVM waits for
+     * their hooks anyway.
+     */
+    private static void awaitEventsOnExit() {
+        if (!hasListener) {
+            return;
+        }
+        try {
+            JobShutdownHookPlugin.awaitShutdownHooks();
+            long startNanos = System.nanoTime();
+            // A scheduler which another hook shuts down, such as the closing of an application context, interrupts its executions without waiting for them.
+            while ((ElasticJobExecutor.hasActiveExecutions() || 0 != PENDING_EVENTS.get()) && System.nanoTime() - startNanos < TimeUnit.SECONDS.toNanos(EXIT_TIMEOUT_SECONDS)) {
+                TimeUnit.MILLISECONDS.sleep(10L);
+            }
+        } catch (final InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
     }
     
     @SuppressWarnings("unchecked")
@@ -93,6 +148,7 @@ public final class JobTracingEventBus {
             eventBus.register(listener);
             listeners.add(listener);
             isRegistered = true;
+            hasListener = true;
             if (listener.isRuntimeEventListener()) {
                 isRuntimeEventRegistered = true;
             }
@@ -107,7 +163,7 @@ public final class JobTracingEventBus {
      * @return true if an event posted now is delivered to a listener
      */
     public boolean isEnabled() {
-        return isRegistered && !EXECUTOR_SERVICE.isShutdown();
+        return isRegistered;
     }
     
     /**
@@ -117,6 +173,15 @@ public final class JobTracingEventBus {
      */
     public boolean isRuntimeEventsEnabled() {
         return isRuntimeEventRegistered && isEnabled();
+    }
+    
+    /**
+     * Judge whether some of the posted events are not delivered to the listeners yet.
+     *
+     * @return true if an event is still to be delivered
+     */
+    public boolean hasPendingEvents() {
+        return 0 != pendingEventsOfBus.get();
     }
     
     /**

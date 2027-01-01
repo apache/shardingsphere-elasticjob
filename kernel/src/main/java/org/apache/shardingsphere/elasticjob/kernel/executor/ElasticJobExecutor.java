@@ -199,6 +199,34 @@ public final class ElasticJobExecutor {
     }
     
     /**
+     * Judge whether any job has an execution in progress or a sharding item being processed in this JVM.
+     *
+     * @return whether anything is being executed
+     */
+    public static boolean hasActiveExecutions() {
+        return !ACTIVE_EXECUTORS.isEmpty();
+    }
+    
+    /**
+     * Judge whether this executor has an execution in progress or processes a sharding item.
+     *
+     * @return whether it is executing
+     */
+    public boolean isExecuting() {
+        return !executionThreads.isEmpty() || !itemProcessingThreads.isEmpty();
+    }
+    
+    /**
+     * Judge whether the thread runs an execution or a sharding item of this executor.
+     *
+     * @param thread thread
+     * @return whether the thread is executing
+     */
+    public boolean isExecutingOn(final Thread thread) {
+        return executionThreads.contains(thread) || itemProcessingThreads.containsKey(thread);
+    }
+    
+    /**
      * Execute job.
      */
     public void execute() {

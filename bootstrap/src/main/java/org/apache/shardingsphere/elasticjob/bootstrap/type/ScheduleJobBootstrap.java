@@ -119,6 +119,11 @@ public final class ScheduleJobBootstrap implements JobBootstrap {
     }
     
     @Override
+    public void awaitTracingEvents(final long maxWaitMillis) {
+        jobScheduler.awaitTracingEvents(maxWaitMillis);
+    }
+    
+    @Override
     public void shutdown() {
         jobScheduler.shutdown();
     }

@@ -22,6 +22,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.shardingsphere.elasticjob.annotation.ElasticJobConfiguration;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.OneOffJobBootstrap;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
+import org.apache.shardingsphere.elasticjob.spring.core.shutdown.JobBootstrapShutdownListener;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.spring.core.listener.ElasticJobListenerCandidatesFactoryBean;
 import org.springframework.beans.factory.config.BeanDefinition;
@@ -176,6 +177,7 @@ public class ClassPathJobScanner extends ClassPathBeanDefinitionScanner {
         factory.addConstructorArgValue(createJobConfigurationBeanDefinition(jobBeanName));
         factory.addConstructorArgValue(createListenerCandidatesBeanDefinition());
         BeanDefinitionRegistry registry = getRegistry();
+        JobBootstrapShutdownListener.register(registry);
         if (!registry.containsBeanDefinition(jobAnnotation.jobName())) {
             registry.registerBeanDefinition(jobAnnotation.jobName(), factory.getBeanDefinition());
         }

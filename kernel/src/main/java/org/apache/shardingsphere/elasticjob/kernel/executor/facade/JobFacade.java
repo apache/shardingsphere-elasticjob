@@ -372,4 +372,22 @@ public interface JobFacade {
      */
     default void closeTracing() {
     }
+    
+    /**
+     * Judge whether the events of the job reach a tracing listener.
+     *
+     * @return true if the job is traced
+     */
+    default boolean isTracingEnabled() {
+        return false;
+    }
+    
+    /**
+     * Judge whether some of the posted tracing events are not delivered to the listeners yet.
+     *
+     * @return true if an event is still to be delivered
+     */
+    default boolean hasPendingTracingEvents() {
+        return false;
+    }
 }

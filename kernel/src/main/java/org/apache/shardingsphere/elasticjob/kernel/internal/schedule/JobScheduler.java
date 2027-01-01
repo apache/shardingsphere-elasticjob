@@ -924,6 +924,34 @@ public final class JobScheduler {
     }
     
     /**
+     * Wait until the executions of the job have ended and their tracing events are delivered, so that the storage of the events can be closed.
+     *
+     * <p>
+     * It is to be called after {@link #shutdown()}. It returns at once if the job is not traced, or if it is called by an execution of the job.
+     * </p>
+     *
+     * @param maxWaitMillis max time to wait
+     */
+    public void awaitTracingEvents(final long maxWaitMillis) {
+        if (!jobFacade.isTracingEnabled() || jobExecutor.isExecutingOn(Thread.currentThread())) {
+            return;
+        }
+        long startNanos = System.nanoTime();
+        while (jobExecutor.isExecuting() || jobFacade.hasPendingTracingEvents()) {
+            if (System.nanoTime() - startNanos >= TimeUnit.MILLISECONDS.toNanos(maxWaitMillis)) {
+                log.warn("Stop waiting for the tracing events of job '{}', the ones which are not written yet may be lost.", jobConfig.getJobName());
+                return;
+            }
+            try {
+                TimeUnit.MILLISECONDS.sleep(10L);
+            } catch (final InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+    
+    /**
      * Release the resources of the job when its scheduler is shut down without {@link #shutdown()}.
      *
      * <p>
