@@ -34,6 +34,11 @@ public final class PostgreSQLTracingStorageDatabaseType implements TracingStorag
     }
     
     @Override
+    public boolean isNulCharacterSupported() {
+        return false;
+    }
+    
+    @Override
     public int getDuplicateRecordErrorCode() {
         return 0;
     }
