@@ -25,9 +25,17 @@ import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpServer;
 import org.apache.shardingsphere.elasticjob.spi.executor.error.handler.JobErrorHandler;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
+import org.apache.http.HttpVersion;
+import org.apache.http.client.methods.CloseableHttpResponse;
+import org.apache.http.client.methods.HttpPost;
+import org.apache.http.impl.client.CloseableHttpClient;
+import org.apache.http.impl.client.HttpClients;
+import org.apache.http.message.BasicStatusLine;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.MockedStatic;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
@@ -43,8 +51,21 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
 class DingtalkJobErrorHandlerRequestTest {
+    
+    private ListAppender<ILoggingEvent> appender;
+    
+    @BeforeEach
+    void setUp() {
+        Logger logger = (Logger) LoggerFactory.getLogger(DingtalkJobErrorHandler.class);
+        appender = (ListAppender<ILoggingEvent>) logger.getAppender("DingtalkJobErrorHandlerTestAppender");
+        appender.list.clear();
+    }
     
     @Test
     void assertRequestDeclaresCharsetInContentType() throws IOException {
@@ -56,13 +77,30 @@ class DingtalkJobErrorHandlerRequestTest {
     @ParameterizedTest
     @ValueSource(strings = {"", "<html>login required</html>", "{", "null", "{}", "{\"errcode\":null}", "{\"errcode\":[]}", "{\"errcode\":1}", "{\"errcode\":1,\"errmsg\":{}}"})
     void assertInvalidResponseLogsNotificationFailure(final String responseBody) throws IOException {
-        Logger logger = (Logger) LoggerFactory.getLogger(DingtalkJobErrorHandler.class);
-        ListAppender<ILoggingEvent> appender = (ListAppender<ILoggingEvent>) logger.getAppender("DingtalkJobErrorHandlerTestAppender");
-        appender.list.clear();
         assertThat(sendNotification(responseBody), notNullValue());
         assertThat(appender.list.size(), is(1));
         assertThat(appender.list.get(0).getLevel(), is(Level.ERROR));
         assertThat(appender.list.get(0).getFormattedMessage(), containsString("failed to send dingtalk"));
+    }
+    
+    @Test
+    void assertResponseWithoutEntityLogsNotificationFailure() throws IOException {
+        CloseableHttpClient client = mock(CloseableHttpClient.class);
+        CloseableHttpResponse response = mock(CloseableHttpResponse.class);
+        when(response.getStatusLine()).thenReturn(new BasicStatusLine(HttpVersion.HTTP_1_1, 200, "OK"));
+        when(client.execute(any(HttpPost.class))).thenReturn(response);
+        Properties props = new Properties();
+        props.setProperty(DingtalkPropertiesConstants.WEBHOOK, "http://localhost/send");
+        try (MockedStatic<HttpClients> clients = mockStatic(HttpClients.class)) {
+            clients.when(HttpClients::createDefault).thenReturn(client);
+            try (DingtalkJobErrorHandler handler = new DingtalkJobErrorHandler()) {
+                handler.init(props);
+                handler.handleException("test_job", new RuntimeException("test"));
+            }
+        }
+        assertThat(appender.list.size(), is(1));
+        assertThat(appender.list.get(0).getLevel(), is(Level.ERROR));
+        assertThat(appender.list.get(0).getFormattedMessage(), containsString("failed to send dingtalk because of: invalid response"));
     }
     
     private Headers sendNotification(final String responseBody) throws IOException {
