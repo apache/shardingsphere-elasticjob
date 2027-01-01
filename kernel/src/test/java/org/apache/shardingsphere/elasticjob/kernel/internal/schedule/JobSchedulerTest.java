@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 import java.util.Collection;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.executor.facade.JobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
@@ -223,6 +224,16 @@ class JobSchedulerTest {
         assertTrue(hasThreadGroupOfQuartzScheduler("thread_group_job"));
         jobScheduler.shutdown();
         Awaitility.await().atMost(10, TimeUnit.SECONDS).until(() -> !hasThreadGroupOfQuartzScheduler("thread_group_job"));
+    }
+    
+    @Test
+    void assertShutdownClosesTracingListeners() {
+        stubJobConfiguration("closed_tracing_job");
+        JobScheduler jobScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration("closed_tracing_job"));
+        JobFacade jobFacade = spy((JobFacade) ReflectionUtils.getFieldValue(jobScheduler, "jobFacade"));
+        ReflectionUtils.setFieldValue(jobScheduler, "jobFacade", jobFacade);
+        jobScheduler.shutdown();
+        verify(jobFacade).closeTracing();
     }
     
     // A restoration which the shutdown did not wait for may still write the nodes of the instance, so they are not removed before it has ended.

@@ -24,6 +24,7 @@ import org.apache.shardingsphere.elasticjob.kernel.tracing.fixture.listener.Trac
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.apache.shardingsphere.elasticjob.spi.tracing.listener.TracingListener;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -31,9 +32,12 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.Collection;
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.times;
@@ -100,5 +104,19 @@ class JobTracingEventBusTest {
         assertFalse(new JobTracingEventBus().isEnabled());
         assertTrue(new JobTracingEventBus(new TracingConfiguration<>("TEST", tracingStorage)).isEnabled());
         assertFalse(new JobTracingEventBus(new TracingConfiguration<>("TEST", null)).isEnabled());
+    }
+    
+    @SuppressWarnings("unchecked")
+    @Test
+    void assertCloseListenersEvenIfOneFails() {
+        jobTracingEventBus = new JobTracingEventBus();
+        TracingListener failing = mock(TracingListener.class);
+        doThrow(new IllegalStateException("close failure")).when(failing).close();
+        TracingListener listener = mock(TracingListener.class);
+        Collection<TracingListener> listeners = (Collection<TracingListener>) ReflectionUtils.getFieldValue(jobTracingEventBus, "listeners");
+        listeners.add(failing);
+        listeners.add(listener);
+        jobTracingEventBus.close();
+        verify(listener).close();
     }
 }

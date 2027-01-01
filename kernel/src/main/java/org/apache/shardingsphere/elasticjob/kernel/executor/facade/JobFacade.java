@@ -366,4 +366,10 @@ public interface JobFacade {
      * @return job runtime service
      */
     JobRuntimeService getJobRuntimeService();
+    
+    /**
+     * Close the tracing listeners of the job, once its scheduler is shut down.
+     */
+    default void closeTracing() {
+    }
 }

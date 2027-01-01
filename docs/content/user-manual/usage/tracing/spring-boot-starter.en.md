@@ -85,6 +85,7 @@ The Micrometer listener exports the following meters:
 - `elasticjob.job.instances`: Gauge, tag `job.name`. Online job instances.
 - `elasticjob.job.paused`: Gauge, tag `job.name`. 1 if the job server of this instance is disabled, otherwise 0.
 - `elasticjob.job.instances` and `elasticjob.job.paused` are read from the registry center after each trigger of the job and stored in the listener, so a scrape never reads the registry center. They are not refreshed while the job does not fire, and a failure of reading them is ignored.
+- The gauges of a job are removed once its scheduler is shut down, and a job which is created again with the same name registers them again. The counters and timers stay.
 
 RDB tracing can run together with Micrometer tracing. Add `elasticjob-tracing-micrometer` and a Prometheus registry such as `micrometer-registry-prometheus` to the application if Prometheus output is required.
 
