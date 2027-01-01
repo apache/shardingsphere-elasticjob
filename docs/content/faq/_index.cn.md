@@ -222,14 +222,14 @@ com.example.MyResultAggregationListener
 1. **等待下一次分片**：实例在上一次分片之后才加入，在下一次分片执行前没有分片项。启用 `staticSharding` 时，新实例上线不会触发重新分片，因此新实例在 `shardingTotalCount` 或 `label` 变更或发生重新分片前一直不会分到分片项。
 1. **作业配置了 `label`**：配置了 `label` 的作业只在 `elasticjob.instance.labels`（或环境变量 `ELASTICJOB_INSTANCE_LABELS`）中包含完全相同标签（区分大小写，忽略首尾空白）的可用实例上运行。不带该标签的实例不会分到分片项；如果在执行分片时没有任何可用实例带有该标签，则所有分片项都不会分配给任何实例（`sharding/<item>/instance` 节点会被清空，且主节点会输出警告日志），直到带有该标签的实例上线。
 1. **分片项被失效转移接管**：开启 `failover` 后，如果该实例持有的所有分片项都已被其他实例接管（存在 `sharding/<item>/failover` 节点），该实例在本轮会跳过这些分片项。
-1. **单分片轮转（`SINGLE_SHARDING_BALANCE`）**：轮转将 `next-job-instance-ip` 更新为下一台服务器的 IP、并将 `sharding/0/fence` 更新为下一实例的 `fencingToken:jobInstanceId` 时，不会改写 `sharding/0/instance`，因此原实例在再次轮到自己之前会拿到空分片列表。
-1. **开启 `monitorExecution` 时存在另一次执行的 `running` 节点**：单实例上的普通重叠触发会被记为 Quartz misfire，不会打印本消息。本场景适用于该实例持有的所有分片项均已存在来自另一次执行的 `sharding/<item>/running` 节点，此时 `ExecutionContextService` 会在执行前剔除这些分片项。
+1. **单分片轮转（`SINGLE_SHARDING_BALANCE`）**：轮转将 `next-job-instance-ip` 更新为下一台服务器的 IP、并将 `sharding/0/fence` 更新为下一实例的 `fencingToken:jobInstanceId`，不会改写 `sharding/0/instance`，因此未被本次轮转选中的实例（包括最近一次分片分配的实例）在再次轮到自己之前会拿到空分片列表。
+1. **开启 `monitorExecution` 时存在另一次执行的 `running` 节点**：单实例上的普通重叠触发会被记为 Quartz misfire，不会打印本消息。本场景适用于该实例持有的所有分片项均已存在来自另一次执行的 `sharding/<item>/running` 节点（此时 `ExecutionContextService` 会在执行前剔除这些分片项），且不包含本实例在超时或关闭后仍保留运行的执行。如果本 JVM 内仍有保留运行的分片项，下一次触发会走 `ElasticJobExecutor` 的 misfire 路径并报告 `Previous job '<name>' - shardingItems '...' is still running, misfired job will start after previous job completed.`。
 
 要区分正常现象与缺陷，可以检查当前分片分配情况（参见[操作 API](/cn/user-manual/usage/operation-api/)）：
 
-- `ShardingStatisticsAPI#getShardingInfo(jobName)` 返回每个分片项的 `serverIp`、`instanceId`、`status`（`DISABLED`、`RUNNING`、`SHARDING_FLAG` 或 `PENDING`）和 `failover`。如果分片项没有对应的在线实例，`serverIp` 和 `instanceId` 为 `null`，`status` 为 `SHARDING_FLAG`（除非处于 `DISABLED` 或 `RUNNING`）。对于 `SINGLE_SHARDING_BALANCE` 作业，轮转后它仍显示 `sharding/0/instance` 中的上一个实例，而不是当前轮转持有者。
+- `ShardingStatisticsAPI#getShardingInfo(jobName)` 返回每个分片项的 `serverIp`、`instanceId`、`status`（`DISABLED`、`RUNNING`、`SHARDING_FLAG` 或 `PENDING`）和 `failover`。如果分片项没有对应的在线实例，`serverIp` 和 `instanceId` 为 `null`，`status` 为 `SHARDING_FLAG`（除非处于 `DISABLED` 或 `RUNNING`）。对于 `SINGLE_SHARDING_BALANCE` 作业，轮转不会改写 `sharding/0/instance`，因此它仍显示最近一次分片分配的实例，而不是当前轮转持有者（例如在 A、B、C 三个实例之间从 A 轮转到 B 再到 C 后，它仍显示 A）。
 - `JobStatisticsAPI#getJobBriefInfo(jobName)` 返回作业级汇总信息（`status`、`instanceCount` 和 `shardingTotalCount`）。在非 `CRASHED` 且非 `DISABLED` 的情况下，如果没有任何分片项分配给实例，或存在分片项指向不在 `instances` 下的实例，其 `status` 为 `SHARDING_FLAG`。
-- 在注册中心中，可查看 `sharding/<item>/instance`（分片项分配的实例 ID；对于 `SINGLE_SHARDING_BALANCE`，轮转后不会改写，仍可能显示上一个实例）、`instances/<instanceId>`（在线实例）、`servers/<ip>`（是否为 `DISABLED`）、`sharding/<item>/disabled`（是否禁用）和 `sharding/<item>/running`（是否运行中）。对于 `SINGLE_SHARDING_BALANCE`，请查看 `sharding/0/fence`（格式为 `fencingToken:jobInstanceId`）确认当前轮转持有者，并查看 `next-job-instance-ip` 确认下一台服务器 IP。
+- 在注册中心中，可查看 `sharding/<item>/instance`（分片项分配的实例 ID；对于 `SINGLE_SHARDING_BALANCE`，轮转不会改写该节点，因此它仍保留最近一次分片分配的实例）、`instances/<instanceId>`（在线实例）、`servers/<ip>`（是否为 `DISABLED`）、`sharding/<item>/disabled`（是否禁用）和 `sharding/<item>/running`（是否运行中）。对于 `SINGLE_SHARDING_BALANCE`，请查看 `sharding/0/fence`（格式为 `fencingToken:jobInstanceId`）确认当前轮转持有者，并查看 `next-job-instance-ip` 确认下一台服务器 IP。
 
 如果每个分片项都已分配给在线实例，只是作业没有在其他实例上运行，或者满足上述任一正常场景，则该消息符合预期。
 如果出现以下任一情况，请按缺陷反馈：
