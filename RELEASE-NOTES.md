@@ -105,6 +105,7 @@
 1. Kernel: Fixes the issue that the distributed once listener times out although the once method ran, when a registration is cleared before it is read back - [#2624](https://github.com/apache/shardingsphere-elasticjob/pull/2624)
 1. Error Handler: Fixes the issue that the email error handler sends the stack trace as unescaped HTML, which loses line breaks and characters such as `<init>` - [#2909](https://github.com/apache/shardingsphere-elasticjob/pull/2909)
 1. Registry Center: Fixes the issue that EtcdRegistryCenter#executeInLeader never returns if the registry center is closed while it waits - [#2891](https://github.com/apache/shardingsphere-elasticjob/pull/2891)
+1. Registry Center: Fixes the issue that EtcdRegistryCenter ignores `ssl` and connects to etcd in clear text - [#2972](https://github.com/apache/shardingsphere-elasticjob/pull/2972)
 1. Registry Center: Fixes the issue that the ZooKeeper registry center fails to initialize against a healthy server when `maxRetries` is `0` - [#2867](https://github.com/apache/shardingsphere-elasticjob/pull/2867)
 1. Kernel: Fixes the issue that the trigger flag is removed before the job is triggered - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
 1. Registry Center: Fixes the issue that the data listeners of EtcdRegistryCenter get no events any more after etcd ends their watch, for example after a compaction - [#2892](https://github.com/apache/shardingsphere-elasticjob/pull/2892)
