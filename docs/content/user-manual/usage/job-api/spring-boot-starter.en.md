@@ -346,18 +346,19 @@ Multiple strategies can be configured for one job by separating the types with c
 ```yaml
 elasticjob:
   regCenter:
-    ...
+    # ...
   jobs:
-    ...
-    jobErrorHandlerType: EMAIL,DINGTALK,THROW
-    props:
-      email:
-        host: host
-        port: 465
-        username: username
-        password: password
-        from: from@xxx.xx
-        to: to1@xxx.xx,to2@xxx.xx
-      dingtalk:
-        webhook: you_webhook
+    myJob:
+      # ...
+      jobErrorHandlerType: EMAIL,DINGTALK,THROW
+      props:
+        email:
+          host: host
+          port: 465
+          username: username
+          password: password
+          from: from@xxx.xx
+          to: to1@xxx.xx,to2@xxx.xx
+        dingtalk:
+          webhook: you_webhook
 ```

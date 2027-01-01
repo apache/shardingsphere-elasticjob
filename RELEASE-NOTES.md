@@ -49,10 +49,12 @@
 1. Doc: Fixes the Spring Boot Starter pages about the tracing job names, the dataflow job and `overwrite` - [#2577](https://github.com/apache/shardingsphere-elasticjob/pull/2577)
 1. Doc: Documents how a Spring Boot 2.7 application gets the SnakeYAML 2.0 or above that ElasticJob needs, as Spring Boot 2.7 manages SnakeYAML 1.30, see [SnakeYAML and Spring Boot 2](https://github.com/apache/shardingsphere-elasticjob/blob/master/docs/content/user-manual/configuration/spring-boot-starter.en.md#snakeyaml-and-spring-boot-2) - [#2425](https://github.com/apache/shardingsphere-elasticjob/issues/2425)
 1. Build: Bumps `graalvm/setup-graalvm` to v1.6.11, as the ASF no longer allows the version which the native test workflow used - [#2849](https://github.com/apache/shardingsphere-elasticjob/pull/2849)
+1. Kernel: The election and failover listeners check the path of an event before they read the registry center, which saves up to 3 reads for each event of another path - [#2790](https://github.com/apache/shardingsphere-elasticjob/issues/2790)
 
 ### Bug Fixes
 
 1. Doc: Fixes the favicon, broken badges and dead links on the documentation website - [#2927](https://github.com/apache/shardingsphere-elasticjob/pull/2927)
+1. Doc: Fixes the Spring Boot Starter YAML example for multiple error handlers by placing `jobErrorHandlerType` and `props` under the job name - [#2949](https://github.com/apache/shardingsphere-elasticjob/pull/2949)
 1. Error Handler: Fixes the issue that the EMAIL error handler throws `AddressException` and sends no notification when `email.cc` or `email.bcc` contains a comma-separated list of addresses - [#2696](https://github.com/apache/shardingsphere-elasticjob/issues/2696)
 1. Kernel: Fixes the issue that a job instance which goes online while the leader is sharding is not assigned sharding items until the next change, because the sharding result removes the sharding flag which the change would have set. The same holds for a job instance which goes offline, and for a change of the sharding total count or of the label. The leader now shards again at once if they changed while it sharded - [#2830](https://github.com/apache/shardingsphere-elasticjob/issues/2830)
 1. Lifecycle: Fixes the issue that `removeJobConfiguration` with an empty job name removes every job of the namespace - [#2882](https://github.com/apache/shardingsphere-elasticjob/pull/2882)
@@ -69,6 +71,7 @@
 1. Kernel: Fixes the issue that a new job whose name contains `/` is stored inside the node of another job - [#2885](https://github.com/apache/shardingsphere-elasticjob/pull/2885)
 1. Kernel: Fixes the issue that a `timeZone` with a GMT offset which cannot be parsed, such as `GMT+8:0`, silently scheduled the job in GMT. Such a value is now rejected, so correct stored configurations which contain one before upgrading - [#2918](https://github.com/apache/shardingsphere-elasticjob/pull/2918)
 1. Executor: Fixes the issue that the script job passes the quote characters of quoted arguments to the script - [#2863](https://github.com/apache/shardingsphere-elasticjob/pull/2863)
+1. Executor: Sends `Content-Length: 0` for HTTP POST and PUT jobs with no request body - [#2705](https://github.com/apache/shardingsphere-elasticjob/issues/2705)
 1. Registry Center: Fixes the issue that Nacos can report `UNAVAILABLE` only after the connection is back, while the server does not answer the status query of the client - [#2844](https://github.com/apache/shardingsphere-elasticjob/issues/2844)
 1. API: Fixes the issue that a job whose name contains `@-@` is accepted and then never runs - [#2886](https://github.com/apache/shardingsphere-elasticjob/pull/2886)
 1. Kernel: Fixes the issue that, when an instance is shut down gracefully, another instance takes over the sharding items which it is still executing, so that one item runs on two instances at the same time. The items are taken over after the shut down instance is gone - [#2643](https://github.com/apache/shardingsphere-elasticjob/issues/2643)
@@ -126,8 +129,10 @@
 1. Kernel: Fixes the issue that a paused job ignores `JobOperateAPI#shutdown` and `removeJobConfiguration` - [#2901](https://github.com/apache/shardingsphere-elasticjob/pull/2901)
 1. Tracing: Fixes the issue that RDB tracing stays off for a job instance which creates the tables at the same time as another instance - [#2924](https://github.com/apache/shardingsphere-elasticjob/pull/2924)
 1. Tracing: Fixes the issue that the RDB tracing stores nothing when the data source has auto-commit turned off - [#2873](https://github.com/apache/shardingsphere-elasticjob/pull/2873)
+1. Doc: Adds the missing job instance to the Java tracing example for `ScheduleJobBootstrap` - [#2709](https://github.com/apache/shardingsphere-elasticjob/issues/2709)
 1. Tracing: Fixes the issue that the RDB tracing fails to find its existing tables and index on subsequent starts on databases that fold unquoted identifiers to lower case, such as PostgreSQL, when the default JVM locale is Turkish or Azerbaijani - [#2810](https://github.com/apache/shardingsphere-elasticjob/issues/2810)
 1. Kernel: Fixes the issue that kernel messages and the snapshot service thread name format numbers with localized digits on JDK 9+ when the default JVM locale uses non-ASCII digits such as Arabic, Persian or Bengali - [#2812](https://github.com/apache/shardingsphere-elasticjob/issues/2812)
+1. Registry Center: Fixes the issue that `persistSequential` and `persistEphemeralSequential` of the memory, etcd and Nacos registry centers format the 10-digit suffix with localized digits when the default JVM locale uses non-ASCII digits - [#2799](https://github.com/apache/shardingsphere-elasticjob/issues/2799)
 1. Tracing: Fixes the issue that the start and the completion event of a job execution are written in the wrong order - [#2588](https://github.com/apache/shardingsphere-elasticjob/pull/2588)
 1. Kernel: Fixes the issue that a job without a schedule loses a trigger which arrives right after its previous execution ended - [#2902](https://github.com/apache/shardingsphere-elasticjob/pull/2902)
 1. Kernel: Fixes the issue that a job whose configuration was stored without its root node never runs on the memory, etcd and Nacos registry centers - [#2912](https://github.com/apache/shardingsphere-elasticjob/pull/2912)
@@ -163,6 +168,7 @@
 1. Kernel: Fixes the issue that, when a job with failover is shut down, whether the running nodes of its queued sharding items are kept depends on the registry center: ZooKeeper kept them, and the other registry centers could remove them. Every registry center keeps them now, so that another instance can take the items over by failover - [#2657](https://github.com/apache/shardingsphere-elasticjob/pull/2657)
 1. Tracing: Fixes the issue that the RDB tracing does not work on Oracle and DB2, and `original_task_id` holds the task ID instead of an empty string, so widen it as well in a table whose `task_id` has been widened. Long messages and failure causes are truncated by their UTF-8 bytes on Oracle, DB2, SQL Server and GaussDB, where the columns count bytes - [#2599](https://github.com/apache/shardingsphere-elasticjob/pull/2599)
 1. Doc: Fixes the Spring Boot Starter tracing pages to list the Micrometer tags of `elasticjob.job.executor.rejected` and `elasticjob.job.unexecuted` and the states counted by `elasticjob.job.unexecuted` - [#2769](https://github.com/apache/shardingsphere-elasticjob/issues/2769)
+1. Doc: Fixes the data source reference in the Spring namespace example for RDB tracing - [#2689](https://github.com/apache/shardingsphere-elasticjob/issues/2689)
 1. Spring: Shuts down scheduled job bootstraps gracefully when the Spring application context closes - [#2548](https://github.com/apache/shardingsphere-elasticjob/pull/2548)
 1. Spring: Fixes the issue that the job listener types separated by a comma and a space, such as `job-listener-types="A, B"`, are not matched - [#2603](https://github.com/apache/shardingsphere-elasticjob/pull/2603)
 1. Registry Center: Fixes the issue that the ephemeral nodes of the etcd registry center expire after 30 seconds, they live as long as the session now, whose timeout is the new option `sessionTimeoutMilliseconds` - [#2601](https://github.com/apache/shardingsphere-elasticjob/pull/2601)
@@ -175,6 +181,7 @@
 1. Build: Fixes the issue that an HTTP job sends an empty sharding context under GraalVM Native Image when the script executor is not on the classpath, as the reachability metadata registered the fields of `ShardingContext` for the script executor only - [#2837](https://github.com/apache/shardingsphere-elasticjob/issues/2837)
 1. RESTful: Fixes the issue that an absent header or an empty query parameter fails the request with 500 even if the parameter is not required. An empty value is now an empty string for a `String` parameter and `null` for other object types; a primitive parameter still rejects it - [#2755](https://github.com/apache/shardingsphere-elasticjob/issues/2755)
 1. RESTful: Preserve the full query string when adding a trailing slash and avoid a 404 for requests ending in `?` - [#2756](https://github.com/apache/shardingsphere-elasticjob/issues/2756)
+1. RESTful: Fixes the issue that the event loop threads keep running if the port cannot be bound, and that `shutdown` fails if the service was not started - [#2761](https://github.com/apache/shardingsphere-elasticjob/issues/2761)
 
 ## 3.0.5
 

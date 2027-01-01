@@ -59,6 +59,17 @@ public final class NettyRestfulService implements RestfulService {
     @Override
     public void startup() {
         initServerBootstrap();
+        try {
+            bind();
+            // CHECKSTYLE:OFF
+        } catch (final Exception ex) {
+            // CHECKSTYLE:ON
+            shutdown();
+            throw ex;
+        }
+    }
+    
+    private void bind() throws InterruptedException {
         ChannelFuture channelFuture;
         if (!Strings.isNullOrEmpty(config.getHost())) {
             channelFuture = serverBootstrap.bind(config.getHost(), config.getPort());
@@ -76,7 +87,11 @@ public final class NettyRestfulService implements RestfulService {
     
     @Override
     public void shutdown() {
-        bossEventLoopGroup.shutdownGracefully();
-        workerEventLoopGroup.shutdownGracefully();
+        if (null != bossEventLoopGroup) {
+            bossEventLoopGroup.shutdownGracefully();
+        }
+        if (null != workerEventLoopGroup) {
+            workerEventLoopGroup.shutdownGracefully();
+        }
     }
 }

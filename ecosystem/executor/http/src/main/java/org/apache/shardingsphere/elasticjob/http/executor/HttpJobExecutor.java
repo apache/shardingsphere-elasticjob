@@ -52,8 +52,9 @@ public final class HttpJobExecutor implements TypedJobItemExecutor {
         try {
             connection = getHttpURLConnection(httpParam, shardingContext);
             connection.connect();
-            String data = httpParam.getData();
-            if (httpParam.isWriteMethod() && !Strings.isNullOrEmpty(data)) {
+            String data = Strings.nullToEmpty(httpParam.getData());
+            boolean emptyDelete = "DELETE".equals(httpParam.getMethod()) && data.isEmpty();
+            if (httpParam.isWriteMethod() && !emptyDelete) {
                 try (OutputStream outputStream = connection.getOutputStream()) {
                     outputStream.write(data.getBytes(StandardCharsets.UTF_8));
                 }

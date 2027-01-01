@@ -30,6 +30,10 @@ import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListene
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.AdditionalAnswers;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
@@ -41,6 +45,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -912,6 +917,37 @@ class NacosRegistryCenterTest {
         assertNotEquals(first, second);
         assertTrue(first.matches("/job/sequence/node\\d{10}"));
         assertThat(registryCenter.get(second), is("2"));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"en-US", "ar-SA", "ar-EG", "fa-IR", "bn-BD", "mr-IN", "ne-NP", "my-MM"})
+    @ResourceLock(Resources.LOCALE)
+    void assertPersistSequentialUsesAsciiDigits(final String languageTag) {
+        Locale previousLocale = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag(languageTag));
+            String actual = registryCenter.persistSequential("/job/seq-", "value");
+            assertTrue(actual.matches("/job/seq-[0-9]{10}"), () -> "Unexpected sequential key for locale " + languageTag + ": " + actual);
+            assertThat(registryCenter.get(actual), is("value"));
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, previousLocale);
+        }
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"en-US", "ar-SA", "ar-EG", "fa-IR", "bn-BD", "mr-IN", "ne-NP", "my-MM"})
+    @ResourceLock(Resources.LOCALE)
+    void assertPersistEphemeralSequentialUsesAsciiDigits(final String languageTag) {
+        Locale previousLocale = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag(languageTag));
+            registryCenter.persistEphemeralSequential("/job/eseq-");
+            List<String> children = registryCenter.getChildrenKeys("/job");
+            assertThat(children.size(), is(1));
+            assertTrue(children.get(0).matches("eseq-[0-9]{10}"), () -> "Unexpected ephemeral sequential child for locale " + languageTag + ": " + children.get(0));
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, previousLocale);
+        }
     }
     
     @Test

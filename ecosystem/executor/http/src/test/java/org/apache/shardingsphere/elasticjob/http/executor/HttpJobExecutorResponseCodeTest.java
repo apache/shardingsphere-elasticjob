@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.http.executor;
 
+import com.google.common.io.ByteStreams;
 import com.sun.net.httpserver.HttpServer;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.http.props.HttpJobProperties;
@@ -38,6 +39,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -108,12 +110,34 @@ class HttpJobExecutorResponseCodeTest {
         assertThat(requests, is(Collections.singletonList("GET /301/https")));
     }
     
+    @ParameterizedTest
+    @CsvSource({"POST,, 0", "POST, '', 0", "PUT,, 0", "PUT, '', 0", "POST, abc, 3", "PUT, abc, 3", "DELETE,,", "DELETE, abc, 3"})
+    void assertRequestContentLength(final String method, final String data, final String expectedLength) {
+        AtomicReference<String> contentLength = new AtomicReference<>();
+        AtomicReference<byte[]> body = new AtomicReference<>();
+        server.createContext("/body", exchange -> {
+            contentLength.set(exchange.getRequestHeaders().getFirst("Content-Length"));
+            body.set(ByteStreams.toByteArray(exchange.getRequestBody()));
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        process(method, "/body", data);
+        byte[] expected = null == data ? new byte[0] : data.getBytes(StandardCharsets.UTF_8);
+        assertThat(contentLength.get(), is(expectedLength));
+        assertThat(body.get(), is(expected));
+    }
+    
     private void process(final String method, final String path) {
-        JobConfiguration jobConfig = JobConfiguration.newBuilder("httpJob", 1)
+        process(method, path, "name=elasticjob");
+    }
+    
+    private void process(final String method, final String path, final String data) {
+        JobConfiguration.Builder builder = JobConfiguration.newBuilder("httpJob", 1)
                 .setProperty(HttpJobProperties.URI_KEY, String.format("http://%s:%d%s", server.getAddress().getHostString(), server.getAddress().getPort(), path))
-                .setProperty(HttpJobProperties.METHOD_KEY, method)
-                .setProperty(HttpJobProperties.DATA_KEY, "name=elasticjob")
-                .build();
-        new HttpJobExecutor().process(null, jobConfig, null, new ShardingContext("httpJob", "task", 1, "", 0, "", 1L));
+                .setProperty(HttpJobProperties.METHOD_KEY, method);
+        if (null != data) {
+            builder.setProperty(HttpJobProperties.DATA_KEY, data);
+        }
+        new HttpJobExecutor().process(null, builder.build(), null, new ShardingContext("httpJob", "task", 1, "", 0, "", 1L));
     }
 }
