@@ -329,8 +329,9 @@ elasticjob.tracing.excludeJobNames=job-name-1,job-name-2
 In a properties file, separate the job names with commas and do not wrap them in brackets.
 `elasticjob.tracing.excludeJobNames=[ job-name ]` is read as a single job name `[ job-name ]`, so no job is excluded.
 
-Whether a job records trace events is saved with its configuration in the registry center.
-For a job that is already registered, a change to `includeJobNames` or `excludeJobNames` only takes effect after the job starts with `overwrite` set to `true`,
+The RDB tracing configuration is saved with the job configuration in the registry center.
+For a job which is saved with it, excluding the job only takes effect after the job starts with `overwrite` set to `true`,
+while enabling tracing for a job which is saved without it takes effect at the next start,
 see [Choose the Jobs to Trace](/en/user-manual/usage/tracing/spring-boot-starter/#choose-the-jobs-to-trace).
 
 ### Dump Job Info Configuration
