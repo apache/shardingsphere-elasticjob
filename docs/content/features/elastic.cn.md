@@ -112,7 +112,7 @@ ElasticJob 并无作业调度中心节点，而是基于部署作业框架的程
 | misfire  | 否    | 是否开启错过任务重新执行                                |
 | disabled | 否    | 是否禁用此分片项                                    |
 
-只有一个分片项且使用 `SINGLE_SHARDING_BALANCE` 分片策略的作业，还会直接在作业名称节点下写两个节点：`next-job-instance-ip` 是下一次运行分片项的实例的服务器 IP，`fenced-next-job-instance-ip` 是写 `fence` 节点的版本最近一次写入前者的服务器 IP，该版本写下一个服务器 IP 期间，后者同时保存新旧两个值（逗号分隔）。`next-job-instance-ip` 中的服务器 IP 如果不在后者里，说明是没有 fencing token 的版本写的，此时由它决定分片项在哪个实例上运行。
+只有一个分片项且使用 `SINGLE_SHARDING_BALANCE` 分片策略的作业，还会直接在作业名称节点下写两个节点：`next-job-instance-ip` 是下一次运行分片项的实例的服务器 IP（多个实例使用该 IP 时，由 `fence` 节点指明其中运行它的实例），`fenced-next-job-instance-ip` 是写 `fence` 节点的版本最近一次写入前者的服务器 IP，该版本写下一个服务器 IP 期间，后者同时保存新旧两个值（逗号分隔）。`next-job-instance-ip` 中的服务器 IP 如果不在后者里，说明是没有 fencing token 的版本写的，此时由它决定分片项在哪个实例上运行。
 
 ### servers 节点
 

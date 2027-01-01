@@ -144,9 +144,9 @@ public interface JobFacade {
      * instance which the run was started on.
      * </p>
      *
-     * @param localServerIp server IP of the local job instance, read when the run started, or null if it was not registered then
+     * @param localJobInstanceId ID of the local job instance, read when the run started, or null if it was not registered then
      */
-    default void registerRunCompleted(final String localServerIp) {
+    default void registerRunCompleted(final String localJobInstanceId) {
     }
     
     /**
