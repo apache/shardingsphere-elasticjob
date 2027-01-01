@@ -114,7 +114,7 @@ sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCo
 ## HTTP job (Since 3.0.0-beta)
 
 The http information to be requested can be configured through the properties of `http.uri`, `http.method`, `http.data`, etc.
-Sharding information is transmitted in the form of Header, the key is `shardingContext`, and the value is in json format.
+The `shardingContext` request header contains ASCII-only JSON. Non-ASCII characters are escaped as `\uXXXX`. Parse the JSON to recover the original values.
 
 A response with a `2xx` status code is a success. Any other status code fails the job: a `JobExecutionException` with the status code and the response body is thrown,
 so that the [error handler](/en/user-manual/configuration/built-in-strategy/error-handler) of the job handles it.

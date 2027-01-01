@@ -114,7 +114,7 @@ sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCo
 ## HTTP作业（3.0.0-beta 提供）
 
 可通过属性配置`http.uri`,`http.method`,`http.data`等配置待请求的http信息。
-分片信息以Header形式传递，key为`shardingContext`，值为json格式。
+分片信息通过 `shardingContext` 请求头传递，值为仅包含 ASCII 字符的 JSON。非 ASCII 字符会转义为 `\uXXXX`，解析 JSON 即可还原原始值。
 
 状态码为 `2xx` 的响应表示执行成功，其他状态码都会使作业执行失败：抛出包含状态码和响应内容的 `JobExecutionException`，
 由作业的[错误处理器](/cn/user-manual/configuration/built-in-strategy/error-handler)处理。

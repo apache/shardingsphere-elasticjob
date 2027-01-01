@@ -93,8 +93,23 @@ public final class HttpJobExecutor implements TypedJobItemExecutor {
         if (!Strings.isNullOrEmpty(httpParam.getContentType())) {
             result.setRequestProperty("Content-Type", httpParam.getContentType());
         }
-        result.setRequestProperty(HttpJobProperties.SHARDING_CONTEXT_KEY, GsonFactory.getGson().toJson(shardingContext));
+        result.setRequestProperty(HttpJobProperties.SHARDING_CONTEXT_KEY, getShardingContextHeader(shardingContext));
         return result;
+    }
+    
+    private String getShardingContextHeader(final ShardingContext shardingContext) {
+        String json = GsonFactory.getGson().toJson(shardingContext);
+        // Escape UTF-16 code units, including both halves of a surrogate pair, before the HTTP client encodes the header.
+        StringBuilder result = new StringBuilder(json.length());
+        for (int i = 0; i < json.length(); i++) {
+            char ch = json.charAt(i);
+            if (ch < 0x7F) {
+                result.append(ch);
+            } else {
+                result.append("\\u").append(Strings.padStart(Integer.toHexString(ch), 4, '0'));
+            }
+        }
+        return result.toString();
     }
     
     private InputStream getConnectionInputStream(final HttpURLConnection connection, final int code) throws IOException {
