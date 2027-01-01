@@ -85,11 +85,11 @@ class ShardingServiceBoundedWaitTest {
     }
     
     private Thread startBlockingWorker(final ShardingService shardingService, final AtomicBoolean returned) throws ReflectiveOperationException {
-        Method method = ShardingService.class.getDeclaredMethod("blockUntilShardingCompleted");
+        Method method = ShardingService.class.getDeclaredMethod("blockUntilShardingCompleted", long.class);
         method.setAccessible(true);
         Thread result = new Thread(() -> {
             try {
-                method.invoke(shardingService);
+                method.invoke(shardingService, 1000L);
                 returned.set(true);
             } catch (final IllegalAccessException | InvocationTargetException ex) {
                 throw new IllegalStateException(ex);

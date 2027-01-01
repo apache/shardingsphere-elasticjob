@@ -40,7 +40,11 @@ public final class LiteJob implements InterruptableJob {
     public void execute(final JobExecutionContext context) {
         try {
             currentThread = Thread.currentThread();
-            jobExecutor.execute();
+            if (null == context || null == context.getScheduledFireTime()) {
+                jobExecutor.execute();
+            } else {
+                jobExecutor.executeWithScheduledFireTime(context.getScheduledFireTime().getTime());
+            }
         } catch (final JobConfigurationException ignored) {
             // The job configuration may be removed while this trigger fires, so there is nothing to execute.
         } finally {

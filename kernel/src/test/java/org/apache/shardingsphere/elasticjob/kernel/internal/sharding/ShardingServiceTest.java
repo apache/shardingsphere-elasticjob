@@ -132,6 +132,8 @@ class ShardingServiceTest {
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("127.0.0.1@-@0", null, "127.0.0.1"));
         // Each sharding increases the fencing token, whatever else the test reads from the job node storage.
         lenient().when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FENCING_TOKEN)).thenReturn(null);
+        lenient().when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.DEFERRED)).thenReturn(null);
+        lenient().when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FAILED)).thenReturn(null);
         lenient().when(jobNodeStorage.compareAndSetJobNode(eq(ShardingNode.FENCING_TOKEN), any(), any(), eq(false))).thenReturn(true);
         // Each sharding replaces the fence of each sharding item it assigns with the one it has read, and reads it back as it has written it. The instance node of a sharding item names
         // the job instance of its fence, as the sharding result is written.

@@ -139,20 +139,22 @@ class ShardingServiceLeaderChangeTest {
     void assertKeepPreviousShardingResultWhileShardingStrategyFails() {
         regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
         regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
-        shardingService.shardingIfNecessary();
+        long firstFireTime = System.currentTimeMillis();
+        shardingService.shardingIfNecessary(firstFireTime);
         final List<Integer> previousItems = shardingService.getShardingItems(LOCAL_JOB_INSTANCE.getJobInstanceId());
         String configPath = jobNodePath.getFullPath("config");
         String config = regCenter.get(configPath);
         // The type is written directly, as storing a configuration with an unknown type is rejected.
         regCenter.persist(configPath, config + "jobShardingStrategyType: UNKNOWN\n");
         regCenter.persist(jobNodePath.getFullPath(ShardingNode.NECESSARY), "");
-        shardingService.shardingIfNecessary();
+        long failedFireTime = firstFireTime + 1000L;
+        shardingService.shardingIfNecessary(failedFireTime);
         assertThat(shardingService.getShardingItems(LOCAL_JOB_INSTANCE.getJobInstanceId()), is(previousItems));
         assertTrue(shardingService.isNeedSharding());
-        assertTrue(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.FAILED)));
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.FAILED)), is(String.valueOf(failedFireTime)));
         assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.PROCESSING)));
         regCenter.persist(configPath, config);
-        shardingService.shardingIfNecessary();
+        shardingService.shardingIfNecessary(failedFireTime + 1000L);
         assertFalse(shardingService.isNeedSharding());
         assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.FAILED)));
     }
@@ -161,12 +163,14 @@ class ShardingServiceLeaderChangeTest {
     @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void assertStopWaitingSoonForShardingWhichHasFailed() {
         regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
-        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), "");
+        long fireTime = System.currentTimeMillis();
+        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), String.valueOf(fireTime));
         long start = System.nanoTime();
-        shardingService.shardingIfNecessary();
+        shardingService.shardingIfNecessary(fireTime);
         long actual = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
         assertTrue(actual >= 1000L && actual < 10000L, () -> "Waited " + actual + " ms");
         assertTrue(shardingService.isNeedSharding());
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is(String.valueOf(fireTime)));
     }
     
     @Test
@@ -176,18 +180,137 @@ class ShardingServiceLeaderChangeTest {
         for (int i = 0; i < 3; i++) {
             regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
         }
-        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), "");
-        shardingService.shardingIfNecessary();
+        long fireTime = 1000L;
+        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), String.valueOf(fireTime));
+        shardingService.shardingIfNecessary(fireTime);
         assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 1, 2)));
         // The local instance is elected as the leader, and its retry of the sharding strategy succeeds.
         regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
-        shardingService.shardingIfNecessary();
+        shardingService.shardingIfNecessary(fireTime);
         assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 1, 2)));
         assertTrue(shardingService.isNeedSharding());
         assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.FAILED)));
-        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.DEFERRED)));
+        // The deferred record stays readable for another instance which fires late for the same fire.
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is(String.valueOf(fireTime)));
         // The next fire applies the new sharding result.
-        shardingService.shardingIfNecessary();
+        shardingService.shardingIfNecessary(fireTime + 10000L);
+        assertFalse(shardingService.isNeedSharding());
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(1)));
+        assertThat(shardingService.getShardingItems(LEADER_JOB_INSTANCE.getJobInstanceId()), is(Arrays.asList(0, 2)));
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.DEFERRED)));
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.FAILED)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertLateInstanceForSameFireGoesOnWithoutWaitingAfterLeaderKeptPreviousResult() {
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        }
+        long fireTime = 1000L;
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.DEFERRED), String.valueOf(fireTime));
+        long start = System.nanoTime();
+        shardingService.shardingIfNecessary(fireTime);
+        long actual = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        assertTrue(actual < 1000L, () -> "Waited " + actual + " ms");
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 1, 2)));
+        assertTrue(shardingService.isNeedSharding());
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is(String.valueOf(fireTime)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertTryShardingStrategyAtNextFireInsteadOfConsumingDeferredFromPreviousFire() {
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        }
+        String configPath = jobNodePath.getFullPath("config");
+        String config = regCenter.get(configPath);
+        // The type is written directly, as storing a configuration with an unknown type is rejected.
+        regCenter.persist(configPath, config + "jobShardingStrategyType: UNKNOWN\n");
+        regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        long firstFireTime = 1000L;
+        shardingService.shardingIfNecessary(firstFireTime);
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.FAILED)), is(String.valueOf(firstFireTime)));
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.DEFERRED), String.valueOf(firstFireTime));
+        long secondFireTime = firstFireTime + 1000L;
+        shardingService.shardingIfNecessary(secondFireTime);
+        // The deferred record of the previous fire is stale, so the leader tries the sharding strategy again and records its new failure instead of keeping the previous result.
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.DEFERRED)));
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.FAILED)), is(String.valueOf(secondFireTime)));
+        assertTrue(shardingService.isNeedSharding());
+        // The strategy works again at the next fire, which shards the job.
+        regCenter.persist(configPath, config);
+        long thirdFireTime = secondFireTime + 1000L;
+        shardingService.shardingIfNecessary(thirdFireTime);
+        assertFalse(shardingService.isNeedSharding());
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.DEFERRED)));
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.FAILED)));
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(1)));
+        assertThat(shardingService.getShardingItems(LEADER_JOB_INSTANCE.getJobInstanceId()), is(Arrays.asList(0, 2)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertApplyRecoveredShardingStrategyAtNextFireAfterDeferredFire() {
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        }
+        String configPath = jobNodePath.getFullPath("config");
+        String config = regCenter.get(configPath);
+        // The type is written directly, as storing a configuration with an unknown type is rejected.
+        regCenter.persist(configPath, config + "jobShardingStrategyType: UNKNOWN\n");
+        long deferredFireTime = 1000L;
+        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), String.valueOf(deferredFireTime));
+        shardingService.shardingIfNecessary(deferredFireTime);
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 1, 2)));
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is(String.valueOf(deferredFireTime)));
+        // The strategy works again, and the leader shards at the next fire instead of keeping the previous result.
+        regCenter.persist(configPath, config);
+        regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        long nextFireTime = deferredFireTime + 10000L;
+        shardingService.shardingIfNecessary(nextFireTime);
+        assertFalse(shardingService.isNeedSharding());
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(1)));
+        assertThat(shardingService.getShardingItems(LEADER_JOB_INSTANCE.getJobInstanceId()), is(Arrays.asList(0, 2)));
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.DEFERRED)));
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.FAILED)));
+        // Another instance which fires for that next fire finds no stale deferred record and does not wait.
+        regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LEADER_JOB_INSTANCE.getJobInstanceId());
+        long start = System.nanoTime();
+        shardingService.shardingIfNecessary(nextFireTime);
+        long actual = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        assertTrue(actual < 1000L, () -> "Waited " + actual + " ms");
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(1)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertRecordDeferredWhenWaitingTimesOutBeforeFailedShardingRetryWait() {
+        new ConfigurationService(regCenter, JOB_NAME).setUpJobConfiguration("TestJob", JobConfiguration.newBuilder(JOB_NAME, 3).maxWaitMillis(500L).overwrite(true).build());
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        }
+        long fireTime = 1000L;
+        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), String.valueOf(fireTime));
+        long start = System.nanoTime();
+        shardingService.shardingIfNecessary(fireTime);
+        long actual = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        assertTrue(actual >= 400L && actual < 3000L, () -> "Waited " + actual + " ms");
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 1, 2)));
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is(String.valueOf(fireTime)));
+        // The leader retries the same fire, but keeps the previous result because the other instance has already gone on with it.
+        regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        shardingService.shardingIfNecessary(fireTime);
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 1, 2)));
+        assertTrue(shardingService.isNeedSharding());
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is(String.valueOf(fireTime)));
+        // The next fire applies the new sharding result.
+        shardingService.shardingIfNecessary(fireTime + 10000L);
         assertFalse(shardingService.isNeedSharding());
         assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(1)));
         assertThat(shardingService.getShardingItems(LEADER_JOB_INSTANCE.getJobInstanceId()), is(Arrays.asList(0, 2)));

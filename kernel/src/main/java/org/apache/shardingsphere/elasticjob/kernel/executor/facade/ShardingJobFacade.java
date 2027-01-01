@@ -96,6 +96,15 @@ public final class ShardingJobFacade extends AbstractJobFacade {
      */
     @Override
     protected ShardingContexts createShardingContexts() {
+        return createShardingContexts(null);
+    }
+    
+    @Override
+    protected ShardingContexts createShardingContexts(final long scheduledFireTime) {
+        return createShardingContexts(Long.valueOf(scheduledFireTime));
+    }
+    
+    private ShardingContexts createShardingContexts(final Long scheduledFireTime) {
         JobConfiguration jobConfig = configService.load(true);
         boolean isFailover = jobConfig.isFailover();
         if (isFailover) {
@@ -107,7 +116,11 @@ public final class ShardingJobFacade extends AbstractJobFacade {
             }
         }
         final boolean resharded = isNeedShardingForTracing(shardingService);
-        shardingService.shardingIfNecessary();
+        if (null == scheduledFireTime) {
+            shardingService.shardingIfNecessary();
+        } else {
+            shardingService.shardingIfNecessary(scheduledFireTime);
+        }
         List<Integer> shardingItems = shardingService.getLocalShardingItems();
         if (isFailover) {
             shardingItems.removeAll(failoverService.getLocalTakeOffItems());

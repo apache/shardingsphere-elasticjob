@@ -193,6 +193,16 @@ public interface JobFacade {
     ShardingContexts getShardingContexts();
     
     /**
+     * Get sharding contexts of the sharding items which are ready to run for the scheduled fire time.
+     *
+     * @param scheduledFireTime scheduled fire time in milliseconds
+     * @return sharding contexts
+     */
+    default ShardingContexts getShardingContexts(final long scheduledFireTime) {
+        return getShardingContexts();
+    }
+    
+    /**
      * Retain the sharding items of the sharding contexts which are ready to run, checked again as the rounds of the upstream jobs may have been consumed meanwhile.
      *
      * <p>

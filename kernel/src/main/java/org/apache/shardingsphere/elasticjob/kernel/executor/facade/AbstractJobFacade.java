@@ -382,6 +382,14 @@ abstract class AbstractJobFacade implements JobFacade {
         return retainReadyShardingContexts(createShardingContexts());
     }
     
+    @Override
+    public final ShardingContexts getShardingContexts(final long scheduledFireTime) {
+        if (configService.load(true).isDependent()) {
+            releaseFailoverItemsNotReady();
+        }
+        return retainReadyShardingContexts(createShardingContexts(scheduledFireTime));
+    }
+    
     // A failover item which is not ready has completed its round before its instance crashed, so its failover is complete. Releasing it here keeps it from
     // taking the job over the other sharding items, which are then created as usual. The failover nodes are removed only if they still belong to this job
     // instance, as they are when a sharding item completes.
@@ -431,6 +439,16 @@ abstract class AbstractJobFacade implements JobFacade {
     }
     
     protected abstract ShardingContexts createShardingContexts();
+    
+    /**
+     * Create sharding contexts for the scheduled fire time.
+     *
+     * @param scheduledFireTime scheduled fire time in milliseconds
+     * @return sharding contexts
+     */
+    protected ShardingContexts createShardingContexts(final long scheduledFireTime) {
+        return createShardingContexts();
+    }
     
     /**
      * Set task misfire flag.

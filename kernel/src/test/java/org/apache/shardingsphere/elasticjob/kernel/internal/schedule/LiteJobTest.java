@@ -23,6 +23,9 @@ import org.apache.shardingsphere.elasticjob.kernel.executor.facade.JobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.junit.jupiter.api.Test;
+import org.quartz.JobExecutionContext;
+
+import java.util.Date;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -41,6 +44,17 @@ class LiteJobTest {
         liteJob.setJobExecutor(jobExecutor);
         liteJob.execute(null);
         verify(jobExecutor).execute();
+    }
+    
+    @Test
+    void assertExecuteForScheduledFireTime() {
+        ElasticJobExecutor jobExecutor = mock(ElasticJobExecutor.class);
+        JobExecutionContext context = mock(JobExecutionContext.class);
+        when(context.getScheduledFireTime()).thenReturn(new Date(123456789L));
+        LiteJob liteJob = new LiteJob();
+        liteJob.setJobExecutor(jobExecutor);
+        liteJob.execute(context);
+        verify(jobExecutor).executeWithScheduledFireTime(123456789L);
     }
     
     @Test
