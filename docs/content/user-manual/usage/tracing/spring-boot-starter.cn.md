@@ -5,7 +5,7 @@ chapter = true
 +++
 
 ElasticJob 的 Spring Boot Starter 集成了 TracingConfiguration 自动配置，
-开发者只需注册一个 DataSource 到 Spring 容器中并在配置文件指定事件追踪数据源类型，
+开发者只需在配置文件指定事件追踪数据源类型，并注册一个 DataSource 到 Spring 容器中或配置 `elasticjob.tracing.data-source.*`，
 Starter 就会自动创建一个 TracingConfiguration 实例并注册到 Spring 容器中。
 未配置 `elasticjob.tracing.data-source.*` 时，Starter 使用名为 `dataSource` 的 `DataSource` Bean；
 没有该名称的 Bean 时，使用唯一的 `DataSource` Bean，存在多个时使用 primary 的那一个。
