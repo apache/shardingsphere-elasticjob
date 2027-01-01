@@ -132,6 +132,46 @@ class SensitiveInfoUtilsTest {
     }
     
     @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithTokensSecretsAndUserOverrides() {
+        String actual = SensitiveInfoUtils.maskSensitiveJobExtraConfigurations("jobExtraConfigurations:\n"
+                + "- props:\n"
+                + "    accessToken: foo\n"
+                + "    accessTokenCallbackClass: com.example.Callback\n"
+                + "    keyStoreSecret: foo\n"
+                + "    aADSecurePrincipalSecret: foo\n"
+                + "    userOverridesAsString: HexAsciiSerializedMap[ACED0005]\n");
+        assertThat(actual, is("jobExtraConfigurations:\n"
+                + "- props:\n"
+                + "    accessToken: '******'\n"
+                + "    accessTokenCallbackClass: com.example.Callback\n"
+                + "    keyStoreSecret: '******'\n"
+                + "    aADSecurePrincipalSecret: '******'\n"
+                + "    userOverridesAsString: '******'\n"));
+    }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithAliasedMapping() {
+        String jobConfig = "jobExtraConfigurations:\n"
+                + "- props: &id001\n"
+                + "    password: %s\n"
+                + "    maximumPoolSize: 10\n"
+                + "- props: *id001\n";
+        assertThat(SensitiveInfoUtils.maskSensitiveJobExtraConfigurations(String.format(jobConfig, "foo")), is(String.format(jobConfig, "'******'")));
+    }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithAliasedValue() {
+        String actual = SensitiveInfoUtils.maskSensitiveJobExtraConfigurations("jobExtraConfigurations:\n- password: &id001 foo\n  user: *id001\n  maximumPoolSize: 10\n");
+        assertThat(actual, is("jobExtraConfigurations:\n- password: '******'\n  user: *id001\n  maximumPoolSize: 10\n"));
+    }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithRecursiveAlias() {
+        String jobConfig = "jobExtraConfigurations:\n- &id001\n  password: %s\n  self: *id001\n";
+        assertThat(SensitiveInfoUtils.maskSensitiveJobExtraConfigurations(String.format(jobConfig, "foo")), is(String.format(jobConfig, "'******'")));
+    }
+    
+    @Test
     void assertMaskSensitiveJobExtraConfigurationsKeepsOtherContent() {
         String jobConfig = "jobExtraConfigurations:\n- type: RDB\nprops:\n  email.password: foo\n";
         assertThat(SensitiveInfoUtils.maskSensitiveJobExtraConfigurations(jobConfig), is(jobConfig));
