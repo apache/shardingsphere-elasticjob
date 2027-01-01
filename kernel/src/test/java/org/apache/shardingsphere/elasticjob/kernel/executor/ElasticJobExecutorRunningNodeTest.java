@@ -60,6 +60,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -759,9 +760,9 @@ class ElasticJobExecutorRunningNodeTest {
             Uninterruptibles.awaitUninterruptibly(released);
             return null;
         }).when(jobItemExecutor).process(any(), any(), any(), any());
-        AtomicBoolean interruptedWhenChecking = new AtomicBoolean(true);
+        CompletableFuture<Boolean> interruptedWhenChecking = new CompletableFuture<>();
         doAnswer(invocation -> {
-            interruptedWhenChecking.set(Thread.currentThread().isInterrupted());
+            interruptedWhenChecking.complete(Thread.currentThread().isInterrupted());
             return null;
         }).when(jobFacade).failoverIfNoneClaimed();
         try {
@@ -771,9 +772,10 @@ class ElasticJobExecutorRunningNodeTest {
         } finally {
             released.countDown();
         }
-        verify(jobFacade, timeout(20_000L)).failoverIfNoneClaimed();
+        // Waits for the answer of the stub, as Mockito records the invocation before it answers it.
+        assertFalse(interruptedWhenChecking.get(20L, TimeUnit.SECONDS));
+        verify(jobFacade).failoverIfNoneClaimed();
         assertFalse(JobRegistry.getInstance().isJobRunning(JOB_NAME));
-        assertFalse(interruptedWhenChecking.get());
     }
     
     @Test
