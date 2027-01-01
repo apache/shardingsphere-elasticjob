@@ -76,6 +76,7 @@
 1. Executor: Fixes the issue that the HTTP job reads the whole response body into memory, so a large response causes OutOfMemoryError - [#2965](https://github.com/apache/shardingsphere-elasticjob/pull/2965)
 1. Kernel: Fixes the issue that a job configuration with a missing or invalid `cron` or `timeZone` is stored before it is validated - [#2884](https://github.com/apache/shardingsphere-elasticjob/pull/2884)
 1. Kernel: Fixes the issue that a graceful shutdown, such as the one when the JVM exits, never returns when the execution which it waits for takes over a sharding item by failover - [#2840](https://github.com/apache/shardingsphere-elasticjob/issues/2840)
+1. Registry Center: Fixes stale reads in the memory registry center after another instance in the same namespace updates or removes a key - [#2738](https://github.com/apache/shardingsphere-elasticjob/issues/2738)
 1. Registry Center: Fixes the issue that the JVM may never exit when the jobs of a Nacos registry center shut down while it renews an expired session - [#2843](https://github.com/apache/shardingsphere-elasticjob/issues/2843)
 1. Kernel: Fixes the issue that a new job whose name contains `/` is stored inside the node of another job - [#2885](https://github.com/apache/shardingsphere-elasticjob/pull/2885)
 1. Error Handler: Fixes the issue that the WECHAT error handler sends a text longer than the 2048 bytes which the webhook accepts - [#2966](https://github.com/apache/shardingsphere-elasticjob/pull/2966)
