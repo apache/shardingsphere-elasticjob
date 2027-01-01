@@ -174,7 +174,7 @@ Method signature: `JobBriefInfo getJobBriefInfo(String jobName)`
 * **Parameters:**
   * jobName — Job name
  
-* **Returns:** The brief job information, or `null` if the configuration is missing. Both this method and `getAllJobsBriefInfo()` include the configured `label`, which is `null` if absent.
+* **Returns:** The brief job information, or `null` if the configuration is missing. Both this method and `getAllJobsBriefInfo()` include the configured `label`, which is `null` if it is missing, empty or contains only whitespace.
 
 ### Get brief information about all jobs.
 

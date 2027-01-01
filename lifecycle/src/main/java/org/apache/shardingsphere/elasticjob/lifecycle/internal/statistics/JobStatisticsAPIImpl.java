@@ -80,7 +80,8 @@ public final class JobStatisticsAPIImpl implements JobStatisticsAPI {
         // The stored fields are read without building the job configuration, which rejects names that earlier versions have accepted.
         JobConfigurationPOJO jobConfig = YamlEngine.unmarshal(jobConfigYaml, JobConfigurationPOJO.class);
         result.setDescription(Strings.nullToEmpty(jobConfig.getDescription()));
-        result.setLabel(jobConfig.getLabel());
+        String label = jobConfig.getLabel();
+        result.setLabel(JobInstance.isBlankLabel(label) ? null : label);
         result.setCron(jobConfig.getCron());
         result.setFixedRateMillis(null == jobConfig.getFixedRateMillis() ? 0L : jobConfig.getFixedRateMillis());
         List<String> instances = regCenter.getChildrenKeys(jobNodePath.getInstancesNodePath());

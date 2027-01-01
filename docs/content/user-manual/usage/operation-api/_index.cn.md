@@ -174,7 +174,7 @@ ElasticJob 提供了 Java API，可以通过直接对注册中心进行操作的
 * **Parameters:**
   * jobName — 作业名称
  
-* **Returns:** 作业简明信息，缺少配置时返回 `null`。此方法与 `getAllJobsBriefInfo()` 返回的简明信息均包含作业标签 `label`，未配置时为 `null`。
+* **Returns:** 作业简明信息，缺少配置时返回 `null`。此方法与 `getAllJobsBriefInfo()` 返回的简明信息均包含作业标签 `label`。未配置标签、标签为空字符串或仅包含空白字符时，返回的 `label` 为 `null`。
 
 ### 获取所有作业简明信息
 

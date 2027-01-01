@@ -24,6 +24,8 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -81,6 +83,19 @@ class JobStatisticsAPIImplTest {
         verifyNoMoreInteractions(regCenter);
         assertThat(actual.size(), is(jobStatisticsAPI.getJobsTotalCount()));
         assertNull(jobStatisticsAPI.getJobBriefInfo("test_job_1"));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"label: ''", "label: '   '", "label: \"\\xA0\""})
+    void assertGetJobBriefInfoWithBlankLabel(final String labelYaml) {
+        when(regCenter.getDirectly("/test_job/config")).thenReturn(LifecycleYamlConstants.getSimpleJobYaml("test_job", "desc") + labelYaml + "\n");
+        assertNull(jobStatisticsAPI.getJobBriefInfo("test_job").getLabel());
+    }
+    
+    @Test
+    void assertGetJobBriefInfoWithNonBlankLabel() {
+        when(regCenter.getDirectly("/test_job/config")).thenReturn(LifecycleYamlConstants.getSimpleJobYaml("test_job", "desc") + "label: ' batch '\n");
+        assertThat(jobStatisticsAPI.getJobBriefInfo("test_job").getLabel(), is(" batch "));
     }
     
     @Test
