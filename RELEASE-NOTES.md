@@ -97,6 +97,7 @@
 1. Kernel: Fixes the issue that the trigger flag is removed before the job is triggered - [#2543](https://github.com/apache/shardingsphere-elasticjob/issues/2543)
 1. Registry Center: Fixes the issue that the data listeners of EtcdRegistryCenter get no events any more after etcd ends their watch, for example after a compaction - [#2892](https://github.com/apache/shardingsphere-elasticjob/pull/2892)
 1. Error Handler: Fixes the issue that the email error handler does not check that the certificate of the SMTP server is issued for `email.host` - [#2910](https://github.com/apache/shardingsphere-elasticjob/pull/2910)
+1. Registry Center: Fixes the issue that NacosRegistryCenter returns the local time as the registry center time, so that `maxTimeDiffSeconds` never fails - [#2973](https://github.com/apache/shardingsphere-elasticjob/pull/2973)
 1. Kernel: Fixes the issue that the job instances of `127.0.0.10` are taken for the ones of `127.0.0.1`, the online job instances are matched by the exact server IP - [#2582](https://github.com/apache/shardingsphere-elasticjob/pull/2582)
 1. Registry Center: Fixes the issue that the etcd and Nacos registry center creators drop the credentials if the password contains a colon - [#2868](https://github.com/apache/shardingsphere-elasticjob/pull/2868)
 1. Failover: Fixes the issue that the running sharding items of a crashed instance are not failed over when a failovering node names that instance - [#2893](https://github.com/apache/shardingsphere-elasticjob/pull/2893)
