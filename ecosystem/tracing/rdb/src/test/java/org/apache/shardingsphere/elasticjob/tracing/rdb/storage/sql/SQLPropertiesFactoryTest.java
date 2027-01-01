@@ -44,8 +44,9 @@ class SQLPropertiesFactoryTest {
     void assertGetPropertiesForSQLServerUpdatesByTypeOfId() {
         Properties actual = SQLPropertiesFactory.getProperties(new SQLServerTracingStorageDatabaseType());
         // The driver sends a String as nvarchar, which SQL Server would compare by converting every id of the table.
-        assertThat(actual.getProperty("JOB_EXECUTION_LOG.UPDATE"), endsWith("WHERE id = CAST(? AS VARCHAR(40))"));
-        assertThat(actual.getProperty("JOB_EXECUTION_LOG.UPDATE_FAILURE"), endsWith("WHERE id = CAST(? AS VARCHAR(40))"));
+        // The type is longer than the column, so that a longer ID is not cut to one which matches a row.
+        assertThat(actual.getProperty("JOB_EXECUTION_LOG.UPDATE"), endsWith("WHERE id = CAST(? AS VARCHAR(8000))"));
+        assertThat(actual.getProperty("JOB_EXECUTION_LOG.UPDATE_FAILURE"), endsWith("WHERE id = CAST(? AS VARCHAR(8000))"));
     }
     
     @Test
