@@ -126,6 +126,7 @@ public class ElasticJobConfig {
 
 Notes:
 
+- Put `@ElasticJobConfiguration` on the job class or one of its superclasses. The scanner ignores a class which only has a custom annotation that is itself annotated with `@ElasticJobConfiguration`.
 - Do not annotate the job class with `@Component`. `@ElasticJobScan` registers the job bean (`annotationSimpleJob` here) automatically.
   If the job bean is already registered via ordinary component scanning, the scanner reuses it and still registers its bootstrap.
 - The bootstrap bean name defaults to the `jobName`, which must differ from the scanned job bean name. A non-empty `cron` creates a `ScheduleJobBootstrap`

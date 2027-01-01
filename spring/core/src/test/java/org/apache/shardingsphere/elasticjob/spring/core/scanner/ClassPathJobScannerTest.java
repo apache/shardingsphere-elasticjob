@@ -30,6 +30,7 @@ import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -148,5 +149,13 @@ class ClassPathJobScannerTest {
         BeanDefinition jobConfigBeanDefinition = (BeanDefinition) actual;
         assertThat(jobConfigBeanDefinition.getBeanClassName(), is(AnnotationJobConfigurationFactoryBean.class.getName()));
         assertThat(jobConfigBeanDefinition.getPropertyValues().get("jobBeanName"), is(jobBeanName));
+    }
+    
+    @Test
+    void assertClassWithComposedAnnotationIsNotScanned() {
+        DefaultListableBeanFactory registry = new DefaultListableBeanFactory();
+        new ClassPathJobScanner(registry).scan("org.apache.shardingsphere.elasticjob.spring.core.scanner.composed");
+        assertFalse(registry.containsBeanDefinition("composedAnnotationJob"));
+        assertFalse(registry.containsBeanDefinition("composedJobBootstrap"));
     }
 }

@@ -75,6 +75,7 @@ public class AnnotationSimpleJob implements SimpleJob {
 
 Notes:
 
+- Put `@ElasticJobConfiguration` on the job class or one of its superclasses. The scanner ignores a class which only has a custom annotation that is itself annotated with `@ElasticJobConfiguration`.
 - The bootstrap bean name defaults to the `jobName` in the annotation, which must differ from the scanned job bean name.
 - `registryCenter` in the annotation optionally specifies the registry center bean name. When empty, the single
   `CoordinatorRegistryCenter` bean is injected by type.
