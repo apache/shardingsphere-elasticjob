@@ -97,6 +97,7 @@
 1. Error Handler: Fixes the issue that the email error handler replaces the non-ASCII characters of the subject with question marks on a JVM whose default charset cannot represent them - [#2908](https://github.com/apache/shardingsphere-elasticjob/pull/2908)
 1. Registry Center: Fixes the issue that the etcd registry center returns a revision as its time, so that `maxTimeDiffSeconds` always fails - [#2866](https://github.com/apache/shardingsphere-elasticjob/pull/2866)
 1. Registry Center: Fixes the issue that the requests of EtcdRegistryCenter block for as long as etcd cannot be reached - [#2890](https://github.com/apache/shardingsphere-elasticjob/pull/2890)
+1. Registry Center: Fixes the issue that EtcdRegistryCenter ignores the namespace, so that registry centers of different namespaces share all keys - [#2971](https://github.com/apache/shardingsphere-elasticjob/pull/2971)
 1. Kernel: Fixes the issue that the distributed once listener waits without a bound, or misses the notification and waits for the whole timeout - [#2580](https://github.com/apache/shardingsphere-elasticjob/pull/2580)
 1. Kernel: Fixes the issue that the distributed once listener times out although the once method ran, when a registration is cleared before it is read back - [#2624](https://github.com/apache/shardingsphere-elasticjob/pull/2624)
 1. Error Handler: Fixes the issue that the email error handler sends the stack trace as unescaped HTML, which loses line breaks and characters such as `<init>` - [#2909](https://github.com/apache/shardingsphere-elasticjob/pull/2909)
