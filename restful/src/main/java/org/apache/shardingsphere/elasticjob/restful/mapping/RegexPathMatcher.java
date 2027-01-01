@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.restful.mapping;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,13 +32,12 @@ import java.util.regex.Pattern;
  */
 public final class RegexPathMatcher implements PathMatcher {
     
-    private static final String PATH_SEPARATOR = "/";
-    
     private static final Pattern PATH_PATTERN = Pattern.compile("^/(([^/{}]+|\\{[^/{}]+})(/([^/{}]+|\\{[^/{}]+}))*/?)?$");
     
-    private static final Pattern TEMPLATE_PATTERN = Pattern.compile("\\{(?<template>[^/]+)}");
+    private static final Pattern TEMPLATE_PATTERN = Pattern.compile("\\{(?<template>[^/{}]+)}");
     
-    private static final String TEMPLATE_REGEX = "(?<${template}>[^/]+)";
+    // The group is not named after the variable, as Java only accepts letters and digits in a group name.
+    private static final String TEMPLATE_REGEX = "([^/]+)";
     
     private final Map<String, Pattern> patternCache = new ConcurrentHashMap<>();
     
@@ -50,8 +50,9 @@ public final class RegexPathMatcher implements PathMatcher {
             return Collections.emptyMap();
         }
         Map<String, String> variables = new LinkedHashMap<>();
-        for (String variableName : extractTemplateNames(pathPattern)) {
-            variables.put(variableName, matcher.group(variableName));
+        List<String> templateNames = extractTemplateNames(pathPattern);
+        for (int i = 0; i < templateNames.size(); i++) {
+            variables.put(templateNames.get(i), matcher.group(i + 1));
         }
         return Collections.unmodifiableMap(variables);
     }
@@ -63,7 +64,11 @@ public final class RegexPathMatcher implements PathMatcher {
     
     @Override
     public boolean isValidPathPattern(final String pathPattern) {
-        return PATH_PATTERN.matcher(pathPattern).matches();
+        if (!PATH_PATTERN.matcher(pathPattern).matches()) {
+            return false;
+        }
+        List<String> templateNames = extractTemplateNames(pathPattern);
+        return templateNames.size() == new HashSet<>(templateNames).size();
     }
     
     private Pattern getCompiledPattern(final String pathPattern) {
@@ -72,19 +77,23 @@ public final class RegexPathMatcher implements PathMatcher {
         return patternCache.get(regexPattern);
     }
     
+    // Everything but the variables is literal text.
     private String convertToRegexPattern(final String pathPattern) {
-        return TEMPLATE_PATTERN.matcher(pathPattern).replaceAll(TEMPLATE_REGEX);
+        StringBuilder result = new StringBuilder();
+        Matcher matcher = TEMPLATE_PATTERN.matcher(pathPattern);
+        int literalStart = 0;
+        while (matcher.find()) {
+            result.append(Pattern.quote(pathPattern.substring(literalStart, matcher.start()))).append(TEMPLATE_REGEX);
+            literalStart = matcher.end();
+        }
+        return result.append(Pattern.quote(pathPattern.substring(literalStart))).toString();
     }
     
     private List<String> extractTemplateNames(final String pathPattern) {
-        String[] pathFragments = pathPattern.split(PATH_SEPARATOR);
         List<String> result = new ArrayList<>();
-        for (String fragment : pathFragments) {
-            int start = fragment.indexOf('{');
-            int end = fragment.lastIndexOf('}');
-            if (-1 != start && -1 != end) {
-                result.add(fragment.substring(start + 1, end));
-            }
+        Matcher matcher = TEMPLATE_PATTERN.matcher(pathPattern);
+        while (matcher.find()) {
+            result.add(matcher.group("template"));
         }
         return result;
     }
