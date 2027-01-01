@@ -64,7 +64,36 @@ JOB_STATUS_TRACE_LOG 的 sharding_item 字段使用相同的分片项格式。
 内置分片策略分配给每个作业实例的分片项是一段连续区间，至多再加 1 个余数分片项，因此 task_id 和 sharding_item 的长度基本不随分片总数增长。
 旧版本写入的记录会列出每个分片项，例如 task_id 中的 `0,1,2` 和 sharding_item 中的 `[0, 1, 2]`。
 
-Oracle、DB2、SQL Server、GaussDB（PG 兼容模式除外）和服务器编码为 `SQL_ASCII` 的 PostgreSQL 按字节计算 `VARCHAR` 的长度。job_name 不会被截断，超过 100 字节时（例如 UTF-8 编码下超过 33 个汉字），事件追踪数据写入失败，请缩短作业名称或加宽该字段。
+Oracle、DB2、GaussDB（PG 兼容模式除外）和服务器编码为 `SQL_ASCII` 的 PostgreSQL 按字节计算 `VARCHAR` 的长度。job_name 不会被截断，超过 100 字节时（例如 UTF-8 编码下超过 33 个汉字），事件追踪数据写入失败，请缩短作业名称或加宽该字段。
+
+在 SQL Server 上，`job_name`、`task_id`、`original_task_id`、`hostname`、`failure_cause` 和 `message` 字段为 `NVARCHAR`，因此无论数据库使用何种排序规则（collation）都能存储任意字符。其长度按 UTF-16 编码单元计算，所以 `job_name` 可容纳 100 个汉字。
+旧版本创建的表使用 `VARCHAR` 字段，排序规则的代码页中没有的字符会存储为 `?`，且长度按字节计算。请在没有作业写入事件追踪数据时手动修改这些字段，如果曾经加宽过字段，请使用实际的长度：
+
+```sql
+DROP INDEX TASK_ID_STATE_INDEX ON JOB_STATUS_TRACE_LOG;
+ALTER TABLE JOB_EXECUTION_LOG ALTER COLUMN job_name NVARCHAR(100) NOT NULL;
+ALTER TABLE JOB_EXECUTION_LOG ALTER COLUMN task_id NVARCHAR(255) NOT NULL;
+ALTER TABLE JOB_EXECUTION_LOG ALTER COLUMN hostname NVARCHAR(255) NOT NULL;
+ALTER TABLE JOB_EXECUTION_LOG ALTER COLUMN failure_cause NVARCHAR(4000) NULL;
+ALTER TABLE JOB_STATUS_TRACE_LOG ALTER COLUMN job_name NVARCHAR(100) NOT NULL;
+ALTER TABLE JOB_STATUS_TRACE_LOG ALTER COLUMN original_task_id NVARCHAR(255) NOT NULL;
+ALTER TABLE JOB_STATUS_TRACE_LOG ALTER COLUMN task_id NVARCHAR(255) NOT NULL;
+ALTER TABLE JOB_STATUS_TRACE_LOG ALTER COLUMN message NVARCHAR(4000) NULL;
+CREATE INDEX TASK_ID_STATE_INDEX ON JOB_STATUS_TRACE_LOG (task_id, state);
+```
+
+已经存储为 `?` 的字符无法恢复。
+
+SQL Server 限制非聚集索引的键最多 1700 字节，因此以 `(task_id, state)` 为键的 `TASK_ID_STATE_INDEX` 最多支持 `NVARCHAR(840)` 的 `task_id`。
+如果 `task_id` 已加宽到超过 840，请保留原长度（最大 4000），并把 `task_id` 作为包含列来创建索引，用以下语句替换上面的最后一条语句：
+
+```sql
+CREATE INDEX TASK_ID_STATE_INDEX ON JOB_STATUS_TRACE_LOG (state) INCLUDE (task_id);
+```
+
+此时按 `task_id` 查询只能扫描该索引，无法按键查找。如果仍以 `(task_id, state)` 为键，已存储的 `task_id` 过长时索引会创建失败；否则，`task_id` 超过 840 个字符的事件追踪数据可能写入失败。
+把已经是 `NVARCHAR` 字段的表的 `task_id` 加宽到超过 840 时，也请同样处理。
+请保留一个名为 `TASK_ID_STATE_INDEX` 的索引：如果缺少它，ElasticJob 启动时会按 `(task_id, state)` 创建。
 
 如果自定义分片策略给作业实例分配了大量不连续的分片项，task_id 和 sharding_item 仍可能超出上述字段长度，导致事件追踪数据写入失败。
 由于已有的表不会被修改，此时需要手动加宽相关字段，例如 MySQL：

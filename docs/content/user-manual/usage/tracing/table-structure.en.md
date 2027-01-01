@@ -64,7 +64,36 @@ For example, sharding items `0, 1, 2, 3, 5, 7, 8, 9` are written as `0-3,5,7-9`,
 The built-in sharding strategies assign each job instance a consecutive range of sharding items plus at most one remaining sharding item, so the length of `task_id` and `sharding_item` hardly grows with the sharding total count.
 Records written by earlier versions list every sharding item, for example `0,1,2` in `task_id` and `[0, 1, 2]` in `sharding_item`.
 
-Oracle, DB2, SQL Server, GaussDB (except in PG compatibility mode) and PostgreSQL with `SQL_ASCII` server encoding count the length of `VARCHAR` in bytes. `job_name` is not truncated, so writing the tracing data fails if it is longer than 100 bytes, such as more than 33 Chinese characters in UTF-8. Shorten the job name or widen the column.
+Oracle, DB2, GaussDB (except in PG compatibility mode) and PostgreSQL with `SQL_ASCII` server encoding count the length of `VARCHAR` in bytes. `job_name` is not truncated, so writing the tracing data fails if it is longer than 100 bytes, such as more than 33 Chinese characters in UTF-8. Shorten the job name or widen the column.
+
+On SQL Server, the columns `job_name`, `task_id`, `original_task_id`, `hostname`, `failure_cause` and `message` are `NVARCHAR`, so that they store any character whatever the collation of the database. Their length counts UTF-16 code units, so `job_name` holds 100 Chinese characters.
+Tables created by earlier versions have `VARCHAR` columns, which store the characters missing from the code page of the collation as `?`, and count the length in bytes. Change them manually, with the lengths of your tables if you have widened them, while no job is writing tracing data:
+
+```sql
+DROP INDEX TASK_ID_STATE_INDEX ON JOB_STATUS_TRACE_LOG;
+ALTER TABLE JOB_EXECUTION_LOG ALTER COLUMN job_name NVARCHAR(100) NOT NULL;
+ALTER TABLE JOB_EXECUTION_LOG ALTER COLUMN task_id NVARCHAR(255) NOT NULL;
+ALTER TABLE JOB_EXECUTION_LOG ALTER COLUMN hostname NVARCHAR(255) NOT NULL;
+ALTER TABLE JOB_EXECUTION_LOG ALTER COLUMN failure_cause NVARCHAR(4000) NULL;
+ALTER TABLE JOB_STATUS_TRACE_LOG ALTER COLUMN job_name NVARCHAR(100) NOT NULL;
+ALTER TABLE JOB_STATUS_TRACE_LOG ALTER COLUMN original_task_id NVARCHAR(255) NOT NULL;
+ALTER TABLE JOB_STATUS_TRACE_LOG ALTER COLUMN task_id NVARCHAR(255) NOT NULL;
+ALTER TABLE JOB_STATUS_TRACE_LOG ALTER COLUMN message NVARCHAR(4000) NULL;
+CREATE INDEX TASK_ID_STATE_INDEX ON JOB_STATUS_TRACE_LOG (task_id, state);
+```
+
+Characters which have already been stored as `?` cannot be recovered.
+
+SQL Server limits the key of a nonclustered index to 1700 bytes, so `TASK_ID_STATE_INDEX` on `(task_id, state)` covers a `task_id` of at most `NVARCHAR(840)`.
+If you have widened `task_id` beyond 840, keep your length, at most 4000, and create the index with `task_id` as an included column, instead of the last statement above:
+
+```sql
+CREATE INDEX TASK_ID_STATE_INDEX ON JOB_STATUS_TRACE_LOG (state) INCLUDE (task_id);
+```
+
+Queries by `task_id` then scan the index instead of seeking in it. With `(task_id, state)` as the key, creating the index fails if a stored `task_id` is too long for it, and otherwise writing the tracing data of a `task_id` of more than 840 characters may fail.
+Do the same when you widen `task_id` of a table which already has `NVARCHAR` columns beyond 840.
+Keep an index named `TASK_ID_STATE_INDEX`, as ElasticJob creates it on `(task_id, state)` at startup if it is missing.
 
 If a custom sharding strategy assigns many non-consecutive sharding items to a job instance, `task_id` and `sharding_item` may still exceed the column lengths above, and writing the tracing data will fail.
 Since existing tables are never altered, the related columns need to be widened manually, for example in MySQL:
