@@ -27,10 +27,33 @@ import org.apache.shardingsphere.elasticjob.restful.controller.JobController;
 import org.apache.shardingsphere.elasticjob.restful.handler.HandleContext;
 import org.apache.shardingsphere.elasticjob.restful.handler.HandlerNotFoundException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class HttpRequestDispatcherTest {
+    
+    @ParameterizedTest
+    @CsvSource({
+            "/job/code/204?url=http://host/path?x=1, /job/code/204/?url=http://host/path?x=1",
+            "/job/code/204?, /job/code/204/?",
+            "/job/code/204/?url=http://host/path?x=1, /job/code/204/?url=http://host/path?x=1"
+    })
+    void assertTrailingSlashPreservesQuery(final String uri, final String expectedUri) {
+        EmbeddedChannel channel = new EmbeddedChannel(new HttpRequestDispatcher(Lists.newArrayList(new JobController()), false));
+        FullHttpRequest request = new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, uri);
+        try {
+            channel.writeInbound(new HandleContext<>(request, null));
+            HandleContext<?> actual = channel.readInbound();
+            assertThat(actual.getHttpRequest().uri(), is(expectedUri));
+        } finally {
+            request.release();
+            channel.finishAndReleaseAll();
+        }
+    }
     
     @Test
     void assertDispatcherHandlerNotFound() {

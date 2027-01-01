@@ -95,11 +95,11 @@ public final class HttpRequestDispatcher extends ChannelInboundHandlerAdapter {
     }
     
     private String appendTrailingSlashIfAbsent(final String uri) {
-        String[] split = uri.split("\\?");
-        if (1 == split.length) {
+        int queryIndex = uri.indexOf('?');
+        if (-1 == queryIndex) {
             return uri.endsWith(TRAILING_SLASH) ? uri : uri + TRAILING_SLASH;
         }
-        String path = split[0];
-        return path.endsWith(TRAILING_SLASH) ? uri : path + TRAILING_SLASH + "?" + split[1];
+        String path = uri.substring(0, queryIndex);
+        return path.endsWith(TRAILING_SLASH) ? uri : path + TRAILING_SLASH + uri.substring(queryIndex);
     }
 }
