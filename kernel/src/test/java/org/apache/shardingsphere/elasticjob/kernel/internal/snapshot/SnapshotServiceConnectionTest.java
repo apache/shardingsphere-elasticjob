@@ -17,6 +17,10 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.internal.snapshot;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.awaitility.Awaitility;
@@ -27,6 +31,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.MockedConstruction;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -38,6 +43,7 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -45,10 +51,15 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.verify;
@@ -67,8 +78,17 @@ class SnapshotServiceConnectionTest {
     
     private int port;
     
+    private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    
+    private Level originalLevel;
+    
     @BeforeEach
     void setUp() {
+        appender.start();
+        originalLevel = getLogger().getLevel();
+        getLogger().setLevel(Level.WARN);
+        getLogger().setAdditive(false);
+        getLogger().addAppender(appender);
         snapshotService = new SnapshotService(regCenter, 0);
         snapshotService.listen();
         port = ((ServerSocket) ReflectionUtils.getFieldValue(snapshotService, "serverSocket")).getLocalPort();
@@ -80,6 +100,9 @@ class SnapshotServiceConnectionTest {
             each.close();
         }
         snapshotService.close();
+        getLogger().detachAppender(appender);
+        getLogger().setLevel(originalLevel);
+        getLogger().setAdditive(true);
     }
     
     @Test
@@ -115,18 +138,85 @@ class SnapshotServiceConnectionTest {
     }
     
     @Test
-    void assertCloseConnectionWhichDoesNotReadResponse() throws IOException {
-        ReflectionUtils.setFieldValue(snapshotService, "writeTimeoutMillis", 500L);
-        // Larger than the buffers of both sockets, so that writing it blocks while the client does not read.
-        char[] value = new char[16 * 1024 * 1024];
-        Arrays.fill(value, 'a');
-        mockJob(new String(value));
-        Socket client = openClient("dump@test_job\n");
+    void assertResetConnectionWhichDoesNotReadResponse() throws IOException {
+        // Long enough for the client to receive the first byte before the connection is reset.
+        ReflectionUtils.setFieldValue(snapshotService, "writeTimeoutMillis", 2_000L);
+        mockJob(newLargeValue());
+        Socket client = openClientWhichReadsFirstByte();
         Set<?> connections = (Set<?>) ReflectionUtils.getFieldValue(snapshotService, "connections");
-        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> 1 == connections.size());
-        // Filtering the IP addresses of a value of this size takes a while before the response is written.
-        Awaitility.await().atMost(60L, TimeUnit.SECONDS).until(connections::isEmpty);
-        assertTrue(countBytesUntilClosed(client) < value.length);
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(connections::isEmpty);
+        assertThrows(SocketException.class, () -> readUntilClosed(client));
+        awaitIdleConnectionThread();
+        assertThat(getLogMessages(Level.WARN), is(Collections.singletonList("ElasticJob: Snapshot service close a connection, as the response is not sent within 2000 milliseconds")));
+        assertThat(getLogMessages(Level.ERROR), is(Collections.emptyList()));
+    }
+    
+    @Test
+    void assertResetConnectionWhoseResponseIsBeingWrittenOnClose() throws IOException {
+        mockJob(newLargeValue());
+        Socket client = openClientWhichReadsFirstByte();
+        snapshotService.close();
+        assertThrows(SocketException.class, () -> readUntilClosed(client));
+    }
+    
+    @Test
+    void assertWarnOfCommandTimeoutWithoutError() throws IOException {
+        ReflectionUtils.setFieldValue(snapshotService, "commandTimeoutMillis", 500L);
+        assertTrue(isClosedByServer(openClient("")));
+        awaitIdleConnectionThread();
+        assertThat(getLogMessages(Level.WARN), is(Collections.singletonList("ElasticJob: Snapshot service close a connection, as the command is not complete within 500 milliseconds")));
+        assertThat(getLogMessages(Level.ERROR), is(Collections.emptyList()));
+    }
+    
+    @Test
+    void assertDoNotCloseConnectionBeforeItIsNoLongerCounted() throws IOException {
+        CountDownLatch latch = new CountDownLatch(1);
+        ReflectionUtils.setFieldValue(snapshotService, "connections", new CopyOnWriteArraySet<Object>() {
+            
+            @Override
+            public boolean remove(final Object element) {
+                awaitLatch(latch);
+                return super.remove(element);
+            }
+        });
+        mockJob("value");
+        Socket client = openClient("dump@test_job\n");
+        BufferedReader reader = new BufferedReader(new InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
+        assertThat(reader.readLine(), is("/test_job/config | value"));
+        client.setSoTimeout(500);
+        assertThrows(SocketTimeoutException.class, reader::readLine);
+        latch.countDown();
+        assertThat(reader.readLine(), nullValue());
+    }
+    
+    @Test
+    void assertServeConnectionWhileThreadsAreStillClosingOtherConnections() throws IOException {
+        CountDownLatch latch = new CountDownLatch(1);
+        ReflectionUtils.setFieldValue(snapshotService, "connections", new CopyOnWriteArraySet<Object>() {
+            
+            @Override
+            public boolean remove(final Object element) {
+                boolean result = super.remove(element);
+                awaitLatch(latch);
+                return result;
+            }
+        });
+        mockJob("value");
+        for (int i = 0; i < 16; i++) {
+            assertThat(readLine(openClient("dump@test_job\n")), is("/test_job/config | value"));
+        }
+        Socket client = openClient("dump@test_job\n");
+        client.setSoTimeout(500);
+        assertThrows(SocketTimeoutException.class, () -> readLine(client));
+        latch.countDown();
+        client.setSoTimeout(3000);
+        assertThat(readLine(client), is("/test_job/config | value"));
+    }
+    
+    @Test
+    void assertDumpJobFailsWithoutResponse() {
+        IOException actual = assertThrows(IOException.class, () -> SnapshotService.dumpJob("127.0.0.1", port, "test_job/"));
+        assertThat(actual.getMessage(), is("The snapshot service closed the connection without a response"));
     }
     
     @Test
@@ -180,17 +270,49 @@ class SnapshotServiceConnectionTest {
         return new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8)).readLine();
     }
     
-    private long countBytesUntilClosed(final Socket socket) throws IOException {
-        long result = 0L;
-        byte[] buffer = new byte[64 * 1024];
-        try {
-            for (int length = socket.getInputStream().read(buffer); -1 != length; length = socket.getInputStream().read(buffer)) {
-                result += length;
-            }
-        } catch (final SocketException ignored) {
-            // The connection is reset.
-        }
+    private String newLargeValue() {
+        // Larger than the buffers of both sockets, so that writing it blocks while the client does not read.
+        char[] result = new char[16 * 1024 * 1024];
+        Arrays.fill(result, '-');
+        return new String(result);
+    }
+    
+    private Socket openClientWhichReadsFirstByte() throws IOException {
+        Socket result = openClient("dump@test_job\n");
+        // Filtering the IP addresses of a large value takes a while before the response is written.
+        result.setSoTimeout(60_000);
+        assertThat(result.getInputStream().read(), is((int) '/'));
         return result;
+    }
+    
+    private void readUntilClosed(final Socket socket) throws IOException {
+        byte[] buffer = new byte[64 * 1024];
+        int length = socket.getInputStream().read(buffer);
+        while (-1 != length) {
+            length = socket.getInputStream().read(buffer);
+        }
+    }
+    
+    private void awaitIdleConnectionThread() {
+        String prefix = "elasticjob-snapshot-service-" + port + "-connection";
+        // An idle thread of the pool waits with a timeout, so whatever it logs for its connection has been logged.
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> getThreads(prefix).stream().allMatch(each -> Thread.State.TIMED_WAITING == each.getState()));
+    }
+    
+    private void awaitLatch(final CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(30L, TimeUnit.SECONDS));
+        } catch (final InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+    
+    private List<String> getLogMessages(final Level level) {
+        return appender.list.stream().filter(each -> level == each.getLevel()).map(ILoggingEvent::getFormattedMessage).collect(Collectors.toList());
+    }
+    
+    private Logger getLogger() {
+        return (Logger) LoggerFactory.getLogger(SnapshotService.class);
     }
     
     private boolean isClosedByServer(final Socket socket) throws IOException {

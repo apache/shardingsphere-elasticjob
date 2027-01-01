@@ -40,10 +40,13 @@ The listener has no authentication, so open the port only to hosts which you tru
 
 * a command must be complete within 5 seconds and have at most 1024 characters;
 * at most 16 connections are served at a time;
-* the response must be received within 30 seconds.
+* sending the response must finish within 30 seconds, which a client that reads too slowly prevents.
 
-A connection which exceeds a limit is closed without a response.
-The `dump` method of the operation API fails if it cannot connect within 10 seconds or receives nothing for 60 seconds.
+A connection which exceeds one of the first two limits is closed without a response.
+A connection whose response is not sent in time is reset, as is a connection whose response is being sent when the listener is closed.
+What was received of such a response is incomplete.
+The `dump` method of the operation API fails if it cannot connect within 10 seconds or receives nothing for 60 seconds,
+and if the connection is closed or reset instead of responding completely.
 
 ## Dump Content
 

@@ -131,7 +131,6 @@ class SnapshotServiceAcceptFailureTest {
     void assertLogFirstFailureOfEachSeriesOnly() throws IOException {
         Socket socket = mock(Socket.class);
         when(socket.getInputStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
-        when(socket.getOutputStream()).thenReturn(output);
         try (MockedConstruction<ServerSocket> ignored = mockServerSocket(count -> 3 == count ? socket : failToAccept(count))) {
             snapshotService.listen();
             Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> acceptCount.get() >= 6);

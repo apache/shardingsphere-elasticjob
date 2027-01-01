@@ -40,10 +40,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Future;
-import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
-import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -115,7 +114,9 @@ public final class SnapshotService {
     }
     
     private void serve(final ServerSocket openedSocket, final String threadName) {
-        ThreadPoolExecutor connectionExecutor = new ThreadPoolExecutor(0, MAX_CONNECTIONS, 60L, TimeUnit.SECONDS, new SynchronousQueue<>(), newDaemonThreadFactory(threadName + "-connection"));
+        ThreadPoolExecutor connectionExecutor = new ThreadPoolExecutor(
+                MAX_CONNECTIONS, MAX_CONNECTIONS, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), newDaemonThreadFactory(threadName + "-connection"));
+        connectionExecutor.allowCoreThreadTimeOut(true);
         ScheduledThreadPoolExecutor timeoutExecutor = new ScheduledThreadPoolExecutor(1, newDaemonThreadFactory(threadName + "-timeout"));
         timeoutExecutor.setRemoveOnCancelPolicy(true);
         try {
@@ -146,18 +147,19 @@ public final class SnapshotService {
                 pauseAfterAcceptFailure(acceptFailures);
                 continue;
             }
+            // The connections are counted here and not by the executor, as a thread may still be busy for a moment after its connection has been closed.
+            if (MAX_CONNECTIONS <= connections.size()) {
+                log.warn("ElasticJob: Snapshot service is serving {} connections already, close the new one", MAX_CONNECTIONS);
+                closeConnection(socket);
+                continue;
+            }
             connections.add(socket);
             // The service may have been closed before the connection was added, so close() may not have seen it.
             if (openedSocket.isClosed()) {
                 closeConnection(socket);
                 return;
             }
-            try {
-                connectionExecutor.execute(() -> serveConnection(openedSocket, socket, timeoutExecutor));
-            } catch (final RejectedExecutionException ignored) {
-                log.warn("ElasticJob: Snapshot service is serving {} connections already, close the new one", MAX_CONNECTIONS);
-                closeConnection(socket);
-            }
+            connectionExecutor.execute(() -> serveConnection(openedSocket, socket, timeoutExecutor));
         }
     }
     
@@ -167,7 +169,8 @@ public final class SnapshotService {
             // CHECKSTYLE:OFF
         } catch (final IOException | RuntimeException ex) {
             // CHECKSTYLE:ON
-            if (!openedSocket.isClosed()) {
+            // A connection which is closed by a timeout or by close() has been removed already, so its failure is expected.
+            if (connections.contains(socket) && !openedSocket.isClosed()) {
                 log.error("ElasticJob: Snapshot service process request failure, error is: ", ex);
             }
         } finally {
@@ -193,27 +196,30 @@ public final class SnapshotService {
     }
     
     private void process(final Socket socket, final ScheduledExecutorService timeoutExecutor) throws IOException {
-        try (
-                BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-                BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
-                Socket ignored = socket) {
-            Future<?> commandTimeout = closeAfter(socket, commandTimeoutMillis, timeoutExecutor);
-            String cmdLine = readCommand(reader);
-            commandTimeout.cancel(false);
-            if (null != cmdLine && cmdLine.startsWith(DUMP_COMMAND) && cmdLine.split("@").length == 2) {
-                String jobName = cmdLine.split("@")[1];
-                if (isValidJobName(jobName)) {
-                    String result = dumpJobDirectly(jobName);
-                    Future<?> writeTimeout = closeAfter(socket, writeTimeoutMillis, timeoutExecutor);
-                    outputMessage(writer, result);
-                    writeTimeout.cancel(false);
-                }
+        // The reader and the writer are not closed here. Closing either one closes the socket, which has to be left to closeConnection,
+        // so that the connection is not counted any more when the client sees it closed.
+        BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+        Future<?> commandTimeout = closeAfter(socket, commandTimeoutMillis, "the command is not complete", timeoutExecutor);
+        String cmdLine = readCommand(reader);
+        commandTimeout.cancel(false);
+        if (null != cmdLine && cmdLine.startsWith(DUMP_COMMAND) && cmdLine.split("@").length == 2) {
+            String jobName = cmdLine.split("@")[1];
+            if (isValidJobName(jobName)) {
+                String result = dumpJobDirectly(jobName);
+                Future<?> writeTimeout = closeAfter(socket, writeTimeoutMillis, "the response is not sent", timeoutExecutor);
+                outputMessage(socket, result);
+                writeTimeout.cancel(false);
             }
         }
     }
     
-    private Future<?> closeAfter(final Socket socket, final long delayMillis, final ScheduledExecutorService timeoutExecutor) {
-        return timeoutExecutor.schedule(() -> closeConnection(socket), delayMillis, TimeUnit.MILLISECONDS);
+    private Future<?> closeAfter(final Socket socket, final long delayMillis, final String reason, final ScheduledExecutorService timeoutExecutor) {
+        return timeoutExecutor.schedule(() -> {
+            if (connections.contains(socket)) {
+                log.warn("ElasticJob: Snapshot service close a connection, as {} within {} milliseconds", reason, delayMillis);
+                closeConnection(socket);
+            }
+        }, delayMillis, TimeUnit.MILLISECONDS);
     }
     
     private String readCommand(final Reader reader) throws IOException {
@@ -270,7 +276,7 @@ public final class SnapshotService {
      * @param dumpPort dump port
      * @param jobName job's name
      * @return dump job's info
-     * @throws IOException i/o exception
+     * @throws IOException if the service cannot be reached in time, or it closes or resets the connection instead of responding completely
      */
     public static String dumpJob(final String instanceIp, final int dumpPort, final String jobName) throws IOException {
         try (
@@ -284,6 +290,10 @@ public final class SnapshotService {
             String line;
             while (null != (line = reader.readLine())) {
                 sb.append(line).append("\n");
+            }
+            // A response ends with a line break even if the job has no node.
+            if (0 == sb.length()) {
+                throw new IOException("The snapshot service closed the connection without a response");
             }
             return sb.toString();
         }
@@ -301,9 +311,13 @@ public final class SnapshotService {
         return result;
     }
     
-    private void outputMessage(final BufferedWriter outputWriter, final String msg) throws IOException {
-        outputWriter.append(msg);
-        outputWriter.flush();
+    private void outputMessage(final Socket socket, final String msg) throws IOException {
+        // Closing the connection before the response is written resets it, so that the client cannot take a part of the response for all of it.
+        socket.setSoLinger(true, 0);
+        BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
+        writer.append(msg);
+        writer.flush();
+        socket.setSoLinger(false, 0);
     }
     
     /**
