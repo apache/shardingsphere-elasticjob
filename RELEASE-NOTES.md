@@ -53,6 +53,7 @@
 
 ### Bug Fixes
 
+1. Doc: Fixes the HTTP job property name from `http.url` to `http.uri` in the English and Chinese guides - [#2948](https://github.com/apache/shardingsphere-elasticjob/pull/2948)
 1. Doc: Fixes the favicon, broken badges and dead links on the documentation website - [#2927](https://github.com/apache/shardingsphere-elasticjob/pull/2927)
 1. Doc: Fixes the Spring Boot Starter YAML example for multiple error handlers by placing `jobErrorHandlerType` and `props` under the job name - [#2949](https://github.com/apache/shardingsphere-elasticjob/pull/2949)
 1. Error Handler: Fixes the issue that the EMAIL error handler throws `AddressException` and sends no notification when `email.cc` or `email.bcc` contains a comma-separated list of addresses - [#2696](https://github.com/apache/shardingsphere-elasticjob/issues/2696)
