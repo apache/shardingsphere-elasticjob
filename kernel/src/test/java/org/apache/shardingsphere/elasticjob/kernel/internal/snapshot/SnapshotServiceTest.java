@@ -135,6 +135,9 @@ class SnapshotServiceTest {
         try {
             int port = ((ServerSocket) ReflectionUtils.getFieldValue(snapshotService, "serverSocket")).getLocalPort();
             assertThat(SnapshotService.dumpJob("127.0.0.1", port, "test_job"), is("/test_job/config | new-value | /test_job/config | old-value\n"));
+            mockChildren("/测试作业", "配置");
+            mockNode("/测试作业/配置", "新值", "旧值");
+            assertThat(SnapshotService.dumpJob("127.0.0.1", port, "测试作业"), is("/测试作业/配置 | 新值 | /测试作业/配置 | 旧值\n"));
         } finally {
             snapshotService.close();
         }

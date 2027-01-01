@@ -209,6 +209,7 @@
 1. RESTful: Fixes the issue that an absent header or an empty query parameter fails the request with 500 even if the parameter is not required. An empty value is now an empty string for a `String` parameter and `null` for other object types; a primitive parameter still rejects it - [#2755](https://github.com/apache/shardingsphere-elasticjob/issues/2755)
 1. RESTful: Preserve the full query string when adding a trailing slash and avoid a 404 for requests ending in `?` - [#2756](https://github.com/apache/shardingsphere-elasticjob/issues/2756)
 1. RESTful: Fixes the issue that the event loop threads keep running if the port cannot be bound, and that `shutdown` fails if the service was not started - [#2761](https://github.com/apache/shardingsphere-elasticjob/issues/2761)
+1. Kernel: The dump command now uses UTF-8 for the request and the output instead of the JVM default charset. Upgrade the dump client and all job instances together if job names or dump output contain non-ASCII characters - [#2748](https://github.com/apache/shardingsphere-elasticjob/issues/2748)
 
 ## 3.0.5
 
