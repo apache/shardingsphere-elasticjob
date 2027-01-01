@@ -125,13 +125,20 @@ sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCo
 其他请求方法不跟随重定向，因为跟随重定向可能把请求变为不带请求数据的 `GET`。未被跟随的 `3xx` 状态码同样会使作业执行失败，此时请直接配置最终的 URI。
 
 ```java
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
+import org.apache.shardingsphere.elasticjob.http.props.HttpJobProperties;
+import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 
 public class HttpJobMain {
-    
-    public static void main(String[] args) {
-        
+
+    public static void main(final String[] args) {
+        CoordinatorRegistryCenter regCenter = new ZookeeperRegistryCenter(new ZookeeperConfiguration("localhost:2181", "elastic-job-demo"));
+        regCenter.init();
         new ScheduleJobBootstrap(regCenter, "HTTP", JobConfiguration.newBuilder("javaHttpJob", 1)
-                .setProperty(HttpJobProperties.URI_KEY, "http://xxx.com/execute")
+                .setProperty(HttpJobProperties.URI_KEY, "http://localhost:8080/execute")
                 .setProperty(HttpJobProperties.METHOD_KEY, "POST")
                 .setProperty(HttpJobProperties.DATA_KEY, "source=ejob")
                 .cron("0/5 * * * * ?").shardingItemParameters("0=Beijing").build()).schedule();

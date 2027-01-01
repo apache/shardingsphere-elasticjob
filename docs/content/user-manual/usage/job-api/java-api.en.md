@@ -205,17 +205,21 @@ Because of developer can not debug in production environment, ElasticJob provide
 
 Please refer to [Operation Manual](/en/user-manual/operation/dump) for more details.
 
-The example below is how to configure spring namespace for open listener port to dump.
+Use `SnapshotService` to listen for dump commands on port `9888`. Call `snapshotService.close()` to stop the listener before closing the registry center.
 
 ```java
+import org.apache.shardingsphere.elasticjob.kernel.internal.snapshot.SnapshotService;
+import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
+
 public class JobMain {
-    
+
     public static void main(final String[] args) {
-        SnapshotService snapshotService = new SnapshotService(regCenter, 9888).listen();
-    }
-    
-    private static CoordinatorRegistryCenter createRegistryCenter() {
-        // create registry center
+        CoordinatorRegistryCenter regCenter = new ZookeeperRegistryCenter(new ZookeeperConfiguration("localhost:2181", "elastic-job-demo"));
+        regCenter.init();
+        SnapshotService snapshotService = new SnapshotService(regCenter, 9888);
+        snapshotService.listen();
     }
 }
 ```
