@@ -36,6 +36,10 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.HttpURLConnection;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Properties;
 
@@ -44,6 +48,8 @@ import java.util.Properties;
  */
 @Slf4j
 public final class WechatJobErrorHandler implements JobErrorHandler {
+    
+    private static final int MAX_CONTENT_BYTES = 2048;
     
     private final CloseableHttpClient httpclient = HttpClients.createDefault();
     
@@ -96,7 +102,14 @@ public final class WechatJobErrorHandler implements JobErrorHandler {
     private String getErrorMessage(final String jobName, final Throwable cause) {
         StringWriter stringWriter = new StringWriter();
         cause.printStackTrace(new PrintWriter(stringWriter, true));
-        return String.format("Job '%s' exception occur in job processing, caused by %s", jobName, stringWriter);
+        return truncateContent(String.format("Job '%s' exception occur in job processing, caused by %s", jobName, stringWriter));
+    }
+    
+    private String truncateContent(final String content) {
+        CharBuffer result = CharBuffer.wrap(content);
+        // The encoder stops before the first character which does not fit as a whole.
+        StandardCharsets.UTF_8.newEncoder().onMalformedInput(CodingErrorAction.REPLACE).encode(result, ByteBuffer.allocate(MAX_CONTENT_BYTES), true);
+        return content.substring(0, result.position());
     }
     
     @Override
