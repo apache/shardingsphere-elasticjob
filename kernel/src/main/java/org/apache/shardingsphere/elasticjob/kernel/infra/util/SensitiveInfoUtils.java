@@ -21,9 +21,21 @@ import com.google.common.net.InetAddresses;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.apache.shardingsphere.elasticjob.kernel.infra.env.IpUtils;
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.error.YAMLException;
+import org.yaml.snakeyaml.nodes.MappingNode;
+import org.yaml.snakeyaml.nodes.Node;
+import org.yaml.snakeyaml.nodes.NodeTuple;
+import org.yaml.snakeyaml.nodes.ScalarNode;
+import org.yaml.snakeyaml.nodes.SequenceNode;
 
+import java.io.StringReader;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
@@ -46,6 +58,81 @@ public final class SensitiveInfoUtils {
     private static final String IPV6_CANDIDATE_REGEX = "(?:(?<![0-9A-Za-z:.])|(?<=[G-Zg-z_][0-9A-Za-z_]{0,64}:))[0-9A-Fa-f]*+:[0-9A-Fa-f:]*+(?![0-9A-Za-z:]|\\.[0-9])";
     
     private static final Pattern IP_PATTERN = Pattern.compile(IPV6_CANDIDATE_REGEX + "|" + IpUtils.IP_REGEX);
+    
+    private static final String JOB_EXTRA_CONFIGURATIONS_KEY = "jobExtraConfigurations";
+    
+    private static final String MASK = "'******'";
+    
+    /**
+     * Mask the user names, passwords and URLs in the extra configurations of a job configuration, such as those of the data source of RDB tracing.
+     *
+     * <p>A value is masked if its key, ignoring case, contains {@code password} or ends with {@code user}, {@code username} or {@code url}.
+     * The rest of the text is left as it is. Text which cannot be parsed and mentions extra configurations is masked as a whole.</p>
+     *
+     * @param jobConfigYaml job configuration in YAML
+     * @return job configuration with masked values
+     */
+    public static String maskSensitiveJobExtraConfigurations(final String jobConfigYaml) {
+        if (!jobConfigYaml.contains(JOB_EXTRA_CONFIGURATIONS_KEY)) {
+            return jobConfigYaml;
+        }
+        List<Node> sensitiveValues = new ArrayList<>();
+        try {
+            LoaderOptions loaderOptions = new LoaderOptions();
+            // Composing creates no object of the tagged classes, so every tag can be accepted.
+            loaderOptions.setTagInspector(tag -> true);
+            Node root = new Yaml(loaderOptions).compose(new StringReader(jobConfigYaml));
+            if (root instanceof MappingNode) {
+                for (NodeTuple each : ((MappingNode) root).getValue()) {
+                    if (JOB_EXTRA_CONFIGURATIONS_KEY.equals(getScalarValue(each.getKeyNode()))) {
+                        findSensitiveValues(each.getValueNode(), sensitiveValues);
+                    }
+                }
+            }
+        } catch (final YAMLException ignored) {
+            return MASK;
+        }
+        return mask(jobConfigYaml, sensitiveValues);
+    }
+    
+    private static void findSensitiveValues(final Node node, final List<Node> result) {
+        if (node instanceof SequenceNode) {
+            ((SequenceNode) node).getValue().forEach(each -> findSensitiveValues(each, result));
+        } else if (node instanceof MappingNode) {
+            for (NodeTuple each : ((MappingNode) node).getValue()) {
+                if (each.getValueNode() instanceof ScalarNode && isSensitiveKey(getScalarValue(each.getKeyNode()))) {
+                    result.add(each.getValueNode());
+                } else {
+                    findSensitiveValues(each.getValueNode(), result);
+                }
+            }
+        }
+    }
+    
+    private static String getScalarValue(final Node node) {
+        return node instanceof ScalarNode ? ((ScalarNode) node).getValue() : "";
+    }
+    
+    private static boolean isSensitiveKey(final String key) {
+        String lowerCaseKey = key.toLowerCase(Locale.ROOT);
+        return lowerCaseKey.contains("password") || lowerCaseKey.endsWith("user") || lowerCaseKey.endsWith("username") || lowerCaseKey.endsWith("url");
+    }
+    
+    private static String mask(final String text, final List<Node> values) {
+        StringBuilder result = new StringBuilder(text);
+        // Replace from the end, so that the positions of the values before stay valid. The positions of SnakeYAML count code points.
+        values.sort(Comparator.<Node>comparingInt(each -> each.getStartMark().getIndex()).reversed());
+        for (Node each : values) {
+            int start = text.offsetByCodePoints(0, each.getStartMark().getIndex());
+            int end = text.offsetByCodePoints(0, each.getEndMark().getIndex());
+            // A block scalar ends after its line break.
+            while (end > start && Character.isWhitespace(text.charAt(end - 1))) {
+                end--;
+            }
+            result.replace(start, end, MASK);
+        }
+        return result.toString();
+    }
     
     /**
      * Filter sensitive IP addresses.

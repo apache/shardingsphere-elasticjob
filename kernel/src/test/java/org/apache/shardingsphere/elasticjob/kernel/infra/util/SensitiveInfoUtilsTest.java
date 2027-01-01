@@ -104,4 +104,41 @@ class SensitiveInfoUtilsTest {
         List<String> actual = Collections.singletonList("/simpleElasticDemoJob/config | " + content);
         assertThat(SensitiveInfoUtils.filterSensitiveIps(actual), is(actual));
     }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithDifferentValueStyles() {
+        // A character outside the Basic Multilingual Plane takes two chars but one position of SnakeYAML.
+        String description = "description: " + new String(Character.toChars(0x1F600)) + "\n";
+        String actual = SensitiveInfoUtils.maskSensitiveJobExtraConfigurations(description
+                + "jobExtraConfigurations:\n"
+                + "- props:\n"
+                + "    password: 'first line\n"
+                + "      second line'\n"
+                + "    keyStorePassword: |-\n"
+                + "      block\n"
+                + "    user: \"quoted\"\n"
+                + "    URL: jdbc:h2:mem:foo\n"
+                + "    healthCheck: {Password: flow, maximumPoolSize: 1}\n"
+                + "    idleTimeout: 1\n");
+        assertThat(actual, is(description
+                + "jobExtraConfigurations:\n"
+                + "- props:\n"
+                + "    password: '******'\n"
+                + "    keyStorePassword: '******'\n"
+                + "    user: '******'\n"
+                + "    URL: '******'\n"
+                + "    healthCheck: {Password: '******', maximumPoolSize: 1}\n"
+                + "    idleTimeout: 1\n"));
+    }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsKeepsOtherContent() {
+        String jobConfig = "jobExtraConfigurations:\n- type: RDB\nprops:\n  email.password: foo\n";
+        assertThat(SensitiveInfoUtils.maskSensitiveJobExtraConfigurations(jobConfig), is(jobConfig));
+    }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithInvalidYaml() {
+        assertThat(SensitiveInfoUtils.maskSensitiveJobExtraConfigurations("jobExtraConfigurations:\n- password: 'foo"), is("'******'"));
+    }
 }

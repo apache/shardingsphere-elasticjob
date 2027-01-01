@@ -136,17 +136,22 @@ public final class SnapshotService {
         return !jobName.contains("/") && !".".equals(jobName) && !"..".equals(jobName);
     }
     
-    private void dumpDirectly(final String path, final List<String> result) {
+    private void dumpDirectly(final String path, final String configPath, final List<String> result) {
         for (String each : regCenter.getChildrenKeys(path)) {
             String nodePath = path + "/" + each;
             String value = Optional.ofNullable(regCenter.getDirectly(nodePath)).orElse("");
             String cacheValue = Optional.ofNullable(regCenter.get(nodePath)).orElse("");
-            if (value.equals(cacheValue)) {
+            boolean isCacheInSync = value.equals(cacheValue);
+            if (nodePath.equals(configPath)) {
+                value = SensitiveInfoUtils.maskSensitiveJobExtraConfigurations(value);
+                cacheValue = SensitiveInfoUtils.maskSensitiveJobExtraConfigurations(cacheValue);
+            }
+            if (isCacheInSync) {
                 result.add(String.join(" | ", nodePath, value));
             } else {
                 result.add(String.join(" | ", nodePath, value, nodePath, cacheValue));
             }
-            dumpDirectly(nodePath, result);
+            dumpDirectly(nodePath, configPath, result);
         }
     }
     
@@ -162,7 +167,7 @@ public final class SnapshotService {
     public String dumpJobDirectly(final String jobName) {
         String path = "/" + jobName;
         final List<String> result = new ArrayList<>();
-        dumpDirectly(path, result);
+        dumpDirectly(path, path + "/config", result);
         return String.join("\n", SensitiveInfoUtils.filterSensitiveIps(result)) + "\n";
     }
     
