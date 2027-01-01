@@ -23,6 +23,7 @@ Type: ODEVITY
 
 The registry center returns job instances in descending order of instance ID.
 Before applying average allocation, `ODEVITY` reverses this order if the job name's hash code is even and keeps it if the hash code is odd.
+This helps spread the load more evenly across servers when several jobs run together.
 
 For three servers with IP addresses `10.0.0.1`, `10.0.0.2` and `10.0.0.3`, the two sharding items are assigned as follows.
 

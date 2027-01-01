@@ -28,7 +28,8 @@ import java.util.Map;
  * Applies average allocation after choosing the instance order from the job name's hash code.
  *
  * <p>The registry center supplies instances in descending order of instance ID.
- * An even hash code reverses the list to ascending order. An odd hash code preserves the descending order.</p>
+ * An even hash code reverses the list to ascending order. An odd hash code preserves the descending order.
+ * This helps spread the load more evenly across servers when several jobs run together.</p>
  *
  * <p>For two sharding items and three servers at 10.0.0.1, 10.0.0.2 and 10.0.0.3,
  * item 0 goes to 10.0.0.1 for an even hash code and to 10.0.0.3 for an odd hash code.
