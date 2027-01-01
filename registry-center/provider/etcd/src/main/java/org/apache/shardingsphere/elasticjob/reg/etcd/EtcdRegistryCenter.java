@@ -167,6 +167,11 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
                 // The client adds the prefix to the keys of all requests, including the ones of locks and watches, and removes it from the keys of the responses.
                 builder.namespace(ByteSequence.from(keyPrefix, StandardCharsets.UTF_8));
             }
+            if (isTlsRequired()) {
+                // Without an SSL context the client connects in clear text, whatever the scheme of the server lists is.
+                builder.sslContext(context -> {
+                });
+            }
             client = builder.build();
             kvClient = client.getKVClient();
             leaseClient = client.getLeaseClient();
@@ -184,6 +189,10 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     private static String toKeyPrefix(final String namespace) {
         String result = CharMatcher.is('/').trimFrom(Strings.nullToEmpty(namespace));
         return result.isEmpty() ? "" : "/" + result;
+    }
+    
+    private boolean isTlsRequired() {
+        return etcdConfig.isSsl() || Arrays.stream(etcdConfig.getServerLists().split(",")).anyMatch(each -> each.trim().toLowerCase(Locale.ROOT).startsWith("https://"));
     }
     
     private void startSession() {
