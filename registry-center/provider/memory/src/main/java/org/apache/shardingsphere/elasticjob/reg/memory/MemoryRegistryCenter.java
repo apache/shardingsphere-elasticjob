@@ -32,6 +32,7 @@ import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEventListene
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -166,14 +167,14 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     
     @Override
     public String persistSequential(final String key, final String value) {
-        String sequentialKey = key + String.format("%010d", SEQUENCE_COUNTER.incrementAndGet());
+        String sequentialKey = key + String.format(Locale.ROOT, "%010d", SEQUENCE_COUNTER.incrementAndGet());
         persist(sequentialKey, value);
         return sequentialKey;
     }
     
     @Override
     public void persistEphemeralSequential(final String key) {
-        String sequentialKey = key + String.format("%010d", SEQUENCE_COUNTER.incrementAndGet());
+        String sequentialKey = key + String.format(Locale.ROOT, "%010d", SEQUENCE_COUNTER.incrementAndGet());
         persist(sequentialKey, "");
         ephemeralKeys.add(sequentialKey);
     }
