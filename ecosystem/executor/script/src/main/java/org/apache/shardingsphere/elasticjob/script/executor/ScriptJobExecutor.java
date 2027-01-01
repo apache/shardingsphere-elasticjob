@@ -64,7 +64,7 @@ public final class ScriptJobExecutor implements TypedJobItemExecutor {
     private String getContextArgument(final String executable, final ShardingContext shardingContext) {
         String json = GsonFactory.getGson().toJson(shardingContext);
         // Batch files use cmd.exe quoting rules. In strict mode the JDK already escapes quotes for executables.
-        if (!OS.isFamilyWindows() || isBatchCommand(executable) || "false".equalsIgnoreCase(System.getProperty("jdk.lang.Process.allowAmbiguousCommands"))) {
+        if (!OS.isFamilyWindows() || isBatchCommand(executable) || isStrictCommandLine()) {
             return json;
         }
         // The default Windows launcher quotes arguments with blanks but leaves embedded quotes unchanged.
@@ -80,6 +80,12 @@ public final class ScriptJobExecutor implements TypedJobItemExecutor {
             backslashes = '\\' == each ? backslashes + 1 : 0;
         }
         return result.toString();
+    }
+    
+    @SuppressWarnings("removal")
+    private boolean isStrictCommandLine() {
+        // The Windows JDK defaults to strict quoting when a security manager is installed.
+        return "false".equalsIgnoreCase(System.getProperty("jdk.lang.Process.allowAmbiguousCommands", null == System.getSecurityManager() ? "true" : "false"));
     }
     
     private boolean isBatchCommand(final String executable) {

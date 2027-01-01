@@ -93,8 +93,9 @@ The value of `script.command.line` is split into words by blanks, tabs and line 
 Single or double quotes group characters into one word and are not part of it, for example, `sh -c "echo hello world"` or `sh run.sh 'a b' '"c"'`.
 A backslash is an ordinary character, so it cannot escape a quote. No shell is involved, so variables, wildcards, pipes and redirections are not interpreted. Use `sh -c "..."` or a script file for them.
 
-On Windows, invoke an interpreter directly, for example `python job.py` or `pwsh -File job.ps1`, to receive the sharding context as a single JSON argument, even when a value contains spaces.
+On Windows, `python job.py` and `pwsh -File job.ps1` receive the sharding context as a single JSON argument, even when a value contains spaces.
 In Python, read it with `json.loads(sys.argv[-1])`. This quoting applies only to the appended JSON. Double quotes in parameters configured in `script.command.line` may still be lost.
+Git Bash's `sh`, `bash` and bundled `perl`, as well as Windows `cscript`, use different argument parsing rules and are unsupported for passing the JSON intact.
 Batch files (`.bat` and `.cmd`) and `cmd.exe` use different quoting rules. They still receive the original command text. In a batch file, `%*` includes all arguments, and `%1` can stop at the first comma in the JSON.
 
 A sharding item is done when the script process has exited, even if a process which the script started in the background is still running.

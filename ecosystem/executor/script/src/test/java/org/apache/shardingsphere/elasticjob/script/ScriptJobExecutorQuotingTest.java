@@ -62,9 +62,10 @@ class ScriptJobExecutorQuotingTest {
     
     @ParameterizedTest
     @ValueSource(strings = {"demo.BAT", "demo.cmd"})
+    @SuppressWarnings("removal")
     void assertBatchFileReceivesUnescapedJson(final String fileName, @TempDir final Path tempDir) throws IOException {
         assumeTrue(OS.isFamilyWindows());
-        assumeFalse("false".equalsIgnoreCase(System.getProperty("jdk.lang.Process.allowAmbiguousCommands")));
+        assumeFalse("false".equalsIgnoreCase(System.getProperty("jdk.lang.Process.allowAmbiguousCommands", null == System.getSecurityManager() ? "true" : "false")));
         Path script = tempDir.resolve(fileName);
         Files.write(script, Collections.singletonList("@>\"%~dp0output.txt\" echo %*"));
         ShardingContext context = new ShardingContext("scriptJob", "task", 1, "", 0, "Beijing", 1L);

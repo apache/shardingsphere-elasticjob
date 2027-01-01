@@ -93,8 +93,9 @@ public class MyElasticJob implements DataflowJob<Foo> {
 单引号或双引号将字符组合为一个单词，引号本身不属于该单词，例如 `sh -c "echo hello world"` 或 `sh run.sh 'a b' '"c"'`。
 反斜杠是普通字符，因此不能用于转义引号。执行时不经过 shell，因此变量、通配符、管道和重定向不会被解释。如需使用，请通过 `sh -c "..."` 或脚本文件实现。
 
-在 Windows 上，直接调用解释器，例如 `python job.py` 或 `pwsh -File job.ps1`，即可将分片上下文作为一个完整的 JSON 参数传给脚本，即使参数值中包含空格。
+在 Windows 上，使用 `python job.py` 或 `pwsh -File job.ps1` 时，即使参数值中包含空格，脚本也能收到一个完整的分片上下文 JSON 参数。
 在 Python 中可用 `json.loads(sys.argv[-1])` 读取分片上下文。引号转义仅适用于框架追加的 JSON，`script.command.line` 中配置的参数仍可能丢失内部的双引号。
+Git Bash 自带的 `sh`、`bash` 和 `perl` 以及 Windows 的 `cscript` 使用不同的参数解析规则，暂不支持原样传递该 JSON。
 批处理文件（`.bat` 和 `.cmd`）及 `cmd.exe` 使用不同的引号规则，仍接收原始命令文本。在批处理文件中，`%*` 包含所有参数，而 `%1` 可能只包含 JSON 中第一个逗号之前的内容。
 
 脚本进程退出后分片项即执行完毕，即使脚本在后台启动的进程仍在运行。
