@@ -186,6 +186,50 @@ class MemoryRegistryCenterTest {
     }
     
     @Test
+    void assertCloseKeepsEphemeralNodesWrittenAgainByOtherRegistryCenter() {
+        MemoryRegistryCenter another = new MemoryRegistryCenter(new MemoryConfiguration(namespace));
+        try {
+            another.init();
+            registryCenter.persistEphemeral("/job/instances/1", "older");
+            another.persistEphemeral("/job/instances/1", "newer");
+            registryCenter.close();
+            assertThat(another.get("/job/instances/1"), is("newer"));
+        } finally {
+            another.close();
+        }
+        assertFalse(registryCenter.isExisted("/job/instances/1"));
+    }
+    
+    @Test
+    void assertCloseKeepsNodeCreatedAgainAfterOtherRegistryCenterRemovedEphemeralNode() {
+        MemoryRegistryCenter another = new MemoryRegistryCenter(new MemoryConfiguration(namespace));
+        try {
+            another.init();
+            registryCenter.persistEphemeral("/job/instances/1", "ephemeral");
+            another.remove("/job/instances/1");
+            another.persist("/job/instances/1", "persistent");
+            registryCenter.close();
+            assertThat(another.get("/job/instances/1"), is("persistent"));
+        } finally {
+            another.close();
+        }
+    }
+    
+    @Test
+    void assertCloseRemovesEphemeralNodeUpdatedByOtherRegistryCenter() {
+        MemoryRegistryCenter another = new MemoryRegistryCenter(new MemoryConfiguration(namespace));
+        try {
+            another.init();
+            registryCenter.persistEphemeral("/job/instances/1", "ephemeral");
+            another.update("/job/instances/1", "updated");
+            registryCenter.close();
+            assertFalse(another.isExisted("/job/instances/1"));
+        } finally {
+            another.close();
+        }
+    }
+    
+    @Test
     void assertPersistSequential() {
         String first = registryCenter.persistSequential("/job/seq-", "a");
         String second = registryCenter.persistSequential("/job/seq-", "b");

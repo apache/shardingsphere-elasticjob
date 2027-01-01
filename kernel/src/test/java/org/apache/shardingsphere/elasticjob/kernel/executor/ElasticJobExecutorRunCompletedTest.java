@@ -215,11 +215,9 @@ class ElasticJobExecutorRunCompletedTest {
     }
     
     @Test
-    void assertRegisterRunCompletedWithLocalServerIpReadWhenRunBegins() {
+    void assertRegisterRunCompletedWithLocalJobInstanceReadWhenRunBegins() {
         prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
-        JobInstance jobInstance = new JobInstance();
-        jobInstance.setServerIp("192.168.1.2");
-        JobRegistry.getInstance().addJobInstance(JOB_NAME, jobInstance);
+        JobRegistry.getInstance().addJobInstance(JOB_NAME, new JobInstance("192.168.1.2@-@0", null, "192.168.1.2"));
         // The local instance leaves the registry once the completion is registered, as an instance which is shutting down does.
         doAnswer(invocation -> {
             JobRegistry.getInstance().shutdown(JOB_NAME);
@@ -227,11 +225,11 @@ class ElasticJobExecutorRunCompletedTest {
         }).when(jobFacade).registerJobCompleted(any(), any());
         elasticJobExecutor.execute();
         // The local instance is read when the run begins, so the rotation can still skip it after it has left the registry.
-        verify(jobFacade).registerRunCompleted("192.168.1.2");
+        verify(jobFacade).registerRunCompleted("192.168.1.2@-@0");
     }
     
     @Test
-    void assertRegisterRunCompletedWithoutLocalServerIpWhenInstanceIsNotRegistered() {
+    void assertRegisterRunCompletedWithoutLocalJobInstanceWhenInstanceIsNotRegistered() {
         prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
         elasticJobExecutor.execute();
         verify(jobFacade).registerRunCompleted(null);

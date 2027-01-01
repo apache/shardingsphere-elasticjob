@@ -10,7 +10,8 @@ Memory is a built-in in-process registry center implementation. It stores all da
 > Data is neither persisted nor shared across processes, and leader election is JVM-local.
 
 Instances sharing the same namespace share the same in-memory data; different namespaces are isolated from each other.
-Ephemeral nodes are removed when the registry center instance that created them is closed.
+Ephemeral nodes are removed when the registry center instance that owns them is closed.
+An ephemeral node belongs to the instance which wrote it as an ephemeral node last.
 Unlike etcd (whose leases expire on a timer), memory ephemeral nodes never expire while the creating instance is open.
 
 ## Maven Dependency

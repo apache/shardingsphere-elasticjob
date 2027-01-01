@@ -20,11 +20,9 @@ package org.apache.shardingsphere.elasticjob.tracing.micrometer.listener;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.Meter;
-import io.micrometer.core.instrument.Meter.Id;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tags;
 import io.micrometer.core.instrument.Timer;
-import lombok.RequiredArgsConstructor;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutorEvent;
@@ -35,12 +33,10 @@ import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStateEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.listener.TracingListener;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -53,7 +49,6 @@ import java.util.stream.Collectors;
 /**
  * Micrometer tracing listener.
  */
-@RequiredArgsConstructor
 public final class MicrometerTracingListener implements TracingListener {
     
     private static final String EXECUTIONS = "elasticjob.job.executions";
@@ -108,6 +103,8 @@ public final class MicrometerTracingListener implements TracingListener {
     
     private final MeterRegistry meterRegistry;
     
+    private final ListenerGauges listenerGauges;
+    
     private final Map<String, TaskState> taskStates = new LinkedHashMap<>(MAX_TRACKED_IDS, 0.75f, true);
     
     private final Map<String, Long> completedExecutionIds = new LinkedHashMap<>(MAX_TRACKED_IDS, 0.75f, true);
@@ -119,6 +116,11 @@ public final class MicrometerTracingListener implements TracingListener {
     private final Map<String, Long> completedStatusIds = new LinkedHashMap<>(MAX_TRACKED_IDS, 0.75f, true);
     
     private final Map<String, ExecutorStats> executorStats = new LinkedHashMap<>(MAX_TRACKED_IDS, 0.75f, true);
+    
+    public MicrometerTracingListener(final MeterRegistry meterRegistry) {
+        this.meterRegistry = meterRegistry;
+        listenerGauges = new ListenerGauges(meterRegistry);
+    }
     
     @Override
     public void listen(final JobExecutionEvent jobExecutionEvent) {
@@ -212,18 +214,19 @@ public final class MicrometerTracingListener implements TracingListener {
             while (iterator.hasNext()) {
                 ExecutorStats each = iterator.next().getValue();
                 if (now - each.updatedTime > TRACKED_STATE_TTL_MILLISECONDS) {
-                    each.remove(meterRegistry);
+                    each.remove();
                     iterator.remove();
                 }
             }
             evictEldestExecutorStatsIfFull(jobExecutorEvent.getJobName());
             ExecutorStats stats = executorStats.get(jobExecutorEvent.getJobName());
             if (null == stats) {
-                stats = createExecutorStats(jobExecutorEvent.getJobName(), now);
+                stats = new ExecutorStats(now);
                 executorStats.put(jobExecutorEvent.getJobName(), stats);
             } else {
                 stats.updatedTime = now;
             }
+            registerExecutorGauges(jobExecutorEvent.getJobName(), stats);
             stats.active.set(jobExecutorEvent.getActiveThreadCount());
             stats.pool.set(jobExecutorEvent.getPoolSize());
             stats.queue.set(jobExecutorEvent.getWorkQueueSize());
@@ -232,6 +235,11 @@ public final class MicrometerTracingListener implements TracingListener {
                         .increment(jobExecutorEvent.getRejectedTaskCount());
             }
         }
+    }
+    
+    @Override
+    public void close() {
+        listenerGauges.close();
     }
     
     @Override
@@ -432,20 +440,24 @@ public final class MicrometerTracingListener implements TracingListener {
         taskState.triggerDelayRecorded = false;
     }
     
-    private ExecutorStats createExecutorStats(final String jobName, final long updatedTime) {
-        ExecutorStats result = new ExecutorStats(updatedTime);
-        // Micrometer only holds the state object of a gauge weakly by default, so the gauges keep it, and an evicted job removes its meters.
-        result.gaugeIds.add(Gauge.builder(EXECUTOR_ACTIVE, result, stats -> stats.active.doubleValue()).tag("job.name", jobName).strongReference(true).register(meterRegistry).getId());
-        result.gaugeIds.add(Gauge.builder(EXECUTOR_POOL, result, stats -> stats.pool.doubleValue()).tag("job.name", jobName).strongReference(true).register(meterRegistry).getId());
-        result.gaugeIds.add(Gauge.builder(EXECUTOR_QUEUE, result, stats -> stats.queue.doubleValue()).tag("job.name", jobName).strongReference(true).register(meterRegistry).getId());
-        return result;
+    // Micrometer only holds the state object of a gauge weakly by default, so the gauges keep it, and an evicted job removes its meters.
+    private void registerExecutorGauges(final String jobName, final ExecutorStats stats) {
+        registerExecutorGauge(EXECUTOR_ACTIVE, jobName, stats, stats.active);
+        registerExecutorGauge(EXECUTOR_POOL, jobName, stats, stats.pool);
+        registerExecutorGauge(EXECUTOR_QUEUE, jobName, stats, stats.queue);
+    }
+    
+    private void registerExecutorGauge(final String name, final String jobName, final ExecutorStats stats, final AtomicInteger value) {
+        String key = name + '|' + jobName;
+        stats.gaugeKeys.add(key);
+        listenerGauges.register(key, () -> Gauge.builder(name, value, AtomicInteger::doubleValue).tag(JOB_NAME, jobName).strongReference(true).register(meterRegistry).getId());
     }
     
     private void evictEldestExecutorStatsIfFull(final String jobName) {
         if (!executorStats.containsKey(jobName) && executorStats.size() >= MAX_TRACKED_IDS) {
             Iterator<ExecutorStats> iterator = executorStats.values().iterator();
             if (iterator.hasNext()) {
-                iterator.next().remove(meterRegistry);
+                iterator.next().remove();
                 iterator.remove();
             }
         }
@@ -518,7 +530,7 @@ public final class MicrometerTracingListener implements TracingListener {
         
         private final Map<String, AtomicLong> gauges = new HashMap<>();
         
-        private final List<Id> gaugeIds = new ArrayList<>();
+        private final Set<String> gaugeKeys = new HashSet<>();
         
         private final Set<String> exceptionNames = new HashSet<>();
         
@@ -529,14 +541,11 @@ public final class MicrometerTracingListener implements TracingListener {
         }
         
         private AtomicLong gauge(final String name, final Tags tags) {
-            String key = name + tags.stream().map(each -> each.getKey() + '=' + each.getValue()).collect(Collectors.joining(","));
-            AtomicLong result = gauges.get(key);
-            if (null == result) {
-                result = new AtomicLong();
-                gauges.put(key, result);
-                // The gauge holds the value strongly, as the statistics are replaced after they are evicted, and the gauge has to be registered again then.
-                gaugeIds.add(Gauge.builder(name, result, AtomicLong::doubleValue).tag(JOB_NAME, jobName).tags(tags).strongReference(true).register(meterRegistry).getId());
-            }
+            String key = name + '|' + jobName + '|' + tags.stream().map(each -> each.getKey() + '=' + each.getValue()).collect(Collectors.joining(","));
+            AtomicLong result = gauges.computeIfAbsent(key, unused -> new AtomicLong());
+            gaugeKeys.add(key);
+            // The gauge holds the value strongly, as the statistics are replaced after they are evicted, and the gauge has to be registered again then.
+            listenerGauges.register(key, () -> Gauge.builder(name, result, AtomicLong::doubleValue).tag(JOB_NAME, jobName).tags(tags).strongReference(true).register(meterRegistry).getId());
             return result;
         }
         
@@ -552,7 +561,7 @@ public final class MicrometerTracingListener implements TracingListener {
         }
         
         private void remove() {
-            gaugeIds.forEach(meterRegistry::remove);
+            listenerGauges.remove(gaugeKeys);
             for (String each : exceptionNames) {
                 Meter meter = meterRegistry.find(EXECUTION_FAILURES).tag(JOB_NAME, jobName).tag("exception", each).meter();
                 if (null != meter) {
@@ -625,7 +634,7 @@ public final class MicrometerTracingListener implements TracingListener {
         }
     }
     
-    private static final class ExecutorStats {
+    private final class ExecutorStats {
         
         private final AtomicInteger active = new AtomicInteger();
         
@@ -633,7 +642,7 @@ public final class MicrometerTracingListener implements TracingListener {
         
         private final AtomicInteger queue = new AtomicInteger();
         
-        private final List<Meter.Id> gaugeIds = new ArrayList<>(3);
+        private final Set<String> gaugeKeys = new HashSet<>(3, 1F);
         
         private long updatedTime;
         
@@ -641,8 +650,8 @@ public final class MicrometerTracingListener implements TracingListener {
             this.updatedTime = updatedTime;
         }
         
-        private void remove(final MeterRegistry meterRegistry) {
-            gaugeIds.forEach(meterRegistry::remove);
+        private void remove() {
+            listenerGauges.remove(gaugeKeys);
         }
     }
 }

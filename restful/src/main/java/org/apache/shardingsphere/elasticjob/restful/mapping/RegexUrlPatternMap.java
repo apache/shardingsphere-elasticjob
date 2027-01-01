@@ -59,8 +59,8 @@ public final class RegexUrlPatternMap<V> implements UrlPatternMap<V> {
     public MappingContext<V> match(final String path) {
         List<MappingContext<V>> hits = new ArrayList<>();
         for (Map.Entry<String, MappingContext<V>> entry : map.entrySet()) {
-            final String pattern = entry.getKey();
-            if (pattern.equals(path)) {
+            final String pattern = entry.getValue().pattern();
+            if (entry.getKey().equals(path)) {
                 return entry.getValue();
             }
             if (pathMatcher.matches(pattern, path)) {

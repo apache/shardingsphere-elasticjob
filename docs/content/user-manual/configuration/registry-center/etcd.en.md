@@ -49,6 +49,11 @@ The wait for a leader latch is not limited.
 
 etcd namespace for isolating different job clusters. It is recommended to use meaningful names, such as: `elasticjob`
 
+The keys are stored below `/` followed by the namespace, for example `/elasticjob/myJob/config`, so an etcd role needs the permission of this prefix.
+Slashes at the start and the end of the namespace are ignored, and an empty namespace adds no prefix.
+Earlier 3.0.6 snapshots ignored the namespace and stored the keys without a prefix. Keys stored that way are not read any more:
+stop all instances of a job before upgrading, as old and new instances do not see each other, and move the data which has to be kept, such as a configuration changed at runtime, below the prefix.
+
 **sessionTimeoutMilliseconds:**
 
 The registry center holds a lease of this TTL, called the session lease, and keeps it alive until the registry center is closed.

@@ -113,41 +113,42 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
      * already left. The rotation of the job keeps selecting the instance of the run until the run has completed.
      * </p>
      *
-     * @param localServerIp server IP of the local job instance, read when the run started, or null if it was not registered then
+     * @param localJobInstanceId ID of the local job instance, read when the run started, or null if it was not registered then
      */
     @Override
-    public void registerRunCompleted(final String localServerIp) {
-        rotateNextJobInstanceIp(localServerIp);
+    public void registerRunCompleted(final String localJobInstanceId) {
+        rotateNextJobInstance(localJobInstanceId);
     }
     
-    // The rotation moves on from the local instance, which is the one the run was started on. The local instance is skipped even if it is still listed as
+    // The rotation moves on from the local instance, which is the one the run was started on. Instances are told apart by their IDs, as several of them can have the
+    // same server IP. The local instance is skipped even if it is still listed as
     // available, as it may be shutting down and no longer in the registry. When it is not listed, the rotation starts from the first available instance.
     // The rotation is left as it is when no other instance is available, and when the local instance cannot run the job, as it is not part of the rotation then.
     // The fence of the sharding item is moved from the value the run started with, by a compare-and-set. A resharding in between has changed the fence, so the
     // rotation does not overwrite the assignment which the resharding has made.
-    private void rotateNextJobInstanceIp(final String localServerIp) {
+    private void rotateNextJobInstance(final String localJobInstanceId) {
         JobConfiguration jobConfig = configService.load(true);
         JobInstance localJobInstance = JobRegistry.getInstance().getJobInstance(jobConfig.getJobName());
         if (null != localJobInstance && !localJobInstance.isEligibleFor(jobConfig.getLabel())) {
             return;
         }
-        if (null == localServerIp) {
+        if (null == localJobInstanceId) {
             log.warn("Error! Can't find the job instance with name:{}, the rotation moves on to an available instance other than the local one, if any.",
                     jobConfig.getJobName());
         }
         List<JobInstance> availJobInst = getEligibleJobInstances(jobConfig.getLabel());
         int size = availJobInst.size();
         int start = 0;
-        for (int i = 0; null != localServerIp && i < size; i++) {
-            if (localServerIp.equals(availJobInst.get(i).getServerIp())) {
+        for (int i = 0; null != localJobInstanceId && i < size; i++) {
+            if (localJobInstanceId.equals(availJobInst.get(i).getJobInstanceId())) {
                 start = i + 1;
                 break;
             }
         }
         for (int i = 0; i < size; i++) {
             JobInstance next = availJobInst.get((start + i) % size);
-            String nextServerIp = next.getServerIp();
-            if (!nextServerIp.equals(localServerIp)) {
+            if (!next.getJobInstanceId().equals(localJobInstanceId)) {
+                String nextServerIp = next.getServerIp();
                 long fencingToken = shardingService.increaseFencingToken();
                 String fence = ItemFence.format(fencingToken, next.getJobInstanceId());
                 if (!jobNodeStorage.compareAndSetJobNode(ShardingNode.getFenceNode(0), fenceAtRunStart, fence, false)) {

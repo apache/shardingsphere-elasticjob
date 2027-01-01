@@ -27,6 +27,7 @@ import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.SingleShardingJobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErrorHandlerFactory;
 import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
+import org.apache.shardingsphere.elasticjob.kernel.executor.item.JobItemExecutorFactory;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.util.BlockUtils;
@@ -34,6 +35,7 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.util.BoundedWaitGuard;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.ShardingJobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.JobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
+import org.apache.shardingsphere.elasticjob.spi.executor.item.type.TypedJobItemExecutor;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.listener.AbstractDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
@@ -49,6 +51,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
+import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.quartz.TriggerKey;
 import org.quartz.Trigger;
@@ -165,8 +168,12 @@ public final class JobScheduler {
         this.regCenter = regCenter;
         String jobClassName = JobClassNameProviderFactory.getProvider().getJobClassName(elasticJob);
         localTracingConfigurations = findLocalTracingConfigurations(jobConfig);
-        this.jobConfig = setUpJobConfiguration(regCenter, jobClassName, jobConfig);
-        jobListeners = ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates);
+        // A job without an executor fails here, before anything of it is stored.
+        JobItemExecutorFactory.getExecutor(elasticJob.getClass());
+        AtomicReference<Collection<ElasticJobListener>> checkedListeners = new AtomicReference<>();
+        this.jobConfig = setUpJobConfiguration(regCenter, jobClassName, jobConfig,
+                () -> checkedListeners.set(ElasticJobListenerResolver.resolve(jobConfig, listenerCandidates)));
+        jobListeners = null == checkedListeners.get() ? ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates) : checkedListeners.get();
         JobScheduleController replaced = null;
         Collection<Runnable> rollbackActions = new ArrayList<>();
         boolean created = false;
@@ -228,8 +235,12 @@ public final class JobScheduler {
         Preconditions.checkNotNull(listenerCandidates, "Listener candidates cannot be null.");
         this.regCenter = regCenter;
         localTracingConfigurations = findLocalTracingConfigurations(jobConfig);
-        this.jobConfig = setUpJobConfiguration(regCenter, elasticJobType, jobConfig);
-        jobListeners = ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates);
+        // An unknown job type would be stored as the type of the job, which a job of another type conflicts with, so it is looked up before anything is stored.
+        TypedSPILoader.getService(TypedJobItemExecutor.class, elasticJobType);
+        AtomicReference<Collection<ElasticJobListener>> checkedListeners = new AtomicReference<>();
+        this.jobConfig = setUpJobConfiguration(regCenter, elasticJobType, jobConfig,
+                () -> checkedListeners.set(ElasticJobListenerResolver.resolve(jobConfig, listenerCandidates)));
+        jobListeners = null == checkedListeners.get() ? ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates) : checkedListeners.get();
         JobScheduleController replaced = null;
         Collection<Runnable> rollbackActions = new ArrayList<>();
         boolean created = false;
@@ -269,9 +280,9 @@ public final class JobScheduler {
         shutdownIfSuperseded();
     }
     
-    private JobConfiguration setUpJobConfiguration(final CoordinatorRegistryCenter regCenter, final String jobClassName, final JobConfiguration jobConfig) {
+    private JobConfiguration setUpJobConfiguration(final CoordinatorRegistryCenter regCenter, final String jobClassName, final JobConfiguration jobConfig, final Runnable checkBeforeStore) {
         ConfigurationService configService = new ConfigurationService(regCenter, jobConfig.getJobName());
-        return configService.setUpJobConfiguration(jobClassName, jobConfig);
+        return configService.setUpJobConfiguration(jobClassName, jobConfig, checkBeforeStore);
     }
     
     private Collection<TracingConfiguration<?>> findLocalTracingConfigurations(final JobConfiguration jobConfig) {
@@ -875,6 +886,7 @@ public final class JobScheduler {
             // them again.
             setUpFacade.stopDependencyListeners();
             releaseDistributeOnceListeners();
+            jobFacade.closeTracing();
             setUpFacade.shutdownFinished();
         }
     }
@@ -936,6 +948,7 @@ public final class JobScheduler {
             boolean replaced = prepareExecutorShutdown(null);
             setUpFacade.tearDown(isCurrent());
             shutdownExecutor(replaced);
+            jobFacade.closeTracing();
             // What a failed start has written is dealt with by releaseRegistryCenterWhichIsNotUsed().
             if (!failedToStart && !isCurrent()) {
                 cleanUpLeftRegistryCenter(null, Collections.emptyList());

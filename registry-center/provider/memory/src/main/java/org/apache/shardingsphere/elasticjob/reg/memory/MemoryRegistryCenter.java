@@ -52,6 +52,9 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     
     private static final Map<String, ConcurrentHashMap<String, String>> NAMESPACE_DATA = new ConcurrentHashMap<>();
     
+    // The registry center which owns each ephemeral node. It is changed together with the data, while holding the lock of the data map of the namespace.
+    private static final Map<String, Map<String, MemoryRegistryCenter>> NAMESPACE_EPHEMERAL_OWNERS = new ConcurrentHashMap<>();
+    
     private static final Map<String, CopyOnWriteArrayList<MemoryWatcher>> NAMESPACE_WATCHERS = new ConcurrentHashMap<>();
     
     private static final Map<String, ReentrantLock> LEADER_LOCKS = new ConcurrentHashMap<>();
@@ -64,8 +67,6 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     private final Map<String, String> cache = new ConcurrentHashMap<>();
     
     private final Set<String> cachedPrefixes = ConcurrentHashMap.newKeySet();
-    
-    private final Set<String> ephemeralKeys = ConcurrentHashMap.newKeySet();
     
     private final Set<String> watchedKeys = ConcurrentHashMap.newKeySet();
     
@@ -84,10 +85,9 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     
     @Override
     public void close() {
-        for (String each : new ArrayList<>(ephemeralKeys)) {
-            remove(each);
+        for (String each : new ArrayList<>(getEphemeralOwners().keySet())) {
+            removeIfOwned(each);
         }
-        ephemeralKeys.clear();
         cache.clear();
         cachedPrefixes.clear();
         CopyOnWriteArrayList<MemoryWatcher> watchers = NAMESPACE_WATCHERS.get(memoryConfig.getNamespace());
@@ -161,8 +161,14 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     
     @Override
     public void persistEphemeral(final String key, final String value) {
-        persist(key, value);
-        ephemeralKeys.add(key);
+        ConcurrentHashMap<String, String> data = getDataMap();
+        String previous;
+        synchronized (data) {
+            previous = data.put(key, value);
+            getEphemeralOwners().put(key, this);
+        }
+        refreshCacheIfWatched(key, value);
+        fireEvent(key, null == previous ? Type.ADDED : Type.UPDATED, value);
     }
     
     @Override
@@ -174,23 +180,24 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     
     @Override
     public void persistEphemeralSequential(final String key) {
-        String sequentialKey = key + String.format(Locale.ROOT, "%010d", SEQUENCE_COUNTER.incrementAndGet());
-        persist(sequentialKey, "");
-        ephemeralKeys.add(sequentialKey);
+        persistEphemeral(key + String.format(Locale.ROOT, "%010d", SEQUENCE_COUNTER.incrementAndGet()), "");
     }
     
     @Override
     public boolean compareAndSet(final String key, final String expectedValue, final String value, final boolean ephemeral) {
-        boolean result = null == expectedValue ? null == getDataMap().putIfAbsent(key, value) : getDataMap().replace(key, expectedValue, value);
-        if (!result) {
-            return false;
+        ConcurrentHashMap<String, String> data = getDataMap();
+        synchronized (data) {
+            boolean result = null == expectedValue ? null == data.putIfAbsent(key, value) : data.replace(key, expectedValue, value);
+            if (!result) {
+                return false;
+            }
+            // Only a key which this call has created is ephemeral, as a key which exists stays as it is.
+            if (ephemeral && null == expectedValue) {
+                getEphemeralOwners().put(key, this);
+            }
         }
         refreshCacheIfWatched(key, value);
         fireEvent(key, null == expectedValue ? Type.ADDED : Type.UPDATED, value);
-        // Only a key which this call has created is ephemeral, as a key which exists stays as it is.
-        if (ephemeral && null == expectedValue) {
-            ephemeralKeys.add(key);
-        }
         return true;
     }
     
@@ -217,23 +224,46 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
     
     @Override
     public boolean removeIfEquals(final String key, final String expectedValue) {
-        // The map removes the entry only if it still has the expected value, in one atomic operation.
-        if (!getDataMap().remove(key, expectedValue)) {
-            return false;
+        ConcurrentHashMap<String, String> data = getDataMap();
+        synchronized (data) {
+            if (!data.remove(key, expectedValue)) {
+                return false;
+            }
+            getEphemeralOwners().remove(key);
         }
         cache.remove(key);
-        ephemeralKeys.remove(key);
         fireEvent(key, Type.DELETED, expectedValue);
         return true;
     }
     
     private void removeSingle(final String key) {
-        String removed = getDataMap().remove(key);
+        ConcurrentHashMap<String, String> data = getDataMap();
+        String removed;
+        synchronized (data) {
+            removed = data.remove(key);
+            getEphemeralOwners().remove(key);
+        }
+        onRemoved(key, removed);
+    }
+    
+    // The owner is checked and the node is removed under one lock, so that no other registry center can write the node in between.
+    private void removeIfOwned(final String key) {
+        ConcurrentHashMap<String, String> data = getDataMap();
+        String removed;
+        synchronized (data) {
+            if (!getEphemeralOwners().remove(key, this)) {
+                return;
+            }
+            removed = data.remove(key);
+        }
+        onRemoved(key, removed);
+    }
+    
+    private void onRemoved(final String key, final String removed) {
         if (null == removed) {
             return;
         }
         cache.remove(key);
-        ephemeralKeys.remove(key);
         fireEvent(key, Type.DELETED, removed);
     }
     
@@ -326,6 +356,10 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
         return NAMESPACE_DATA.computeIfAbsent(memoryConfig.getNamespace(), ignored -> new ConcurrentHashMap<>());
     }
     
+    private Map<String, MemoryRegistryCenter> getEphemeralOwners() {
+        return NAMESPACE_EPHEMERAL_OWNERS.computeIfAbsent(memoryConfig.getNamespace(), ignored -> new ConcurrentHashMap<>());
+    }
+    
     private CopyOnWriteArrayList<MemoryWatcher> getWatcherList() {
         return NAMESPACE_WATCHERS.computeIfAbsent(memoryConfig.getNamespace(), ignored -> new CopyOnWriteArrayList<>());
     }
@@ -375,6 +409,7 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
      */
     public static void clear() {
         NAMESPACE_DATA.clear();
+        NAMESPACE_EPHEMERAL_OWNERS.clear();
         NAMESPACE_WATCHERS.clear();
         LEADER_LOCKS.clear();
         SEQUENCE_COUNTER.set(0);
@@ -390,6 +425,7 @@ public final class MemoryRegistryCenter implements CoordinatorRegistryCenter {
         if (null != data) {
             data.clear();
         }
+        NAMESPACE_EPHEMERAL_OWNERS.remove(namespace);
         CopyOnWriteArrayList<MemoryWatcher> watchers = NAMESPACE_WATCHERS.get(namespace);
         if (null != watchers) {
             watchers.clear();

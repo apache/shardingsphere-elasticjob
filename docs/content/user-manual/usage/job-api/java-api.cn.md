@@ -205,17 +205,21 @@ ElasticJob 还会为每个作业注册一个 JVM 关闭钩子，在 JVM 退出�
 
 导出命令的使用请参见[运维指南](/cn/user-manual/operation/dump)。
 
-以下示例用于展示如何通过 SnapshotService 开启用于导出命令的监听端口。
+使用 `SnapshotService` 在 `9888` 端口监听导出命令。关闭注册中心前，调用 `snapshotService.close()` 停止监听。
 
 ```java
+import org.apache.shardingsphere.elasticjob.kernel.internal.snapshot.SnapshotService;
+import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
+
 public class JobMain {
-    
+
     public static void main(final String[] args) {
-        SnapshotService snapshotService = new SnapshotService(regCenter, 9888).listen();
-    }
-    
-    private static CoordinatorRegistryCenter createRegistryCenter() {
-        // 创建注册中心
+        CoordinatorRegistryCenter regCenter = new ZookeeperRegistryCenter(new ZookeeperConfiguration("localhost:2181", "elastic-job-demo"));
+        regCenter.init();
+        SnapshotService snapshotService = new SnapshotService(regCenter, 9888);
+        snapshotService.listen();
     }
 }
 ```

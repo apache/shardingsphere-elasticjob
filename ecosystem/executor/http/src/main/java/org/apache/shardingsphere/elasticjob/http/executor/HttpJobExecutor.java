@@ -29,12 +29,12 @@ import org.apache.shardingsphere.elasticjob.spi.executor.item.param.JobRuntimeSe
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.type.TypedJobItemExecutor;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.Reader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -44,6 +44,8 @@ import java.nio.charset.StandardCharsets;
  */
 @Slf4j
 public final class HttpJobExecutor implements TypedJobItemExecutor {
+    
+    private static final int MAX_LOGGED_RESPONSE_BODY_LENGTH = 4096;
     
     @Override
     public void process(final ElasticJob elasticJob, final JobConfiguration jobConfig, final JobRuntimeService jobRuntimeService, final ShardingContext shardingContext) {
@@ -60,19 +62,13 @@ public final class HttpJobExecutor implements TypedJobItemExecutor {
                 }
             }
             int responseCode = connection.getResponseCode();
-            StringBuilder result = new StringBuilder();
-            try (
-                    InputStream inputStream = getConnectionInputStream(connection, responseCode);
-                    BufferedReader bufferedReader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8))) {
-                String line;
-                while (null != (line = bufferedReader.readLine())) {
-                    result.append(line);
-                }
-            }
             if (!isRequestSucceed(responseCode)) {
-                throw new JobExecutionException("HTTP job %s executed with response code %d and response body %s", jobConfig.getJobName(), responseCode, result);
+                String body = readResponseBodyPrefix(connection, responseCode);
+                throw new JobExecutionException("HTTP job %s executed with response code %d and response body %s", jobConfig.getJobName(), responseCode, body);
             }
-            log.debug("HTTP job execute result : {}", result);
+            if (log.isDebugEnabled()) {
+                log.debug("HTTP job execute result : {}", readResponseBodyPrefix(connection, responseCode));
+            }
         } catch (final IOException ex) {
             throw new JobExecutionException(ex);
         } finally {
@@ -110,6 +106,18 @@ public final class HttpJobExecutor implements TypedJobItemExecutor {
             }
         }
         return result.toString();
+    }
+    
+    private String readResponseBodyPrefix(final HttpURLConnection connection, final int responseCode) throws IOException {
+        char[] result = new char[MAX_LOGGED_RESPONSE_BODY_LENGTH];
+        int length = 0;
+        try (Reader reader = new InputStreamReader(getConnectionInputStream(connection, responseCode), StandardCharsets.UTF_8)) {
+            int readLength;
+            while (length < result.length && -1 != (readLength = reader.read(result, length, result.length - length))) {
+                length += readLength;
+            }
+        }
+        return new String(result, 0, length);
     }
     
     private InputStream getConnectionInputStream(final HttpURLConnection connection, final int code) throws IOException {

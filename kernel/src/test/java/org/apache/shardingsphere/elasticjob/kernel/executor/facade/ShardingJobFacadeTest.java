@@ -149,7 +149,7 @@ class ShardingJobFacadeTest {
     
     @Test
     void assertRegisterRunCompletedRegistersNothing() {
-        shardingJobFacade.registerRunCompleted("127.0.0.1");
+        shardingJobFacade.registerRunCompleted("127.0.0.1@-@0");
         verifyNoInteractions(configService, shardingService, executionContextService, executionService, failoverService, jobNodeStorage);
     }
     

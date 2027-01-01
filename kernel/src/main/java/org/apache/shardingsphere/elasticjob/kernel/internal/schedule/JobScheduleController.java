@@ -380,6 +380,7 @@ public final class JobScheduleController {
     }
     
     private Trigger createCronTrigger(final String cron, final String timeZoneString) {
+        JobScheduleValidator.checkCronSupported();
         return TriggerBuilder.newTrigger().withIdentity(triggerIdentity).withSchedule(
                 CronScheduleBuilder.cronSchedule(cron).inTimeZone(JobScheduleValidator.parseTimeZone(timeZoneString)).withMisfireHandlingInstructionDoNothing()).build();
     }

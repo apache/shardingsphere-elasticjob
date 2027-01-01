@@ -112,4 +112,14 @@ public interface TracingListener {
     default boolean isRuntimeEventListener() {
         return false;
     }
+    
+    /**
+     * Release what the listener holds for the job, which is not run by its scheduler any more.
+     *
+     * <p>
+     * Events which were posted before may still be delivered to the listener afterwards.
+     * </p>
+     */
+    default void close() {
+    }
 }

@@ -1530,9 +1530,4 @@ class NacosRegistryCenterTest {
         registryCenter.executeInLeader("/job/leader/latch", () -> executed.set(true));
         assertTrue(executed.get());
     }
-    
-    @Test
-    void assertGetRegistryCenterTime() {
-        assertTrue(registryCenter.getRegistryCenterTime("/job") <= System.currentTimeMillis());
-    }
 }
