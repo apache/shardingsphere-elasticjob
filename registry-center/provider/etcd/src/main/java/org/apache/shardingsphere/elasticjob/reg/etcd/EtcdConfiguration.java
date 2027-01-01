@@ -42,7 +42,7 @@ public final class EtcdConfiguration {
     private final String serverLists;
     
     /**
-     * Namespace.
+     * Namespace, the keys of the registry center are stored below {@code /namespace}.
      */
     private final String namespace;
     

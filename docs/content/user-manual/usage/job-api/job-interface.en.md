@@ -116,19 +116,29 @@ sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCo
 The http information to be requested can be configured through the properties of `http.uri`, `http.method`, `http.data`, etc.
 Sharding information is transmitted in the form of Header, the key is `shardingContext`, and the value is in json format.
 
+The response body is only used for logging. At most its first 4096 characters are read, for the `DEBUG` log of a successful response or for the message of the exception of a failed one. The rest of the body is not read, and the connection is closed.
+A successful response body is not read at all unless `DEBUG` is enabled, so the job does not wait for the endpoint to finish sending it. An endpoint should finish its work before it sends the response.
+
 A response with a `2xx` status code is a success. Any other status code fails the job: a `JobExecutionException` with the status code and the response body is thrown,
 so that the [error handler](/en/user-manual/configuration/built-in-strategy/error-handler) of the job handles it.
 `GET` and `HEAD` requests follow redirects as `HttpURLConnection` does, and the status code of the final response counts. A redirect to another protocol, such as from `http` to `https`, is not followed.
 Requests of other methods do not follow redirects, because a followed redirect may turn them into a `GET` without the request data. A `3xx` status code which is not followed fails the job too, configure the final URI in this case.
 
 ```java
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
+import org.apache.shardingsphere.elasticjob.http.props.HttpJobProperties;
+import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 
 public class HttpJobMain {
-    
-    public static void main(String[] args) {
-        
+
+    public static void main(final String[] args) {
+        CoordinatorRegistryCenter regCenter = new ZookeeperRegistryCenter(new ZookeeperConfiguration("localhost:2181", "elastic-job-demo"));
+        regCenter.init();
         new ScheduleJobBootstrap(regCenter, "HTTP", JobConfiguration.newBuilder("javaHttpJob", 1)
-                .setProperty(HttpJobProperties.URI_KEY, "http://xxx.com/execute")
+                .setProperty(HttpJobProperties.URI_KEY, "http://localhost:8080/execute")
                 .setProperty(HttpJobProperties.METHOD_KEY, "POST")
                 .setProperty(HttpJobProperties.DATA_KEY, "source=ejob")
                 .cron("0/5 * * * * ?").shardingItemParameters("0=Beijing").build()).schedule();

@@ -89,6 +89,9 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 无效的 CRON 表达式、未知的时区 ID 或格式错误的偏移量（如 `GMT+8:0`）会在配置写入注册中心之前被拒绝，并抛出 `IllegalArgumentException`。
 已保存的时区为此类值的作业无法被调度。如需修正，请以 `overwrite` 为 `true` 启动作业，或通过 `JobConfigurationAPI` 更新作业配置。
 如果 `cron` 与 `fixedRateMillis` 均未设置的配置将被写入注册中心，即 `overwrite` 为 `true` 或注册中心没有该作业的配置，`ScheduleJobBootstrap` 同样会拒绝。
+ElasticJob 使用 Quartz 调度 CRON 作业，Quartz 在被加载时从默认区域设置的日历中读取当前年份。
+该日历必须是公历，或 `th_TH` 的佛历这类年份不小于公历年份的日历。使用日本和历（`ja_JP_JP` 和 `-Duser.extensions=u-ca-japanese` 会选用它）时，CRON 作业会以 `IllegalStateException` 被拒绝。
+这样的 JVM 在 JDK 11 及以上请使用 `-Duser.extensions=u-ca-gregory` 启动，在 JDK 8 上请去掉 `JP` 变体。`fixedRateMillis` 作业和一次性作业不受影响。
 
 **fixedRateMillis:**
 
@@ -190,6 +193,8 @@ reconcile 是周期性检查，每 `reconcileIntervalMinutes` 分钟运行一次
 **jobExecutorThreadPoolSizeProviderType:**
 
 详情请参见[内置线程池策略列表](/cn/user-manual/configuration/built-in-strategy/thread-pool)。
+保存作业配置的实例找不到的类型会被拒绝，已保存的作业配置保持不变。
+`JobConfigurationAPI#updateJobConfiguration` 不检查该类型。
 
 **jobErrorHandlerType:**
 
@@ -200,6 +205,9 @@ reconcile 是周期性检查，每 `reconcileIntervalMinutes` 分钟运行一次
 **jobListenerTypes:**
 
 详情请参见[作业监听器](/cn/user-manual/usage/job-listener)。
+保存作业配置的实例找不到的类型会被拒绝，已保存的作业配置保持不变。
+`JobConfigurationAPI#updateJobConfiguration` 不检查这些类型。
+作业类型（例如 `SCRIPT`）同样在保存作业的任何数据之前检查。
 
 **props:**
 

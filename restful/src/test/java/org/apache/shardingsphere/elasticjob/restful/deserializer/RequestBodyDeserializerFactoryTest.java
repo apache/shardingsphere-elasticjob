@@ -20,6 +20,12 @@ package org.apache.shardingsphere.elasticjob.restful.deserializer;
 import io.netty.handler.codec.http.HttpHeaderValues;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Field;
+import java.util.Map;
+
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -34,5 +40,20 @@ class RequestBodyDeserializerFactoryTest {
     @Test
     void assertDeserializerNotFound() {
         assertThrows(RequestBodyDeserializerNotFoundException.class, () -> RequestBodyDeserializerFactory.getRequestBodyDeserializer("Unknown"));
+    }
+    
+    @Test
+    void assertGetDeserializerIgnoringCase() {
+        assertThat(RequestBodyDeserializerFactory.getRequestBodyDeserializer("Application/JSON"),
+                is(RequestBodyDeserializerFactory.getRequestBodyDeserializer("application/json")));
+    }
+    
+    @Test
+    void assertUnknownMimeTypeIsNotCached() throws ReflectiveOperationException {
+        Field field = RequestBodyDeserializerFactory.class.getDeclaredField("REQUEST_BODY_DESERIALIZERS");
+        field.setAccessible(true);
+        Map<?, ?> cache = (Map<?, ?>) field.get(null);
+        assertThrows(RequestBodyDeserializerNotFoundException.class, () -> RequestBodyDeserializerFactory.getRequestBodyDeserializer("application/x-unknown"));
+        assertFalse(cache.containsKey("application/x-unknown"));
     }
 }

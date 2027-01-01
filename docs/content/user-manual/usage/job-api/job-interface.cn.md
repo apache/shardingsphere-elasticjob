@@ -116,19 +116,29 @@ sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCo
 可通过属性配置`http.uri`,`http.method`,`http.data`等配置待请求的http信息。
 分片信息以Header形式传递，key为`shardingContext`，值为json格式。
 
+响应体仅用于日志。成功响应的 `DEBUG` 日志和失败响应的异常信息最多读取响应体的前 4096 个字符，其余部分不再读取，连接随即关闭。
+未开启 `DEBUG` 时完全不读取成功响应的响应体，因此作业不会等待接口发送完响应体。接口应在发送响应前完成处理。
+
 状态码为 `2xx` 的响应表示执行成功，其他状态码都会使作业执行失败：抛出包含状态码和响应内容的 `JobExecutionException`，
 由作业的[错误处理器](/cn/user-manual/configuration/built-in-strategy/error-handler)处理。
 `GET` 和 `HEAD` 请求按 `HttpURLConnection` 的行为跟随重定向，以最终响应的状态码为准。跳转到其他协议的重定向（例如从 `http` 到 `https`）不会被跟随。
 其他请求方法不跟随重定向，因为跟随重定向可能把请求变为不带请求数据的 `GET`。未被跟随的 `3xx` 状态码同样会使作业执行失败，此时请直接配置最终的 URI。
 
 ```java
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
+import org.apache.shardingsphere.elasticjob.http.props.HttpJobProperties;
+import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 
 public class HttpJobMain {
-    
-    public static void main(String[] args) {
-        
+
+    public static void main(final String[] args) {
+        CoordinatorRegistryCenter regCenter = new ZookeeperRegistryCenter(new ZookeeperConfiguration("localhost:2181", "elastic-job-demo"));
+        regCenter.init();
         new ScheduleJobBootstrap(regCenter, "HTTP", JobConfiguration.newBuilder("javaHttpJob", 1)
-                .setProperty(HttpJobProperties.URI_KEY, "http://xxx.com/execute")
+                .setProperty(HttpJobProperties.URI_KEY, "http://localhost:8080/execute")
                 .setProperty(HttpJobProperties.METHOD_KEY, "POST")
                 .setProperty(HttpJobProperties.DATA_KEY, "source=ejob")
                 .cron("0/5 * * * * ?").shardingItemParameters("0=Beijing").build()).schedule();

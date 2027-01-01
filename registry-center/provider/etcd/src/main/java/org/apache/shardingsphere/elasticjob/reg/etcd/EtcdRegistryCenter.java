@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.reg.etcd;
 
+import com.google.common.base.CharMatcher;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
@@ -161,6 +162,11 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             if (!Strings.isNullOrEmpty(etcdConfig.getAuthority())) {
                 builder.authority(etcdConfig.getAuthority());
             }
+            String keyPrefix = toKeyPrefix(etcdConfig.getNamespace());
+            if (!keyPrefix.isEmpty()) {
+                // The client adds the prefix to the keys of all requests, including the ones of locks and watches, and removes it from the keys of the responses.
+                builder.namespace(ByteSequence.from(keyPrefix, StandardCharsets.UTF_8));
+            }
             client = builder.build();
             kvClient = client.getKVClient();
             leaseClient = client.getLeaseClient();
@@ -172,6 +178,12 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
         }
         startSession();
         closed = false;
+    }
+    
+    // The keys start with a slash, so /tenant/job/config is the key /job/config of the namespace tenant.
+    private static String toKeyPrefix(final String namespace) {
+        String result = CharMatcher.is('/').trimFrom(Strings.nullToEmpty(namespace));
+        return result.isEmpty() ? "" : "/" + result;
     }
     
     private void startSession() {

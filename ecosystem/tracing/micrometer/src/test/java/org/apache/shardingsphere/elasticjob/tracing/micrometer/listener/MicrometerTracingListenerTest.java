@@ -378,4 +378,64 @@ class MicrometerTracingListenerTest {
         return meterRegistry.find("elasticjob.job.status").tag("job.name", "test_job").tag("state", state.name())
                 .tag("execution.type", ExecutionType.READY.name()).counter();
     }
+    
+    @Test
+    void assertGaugesFollowTheListenerOfARecreatedJob() {
+        listener.listen(new JobStateEvent("test_job", 3, false));
+        listener.listen(new JobExecutorEvent("test_job", 1, 2, 3, 0));
+        MicrometerTracingListener recreated = new MicrometerTracingListener(meterRegistry);
+        recreated.listen(new JobStateEvent("test_job", 5, true));
+        recreated.listen(new JobExecutorEvent("test_job", 7, 8, 9, 0));
+        // The replaced listener does not take the gauges back.
+        listener.listen(new JobStateEvent("test_job", 3, false));
+        listener.listen(new JobExecutorEvent("test_job", 1, 2, 3, 0));
+        assertThat(gaugeValue("elasticjob.job.instances"), is(5.0));
+        assertThat(gaugeValue("elasticjob.job.executor.active"), is(7.0));
+    }
+    
+    @Test
+    void assertRunningGaugeOfARecreatedJob() {
+        listener.listen(new JobExecutionEvent("host", "127.0.0.1", "task", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0));
+        MicrometerTracingListener recreated = new MicrometerTracingListener(meterRegistry);
+        JobExecutionEvent start = new JobExecutionEvent("host", "127.0.0.1", "task2", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0);
+        recreated.listen(start);
+        recreated.listen(start.executionSuccess());
+        assertThat(gaugeValue("elasticjob.job.executions.running"), is(0.0));
+    }
+    
+    @Test
+    void assertCloseRemovesGaugesWhichAreNotRegisteredAgain() {
+        listener.listen(new JobStateEvent("test_job", 3, false));
+        listener.listen(new JobExecutorEvent("test_job", 1, 2, 3, 0));
+        listener.close();
+        listener.listen(new JobStateEvent("test_job", 3, false));
+        listener.listen(new JobExecutorEvent("test_job", 1, 2, 3, 0));
+        assertThat(meterRegistry.find("elasticjob.job.instances").gauge(), nullValue());
+        assertThat(meterRegistry.find("elasticjob.job.executor.active").gauge(), nullValue());
+    }
+    
+    @Test
+    void assertCloseKeepsGaugesOfLaterListener() {
+        listener.listen(new JobStateEvent("test_job", 3, false));
+        MicrometerTracingListener recreated = new MicrometerTracingListener(meterRegistry);
+        recreated.listen(new JobStateEvent("test_job", 5, false));
+        listener.close();
+        assertThat(gaugeValue("elasticjob.job.instances"), is(5.0));
+    }
+    
+    @Test
+    void assertGaugesAreRegisteredAgainAfterLaterListenerIsClosed() {
+        listener.listen(new JobStateEvent("test_job", 3, false));
+        MicrometerTracingListener failed = new MicrometerTracingListener(meterRegistry);
+        failed.listen(new JobStateEvent("test_job", 5, false));
+        failed.close();
+        listener.listen(new JobStateEvent("test_job", 4, false));
+        assertThat(gaugeValue("elasticjob.job.instances"), is(4.0));
+        listener.close();
+        assertThat(meterRegistry.find("elasticjob.job.instances").gauge(), nullValue());
+    }
+    
+    private double gaugeValue(final String name) {
+        return meterRegistry.get(name).tag("job.name", "test_job").gauge().value();
+    }
 }

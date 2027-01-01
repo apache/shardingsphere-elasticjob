@@ -88,6 +88,9 @@ The expression `0 30 1 * * ?` fires only once on November 7, 2027, when 01:30 oc
 An invalid CRON expression, an unknown time zone ID or a malformed offset such as `GMT+8:0` is rejected with `IllegalArgumentException` before the configuration is stored.
 A job whose stored time zone is such a value cannot be scheduled. To correct it, start the job with `overwrite` set to `true` or update the configuration with `JobConfigurationAPI`.
 `ScheduleJobBootstrap` also rejects a configuration which sets neither `cron` nor `fixedRateMillis` if it would be stored, that is, if `overwrite` is `true` or the registry center has no configuration of the job.
+ElasticJob schedules CRON jobs with Quartz, which takes the current year from the calendar of the default locale when it is loaded.
+The calendar has to be Gregorian, or one such as the Buddhist calendar of `th_TH` whose year is not behind the Gregorian one. With the Japanese imperial calendar, which `ja_JP_JP` and `-Duser.extensions=u-ca-japanese` select, a CRON job is refused with `IllegalStateException`.
+Start such a JVM with `-Duser.extensions=u-ca-gregory` on JDK 11 or later, or without the `JP` variant on JDK 8. `fixedRateMillis` and one-off jobs are not affected.
 
 **fixedRateMillis:**
 
@@ -192,6 +195,8 @@ If the strategy cannot be found or throws an exception while the job is sharded,
 **jobExecutorThreadPoolSizeProviderType:**
 
 For details, see [Thread Pool Strategy](/en/user-manual/configuration/built-in-strategy/thread-pool).
+A type which the instance that stores the job configuration cannot find is rejected, and the stored configuration is left unchanged.
+`JobConfigurationAPI#updateJobConfiguration` does not check the type.
 
 **jobErrorHandlerType:**
 
@@ -202,6 +207,9 @@ For details, see [Error Handler Strategy](/en/user-manual/configuration/built-in
 **jobListenerTypes:**
 
 For details, see [Job Listener](/en/user-manual/usage/job-listener).
+A type which the instance that stores the job configuration cannot find is rejected, and the stored configuration is left unchanged.
+`JobConfigurationAPI#updateJobConfiguration` does not check the types.
+The job type, such as `SCRIPT`, is also checked before anything of the job is stored.
 
 **props:**
 

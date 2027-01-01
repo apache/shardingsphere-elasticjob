@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.executor;
 
+import com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.executor.threadpool.ExecutorServiceReloader;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErrorHandlerReloader;
@@ -290,6 +291,12 @@ class ElasticJobExecutorReplacementTest {
             interruptedBeforeClose.set(executionInterrupted.get());
             return invocation.callRealMethod();
         }).when(executorServiceReloader).close();
+        // The sharding items outlive the shutdown of their thread pool, or the execution may be over before it is to be interrupted.
+        doAnswer(invocation -> {
+            started.countDown();
+            Uninterruptibles.awaitUninterruptibly(released);
+            return null;
+        }).when(jobItemExecutor).process(any(), any(), any(), any());
         executingThread.start();
         try {
             assertTrue(started.await(10L, TimeUnit.SECONDS));
