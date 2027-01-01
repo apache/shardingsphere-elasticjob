@@ -98,6 +98,8 @@ A sharding item is done when the script process has exited, even if a process wh
 The standard output and standard error of the script are copied to those of the job instance, and after the script has exited, the job waits at most one second for each of them to end.
 Redirect the output of a background process, for example `daemon > daemon.log 2>&1 &`. Otherwise its output may be lost, and the process may be terminated when it writes after the script has exited, as the pipe is closed by then.
 
+The sharding context which is appended is ASCII only: every other character is written as a JSON escape `\uXXXX`, so that it does not depend on the locale of the job instance. Parse the argument as JSON to get the original values.
+
 The script example is as follows:
 
 ```bash

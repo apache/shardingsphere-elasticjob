@@ -50,13 +50,30 @@ public final class ScriptJobExecutor implements TypedJobItemExecutor {
     @Override
     public void process(final ElasticJob elasticJob, final JobConfiguration jobConfig, final JobRuntimeService jobRuntimeService, final ShardingContext shardingContext) {
         List<String> words = splitWords(getScriptCommandLine(jobConfig.getProps()));
-        words.add(GsonFactory.getGson().toJson(shardingContext));
+        words.add(toAsciiJson(shardingContext));
         CommandLine commandLine = createCommandLine(words);
         try {
             new OutputKeptOpenExecutor().execute(commandLine);
         } catch (final IOException ex) {
             throw new JobSystemException("Execute script failure.", ex);
         }
+    }
+    
+    /*
+     * A process argument is encoded with the native encoding of the JVM, which replaces the characters it does not have with "?", for example all but ASCII ones under the POSIX locale. Gson only
+     * writes such characters within strings, where JSON allows to escape each UTF-16 code unit.
+     */
+    private String toAsciiJson(final ShardingContext shardingContext) {
+        String json = GsonFactory.getGson().toJson(shardingContext);
+        StringBuilder result = new StringBuilder(json.length());
+        for (char each : json.toCharArray()) {
+            if (each < 0x80) {
+                result.append(each);
+            } else {
+                result.append(String.format("\\u%04x", (int) each));
+            }
+        }
+        return result.toString();
     }
     
     /*

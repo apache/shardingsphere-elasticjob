@@ -20,9 +20,11 @@ package org.apache.shardingsphere.elasticjob.script;
 import org.apache.commons.exec.OS;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.infra.json.GsonFactory;
 import org.apache.shardingsphere.elasticjob.script.executor.ScriptJobExecutor;
 import org.apache.shardingsphere.elasticjob.script.props.ScriptJobProperties;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -39,6 +41,7 @@ import java.util.stream.Stream;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 class ScriptJobExecutorQuotingTest {
@@ -55,6 +58,23 @@ class ScriptJobExecutorQuotingTest {
         String actual = new String(Files.readAllBytes(output), StandardCharsets.UTF_8);
         // The last argument is the sharding context.
         assertThat(actual.substring(0, actual.indexOf("[{\"jobName\"")), is(expected));
+    }
+    
+    @Test
+    void assertShardingContextIsPassedAsAsciiJson(@TempDir final Path tempDir) throws IOException {
+        assumeFalse(OS.isFamilyWindows());
+        Path output = tempDir.resolve("output.txt");
+        Path script = tempDir.resolve("context.sh");
+        Files.write(script, Arrays.asList("for last; do :; done", "printf '%s' \"$last\" > '" + output + "'"));
+        ShardingContext expected = new ShardingContext("作业", "task", 1, "café \\u0041", 0, "北京 😀", 1L);
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("scriptJob", 1).setProperty(ScriptJobProperties.SCRIPT_KEY, "sh '" + script + "'").build();
+        new ScriptJobExecutor().process(null, jobConfig, null, expected);
+        String actual = new String(Files.readAllBytes(output), StandardCharsets.UTF_8);
+        assertTrue(actual.chars().allMatch(each -> each < 0x80), actual);
+        ShardingContext actualContext = GsonFactory.getGson().fromJson(actual, ShardingContext.class);
+        assertThat(actualContext.getJobName(), is(expected.getJobName()));
+        assertThat(actualContext.getJobParameter(), is(expected.getJobParameter()));
+        assertThat(actualContext.getShardingParameter(), is(expected.getShardingParameter()));
     }
     
     private static Stream<Arguments> commandLineArguments() {

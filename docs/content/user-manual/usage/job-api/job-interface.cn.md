@@ -98,6 +98,8 @@ public class MyElasticJob implements DataflowJob<Foo> {
 脚本的标准输出和标准错误会被复制到作业实例的标准输出和标准错误；脚本退出后，作业对每个输出流最多再等待一秒。
 请重定向后台进程的输出，例如 `daemon > daemon.log 2>&1 &`。否则其输出可能丢失，并且脚本退出后该进程写输出时可能因管道已关闭而被终止。
 
+追加的分片上下文仅包含 ASCII 字符：其他字符会以 JSON 转义 `\uXXXX` 表示，因此不受作业实例的语言环境（locale）影响。将该参数按 JSON 解析即可得到原始值。
+
 例如如下脚本：
 
 ```bash
