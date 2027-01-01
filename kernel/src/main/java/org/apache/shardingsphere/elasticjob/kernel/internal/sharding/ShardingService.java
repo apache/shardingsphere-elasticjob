@@ -103,6 +103,10 @@ public final class ShardingService {
     // FireTimeTolerance.UNRESOLVED means that it is not resolved for this call yet.
     private volatile long sameFireTimeToleranceMilliseconds = FireTimeTolerance.UNRESOLVED;
     
+    // The deferred record which was in the registry center when this leader server started to shard. A deferral which has been written since keeps the previous result
+    // for this fire, whatever its fire time, as another job instance may have fired again and overwritten a record for this fire.
+    private String deferredShardingRecordAtStart;
+    
     public ShardingService(final CoordinatorRegistryCenter regCenter, final String jobName) {
         this.jobName = jobName;
         jobNodeStorage = new JobNodeStorage(regCenter, jobName);
@@ -299,7 +303,7 @@ public final class ShardingService {
         try {
             clearStaleShardingRecords(scheduledFireTime);
             for (int round = 1; round <= MAX_SHARDING_ROUNDS; round++) {
-                if (isDeferredForFire(scheduledFireTime)) {
+                if (isDeferredForSharding(scheduledFireTime)) {
                     keepPreviousShardingResultForDeferredFire(scheduledFireTime);
                     return;
                 }
@@ -333,7 +337,7 @@ public final class ShardingService {
                 // The processing flag is removed even if the registry center fails after it has applied the change which fills it.
                 processingToRemove = true;
                 jobNodeStorage.fillEphemeralJobNode(ShardingNode.PROCESSING, "");
-                if (isDeferredForFire(scheduledFireTime)) {
+                if (isDeferredForSharding(scheduledFireTime)) {
                     keepPreviousShardingResultForDeferredFire(scheduledFireTime);
                     return;
                 }
@@ -359,10 +363,16 @@ public final class ShardingService {
     
     // The record names the scheduled fire time for which a job instance has gone on with the previous sharding result. The record stays readable for the job
     // instances which fire for the same fire, also when their clocks differ within the tolerance. A record whose fire time is further off than the tolerance is
-    // stale, and the leader server tries the sharding strategy again.
+    // stale, and the leader server tries the sharding strategy again. The deferred record which is there when the sharding starts is remembered, so that a deferral
+    // written while the sharding runs is not taken for a stale record, whatever its fire time.
     // A committed record names the fire for which the leader server has started to write a new sharding result, so that no job instance defers for that fire meanwhile.
     private void clearStaleShardingRecords(final long scheduledFireTime) {
-        removeStaleShardingRecord(ShardingNode.DEFERRED, scheduledFireTime);
+        String deferred = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.DEFERRED);
+        boolean staleDeferred = null != deferred && isStaleShardingRecord(deferred, scheduledFireTime);
+        if (staleDeferred) {
+            jobNodeStorage.removeJobNodeIfEquals(ShardingNode.DEFERRED, deferred);
+        }
+        deferredShardingRecordAtStart = staleDeferred ? null : deferred;
         removeStaleShardingRecord(ShardingNode.FAILED, scheduledFireTime);
     }
     
@@ -416,6 +426,16 @@ public final class ShardingService {
         return !isCommittedShardingResult(deferred) && isRecordedForFire(deferred, scheduledFireTime);
     }
     
+    // The leader server also keeps the previous result when a deferred record has been written since it started this sharding, whatever its fire time.
+    // Another job instance may fire again and overwrite the deferred record while the leader server waits for running sharding items.
+    private boolean isDeferredForSharding(final long scheduledFireTime) {
+        String deferred = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.DEFERRED);
+        if (null == deferred || isCommittedShardingResult(deferred)) {
+            return false;
+        }
+        return isRecordedForFire(deferred, scheduledFireTime) || !deferred.equals(deferredShardingRecordAtStart);
+    }
+    
     private boolean isCommittedShardingResult(final String value) {
         return null != value && value.startsWith(COMMITTED_SHARDING_RESULT_PREFIX);
     }
@@ -466,6 +486,10 @@ public final class ShardingService {
                 if (null != recordedFireTime && isSameFireTime(recordedFireTime, scheduledFireTime)) {
                     // A deferral from any job instance, including one which raced with this commit, wins: the leader keeps the previous result for this fire.
                     return isCommittedShardingResult(current);
+                }
+                if (!isCommittedShardingResult(current) && !current.equals(deferredShardingRecordAtStart)) {
+                    // Another job instance has deferred since this sharding started, even for another fire time, so the leader keeps the previous result for this fire.
+                    return false;
                 }
                 jobNodeStorage.removeJobNodeIfEquals(ShardingNode.DEFERRED, current);
                 continue;

@@ -25,10 +25,12 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderServi
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduleController;
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerStatus;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.strategy.JobShardingStrategy;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.reg.memory.MemoryConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.memory.MemoryRegistryCenter;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
+import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,9 +39,11 @@ import org.junit.jupiter.api.Timeout;
 import org.mockito.MockedStatic;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -538,6 +542,63 @@ class ShardingServiceLeaderChangeTest {
         assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.DEFERRED)));
         assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(1)));
         assertThat(shardingService.getShardingItems(LEADER_JOB_INSTANCE.getJobInstanceId()), is(Arrays.asList(0, 2)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertKeepPreviousShardingResultWhenDeferredRecordIsOverwrittenWhileLeaderWaitsForRunningItems() {
+        useMaxWaitMillis(5000L);
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        }
+        regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        ExecutionService executionService = mock(ExecutionService.class);
+        ReflectionUtils.setFieldValue(shardingService, "executionService", executionService);
+        AtomicInteger runningItemChecks = new AtomicInteger();
+        when(executionService.hasRunningItems()).thenAnswer(invocation -> {
+            int check = runningItemChecks.incrementAndGet();
+            if (1 == check) {
+                // Another job instance gives up for this fire and goes on with the previous sharding result while the leader waits for a running item.
+                regCenter.persist(jobNodePath.getFullPath(ShardingNode.DEFERRED), "1000");
+                return true;
+            }
+            if (2 == check) {
+                // The other job instance fires again while the leader still waits, and overwrites the deferred record with a later fire time.
+                regCenter.persist(jobNodePath.getFullPath(ShardingNode.DEFERRED), "11000");
+                return true;
+            }
+            return false;
+        });
+        shardingService.shardingIfNecessary(1000L);
+        // The deferred record was written after this sharding started, so the leader keeps the previous result although its fire time is beyond the tolerance.
+        assertTrue(shardingService.isNeedSharding());
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 1, 2)));
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is("11000"));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertKeepPreviousShardingResultWhenAnotherInstanceDefersWhileShardingStrategyRuns() {
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        }
+        regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        JobShardingStrategy jobShardingStrategy = mock(JobShardingStrategy.class);
+        when(jobShardingStrategy.sharding(any(), eq(JOB_NAME), eq(3))).thenAnswer(invocation -> {
+            // Another job instance defers with a later fire time while the leader runs the sharding strategy, before the leader commits its new result.
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.DEFERRED), "11000");
+            return Collections.singletonMap(LEADER_JOB_INSTANCE, Arrays.asList(0, 1, 2));
+        });
+        try (MockedStatic<TypedSPILoader> typedSPILoader = mockStatic(TypedSPILoader.class)) {
+            typedSPILoader.when(() -> TypedSPILoader.getService(JobShardingStrategy.class, null)).thenReturn(jobShardingStrategy);
+            shardingService.shardingIfNecessary(1000L);
+        }
+        // The deferred record was written after this sharding started, so the leader keeps the previous result instead of committing the new one.
+        assertTrue(shardingService.isNeedSharding());
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 1, 2)));
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is("11000"));
     }
     
     @Test
