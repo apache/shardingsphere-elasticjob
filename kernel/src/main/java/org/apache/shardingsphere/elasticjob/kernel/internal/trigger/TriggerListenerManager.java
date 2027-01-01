@@ -76,7 +76,7 @@ public final class TriggerListenerManager extends AbstractListenerManager {
             // The job may be shut down while the trigger flag is removed, and then it has no schedule controller any more.
             JobScheduleController jobScheduleController = jobRegistry.getJobScheduleController(jobName);
             if (null != jobScheduleController) {
-                jobScheduleController.triggerJob();
+                jobScheduleController.triggerJob(true);
             }
         }
     }

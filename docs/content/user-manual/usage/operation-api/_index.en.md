@@ -58,6 +58,8 @@ Class name: `org.apache.shardingsphere.elasticjob.lifecycle.api.JobOperateAPI`
 
 The job will only trigger execution if it does not conflict with the currently running job, and this flag will be automatically cleared after it is started.
 
+[Tracing](/en/user-manual/usage/tracing/table-structure) records the execution source `MANUAL_TRIGGER` for such an execution of a job with a schedule, and `NORMAL_TRIGGER` for a one-off job.
+
 Method signature: `void trigger(String jobName)`
 
 * **Parameters:**

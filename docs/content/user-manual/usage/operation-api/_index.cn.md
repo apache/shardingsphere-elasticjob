@@ -58,6 +58,8 @@ ElasticJob 提供了 Java API，可以通过直接对注册中心进行操作的
 
 作业在不与当前运行中作业冲突的情况下才会触发执行，并在启动后自动清理此标记。
 
+对于有调度计划的作业，[事件追踪](/cn/user-manual/usage/tracing/table-structure)将这样的执行来源记录为 `MANUAL_TRIGGER`；一次性作业则记录为 `NORMAL_TRIGGER`。
+
 方法签名：`void trigger(String jobName)`
 
 * **Parameters:**

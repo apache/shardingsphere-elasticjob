@@ -92,7 +92,7 @@ class TriggerListenerManagerTest {
     void assertNotTriggerWhenJobIsShutdown() {
         triggerListenerManager.new JobTriggerStatusJobListener().onChange(new DataChangedEvent(DataChangedEvent.Type.ADDED, "/test_job/trigger/127.0.0.1@-@0", ""));
         verify(triggerService, times(0)).removeTriggerFlag();
-        verify(jobScheduleController, times(0)).triggerJob();
+        verify(jobScheduleController, times(0)).triggerJob(true);
     }
     
     @Test
@@ -102,7 +102,7 @@ class TriggerListenerManagerTest {
         JobRegistry.getInstance().setJobRunning("test_job", true);
         triggerListenerManager.new JobTriggerStatusJobListener().onChange(new DataChangedEvent(DataChangedEvent.Type.ADDED, "/test_job/trigger/127.0.0.1@-@0", ""));
         verify(triggerService, times(0)).removeTriggerFlag();
-        verify(jobScheduleController, times(0)).triggerJob();
+        verify(jobScheduleController, times(0)).triggerJob(true);
         JobRegistry.getInstance().setJobRunning("test_job", false);
         JobRegistry.getInstance().shutdown("test_job");
     }
@@ -113,7 +113,7 @@ class TriggerListenerManagerTest {
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         triggerListenerManager.new JobTriggerStatusJobListener().onChange(new DataChangedEvent(DataChangedEvent.Type.ADDED, "/test_job/trigger/127.0.0.1@-@0", ""));
         verify(triggerService).removeTriggerFlag();
-        verify(jobScheduleController).triggerJob();
+        verify(jobScheduleController).triggerJob(true);
         JobRegistry.getInstance().shutdown("test_job");
     }
     
@@ -128,7 +128,7 @@ class TriggerListenerManagerTest {
         DataChangedEvent event = new DataChangedEvent(DataChangedEvent.Type.ADDED, "/test_job/trigger/127.0.0.1@-@0", "");
         assertDoesNotThrow(() -> triggerListenerManager.new JobTriggerStatusJobListener().onChange(event));
         verify(triggerService).removeTriggerFlag();
-        verify(jobScheduleController, never()).triggerJob();
+        verify(jobScheduleController, never()).triggerJob(true);
     }
     
     @Test
@@ -140,7 +140,7 @@ class TriggerListenerManagerTest {
         JobRegistry.getInstance().setJobRunning("test_job", false);
         triggerListenerManager.new JobTriggerStatusJobListener().onChange(new DataChangedEvent(DataChangedEvent.Type.ADDED, "/test_job/trigger/127.0.0.1@-@0", ""));
         verify(triggerService).removeTriggerFlag();
-        verify(jobScheduleController).triggerJob();
+        verify(jobScheduleController).triggerJob(true);
         JobRegistry.getInstance().shutdown("test_job");
     }
     
@@ -151,7 +151,7 @@ class TriggerListenerManagerTest {
         when(triggerService.hasTriggerFlag()).thenReturn(true);
         triggerListenerManager.replayChanges();
         verify(triggerService).removeTriggerFlag();
-        verify(jobScheduleController).triggerJob();
+        verify(jobScheduleController).triggerJob(true);
     }
     
     @Test
@@ -160,7 +160,7 @@ class TriggerListenerManagerTest {
         JobRegistry.getInstance().registerJob("test_job", jobScheduleController);
         triggerListenerManager.replayChanges();
         verify(triggerService, never()).removeTriggerFlag();
-        verify(jobScheduleController, never()).triggerJob();
+        verify(jobScheduleController, never()).triggerJob(true);
     }
     
     @Test

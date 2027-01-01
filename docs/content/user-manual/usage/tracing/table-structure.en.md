@@ -22,7 +22,7 @@ In MySQL, both tables use the auto increment column `auto_id` as the primary key
 | hostname         | VARCHAR(255)  | Yes      | Hostname                                                                                |
 | ip               | VARCHAR(50)   | Yes      | IP                                                                                      |
 | sharding_item    | INT           | Yes      | Sharding item                                                                           |
-| execution_source | VARCHAR(20)   | Yes      | Source of job execution. The value options are `NORMAL_TRIGGER`, `MISFIRE`, `FAILOVER`. |
+| execution_source | VARCHAR(20)   | Yes      | Source of job execution. The value options are `NORMAL_TRIGGER`, `MANUAL_TRIGGER`, `MISFIRE`, `FAILOVER`. `MANUAL_TRIGGER` is a run of a scheduled job which was started by `JobOperateAPI#trigger`, a one-off job is always recorded as `NORMAL_TRIGGER`. |
 | failure_cause    | VARCHAR(4000) | No       | The reason for execution failure, truncated to 4000 characters, or to 4000 bytes of UTF-8 on Oracle, DB2, SQL Server and GaussDB.                         |
 | is_success       | INT           | Yes      | Execute successfully or not                                                             |
 | start_time       | TIMESTAMP     | No       | Job start time                                                                          |

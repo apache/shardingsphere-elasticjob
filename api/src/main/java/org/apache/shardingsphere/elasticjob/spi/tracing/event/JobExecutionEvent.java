@@ -92,6 +92,6 @@ public final class JobExecutionEvent implements JobEvent {
      */
     public enum ExecutionSource {
         
-        NORMAL_TRIGGER, MISFIRE, FAILOVER
+        NORMAL_TRIGGER, MANUAL_TRIGGER, MISFIRE, FAILOVER
     }
 }
