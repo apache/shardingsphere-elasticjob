@@ -48,6 +48,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -75,12 +76,44 @@ class DingtalkJobErrorHandlerRequestTest {
     }
     
     @ParameterizedTest
-    @ValueSource(strings = {"", "<html>login required</html>", "{", "null", "{}", "{\"errcode\":null}", "{\"errcode\":[]}", "{\"errcode\":1}", "{\"errcode\":1,\"errmsg\":{}}"})
+    @ValueSource(strings = {"", "<html>login required</html>", "{", "null", "{}", "{\"errcode\":null}", "{\"errcode\":[]}", "{\"errcode\":1,\"errmsg\":{}}"})
     void assertInvalidResponseLogsNotificationFailure(final String responseBody) throws IOException {
         assertThat(sendNotification(responseBody), notNullValue());
         assertThat(appender.list.size(), is(1));
         assertThat(appender.list.get(0).getLevel(), is(Level.ERROR));
         assertThat(appender.list.get(0).getFormattedMessage(), containsString("failed to send dingtalk"));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"text/html; charset=UTF 8", "text/html; charset=nope"})
+    void assertInvalidResponseCharsetLogsNotificationFailure(final String contentType) throws IOException {
+        assertThat(sendNotification("{\"errcode\":0}", contentType), notNullValue());
+        assertThat(appender.list.size(), is(1));
+        assertThat(appender.list.get(0).getLevel(), is(Level.ERROR));
+        assertThat(appender.list.get(0).getFormattedMessage(), containsString("failed to send dingtalk"));
+    }
+    
+    @Test
+    void assertInvalidWebhookLogsNotificationFailure() {
+        Properties props = new Properties();
+        props.setProperty(DingtalkPropertiesConstants.WEBHOOK, "http://localhost/send?token=mocked_token ");
+        RuntimeException cause = new RuntimeException("test");
+        try (DingtalkJobErrorHandler handler = new DingtalkJobErrorHandler()) {
+            handler.init(props);
+            handler.handleException("test_job", cause);
+        }
+        assertThat(appender.list.size(), is(1));
+        assertThat(appender.list.get(0).getLevel(), is(Level.ERROR));
+        assertThat(appender.list.get(0).getFormattedMessage(), containsString("failed to send dingtalk"));
+        assertThat(appender.list.get(0).getFormattedMessage(), not(containsString("mocked_token")));
+        assertThat(cause.getSuppressed().length, is(0));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"errcode\":1}", "{\"errcode\":1,\"errmsg\":\"\"}"})
+    void assertErrorCodeLoggedWithoutErrorMessage(final String responseBody) throws IOException {
+        assertThat(sendNotification(responseBody), notNullValue());
+        assertThat(appender.list.get(0).getFormattedMessage(), containsString("errcode: 1"));
     }
     
     @Test
@@ -104,11 +137,16 @@ class DingtalkJobErrorHandlerRequestTest {
     }
     
     private Headers sendNotification(final String responseBody) throws IOException {
+        return sendNotification(responseBody, "application/json; charset=UTF-8");
+    }
+    
+    private Headers sendNotification(final String responseBody, final String contentType) throws IOException {
         AtomicReference<Headers> result = new AtomicReference<>();
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/", exchange -> {
             result.set(exchange.getRequestHeaders());
             byte[] response = responseBody.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", contentType);
             exchange.sendResponseHeaders(200, response.length);
             try (OutputStream outputStream = exchange.getResponseBody()) {
                 outputStream.write(response);

@@ -79,8 +79,7 @@ public final class DingtalkJobErrorHandler implements JobErrorHandler {
     
     @Override
     public void handleException(final String jobName, final Throwable cause) {
-        HttpPost httpPost = createHTTPPostMethod(jobName, cause);
-        try (CloseableHttpResponse response = httpclient.execute(httpPost)) {
+        try (CloseableHttpResponse response = httpclient.execute(createHTTPPostMethod(jobName, cause))) {
             int status = response.getStatusLine().getStatusCode();
             if (HttpURLConnection.HTTP_OK == status) {
                 JsonObject body = null == response.getEntity() ? null : GsonFactory.getGson().fromJson(EntityUtils.toString(response.getEntity()), JsonObject.class);
@@ -88,9 +87,7 @@ public final class DingtalkJobErrorHandler implements JobErrorHandler {
                 if (null != errorCode && errorCode.isJsonPrimitive() && "0".equals(errorCode.getAsString())) {
                     log.info("An exception has occurred in Job '{}', an dingtalk message been sent successful.", jobName, cause);
                 } else {
-                    JsonElement errorMessage = null == body ? null : body.get("errmsg");
-                    String reason = null != errorMessage && errorMessage.isJsonPrimitive() ? errorMessage.getAsString() : "invalid response";
-                    log.error("An exception has occurred in Job '{}' but failed to send dingtalk because of: {}", jobName, reason, cause);
+                    log.error("An exception has occurred in Job '{}' but failed to send dingtalk because of: {}", jobName, getFailureReason(body, errorCode), cause);
                 }
             } else {
                 log.error("An exception has occurred in Job '{}' but failed to send dingtalk because of: unexpected http response status: {}", jobName, status, cause);
@@ -98,7 +95,21 @@ public final class DingtalkJobErrorHandler implements JobErrorHandler {
         } catch (final IOException | JsonParseException ex) {
             cause.addSuppressed(ex);
             log.error("An exception has occurred in Job '{}', but failed to send dingtalk because of", jobName, cause);
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            // Notification failures must not interrupt job processing.
+            // An invalid request URI can include the webhook token in the exception message.
+            log.error("An exception has occurred in Job '{}' but failed to send dingtalk because of: {}", jobName, ex.getClass().getSimpleName(), cause);
         }
+    }
+    
+    private String getFailureReason(final JsonObject body, final JsonElement errorCode) {
+        JsonElement errorMessage = null == body ? null : body.get("errmsg");
+        if (null != errorMessage && errorMessage.isJsonPrimitive() && !errorMessage.getAsString().isEmpty()) {
+            return errorMessage.getAsString();
+        }
+        return null != errorCode && errorCode.isJsonPrimitive() ? "errcode: " + errorCode.getAsString() : "invalid response";
     }
     
     private HttpPost createHTTPPostMethod(final String jobName, final Throwable cause) {
