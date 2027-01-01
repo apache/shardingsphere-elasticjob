@@ -530,6 +530,17 @@ class SingleShardingJobFacadeTest {
     }
     
     @Test
+    void assertGetShardingContextForScheduledFireTimeWithTolerance() {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap());
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").failover(false).build());
+        when(shardingService.isNeedSharding()).thenReturn(true);
+        when(shardingService.getLocalShardingItems()).thenReturn(Collections.singletonList(0));
+        when(executionContextService.getJobShardingContext(Collections.singletonList(0))).thenReturn(shardingContexts);
+        assertThat(singleShardingJobFacade.getShardingContexts(123456789L, 900L), is(shardingContexts));
+        verify(shardingService).shardingIfNecessary(123456789L, 900L);
+    }
+    
+    @Test
     void assertGetShardingContextWhenIsFailoverDisable() {
         ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap());
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").failover(false).build());

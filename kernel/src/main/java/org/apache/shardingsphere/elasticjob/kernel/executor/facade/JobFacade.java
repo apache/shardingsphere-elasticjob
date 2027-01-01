@@ -203,6 +203,17 @@ public interface JobFacade {
     }
     
     /**
+     * Get sharding contexts of the sharding items which are ready to run for the scheduled fire time, with the tolerance which the trigger of the run gives.
+     *
+     * @param scheduledFireTime scheduled fire time in milliseconds
+     * @param sameFireTimeToleranceMilliseconds tolerance of the fire times of the job instances in milliseconds
+     * @return sharding contexts
+     */
+    default ShardingContexts getShardingContexts(final long scheduledFireTime, final long sameFireTimeToleranceMilliseconds) {
+        return getShardingContexts(scheduledFireTime);
+    }
+    
+    /**
      * Retain the sharding items of the sharding contexts which are ready to run, checked again as the rounds of the upstream jobs may have been consumed meanwhile.
      *
      * <p>

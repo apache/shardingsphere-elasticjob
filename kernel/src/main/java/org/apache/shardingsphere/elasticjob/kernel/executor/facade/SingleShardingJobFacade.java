@@ -33,6 +33,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceSer
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionContextService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.FireTimeTolerance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ItemFence;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingNode;
@@ -282,15 +283,20 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
      */
     @Override
     protected ShardingContexts createShardingContexts() {
-        return createShardingContexts(null);
+        return createShardingContexts(null, FireTimeTolerance.UNRESOLVED);
     }
     
     @Override
     protected ShardingContexts createShardingContexts(final long scheduledFireTime) {
-        return createShardingContexts(Long.valueOf(scheduledFireTime));
+        return createShardingContexts(Long.valueOf(scheduledFireTime), FireTimeTolerance.UNRESOLVED);
     }
     
-    private ShardingContexts createShardingContexts(final Long scheduledFireTime) {
+    @Override
+    protected ShardingContexts createShardingContexts(final long scheduledFireTime, final long sameFireTimeToleranceMilliseconds) {
+        return createShardingContexts(Long.valueOf(scheduledFireTime), sameFireTimeToleranceMilliseconds);
+    }
+    
+    private ShardingContexts createShardingContexts(final Long scheduledFireTime, final long sameFireTimeToleranceMilliseconds) {
         JobConfiguration jobConfig = configService.load(true);
         // Read before the sharding of the run, so that a resharding of the run also keeps the rotation from overwriting its assignment.
         fenceAtRunStart = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.getFenceNode(0));
@@ -313,14 +319,14 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
         }
         boolean resharded = isNeedSharding();
         if (resharded) {
-            shardingIfNecessary(scheduledFireTime);
+            shardingIfNecessary(scheduledFireTime, sameFireTimeToleranceMilliseconds);
             shardingItems = shardingService.getLocalShardingItems();
             // The rotation of this run moves on from the assignment which the sharding has made to the local job instance.
             moveOnFromOwnFence(shardingItems, JobRegistry.getInstance().getJobInstance(jobConfig.getJobName()));
         } else {
             nextJobInstIP = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.NEXT_JOB_INSTANCE_IP);
             if (StringUtils.isBlank(nextJobInstIP) || isNotEligibleServerIp(nextJobInstIP, jobConfig.getLabel())) {
-                shardingIfNecessary(scheduledFireTime);
+                shardingIfNecessary(scheduledFireTime, sameFireTimeToleranceMilliseconds);
                 shardingItems = shardingService.getLocalShardingItems();
                 takeBack(shardingItems, JobRegistry.getInstance().getJobInstance(jobConfig.getJobName()));
             } else {
@@ -346,11 +352,13 @@ public final class SingleShardingJobFacade extends AbstractJobFacade {
         return result;
     }
     
-    private void shardingIfNecessary(final Long scheduledFireTime) {
+    private void shardingIfNecessary(final Long scheduledFireTime, final long sameFireTimeToleranceMilliseconds) {
         if (null == scheduledFireTime) {
             shardingService.shardingIfNecessary();
-        } else {
+        } else if (FireTimeTolerance.UNRESOLVED == sameFireTimeToleranceMilliseconds) {
             shardingService.shardingIfNecessary(scheduledFireTime);
+        } else {
+            shardingService.shardingIfNecessary(scheduledFireTime, sameFireTimeToleranceMilliseconds);
         }
     }
     

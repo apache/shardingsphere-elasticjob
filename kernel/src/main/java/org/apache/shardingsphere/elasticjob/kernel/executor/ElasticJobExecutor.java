@@ -40,6 +40,7 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionT
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.context.TaskContext;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.FireTimeTolerance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.listener.param.ShardingContexts;
@@ -202,7 +203,7 @@ public final class ElasticJobExecutor {
      * Execute job.
      */
     public void execute() {
-        doExecute(null);
+        doExecute(null, FireTimeTolerance.UNRESOLVED);
     }
     
     /**
@@ -211,10 +212,20 @@ public final class ElasticJobExecutor {
      * @param scheduledFireTime scheduled fire time in milliseconds
      */
     public void executeWithScheduledFireTime(final long scheduledFireTime) {
-        doExecute(Long.valueOf(scheduledFireTime));
+        doExecute(Long.valueOf(scheduledFireTime), FireTimeTolerance.UNRESOLVED);
     }
     
-    private void doExecute(final Long scheduledFireTime) {
+    /**
+     * Execute job for the scheduled fire time, with the tolerance which the trigger of the run gives.
+     *
+     * @param scheduledFireTime scheduled fire time in milliseconds
+     * @param sameFireTimeToleranceMilliseconds tolerance of the fire times of the job instances in milliseconds
+     */
+    public void executeWithScheduledFireTime(final long scheduledFireTime, final long sameFireTimeToleranceMilliseconds) {
+        doExecute(Long.valueOf(scheduledFireTime), sameFireTimeToleranceMilliseconds);
+    }
+    
+    private void doExecute(final Long scheduledFireTime, final long sameFireTimeToleranceMilliseconds) {
         JobConfiguration jobConfig = jobFacade.loadJobConfiguration(true);
         if (!beginExecution()) {
             return;
@@ -222,7 +233,7 @@ public final class ElasticJobExecutor {
         boolean completed = false;
         try {
             prepareResources(jobConfig);
-            executeJob(jobConfig, scheduledFireTime);
+            executeJob(jobConfig, scheduledFireTime, sameFireTimeToleranceMilliseconds);
             completed = true;
         } finally {
             // An execution which has thrown has not checked the failover, and neither has one whose check ran while a kept sharding item was still executing.
@@ -232,7 +243,7 @@ public final class ElasticJobExecutor {
         }
     }
     
-    private void executeJob(final JobConfiguration jobConfig, final Long scheduledFireTime) {
+    private void executeJob(final JobConfiguration jobConfig, final Long scheduledFireTime, final long sameFireTimeToleranceMilliseconds) {
         JobErrorHandler jobErrorHandler = jobErrorHandlerReloader.getJobErrorHandler();
         try {
             jobFacade.checkJobExecutionEnvironment();
@@ -247,7 +258,14 @@ public final class ElasticJobExecutor {
         String localJobInstanceId = null == localJobInstance ? null : localJobInstance.getJobInstanceId();
         // Before the sharding contexts are read, as the sharding waits for the sharding items which seem to be running.
         removeLeftRunningNodes(jobConfig, localJobInstanceId);
-        ShardingContexts shardingContexts = null == scheduledFireTime ? jobFacade.getShardingContexts() : jobFacade.getShardingContexts(scheduledFireTime);
+        ShardingContexts shardingContexts;
+        if (null == scheduledFireTime) {
+            shardingContexts = jobFacade.getShardingContexts();
+        } else if (FireTimeTolerance.UNRESOLVED == sameFireTimeToleranceMilliseconds) {
+            shardingContexts = jobFacade.getShardingContexts(scheduledFireTime);
+        } else {
+            shardingContexts = jobFacade.getShardingContexts(scheduledFireTime, sameFireTimeToleranceMilliseconds);
+        }
         if (jobConfig.isDependent() && shardingContexts.getShardingItemParameters().isEmpty()) {
             // A dependent job without a ready sharding item has nothing to run, so it is not started, and its listeners are not called. Its failover is still
             // checked, as it is for a job which runs nothing.

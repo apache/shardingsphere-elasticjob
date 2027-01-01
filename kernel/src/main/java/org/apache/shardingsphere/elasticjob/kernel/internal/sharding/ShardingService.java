@@ -77,13 +77,6 @@ public final class ShardingService {
     
     private static final String COMMITTED_SHARDING_RESULT_PREFIX = "committed:";
     
-    // A CRON expression fires at least one second apart, so fires within this window are the same fire.
-    private static final long SAME_SCHEDULED_FIRE_TIME_TOLERANCE_MILLISECONDS = 500L;
-    
-    // Manual triggers and one-off jobs give each job instance its own fire time, so clocks of the job instances can differ.
-    // The window stays below the one-second retry wait, so the next fire of a job is not taken for the same fire.
-    private static final long SAME_MANUAL_FIRE_TIME_TOLERANCE_MILLISECONDS = 900L;
-    
     private final String jobName;
     
     private final JobNodeStorage jobNodeStorage;
@@ -106,9 +99,9 @@ public final class ShardingService {
     // It only decides whether to log, the sharding info is cleared whenever no job instance has the label.
     private volatile String noEligibleJobInstanceLabel;
     
-    // The tolerance of the fire times of this job, read when a fire time is compared, so that a call without any record does not read the configuration again.
-    // A negative value means that it is not read for this call yet.
-    private volatile long sameFireTimeToleranceMilliseconds = -1L;
+    // The tolerance of the fire times of this job, which the trigger of the run may give, or which is read from the configuration when a fire time is compared.
+    // FireTimeTolerance.UNRESOLVED means that it is not resolved for this call yet.
+    private volatile long sameFireTimeToleranceMilliseconds = FireTimeTolerance.UNRESOLVED;
     
     public ShardingService(final CoordinatorRegistryCenter regCenter, final String jobName) {
         this.jobName = jobName;
@@ -264,7 +257,17 @@ public final class ShardingService {
      * @param scheduledFireTime scheduled fire time in milliseconds
      */
     public void shardingIfNecessary(final long scheduledFireTime) {
-        sameFireTimeToleranceMilliseconds = -1L;
+        shardingIfNecessary(scheduledFireTime, FireTimeTolerance.UNRESOLVED);
+    }
+    
+    /**
+     * Sharding if necessary for the scheduled fire time, with the tolerance which the trigger of the run gives.
+     *
+     * @param scheduledFireTime scheduled fire time in milliseconds
+     * @param sameFireTimeToleranceMilliseconds tolerance of the fire times of the job instances in milliseconds, or {@link FireTimeTolerance#UNRESOLVED}
+     */
+    public void shardingIfNecessary(final long scheduledFireTime, final long sameFireTimeToleranceMilliseconds) {
+        this.sameFireTimeToleranceMilliseconds = sameFireTimeToleranceMilliseconds;
         List<JobInstance> availableJobInstances;
         while (true) {
             availableJobInstances = instanceService.getAvailableJobInstances();
@@ -354,8 +357,9 @@ public final class ShardingService {
         }
     }
     
-    // The record names the scheduled fire time for which a job instance has gone on with the previous sharding result. A record which belongs to an earlier
-    // fire is stale, and the leader server tries the sharding strategy again. The record stays readable for job instances which fire late for the same fire.
+    // The record names the scheduled fire time for which a job instance has gone on with the previous sharding result. The record stays readable for the job
+    // instances which fire for the same fire, also when their clocks differ within the tolerance. A record whose fire time is further off than the tolerance is
+    // stale, and the leader server tries the sharding strategy again.
     // A committed record names the fire for which the leader server has started to write a new sharding result, so that no job instance defers for that fire meanwhile.
     private void clearStaleShardingRecords(final long scheduledFireTime) {
         removeStaleShardingRecord(ShardingNode.DEFERRED, scheduledFireTime);
@@ -364,7 +368,7 @@ public final class ShardingService {
     
     private void removeStaleShardingRecord(final String node, final long scheduledFireTime) {
         String recordedFireTime = jobNodeStorage.getJobNodeDataDirectly(node);
-        if (null != recordedFireTime && isRecordedBefore(recordedFireTime, scheduledFireTime)) {
+        if (null != recordedFireTime && isStaleShardingRecord(recordedFireTime, scheduledFireTime)) {
             jobNodeStorage.removeJobNodeIfEquals(node, recordedFireTime);
         }
     }
@@ -374,26 +378,15 @@ public final class ShardingService {
         if (result >= 0L) {
             return result;
         }
-        result = resolveSameFireTimeToleranceMilliseconds();
+        result = FireTimeTolerance.fromJobConfiguration(loadJobConfigurationIfExisted());
         sameFireTimeToleranceMilliseconds = result;
         return result;
     }
     
-    private long resolveSameFireTimeToleranceMilliseconds() {
-        JobConfiguration jobConfig = loadJobConfigurationIfExisted();
-        if (null == jobConfig) {
-            return SAME_SCHEDULED_FIRE_TIME_TOLERANCE_MILLISECONDS;
-        }
-        long fixedRateMillis = jobConfig.getFixedRateMillis();
-        if (fixedRateMillis > 0L) {
-            return Math.min(SAME_SCHEDULED_FIRE_TIME_TOLERANCE_MILLISECONDS, fixedRateMillis / 2L);
-        }
-        return Strings.isNullOrEmpty(jobConfig.getCron()) ? SAME_MANUAL_FIRE_TIME_TOLERANCE_MILLISECONDS : SAME_SCHEDULED_FIRE_TIME_TOLERANCE_MILLISECONDS;
-    }
-    
-    private boolean isRecordedBefore(final String recordedFireTime, final long scheduledFireTime) {
+    // A record is stale only when its fire time is further off than the tolerance, in either direction.
+    private boolean isStaleShardingRecord(final String recordedFireTime, final long scheduledFireTime) {
         Long fireTime = parseRecordedFireTime(recordedFireTime);
-        return null == fireTime || isFireTimeBefore(fireTime, scheduledFireTime);
+        return null == fireTime || !isSameFireTime(fireTime, scheduledFireTime);
     }
     
     private boolean isRecordedForFire(final String recordedFireTime, final long scheduledFireTime) {
@@ -401,13 +394,9 @@ public final class ShardingService {
         return null != fireTime && isSameFireTime(fireTime, scheduledFireTime);
     }
     
-    // A record from a later clock is not from the fire of this job instance either, so it does not defer this fire.
-    private boolean isFireTimeBefore(final long recordedFireTime, final long scheduledFireTime) {
-        return recordedFireTime > scheduledFireTime || scheduledFireTime - recordedFireTime > getSameFireTimeToleranceMilliseconds();
-    }
-    
     private boolean isSameFireTime(final long recordedFireTime, final long scheduledFireTime) {
-        return recordedFireTime <= scheduledFireTime && scheduledFireTime - recordedFireTime <= getSameFireTimeToleranceMilliseconds();
+        long difference = recordedFireTime >= scheduledFireTime ? recordedFireTime - scheduledFireTime : scheduledFireTime - recordedFireTime;
+        return difference <= getSameFireTimeToleranceMilliseconds();
     }
     
     private Long parseRecordedFireTime(final String recordedValue) {
@@ -447,14 +436,11 @@ public final class ShardingService {
             String current = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.DEFERRED);
             if (null != current) {
                 Long recordedFireTime = parseRecordedFireTime(current);
-                if (isCommittedShardingResult(current) && null != recordedFireTime && isSameFireTime(recordedFireTime, scheduledFireTime)) {
+                if (null == recordedFireTime && isCommittedShardingResult(current)) {
                     return false;
                 }
-                if (isCommittedShardingResult(current) && (null == recordedFireTime || !isFireTimeBefore(recordedFireTime, scheduledFireTime))) {
-                    return false;
-                }
-                if (!isCommittedShardingResult(current) && null != recordedFireTime && isSameFireTime(recordedFireTime, scheduledFireTime)) {
-                    return jobNodeStorage.isJobNodeExisted(ShardingNode.NECESSARY);
+                if (null != recordedFireTime && isSameFireTime(recordedFireTime, scheduledFireTime)) {
+                    return !isCommittedShardingResult(current) && jobNodeStorage.isJobNodeExisted(ShardingNode.NECESSARY);
                 }
             }
             if (jobNodeStorage.compareAndSetJobNode(ShardingNode.DEFERRED, current, scheduledFireTime, false)) {
@@ -477,15 +463,12 @@ public final class ShardingService {
             String current = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.DEFERRED);
             if (null != current) {
                 Long recordedFireTime = parseRecordedFireTime(current);
-                if (isCommittedShardingResult(current) && null != recordedFireTime && isSameFireTime(recordedFireTime, scheduledFireTime)) {
-                    return true;
+                if (null != recordedFireTime && isSameFireTime(recordedFireTime, scheduledFireTime)) {
+                    // A deferral from any job instance, including one which raced with this commit, wins: the leader keeps the previous result for this fire.
+                    return isCommittedShardingResult(current);
                 }
-                if (null == recordedFireTime || isFireTimeBefore(recordedFireTime, scheduledFireTime)) {
-                    jobNodeStorage.removeJobNodeIfEquals(ShardingNode.DEFERRED, current);
-                    continue;
-                }
-                // A deferral from any job instance, including one which raced with this commit, wins: the leader keeps the previous result for this fire.
-                return false;
+                jobNodeStorage.removeJobNodeIfEquals(ShardingNode.DEFERRED, current);
+                continue;
             }
             if (jobNodeStorage.compareAndSetJobNode(ShardingNode.DEFERRED, current, getCommittedShardingResult(scheduledFireTime), true)) {
                 return true;

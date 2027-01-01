@@ -22,8 +22,11 @@ import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.JobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.FireTimeTolerance;
 import org.junit.jupiter.api.Test;
+import org.quartz.CronTrigger;
 import org.quartz.JobExecutionContext;
+import org.quartz.SimpleTrigger;
 
 import java.util.Date;
 
@@ -54,7 +57,48 @@ class LiteJobTest {
         LiteJob liteJob = new LiteJob();
         liteJob.setJobExecutor(jobExecutor);
         liteJob.execute(context);
-        verify(jobExecutor).executeWithScheduledFireTime(123456789L);
+        verify(jobExecutor).executeWithScheduledFireTime(123456789L, FireTimeTolerance.UNRESOLVED);
+    }
+    
+    @Test
+    void assertExecuteForScheduledFireTimeOfCronTrigger() {
+        ElasticJobExecutor jobExecutor = mock(ElasticJobExecutor.class);
+        JobExecutionContext context = mock(JobExecutionContext.class);
+        when(context.getScheduledFireTime()).thenReturn(new Date(123456789L));
+        when(context.getTrigger()).thenReturn(mock(CronTrigger.class));
+        LiteJob liteJob = new LiteJob();
+        liteJob.setJobExecutor(jobExecutor);
+        liteJob.execute(context);
+        verify(jobExecutor).executeWithScheduledFireTime(123456789L, FireTimeTolerance.forCron());
+    }
+    
+    @Test
+    void assertExecuteForScheduledFireTimeOfFixedRateTrigger() {
+        final ElasticJobExecutor jobExecutor = mock(ElasticJobExecutor.class);
+        JobExecutionContext context = mock(JobExecutionContext.class);
+        SimpleTrigger trigger = mock(SimpleTrigger.class);
+        when(trigger.getRepeatCount()).thenReturn(SimpleTrigger.REPEAT_INDEFINITELY);
+        when(trigger.getRepeatInterval()).thenReturn(100L);
+        when(context.getScheduledFireTime()).thenReturn(new Date(123456789L));
+        when(context.getTrigger()).thenReturn(trigger);
+        LiteJob liteJob = new LiteJob();
+        liteJob.setJobExecutor(jobExecutor);
+        liteJob.execute(context);
+        verify(jobExecutor).executeWithScheduledFireTime(123456789L, 50L);
+    }
+    
+    @Test
+    void assertExecuteForScheduledFireTimeOfManualTriggerOfCronJob() {
+        final ElasticJobExecutor jobExecutor = mock(ElasticJobExecutor.class);
+        JobExecutionContext context = mock(JobExecutionContext.class);
+        SimpleTrigger trigger = mock(SimpleTrigger.class);
+        when(trigger.getRepeatCount()).thenReturn(0);
+        when(context.getScheduledFireTime()).thenReturn(new Date(123456789L));
+        when(context.getTrigger()).thenReturn(trigger);
+        LiteJob liteJob = new LiteJob();
+        liteJob.setJobExecutor(jobExecutor);
+        liteJob.execute(context);
+        verify(jobExecutor).executeWithScheduledFireTime(123456789L, FireTimeTolerance.forManual());
     }
     
     @Test

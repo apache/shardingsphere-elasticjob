@@ -20,8 +20,12 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 import lombok.Setter;
 import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.FireTimeTolerance;
+import org.quartz.CronTrigger;
 import org.quartz.InterruptableJob;
 import org.quartz.JobExecutionContext;
+import org.quartz.SimpleTrigger;
+import org.quartz.Trigger;
 import org.quartz.UnableToInterruptJobException;
 
 import java.util.Objects;
@@ -43,13 +47,25 @@ public final class LiteJob implements InterruptableJob {
             if (null == context || null == context.getScheduledFireTime()) {
                 jobExecutor.execute();
             } else {
-                jobExecutor.executeWithScheduledFireTime(context.getScheduledFireTime().getTime());
+                jobExecutor.executeWithScheduledFireTime(context.getScheduledFireTime().getTime(), getSameFireTimeToleranceMilliseconds(context.getTrigger()));
             }
         } catch (final JobConfigurationException ignored) {
             // The job configuration may be removed while this trigger fires, so there is nothing to execute.
         } finally {
             currentThread = null;
         }
+    }
+    
+    // The tolerance follows the trigger which fired the run, as a manual trigger of a CRON job gives each job instance its own fire time.
+    private long getSameFireTimeToleranceMilliseconds(final Trigger trigger) {
+        if (trigger instanceof CronTrigger) {
+            return FireTimeTolerance.forCron();
+        }
+        if (trigger instanceof SimpleTrigger) {
+            SimpleTrigger simpleTrigger = (SimpleTrigger) trigger;
+            return 0 == simpleTrigger.getRepeatCount() ? FireTimeTolerance.forManual() : FireTimeTolerance.forFixedRate(simpleTrigger.getRepeatInterval());
+        }
+        return FireTimeTolerance.UNRESOLVED;
     }
     
     @Override
