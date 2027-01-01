@@ -75,6 +75,11 @@ public final class ShardingService {
     
     private static final int MAX_DEFERRED_RECORD_CAS_ATTEMPTS = 100;
     
+    private static final String COMMITTED_SHARDING_RESULT_PREFIX = "committed:";
+    
+    // Manual triggers and one-off jobs give each job instance its own fire time, a few milliseconds apart, while the next fire of a schedule is at least one second later.
+    private static final long SAME_SHARDING_FIRE_TIME_TOLERANCE_MILLISECONDS = 500L;
+    
     private final String jobName;
     
     private final JobNodeStorage jobNodeStorage;
@@ -212,6 +217,10 @@ public final class ShardingService {
      * at its next fire. The job servers which are waiting give it a short time to do so, and then go on with the previous sharding result.
      * A job server which has gone on with the previous sharding result records the scheduled fire time, so the leader server keeps the previous result for that fire too,
      * and another job server which fires late for the same fire goes on with it at once. The leader server tries the sharding strategy again at its next fire.
+     * Before the leader server writes a new sharding result, it atomically claims the result for that fire in the same record. A job server which gives up waiting at the same time
+     * then sees the claim, waits for the new result instead of going on with the previous one, and both do not run the same sharding item.
+     * A job server which gives up waiting because of the max wait time records the deferred fire only if the sharding strategy has failed,
+     * so that a healthy but slow sharding still reassigns the items.
      * </p>
      *
      * <p>
@@ -338,6 +347,7 @@ public final class ShardingService {
     
     // The record names the scheduled fire time for which a job instance has gone on with the previous sharding result. A record which belongs to an earlier
     // fire is stale, and the leader server tries the sharding strategy again. The record stays readable for job instances which fire late for the same fire.
+    // A committed record names the fire for which the leader server has started to write a new sharding result, so that no job instance defers for that fire meanwhile.
     private void clearStaleShardingRecords(final long scheduledFireTime) {
         removeStaleShardingRecord(ShardingNode.DEFERRED, scheduledFireTime);
         removeStaleShardingRecord(ShardingNode.FAILED, scheduledFireTime);
@@ -351,49 +361,107 @@ public final class ShardingService {
     }
     
     private boolean isRecordedBefore(final String recordedFireTime, final long scheduledFireTime) {
-        try {
-            return Long.parseLong(recordedFireTime) < scheduledFireTime;
-        } catch (final NumberFormatException ignored) {
-            return true;
-        }
+        Long fireTime = parseRecordedFireTime(recordedFireTime);
+        return null == fireTime || isFireTimeBefore(fireTime, scheduledFireTime);
     }
     
     private boolean isRecordedForFire(final String recordedFireTime, final long scheduledFireTime) {
-        if (null == recordedFireTime || recordedFireTime.isEmpty()) {
-            return false;
+        Long fireTime = parseRecordedFireTime(recordedFireTime);
+        return null != fireTime && isSameFireTime(fireTime, scheduledFireTime);
+    }
+    
+    private boolean isFireTimeBefore(final long recordedFireTime, final long scheduledFireTime) {
+        return scheduledFireTime - recordedFireTime > SAME_SHARDING_FIRE_TIME_TOLERANCE_MILLISECONDS;
+    }
+    
+    private boolean isSameFireTime(final long recordedFireTime, final long scheduledFireTime) {
+        return Math.abs(recordedFireTime - scheduledFireTime) <= SAME_SHARDING_FIRE_TIME_TOLERANCE_MILLISECONDS;
+    }
+    
+    private Long parseRecordedFireTime(final String recordedValue) {
+        if (null == recordedValue || recordedValue.isEmpty()) {
+            return null;
         }
+        String fireTime = recordedValue.startsWith(COMMITTED_SHARDING_RESULT_PREFIX) ? recordedValue.substring(COMMITTED_SHARDING_RESULT_PREFIX.length()) : recordedValue;
         try {
-            return Long.parseLong(recordedFireTime) == scheduledFireTime;
+            return Long.parseLong(fireTime);
         } catch (final NumberFormatException ignored) {
-            return false;
+            return null;
         }
     }
     
     private boolean isDeferredForFire(final long scheduledFireTime) {
-        return isRecordedForFire(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.DEFERRED), scheduledFireTime);
+        String deferred = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.DEFERRED);
+        return !isCommittedShardingResult(deferred) && isRecordedForFire(deferred, scheduledFireTime);
     }
     
-    private boolean isFailedForFire(final long scheduledFireTime) {
-        return jobNodeStorage.isJobNodeExisted(ShardingNode.FAILED) && isRecordedForFire(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FAILED), scheduledFireTime);
+    private boolean isCommittedShardingResult(final String value) {
+        return null != value && value.startsWith(COMMITTED_SHARDING_RESULT_PREFIX);
     }
     
-    private void recordDeferredSharding(final long scheduledFireTime) {
+    private boolean isCommittedShardingResultForFire(final long scheduledFireTime) {
+        String deferred = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.DEFERRED);
+        Long recordedFireTime = parseRecordedFireTime(deferred);
+        return isCommittedShardingResult(deferred) && null != recordedFireTime && !isFireTimeBefore(recordedFireTime, scheduledFireTime);
+    }
+    
+    private String getCommittedShardingResult(final long scheduledFireTime) {
+        return COMMITTED_SHARDING_RESULT_PREFIX + scheduledFireTime;
+    }
+    
+    // Returns false if the leader server has committed a new sharding result for this fire, or has already written it, so this job instance has to use the new result.
+    private boolean recordDeferredSharding(final long scheduledFireTime) {
         for (int i = 0; i < MAX_DEFERRED_RECORD_CAS_ATTEMPTS; i++) {
             String current = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.DEFERRED);
             if (null != current) {
-                try {
-                    if (Long.parseLong(current) >= scheduledFireTime) {
-                        return;
-                    }
-                } catch (final NumberFormatException ignored) {
-                    // Replace an unreadable record.
+                Long recordedFireTime = parseRecordedFireTime(current);
+                if (isCommittedShardingResult(current) && (null == recordedFireTime || !isFireTimeBefore(recordedFireTime, scheduledFireTime))) {
+                    return false;
+                }
+                if (!isCommittedShardingResult(current) && null != recordedFireTime && !isFireTimeBefore(recordedFireTime, scheduledFireTime)) {
+                    return jobNodeStorage.isJobNodeExisted(ShardingNode.NECESSARY);
                 }
             }
             if (jobNodeStorage.compareAndSetJobNode(ShardingNode.DEFERRED, current, scheduledFireTime, false)) {
-                return;
+                // The leader server removes the sharding flag in the same transaction which writes the new result. A deferred record written after that does not keep the previous result.
+                if (!jobNodeStorage.isJobNodeExisted(ShardingNode.NECESSARY)) {
+                    jobNodeStorage.removeJobNodeIfEquals(ShardingNode.DEFERRED, String.valueOf(scheduledFireTime));
+                    return false;
+                }
+                return true;
             }
         }
         log.warn("Job '{}' cannot record that it goes on with the previous sharding result for the fire of {}.", jobName, scheduledFireTime);
+        return true;
+    }
+    
+    // Atomically claims the new sharding result for this fire, so that a job instance which gives up waiting at the same time either sees the commit and uses the new result,
+    // or records its deferral first and makes the leader keep the previous result.
+    private boolean tryCommitShardingResult(final long scheduledFireTime) {
+        for (int i = 0; i < MAX_DEFERRED_RECORD_CAS_ATTEMPTS; i++) {
+            String current = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.DEFERRED);
+            if (null != current) {
+                Long recordedFireTime = parseRecordedFireTime(current);
+                if (isCommittedShardingResult(current) && null != recordedFireTime && isSameFireTime(recordedFireTime, scheduledFireTime)) {
+                    return true;
+                }
+                if (isCommittedShardingResult(current) && (null == recordedFireTime || isFireTimeBefore(recordedFireTime, scheduledFireTime))) {
+                    jobNodeStorage.removeJobNodeIfEquals(ShardingNode.DEFERRED, current);
+                    continue;
+                }
+                // A deferral from any job instance, including one which raced with this commit, wins: the leader keeps the previous result for this fire.
+                return false;
+            }
+            if (jobNodeStorage.compareAndSetJobNode(ShardingNode.DEFERRED, current, getCommittedShardingResult(scheduledFireTime), true)) {
+                return true;
+            }
+        }
+        log.warn("Job '{}' cannot commit its sharding result for the fire of {}.", jobName, scheduledFireTime);
+        return false;
+    }
+    
+    private void removeCommittedShardingResult(final long scheduledFireTime) {
+        jobNodeStorage.removeJobNodeIfEquals(ShardingNode.DEFERRED, getCommittedShardingResult(scheduledFireTime));
     }
     
     private void keepPreviousShardingResultForDeferredFire(final long scheduledFireTime) {
@@ -427,7 +495,7 @@ public final class ShardingService {
             jobNodeStorage.fillEphemeralJobNode(ShardingNode.FAILED, scheduledFireTime);
             return null;
         }
-        if (isDeferredForFire(scheduledFireTime)) {
+        if (!tryCommitShardingResult(scheduledFireTime)) {
             keepPreviousShardingResultForDeferredFire(scheduledFireTime);
             return null;
         }
@@ -436,6 +504,7 @@ public final class ShardingService {
         Set<Integer> failingOverItems = jobConfig.isFailover() ? getFailingOverItems(shardingTotalCount) : Collections.emptySet();
         Map<Integer, String> result = replaceFences(shardingTotalCount, shardingResults, failingOverItems);
         if (null == result) {
+            removeCommittedShardingResult(scheduledFireTime);
             setReshardingFlagDirectly();
             return null;
         }
@@ -447,9 +516,11 @@ public final class ShardingService {
         // The sharding flag is removed by the last transaction, so that no instance reads the sharding result before all of it is written.
         if (!Lists.partition(getShardingResultTransactionOperations(shardingResults, result), SHARDING_RESULT_TRANSACTION_SIZE).stream().allMatch(jobNodeStorage::executeInTransactionStrict)) {
             log.error("Job '{}' sharding transaction failed due to a registry center exception; clearing PROCESSING flag to avoid indefinite blocking of other instances.", jobName);
+            removeCommittedShardingResult(scheduledFireTime);
             setReshardingFlagDirectly();
             return null;
         }
+        removeCommittedShardingResult(scheduledFireTime);
         return result;
     }
     
@@ -631,22 +702,42 @@ public final class ShardingService {
                 waitGuard = BoundedWaitGuard.start(jobConfig.getMaxWaitMillis());
             }
             // The leader server which has failed to shard tries again at its next fire, which may be this one, so it is given a short time to start.
-            boolean failed = isFailedForFire(scheduledFireTime);
+            // The failure is not limited to this fire, as another job instance may have a slightly different fire time, or the leader may have skipped a fire.
+            boolean failed = jobNodeStorage.isJobNodeExisted(ShardingNode.FAILED);
             boolean processing = failed && jobNodeStorage.isJobNodeExisted(ShardingNode.PROCESSING);
             if (!failed || processing) {
                 failedWaitGuard = null;
             } else if (null == failedWaitGuard) {
                 failedWaitGuard = BoundedWaitGuard.start(FAILED_SHARDING_RETRY_WAIT_MILLISECONDS);
             } else if (failedWaitGuard.shouldGiveUp() && !failedWaitGuard.isInterrupted()) {
-                log.warn("Job '{}' goes on with the previous sharding result, as the leader server has failed to shard.", jobName);
-                recordDeferredSharding(scheduledFireTime);
-                return false;
+                if (recordDeferredSharding(scheduledFireTime)) {
+                    log.warn("Job '{}' goes on with the previous sharding result, as the leader server has failed to shard.", jobName);
+                    return false;
+                }
+                failedWaitGuard = null;
             }
             if (waitGuard.shouldGiveUp()) {
-                WaitTimeoutNotifier.notifyTimeout(jobName, jobConfig, waitGuard.isInterrupted() ? "sharding to complete (interrupted)" : "sharding to complete");
-                if (!waitGuard.isInterrupted()) {
-                    recordDeferredSharding(scheduledFireTime);
+                if (waitGuard.isInterrupted()) {
+                    WaitTimeoutNotifier.notifyTimeout(jobName, jobConfig, "sharding to complete (interrupted)");
+                    return false;
                 }
+                // A job instance which stops waiting for a healthy sharding does not record a deferred fire, so that the leader server still assigns the sharding items again.
+                // When the sharding strategy has failed, it records the deferred fire, unless the leader server has committed the new result already.
+                if (failed && !processing && recordDeferredSharding(scheduledFireTime)) {
+                    WaitTimeoutNotifier.notifyTimeout(jobName, jobConfig, "sharding to complete");
+                    return false;
+                }
+                if (isCommittedShardingResultForFire(scheduledFireTime)) {
+                    // The leader server has committed a new result for this fire, so keep waiting for it instead of going on with the previous result.
+                    waitGuard = BoundedWaitGuard.start(jobConfig.getMaxWaitMillis());
+                    log.debug("Job '{}' sleeps short time until the committed sharding result is written.", jobName);
+                    BlockUtils.waitingShortTime();
+                    continue;
+                }
+                if (!jobNodeStorage.isJobNodeExisted(ShardingNode.NECESSARY) && !jobNodeStorage.isJobNodeExisted(ShardingNode.PROCESSING)) {
+                    return true;
+                }
+                WaitTimeoutNotifier.notifyTimeout(jobName, jobConfig, "sharding to complete");
                 return false;
             }
             log.debug("Job '{}' sleep short time until sharding completed.", jobName);

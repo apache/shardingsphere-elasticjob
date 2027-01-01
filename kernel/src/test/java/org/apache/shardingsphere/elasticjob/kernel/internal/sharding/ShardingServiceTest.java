@@ -135,6 +135,7 @@ class ShardingServiceTest {
         lenient().when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.DEFERRED)).thenReturn(null);
         lenient().when(jobNodeStorage.getJobNodeDataDirectly(ShardingNode.FAILED)).thenReturn(null);
         lenient().when(jobNodeStorage.compareAndSetJobNode(eq(ShardingNode.FENCING_TOKEN), any(), any(), eq(false))).thenReturn(true);
+        lenient().when(jobNodeStorage.compareAndSetJobNode(eq(ShardingNode.DEFERRED), any(), any(), eq(true))).thenReturn(true);
         // Each sharding replaces the fence of each sharding item it assigns with the one it has read, and reads it back as it has written it. The instance node of a sharding item names
         // the job instance of its fence, as the sharding result is written.
         lenient().when(jobNodeStorage.compareAndSetJobNode(argThat(node -> null != node && node.endsWith("/fence")), any(), anyString(), eq(false))).thenAnswer(invocation -> {

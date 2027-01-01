@@ -37,6 +37,7 @@ import org.junit.jupiter.api.Timeout;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -314,6 +315,174 @@ class ShardingServiceLeaderChangeTest {
         assertFalse(shardingService.isNeedSharding());
         assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(1)));
         assertThat(shardingService.getShardingItems(LEADER_JOB_INSTANCE.getJobInstanceId()), is(Arrays.asList(0, 2)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertStopWaitingSoonWhenFailedRecordHasAnotherFireTime() {
+        useMaxWaitMillis(5000L);
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        long fireTime = 1005L;
+        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), "1000");
+        long start = System.nanoTime();
+        shardingService.shardingIfNecessary(fireTime);
+        long actual = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        assertTrue(actual >= 900L && actual < 3500L, () -> "Waited " + actual + " ms");
+        assertTrue(shardingService.isNeedSharding());
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is(String.valueOf(fireTime)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertStopWaitingSoonWhenOldLeaderWroteEmptyFailedRecord() {
+        useMaxWaitMillis(5000L);
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        long fireTime = 1000L;
+        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), "");
+        long start = System.nanoTime();
+        shardingService.shardingIfNecessary(fireTime);
+        long actual = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        assertTrue(actual >= 900L && actual < 3500L, () -> "Waited " + actual + " ms");
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is(String.valueOf(fireTime)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertStopWaitingSoonWhenLeaderSkippedThePreviousFire() {
+        useMaxWaitMillis(5000L);
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        long fireTime = 5000L;
+        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), "1000");
+        long start = System.nanoTime();
+        shardingService.shardingIfNecessary(fireTime);
+        long actual = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        assertTrue(actual >= 900L && actual < 3500L, () -> "Waited " + actual + " ms");
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is(String.valueOf(fireTime)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertReassignShardingItemsAfterHealthyWaitTimesOut() {
+        useMaxWaitMillis(300L);
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), 1 == i ? LOCAL_JOB_INSTANCE.getJobInstanceId() : LEADER_JOB_INSTANCE.getJobInstanceId());
+        }
+        // The instance of the previous sharding result has gone.
+        regCenter.remove(jobNodePath.getFullPath("instances/" + LEADER_JOB_INSTANCE.getJobInstanceId()));
+        long fireTime = 1000L;
+        shardingService.shardingIfNecessary(fireTime);
+        assertTrue(shardingService.isNeedSharding());
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.DEFERRED)));
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(1)));
+        // The local instance becomes the leader, and shards for the same fire without keeping the old assignment to the instance which has gone.
+        regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        shardingService.shardingIfNecessary(fireTime);
+        assertFalse(shardingService.isNeedSharding());
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 1, 2)));
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.DEFERRED)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertWaitForCommittedResultInsteadOfUsingPreviousResult() throws InterruptedException {
+        useMaxWaitMillis(300L);
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        }
+        long fireTime = 1000L;
+        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), String.valueOf(fireTime));
+        // The leader has claimed the new sharding result for this fire before it writes the sharding result.
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.DEFERRED), "committed:" + fireTime);
+        AtomicBoolean finished = new AtomicBoolean();
+        Thread worker = new Thread(() -> {
+            shardingService.shardingIfNecessary(fireTime);
+            finished.set(true);
+        });
+        worker.setDaemon(true);
+        worker.start();
+        Thread.sleep(700L);
+        assertTrue(worker.isAlive());
+        assertFalse(finished.get());
+        // The leader finishes writing the new result, which assigns only item 1 to the local instance.
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(0)), LEADER_JOB_INSTANCE.getJobInstanceId());
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(2)), LEADER_JOB_INSTANCE.getJobInstanceId());
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.NECESSARY));
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.DEFERRED));
+        worker.join(TimeUnit.SECONDS.toMillis(10L));
+        assertFalse(worker.isAlive());
+        assertTrue(finished.get());
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(1)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertLateInstanceWithSlightlyDifferentFireTimeGoesOnWithoutWaiting() {
+        useMaxWaitMillis(5000L);
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        }
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.DEFERRED), "1000");
+        long start = System.nanoTime();
+        shardingService.shardingIfNecessary(1005L);
+        long actual = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        assertTrue(actual < 1000L, () -> "Waited " + actual + " ms");
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 1, 2)));
+        assertTrue(shardingService.isNeedSharding());
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is("1000"));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertDoNotDeferHealthyShardingWhenStaleFailedRecordExists() {
+        useMaxWaitMillis(300L);
+        long fireTime = 1000L;
+        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), "500");
+        long start = System.nanoTime();
+        shardingService.shardingIfNecessary(fireTime);
+        long actual = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        assertTrue(actual >= 250L && actual < 2000L, () -> "Waited " + actual + " ms");
+        assertTrue(shardingService.isNeedSharding());
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.DEFERRED)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertWaitForCommittedResultWithSlightlyDifferentFireTime() throws InterruptedException {
+        useMaxWaitMillis(300L);
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        }
+        long fireTime = 1005L;
+        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), String.valueOf(fireTime));
+        // The leader has claimed the new sharding result for a fire time which differs slightly from the fire time of this job instance.
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.DEFERRED), "committed:1000");
+        AtomicBoolean finished = new AtomicBoolean();
+        Thread worker = new Thread(() -> {
+            shardingService.shardingIfNecessary(fireTime);
+            finished.set(true);
+        });
+        worker.setDaemon(true);
+        worker.start();
+        Thread.sleep(700L);
+        assertTrue(worker.isAlive());
+        assertFalse(finished.get());
+        // The leader finishes writing the new result, which assigns only item 1 to the local instance.
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(0)), LEADER_JOB_INSTANCE.getJobInstanceId());
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(2)), LEADER_JOB_INSTANCE.getJobInstanceId());
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.NECESSARY));
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.DEFERRED));
+        worker.join(TimeUnit.SECONDS.toMillis(10L));
+        assertFalse(worker.isAlive());
+        assertTrue(finished.get());
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(1)));
+    }
+    
+    private void useMaxWaitMillis(final long maxWaitMillis) {
+        new ConfigurationService(regCenter, JOB_NAME).setUpJobConfiguration("TestJob", JobConfiguration.newBuilder(JOB_NAME, 3).maxWaitMillis(maxWaitMillis).overwrite(true).build());
     }
     
     // The leader is alive and sharding, so the worker waits for the sharding to complete. It asks whether it is the leader before it waits, when it starts to wait, and after

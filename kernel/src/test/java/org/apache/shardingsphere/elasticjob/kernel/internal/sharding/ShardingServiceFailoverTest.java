@@ -82,6 +82,7 @@ class ShardingServiceFailoverTest {
         lenient().when(leaderService.isLeaderUntilBlock()).thenReturn(true);
         lenient().when(jobNodeStorage.isJobNodeExisted(anyString())).thenAnswer(invocation -> "leader/sharding/necessary".equals(invocation.getArgument(0)));
         lenient().when(jobNodeStorage.compareAndSetJobNode(anyString(), any(), any(), eq(false))).thenReturn(true);
+        lenient().when(jobNodeStorage.compareAndSetJobNode(eq(ShardingNode.DEFERRED), any(), any(), eq(true))).thenReturn(true);
         lenient().when(jobNodeStorage.compareAndSetJobNode(argThat(node -> null != node && node.endsWith("/fence")), any(), anyString(), eq(false))).thenAnswer(invocation -> {
             fences.put(invocation.getArgument(0), invocation.getArgument(2));
             return true;
