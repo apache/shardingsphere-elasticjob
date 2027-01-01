@@ -113,6 +113,7 @@
 1. Registry Center: Fixes the issue that NacosRegistryCenter returns the local time as the registry center time, so that `maxTimeDiffSeconds` never fails - [#2973](https://github.com/apache/shardingsphere-elasticjob/pull/2973)
 1. Kernel: Fixes the issue that the job instances of `127.0.0.10` are taken for the ones of `127.0.0.1`, the online job instances are matched by the exact server IP - [#2582](https://github.com/apache/shardingsphere-elasticjob/pull/2582)
 1. Registry Center: Fixes the issue that the etcd and Nacos registry center creators drop the credentials if the password contains a colon - [#2868](https://github.com/apache/shardingsphere-elasticjob/pull/2868)
+1. Doc: Fixes the Chinese Spring namespace error handler example, the English GPG verify command and the job class name in the Spring Boot Starter examples - [#2980](https://github.com/apache/shardingsphere-elasticjob/pull/2980)
 1. Failover: Fixes the issue that the running sharding items of a crashed instance are not failed over when a failovering node names that instance - [#2893](https://github.com/apache/shardingsphere-elasticjob/pull/2893)
 1. Kernel: Fixes the issues that a job keeps running or throws an exception after it is shut down or its configuration is removed - [#2549](https://github.com/apache/shardingsphere-elasticjob/issues/2549)
 1. Executor: Fixes the issue that a SCRIPT job does not finish while a process started by the script keeps its standard output or standard error open - [#2911](https://github.com/apache/shardingsphere-elasticjob/pull/2911)

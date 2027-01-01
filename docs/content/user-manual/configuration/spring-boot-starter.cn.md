@@ -224,7 +224,7 @@ fixed-rate-millis 与 cron 互斥，其行为详见 [fixedRateMillis](/cn/user-m
 elasticjob:
   jobs:
     fixedRateJob:
-      elasticJobClass: org.apache.shardingsphere.elasticjob.kernel.example.job.SpringBootSimpleJob
+      elasticJobClass: org.apache.shardingsphere.elasticjob.example.job.SpringBootSimpleJob
       fixedRateMillis: 90000
       shardingTotalCount: 3
 ```
