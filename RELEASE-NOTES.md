@@ -50,6 +50,7 @@
 1. Doc: Documents how a Spring Boot 2.7 application gets the SnakeYAML 2.0 or above that ElasticJob needs, as Spring Boot 2.7 manages SnakeYAML 1.30, see [SnakeYAML and Spring Boot 2](https://github.com/apache/shardingsphere-elasticjob/blob/master/docs/content/user-manual/configuration/spring-boot-starter.en.md#snakeyaml-and-spring-boot-2) - [#2425](https://github.com/apache/shardingsphere-elasticjob/issues/2425)
 1. Build: Bumps `graalvm/setup-graalvm` to v1.6.11, as the ASF no longer allows the version which the native test workflow used - [#2849](https://github.com/apache/shardingsphere-elasticjob/pull/2849)
 1. Kernel: The election and failover listeners check the path of an event before they read the registry center, which saves up to 3 reads for each event of another path - [#2790](https://github.com/apache/shardingsphere-elasticjob/issues/2790)
+1. Doc: Adds FAQ entry 15 explaining the `Sharding item for job '<name>' is empty.` trace message, when it is normal, and how to distinguish it from a defect - [#2776](https://github.com/apache/shardingsphere-elasticjob/issues/2776)
 
 ### Bug Fixes
 
