@@ -300,7 +300,7 @@ class ShardingServiceLeaderChangeTest {
     
     @Test
     @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void assertKeepPreviousShardingResultWhenDeferredFireRangeCoversQueuedManualFire() {
+    void assertKeepPreviousShardingResultWhenDeferredFireTimesCoverQueuedManualFire() {
         useMaxWaitMillis(5000L);
         regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
         for (int i = 0; i < 3; i++) {
@@ -312,13 +312,49 @@ class ShardingServiceLeaderChangeTest {
         // The follower defers for the manual fire, and then gives up again at a later cron fire before the leader runs the queued manual fire.
         shardingService.shardingIfNecessary(manualFireTime);
         shardingService.shardingIfNecessary(cronFireTime);
-        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is("1000:11000"));
-        // The leader then runs the queued manual fire, which is covered by the range, so it keeps the previous result instead of assigning items which the follower has already run.
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is("1000,11000"));
+        // The leader then runs the queued manual fire, which matches one of the recorded fire times, so it keeps the previous result instead of assigning items which the follower has already run.
         regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
         shardingService.shardingIfNecessary(manualFireTime);
         assertTrue(shardingService.isNeedSharding());
         assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 1, 2)));
-        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is("1000:11000"));
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is("1000,11000"));
+        // At the later cron fire the leader keeps the previous result too, and drops the fire time which is older than the tolerance.
+        shardingService.shardingIfNecessary(cronFireTime);
+        assertTrue(shardingService.isNeedSharding());
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is(String.valueOf(cronFireTime)));
+        // A fire which matches no recorded fire time shards the job again.
+        shardingService.shardingIfNecessary(cronFireTime + 10000L);
+        assertFalse(shardingService.isNeedSharding());
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(1)));
+        assertThat(shardingService.getShardingItems(LEADER_JOB_INSTANCE.getJobInstanceId()), is(Arrays.asList(0, 2)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertReshardWhenRecordedFireTimesAreWidelySeparated() {
+        useMaxWaitMillis(5000L);
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LEADER_JOB_INSTANCE.getJobInstanceId());
+        }
+        long firstDeferredFireTime = 10000L;
+        long secondDeferredFireTime = 3610000L;
+        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), String.valueOf(firstDeferredFireTime));
+        // One job instance gives up with its clock, and another gives up with a clock which is an hour ahead.
+        shardingService.shardingIfNecessary(firstDeferredFireTime);
+        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), String.valueOf(secondDeferredFireTime));
+        shardingService.shardingIfNecessary(secondDeferredFireTime);
+        assertThat(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)), is("10000,3610000"));
+        // The instance which held all sharding items has gone, and the local instance becomes the leader.
+        regCenter.remove(jobNodePath.getFullPath("instances/" + LEADER_JOB_INSTANCE.getJobInstanceId()));
+        regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        // A fire which matches neither recorded fire time has to shard the items to the remaining instance, also while it stays below the later recorded time.
+        shardingService.shardingIfNecessary(20000L);
+        assertFalse(shardingService.isNeedSharding());
+        assertThat(shardingService.getLocalShardingItems(), is(Arrays.asList(0, 1, 2)));
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.DEFERRED)));
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.FAILED)));
     }
     
     @Test

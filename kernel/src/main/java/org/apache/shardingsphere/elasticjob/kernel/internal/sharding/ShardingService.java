@@ -77,7 +77,7 @@ public final class ShardingService {
     
     private static final String COMMITTED_SHARDING_RESULT_PREFIX = "committed:";
     
-    private static final String DEFERRED_FIRE_TIME_RANGE_SEPARATOR = ":";
+    private static final String DEFERRED_FIRE_TIME_SEPARATOR = ",";
     
     private final String jobName;
     
@@ -363,20 +363,47 @@ public final class ShardingService {
         }
     }
     
-    // The record names the scheduled fire times for which job instances have gone on with the previous sharding result. A later deferral widens it to the range from the
-    // earliest to the latest of those fire times, so a queued fire which an instance has already deferred for is still covered. The record stays readable for the job
-    // instances which fire for a fire in that range, also when their clocks differ within the tolerance. A record whose range is further off than the tolerance is
+    // The record names the scheduled fire times for which job instances have gone on with the previous sharding result. A later deferral adds its fire time, so a queued
+    // fire which an instance has already deferred for keeps its entry. The record stays readable for the job instances whose fire time matches one of the entries within the
+    // tolerance. A leader server drops the entries which are older than its fire time by more than the tolerance, so a record which is further off than the tolerance is
     // stale, and the leader server tries the sharding strategy again. The deferred record which is there when the sharding starts is remembered, so that a deferral
     // written while the sharding runs is not taken for a stale record, whatever its fire time.
     // A committed record names the fire for which the leader server has started to write a new sharding result, so that no job instance defers for that fire meanwhile.
     private void clearStaleShardingRecords(final long scheduledFireTime) {
         String deferred = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.DEFERRED);
-        boolean staleDeferred = null != deferred && isStaleShardingRecord(deferred, scheduledFireTime);
-        if (staleDeferred) {
-            jobNodeStorage.removeJobNodeIfEquals(ShardingNode.DEFERRED, deferred);
-        }
-        deferredShardingRecordAtStart = staleDeferred ? null : deferred;
+        deferredShardingRecordAtStart = removeOlderDeferredFireTimes(deferred, scheduledFireTime);
         removeStaleShardingRecord(ShardingNode.FAILED, scheduledFireTime);
+    }
+    
+    // Keeps the deferred fire times which can match this or a later fire, and removes a committed record or a record with no such fire time left.
+    // Returns the record which is kept as the record at the start of the sharding, or null if another job instance has just written or removed it.
+    private String removeOlderDeferredFireTimes(final String deferred, final long scheduledFireTime) {
+        if (null == deferred) {
+            return null;
+        }
+        if (isCommittedShardingResult(deferred)) {
+            if (isRecordedForFire(deferred, scheduledFireTime)) {
+                return deferred;
+            }
+            jobNodeStorage.removeJobNodeIfEquals(ShardingNode.DEFERRED, deferred);
+            return null;
+        }
+        List<Long> fireTimes = parseRecordedFireTimes(deferred);
+        if (null == fireTimes) {
+            jobNodeStorage.removeJobNodeIfEquals(ShardingNode.DEFERRED, deferred);
+            return null;
+        }
+        long oldestFireTime = scheduledFireTime - getSameFireTimeToleranceMilliseconds();
+        List<Long> remainingFireTimes = fireTimes.stream().filter(each -> each >= oldestFireTime).collect(Collectors.toList());
+        if (remainingFireTimes.isEmpty()) {
+            jobNodeStorage.removeJobNodeIfEquals(ShardingNode.DEFERRED, deferred);
+            return null;
+        }
+        if (remainingFireTimes.size() == fireTimes.size()) {
+            return deferred;
+        }
+        String result = formatDeferredFireTimes(remainingFireTimes);
+        return jobNodeStorage.compareAndSetJobNode(ShardingNode.DEFERRED, deferred, result, false) ? result : null;
     }
     
     private void removeStaleShardingRecord(final String node, final long scheduledFireTime) {
@@ -396,43 +423,44 @@ public final class ShardingService {
         return result;
     }
     
-    // A record is stale only when its fire time range is further off than the tolerance, in either direction.
+    // A record is stale only when none of its fire times is within the tolerance, in either direction.
     private boolean isStaleShardingRecord(final String recordedFireTime, final long scheduledFireTime) {
         return !isRecordedForFire(recordedFireTime, scheduledFireTime);
     }
     
     private boolean isRecordedForFire(final String recordedFireTime, final long scheduledFireTime) {
-        long[] fireTimes = parseRecordedFireTimes(recordedFireTime);
+        List<Long> fireTimes = parseRecordedFireTimes(recordedFireTime);
         if (null == fireTimes) {
             return false;
         }
         long tolerance = getSameFireTimeToleranceMilliseconds();
-        return scheduledFireTime >= fireTimes[0] - tolerance && scheduledFireTime <= fireTimes[1] + tolerance;
+        return fireTimes.stream().anyMatch(each -> isSameFireTime(each, scheduledFireTime, tolerance));
     }
     
-    private long[] parseRecordedFireTimes(final String recordedValue) {
+    private boolean isSameFireTime(final long recordedFireTime, final long scheduledFireTime, final long tolerance) {
+        long difference = recordedFireTime >= scheduledFireTime ? recordedFireTime - scheduledFireTime : scheduledFireTime - recordedFireTime;
+        return difference <= tolerance;
+    }
+    
+    private List<Long> parseRecordedFireTimes(final String recordedValue) {
         if (null == recordedValue || recordedValue.isEmpty()) {
             return null;
         }
         String fireTimes = recordedValue.startsWith(COMMITTED_SHARDING_RESULT_PREFIX) ? recordedValue.substring(COMMITTED_SHARDING_RESULT_PREFIX.length()) : recordedValue;
-        int separatorIndex = fireTimes.indexOf(DEFERRED_FIRE_TIME_RANGE_SEPARATOR);
+        List<String> values = Splitter.on(DEFERRED_FIRE_TIME_SEPARATOR).splitToList(fireTimes);
+        List<Long> result = new ArrayList<>(values.size());
         try {
-            if (separatorIndex < 0) {
-                long fireTime = Long.parseLong(fireTimes);
-                return new long[]{fireTime, fireTime};
+            for (String each : values) {
+                result.add(Long.parseLong(each));
             }
-            long firstFireTime = Long.parseLong(fireTimes.substring(0, separatorIndex));
-            long lastFireTime = Long.parseLong(fireTimes.substring(separatorIndex + DEFERRED_FIRE_TIME_RANGE_SEPARATOR.length()));
-            return new long[]{Math.min(firstFireTime, lastFireTime), Math.max(firstFireTime, lastFireTime)};
         } catch (final NumberFormatException ignored) {
             return null;
         }
+        return result.isEmpty() ? null : result;
     }
     
-    private String formatDeferredFireTimes(final long firstFireTime, final long lastFireTime) {
-        return firstFireTime == lastFireTime
-                ? String.valueOf(firstFireTime)
-                : firstFireTime + DEFERRED_FIRE_TIME_RANGE_SEPARATOR + lastFireTime;
+    private String formatDeferredFireTimes(final List<Long> fireTimes) {
+        return fireTimes.stream().map(String::valueOf).collect(Collectors.joining(DEFERRED_FIRE_TIME_SEPARATOR));
     }
     
     private boolean isDeferredForFire(final long scheduledFireTime) {
@@ -470,7 +498,7 @@ public final class ShardingService {
             String newRecord = String.valueOf(scheduledFireTime);
             if (null != current) {
                 boolean committed = isCommittedShardingResult(current);
-                long[] recordedFireTimes = parseRecordedFireTimes(current);
+                List<Long> recordedFireTimes = parseRecordedFireTimes(current);
                 if (committed && null == recordedFireTimes) {
                     return false;
                 }
@@ -478,7 +506,9 @@ public final class ShardingService {
                     return !committed && jobNodeStorage.isJobNodeExisted(ShardingNode.NECESSARY);
                 }
                 if (!committed && null != recordedFireTimes) {
-                    newRecord = formatDeferredFireTimes(Math.min(recordedFireTimes[0], scheduledFireTime), Math.max(recordedFireTimes[1], scheduledFireTime));
+                    List<Long> newFireTimes = new ArrayList<>(recordedFireTimes);
+                    newFireTimes.add(scheduledFireTime);
+                    newRecord = formatDeferredFireTimes(newFireTimes);
                 }
             }
             if (jobNodeStorage.compareAndSetJobNode(ShardingNode.DEFERRED, current, newRecord, false)) {
