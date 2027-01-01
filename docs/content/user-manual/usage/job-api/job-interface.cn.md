@@ -114,7 +114,7 @@ sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCo
 ## HTTP作业（3.0.0-beta 提供）
 
 可通过属性配置`http.uri`,`http.method`,`http.data`等配置待请求的http信息。
-分片信息以Header形式传递，key为`shardingContext`，值为json格式。
+分片信息通过 `shardingContext` 请求头传递，值为仅包含 ASCII 字符的 JSON。非 ASCII 字符会转义为 `\uXXXX`，解析 JSON 即可还原原始值。
 
 响应体仅用于日志。成功响应的 `DEBUG` 日志和失败响应的异常信息最多读取响应体的前 4096 个字符，其余部分不再读取，连接随即关闭。
 未开启 `DEBUG` 时完全不读取成功响应的响应体，因此作业不会等待接口发送完响应体。接口应在发送响应前完成处理。
