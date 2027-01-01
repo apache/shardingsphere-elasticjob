@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.script.executor;
 import com.google.common.base.Strings;
 import org.apache.commons.exec.CommandLine;
 import org.apache.commons.exec.DefaultExecutor;
+import org.apache.commons.exec.OS;
 import org.apache.commons.exec.PumpStreamHandler;
 import org.apache.commons.exec.StreamPumper;
 import org.apache.shardingsphere.elasticjob.api.ElasticJob;
@@ -39,6 +40,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 
@@ -50,13 +52,39 @@ public final class ScriptJobExecutor implements TypedJobItemExecutor {
     @Override
     public void process(final ElasticJob elasticJob, final JobConfiguration jobConfig, final JobRuntimeService jobRuntimeService, final ShardingContext shardingContext) {
         List<String> words = splitWords(getScriptCommandLine(jobConfig.getProps()));
-        words.add(GsonFactory.getGson().toJson(shardingContext));
+        words.add(getContextArgument(words.get(0), shardingContext));
         CommandLine commandLine = createCommandLine(words);
         try {
             new OutputKeptOpenExecutor().execute(commandLine);
         } catch (final IOException ex) {
             throw new JobSystemException("Execute script failure.", ex);
         }
+    }
+    
+    private String getContextArgument(final String executable, final ShardingContext shardingContext) {
+        String json = GsonFactory.getGson().toJson(shardingContext);
+        // Batch files use cmd.exe quoting rules. In strict mode the JDK already escapes quotes for executables.
+        if (!OS.isFamilyWindows() || isBatchCommand(executable) || "false".equalsIgnoreCase(System.getProperty("jdk.lang.Process.allowAmbiguousCommands"))) {
+            return json;
+        }
+        // The default Windows launcher quotes arguments with blanks but leaves embedded quotes unchanged.
+        // The C runtime decodes 2n + 1 backslashes before a quote as n backslashes and a literal quote.
+        StringBuilder result = new StringBuilder(json.length());
+        int backslashes = 0;
+        for (int i = 0; i < json.length(); i++) {
+            char each = json.charAt(i);
+            if ('"' == each) {
+                result.append(json, i - backslashes, i).append('\\');
+            }
+            result.append(each);
+            backslashes = '\\' == each ? backslashes + 1 : 0;
+        }
+        return result.toString();
+    }
+    
+    private boolean isBatchCommand(final String executable) {
+        String name = new File(executable).getName().toLowerCase(Locale.ROOT);
+        return "cmd".equals(name) || "cmd.exe".equals(name) || name.endsWith(".bat") || name.endsWith(".cmd");
     }
     
     /*

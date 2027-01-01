@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.script;
 import org.apache.commons.exec.OS;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
+import org.apache.shardingsphere.elasticjob.kernel.infra.json.GsonFactory;
 import org.apache.shardingsphere.elasticjob.script.executor.ScriptJobExecutor;
 import org.apache.shardingsphere.elasticjob.script.props.ScriptJobProperties;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
@@ -30,18 +31,46 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.stream.Stream;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ScriptJobExecutorQuotingTest {
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"Beijing", "North China", "say \"hello\" in C:\\work\\", "backslash before a quote: \\\""})
+    void assertLastArgumentIsShardingContextJson(final String parameter, @TempDir final Path tempDir) throws IOException, URISyntaxException {
+        Path java = Paths.get(System.getProperty("java.home"), "bin", "java");
+        Path classpath = Paths.get(ArgumentReceiver.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Path output = tempDir.resolve("received arguments.txt");
+        String commandLine = String.format("\"%s\" -cp \"%s\" %s \"%s\" \"first argument\"", java, classpath, ArgumentReceiver.class.getName(), output);
+        ShardingContext context = new ShardingContext("scriptJob", "task", 1, "", 0, parameter, 1L);
+        process(commandLine, context);
+        assertThat(Files.readAllLines(output), is(Arrays.asList("first argument", GsonFactory.getGson().toJson(context))));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"demo.BAT", "demo.cmd"})
+    void assertBatchFileReceivesUnescapedJson(final String fileName, @TempDir final Path tempDir) throws IOException {
+        assumeTrue(OS.isFamilyWindows());
+        assumeFalse("false".equalsIgnoreCase(System.getProperty("jdk.lang.Process.allowAmbiguousCommands")));
+        Path script = tempDir.resolve(fileName);
+        Files.write(script, Collections.singletonList("@>\"%~dp0output.txt\" echo %*"));
+        ShardingContext context = new ShardingContext("scriptJob", "task", 1, "", 0, "Beijing", 1L);
+        process("\"" + script + "\"", context);
+        assertThat(Files.readAllLines(tempDir.resolve("output.txt")), is(Collections.singletonList(GsonFactory.getGson().toJson(context))));
+    }
     
     @ParameterizedTest
     @MethodSource("commandLineArguments")
@@ -79,7 +108,20 @@ class ScriptJobExecutorQuotingTest {
     }
     
     private void process(final String commandLine) {
+        process(commandLine, new ShardingContext("scriptJob", "task", 1, "", 0, "", 1L));
+    }
+    
+    private void process(final String commandLine, final ShardingContext context) {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("scriptJob", 1).setProperty(ScriptJobProperties.SCRIPT_KEY, commandLine).build();
-        new ScriptJobExecutor().process(null, jobConfig, null, new ShardingContext("scriptJob", "task", 1, "", 0, "", 1L));
+        new ScriptJobExecutor().process(null, jobConfig, null, context);
+    }
+    
+    static final class ArgumentReceiver {
+        
+        // CHECKSTYLE:OFF
+        public static void main(final String[] args) throws IOException {
+            // CHECKSTYLE:ON
+            Files.write(Paths.get(args[0]), Arrays.asList(args).subList(1, args.length));
+        }
     }
 }
