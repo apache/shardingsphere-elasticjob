@@ -399,7 +399,7 @@ class RDBJobEventRepositoryTest {
         JobExecutionEvent failureEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0)
                 .executionFailure(message);
         assertTrue(storage.addJobExecutionEvent(failureEvent));
-        verify(preparedStatement).setString(3, expected);
+        verify(preparedStatement, times(2)).setString(3, expected);
         verify(preparedStatement).setString(8, expected);
     }
     
