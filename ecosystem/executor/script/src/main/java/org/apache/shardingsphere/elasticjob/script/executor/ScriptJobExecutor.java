@@ -42,6 +42,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 
 /**
@@ -52,7 +53,7 @@ public final class ScriptJobExecutor implements TypedJobItemExecutor {
     @Override
     public void process(final ElasticJob elasticJob, final JobConfiguration jobConfig, final JobRuntimeService jobRuntimeService, final ShardingContext shardingContext) {
         List<String> words = splitWords(getScriptCommandLine(jobConfig.getProps()));
-        words.add(getContextArgument(words.get(0), shardingContext));
+        words.add(getContextArgument(words.get(0), GsonFactory.getGson().toJson(shardingContext), OS.isFamilyWindows()));
         CommandLine commandLine = createCommandLine(words);
         try {
             new OutputKeptOpenExecutor().execute(commandLine);
@@ -61,10 +62,19 @@ public final class ScriptJobExecutor implements TypedJobItemExecutor {
         }
     }
     
-    private String getContextArgument(final String executable, final ShardingContext shardingContext) {
-        String json = GsonFactory.getGson().toJson(shardingContext);
-        // Batch files use cmd.exe quoting rules. In strict mode the JDK already escapes quotes for executables.
-        if (!OS.isFamilyWindows() || isBatchCommand(executable) || isStrictCommandLine()) {
+    @SuppressWarnings("removal")
+    static String getContextArgument(final String executable, final String json, final boolean windows) {
+        // Batch files use cmd.exe quoting rules.
+        if (!windows || isBatchCommand(executable)) {
+            return json;
+        }
+        return quoteWindowsArgument(json, System.getProperty("jdk.lang.Process.allowAmbiguousCommands"), Objects.nonNull(System.getSecurityManager()));
+    }
+    
+    static String quoteWindowsArgument(final String json, final String allowAmbiguousCommands, final boolean securityManagerPresent) {
+        // In strict mode the JDK escapes quotes itself. This is the default when a security manager is installed.
+        boolean strict = null == allowAmbiguousCommands ? securityManagerPresent : "false".equalsIgnoreCase(allowAmbiguousCommands);
+        if (strict) {
             return json;
         }
         // The default Windows launcher quotes arguments with blanks but leaves embedded quotes unchanged.
@@ -82,14 +92,8 @@ public final class ScriptJobExecutor implements TypedJobItemExecutor {
         return result.toString();
     }
     
-    @SuppressWarnings("removal")
-    private boolean isStrictCommandLine() {
-        // The Windows JDK defaults to strict quoting when a security manager is installed.
-        return "false".equalsIgnoreCase(System.getProperty("jdk.lang.Process.allowAmbiguousCommands", null == System.getSecurityManager() ? "true" : "false"));
-    }
-    
-    private boolean isBatchCommand(final String executable) {
-        String name = new File(executable).getName().toLowerCase(Locale.ROOT);
+    private static boolean isBatchCommand(final String executable) {
+        String name = new File(executable.replace('\\', '/')).getName().toLowerCase(Locale.ROOT);
         return "cmd".equals(name) || "cmd.exe".equals(name) || name.endsWith(".bat") || name.endsWith(".cmd");
     }
     
