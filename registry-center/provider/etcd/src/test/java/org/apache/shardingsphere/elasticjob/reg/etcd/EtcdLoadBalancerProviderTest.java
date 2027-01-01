@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.reg.etcd;
 
 import io.grpc.CallOptions;
 import io.grpc.ConnectivityState;
+import io.grpc.Deadline;
 import io.grpc.LoadBalancer.Helper;
 import io.grpc.LoadBalancer.PickResult;
 import io.grpc.LoadBalancer.PickSubchannelArgs;
@@ -31,6 +32,7 @@ import org.mockito.ArgumentCaptor;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -38,6 +40,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class EtcdLoadBalancerProviderTest {
+    
+    private final Deadline.Ticker ticker = mock(Deadline.Ticker.class);
+    
+    private final AtomicReference<Runnable> markSilent = new AtomicReference<>();
     
     @Test
     void assertPolicyIsRegistered() {
@@ -48,9 +54,7 @@ class EtcdLoadBalancerProviderTest {
     void assertSilentMemberIsSkippedEvenAfterAnotherRequestAdvancesRoundRobin() {
         PickResult first = PickResult.withSubchannel(mock(Subchannel.class));
         PickResult second = PickResult.withSubchannel(mock(Subchannel.class));
-        PickSubchannelArgs lease = mock(PickSubchannelArgs.class);
-        AtomicReference<Runnable> markSilent = new AtomicReference<>();
-        when(lease.getCallOptions()).thenReturn(CallOptions.DEFAULT.withOption(EtcdLoadBalancerProvider.MARK_SILENT, markSilent));
+        PickSubchannelArgs lease = createLeaseArgs();
         PickSubchannelArgs request = mock(PickSubchannelArgs.class);
         when(request.getCallOptions()).thenReturn(CallOptions.DEFAULT);
         SubchannelPicker delegate = mock(SubchannelPicker.class);
@@ -65,11 +69,37 @@ class EtcdLoadBalancerProviderTest {
     }
     
     @Test
+    void assertPendingPickDoesNotMarkAnyMember() {
+        PickSubchannelArgs lease = createLeaseArgs();
+        PickResult pending = PickResult.withNoResult();
+        SubchannelPicker delegate = mock(SubchannelPicker.class);
+        when(delegate.pickSubchannel(lease)).thenReturn(pending);
+        assertSame(pending, createPicker(delegate).pickSubchannel(lease));
+        assertNull(markSilent.get());
+        verify(delegate).pickSubchannel(lease);
+    }
+    
+    @Test
+    void assertSilentMemberIsEligibleAgainWhenRetryDeadlineExpires() {
+        PickResult first = PickResult.withSubchannel(mock(Subchannel.class));
+        PickResult second = PickResult.withSubchannel(mock(Subchannel.class));
+        PickSubchannelArgs lease = createLeaseArgs();
+        SubchannelPicker delegate = mock(SubchannelPicker.class);
+        when(delegate.pickSubchannel(lease)).thenReturn(first, first, second, first, second);
+        SubchannelPicker picker = createPicker(delegate);
+        assertSame(first, picker.pickSubchannel(lease));
+        markSilent.get().run();
+        long retryNanos = EtcdLoadBalancerProvider.KEEP_ALIVE_TIME.plus(EtcdLoadBalancerProvider.KEEP_ALIVE_TIMEOUT).toNanos();
+        when(ticker.nanoTime()).thenReturn(retryNanos - 1L);
+        assertSame(second, picker.pickSubchannel(lease));
+        when(ticker.nanoTime()).thenReturn(retryNanos);
+        assertSame(first, picker.pickSubchannel(lease));
+    }
+    
+    @Test
     void assertOnlyReadyMemberCanStillBeTried() {
         PickResult only = PickResult.withSubchannel(mock(Subchannel.class));
-        PickSubchannelArgs lease = mock(PickSubchannelArgs.class);
-        AtomicReference<Runnable> markSilent = new AtomicReference<>();
-        when(lease.getCallOptions()).thenReturn(CallOptions.DEFAULT.withOption(EtcdLoadBalancerProvider.MARK_SILENT, markSilent));
+        PickSubchannelArgs lease = createLeaseArgs();
         SubchannelPicker delegate = mock(SubchannelPicker.class);
         when(delegate.pickSubchannel(lease)).thenReturn(only);
         SubchannelPicker picker = createPicker(delegate);
@@ -78,9 +108,15 @@ class EtcdLoadBalancerProviderTest {
         assertSame(only, picker.pickSubchannel(lease));
     }
     
+    private PickSubchannelArgs createLeaseArgs() {
+        PickSubchannelArgs result = mock(PickSubchannelArgs.class);
+        when(result.getCallOptions()).thenReturn(CallOptions.DEFAULT.withOption(EtcdLoadBalancerProvider.MARK_SILENT, markSilent));
+        return result;
+    }
+    
     private SubchannelPicker createPicker(final SubchannelPicker delegate) {
         Helper helper = mock(Helper.class);
-        new EtcdLoadBalancerProvider.EtcdHelper(helper).updateBalancingState(ConnectivityState.READY, delegate);
+        new EtcdLoadBalancerProvider.EtcdHelper(helper, ticker).updateBalancingState(ConnectivityState.READY, delegate);
         ArgumentCaptor<SubchannelPicker> result = ArgumentCaptor.forClass(SubchannelPicker.class);
         verify(helper).updateBalancingState(eq(ConnectivityState.READY), result.capture());
         return result.getValue();

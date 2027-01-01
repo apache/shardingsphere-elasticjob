@@ -66,13 +66,15 @@ public final class EtcdLoadBalancerProvider extends LoadBalancerProvider {
     
     @Override
     public LoadBalancer newLoadBalancer(final Helper helper) {
-        return LoadBalancerRegistry.getDefaultRegistry().getProvider("round_robin").newLoadBalancer(new EtcdHelper(helper));
+        return LoadBalancerRegistry.getDefaultRegistry().getProvider("round_robin").newLoadBalancer(new EtcdHelper(helper, Deadline.getSystemTicker()));
     }
     
     @RequiredArgsConstructor
     static final class EtcdHelper extends ForwardingLoadBalancerHelper {
         
         private final Helper helper;
+        
+        private final Deadline.Ticker ticker;
         
         private Subchannel silent;
         
@@ -111,7 +113,7 @@ public final class EtcdLoadBalancerProvider extends LoadBalancerProvider {
         
         // Allow a slow member back after one HTTP/2 keep alive interval and its timeout.
         private synchronized void markSilent(final Subchannel member) {
-            retry = Deadline.after(KEEP_ALIVE_TIME.plus(KEEP_ALIVE_TIMEOUT).toMillis(), TimeUnit.MILLISECONDS);
+            retry = Deadline.after(KEEP_ALIVE_TIME.plus(KEEP_ALIVE_TIMEOUT).toMillis(), TimeUnit.MILLISECONDS, ticker);
             silent = member;
         }
     }
