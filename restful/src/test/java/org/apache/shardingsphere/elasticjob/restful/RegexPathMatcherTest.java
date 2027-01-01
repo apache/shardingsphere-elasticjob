@@ -72,4 +72,24 @@ class RegexPathMatcherTest {
         assertFalse(pathMatcher.isValidPathPattern("app/jobName"));
         assertFalse(pathMatcher.isValidPathPattern(""));
     }
+    
+    @Test
+    void assertCaptureTemplateWithNameWhichIsNoRegexGroupName() {
+        PathMatcher pathMatcher = new RegexPathMatcher();
+        Map<String, String> variables = pathMatcher.captureVariables("/jobs/{job_name}/{job-id}/{a.b}/{0}", "/jobs/demo/1/2/3");
+        assertThat(variables.toString(), is("{job_name=demo, job-id=1, a.b=2, 0=3}"));
+    }
+    
+    @Test
+    void assertLiteralTextIsNotRegex() {
+        PathMatcher pathMatcher = new RegexPathMatcher();
+        assertTrue(pathMatcher.matches("/v1.0/a+b*(c)/{name}", "/v1.0/a+b*(c)/x"));
+        assertFalse(pathMatcher.matches("/v1.0/ping", "/v1x0/ping"));
+        assertFalse(pathMatcher.matches("/a+b", "/aab"));
+    }
+    
+    @Test
+    void assertDuplicateTemplateNameIsInvalid() {
+        assertFalse(new RegexPathMatcher().isValidPathPattern("/{name}/jobs/{name}"));
+    }
 }
