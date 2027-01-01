@@ -159,6 +159,14 @@ ElasticJob 提供了 Java API，可以通过直接对注册中心进行操作的
 
 * **Returns:** 作业总数
 
+### 获取所有作业名称
+
+方法签名：`Collection<String> getAllJobNames()`
+
+注册中心实现只读取一次根节点下的子节点，排除 `elasticjob-probe`，按升序返回作业名称。
+与 `getJobsTotalCount()` 一样，结果包含缺少配置的作业。对于这些作业，`getJobBriefInfo(name)` 返回 `null`。
+分页展示作业时，可以先选取当前页的作业名称，再仅查询这些作业的简明信息。
+
 ### 获取作业简明信息
 
 方法签名：`JobBriefInfo getJobBriefInfo(String jobName)`
@@ -166,7 +174,7 @@ ElasticJob 提供了 Java API，可以通过直接对注册中心进行操作的
 * **Parameters:**
   * jobName — 作业名称
  
-* **Returns:** 作业简明信息
+* **Returns:** 作业简明信息，缺少配置时返回 `null`。此方法与 `getAllJobsBriefInfo()` 返回的简明信息均包含作业标签 `label`。未配置标签、标签为空字符串或仅包含空白字符时，返回的 `label` 为 `null`。
 
 ### 获取所有作业简明信息
 

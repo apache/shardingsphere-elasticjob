@@ -37,6 +37,8 @@ public final class JobBriefInfo implements Serializable, Comparable<JobBriefInfo
     
     private String description;
     
+    private String label;
+    
     private String cron;
     
     private long fixedRateMillis;

@@ -34,6 +34,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Job statistics API implementation class.
@@ -46,6 +47,11 @@ public final class JobStatisticsAPIImpl implements JobStatisticsAPI {
     @Override
     public int getJobsTotalCount() {
         return (int) regCenter.getChildrenKeys("/").stream().filter(each -> !JobNodePath.PROBE_NAME.equals(each)).count();
+    }
+    
+    @Override
+    public Collection<String> getAllJobNames() {
+        return regCenter.getChildrenKeys("/").stream().filter(each -> !JobNodePath.PROBE_NAME.equals(each)).sorted().collect(Collectors.toList());
     }
     
     @Override
@@ -74,17 +80,18 @@ public final class JobStatisticsAPIImpl implements JobStatisticsAPI {
         // The stored fields are read without building the job configuration, which rejects names that earlier versions have accepted.
         JobConfigurationPOJO jobConfig = YamlEngine.unmarshal(jobConfigYaml, JobConfigurationPOJO.class);
         result.setDescription(Strings.nullToEmpty(jobConfig.getDescription()));
+        String label = jobConfig.getLabel();
+        result.setLabel(JobInstance.isBlankLabel(label) ? null : label);
         result.setCron(jobConfig.getCron());
         result.setFixedRateMillis(null == jobConfig.getFixedRateMillis() ? 0L : jobConfig.getFixedRateMillis());
-        result.setInstanceCount(getJobInstanceCount(jobName));
+        List<String> instances = regCenter.getChildrenKeys(jobNodePath.getInstancesNodePath());
+        result.setInstanceCount(instances.size());
         result.setShardingTotalCount(jobConfig.getShardingTotalCount());
-        result.setStatus(getJobStatus(jobName));
+        result.setStatus(getJobStatus(jobNodePath, instances));
         return result;
     }
     
-    private JobBriefInfo.JobStatus getJobStatus(final String jobName) {
-        JobNodePath jobNodePath = new JobNodePath(jobName);
-        List<String> instances = regCenter.getChildrenKeys(jobNodePath.getInstancesNodePath());
+    private JobBriefInfo.JobStatus getJobStatus(final JobNodePath jobNodePath, final List<String> instances) {
         if (instances.isEmpty()) {
             return JobBriefInfo.JobStatus.CRASHED;
         }
@@ -98,29 +105,28 @@ public final class JobStatisticsAPIImpl implements JobStatisticsAPI {
     }
     
     private boolean isAllDisabled(final JobNodePath jobNodePath) {
-        List<String> serversPath = regCenter.getChildrenKeys(jobNodePath.getServerNodePath());
-        int disabledServerCount = 0;
-        for (String each : serversPath) {
-            if (JobBriefInfo.JobStatus.DISABLED.name().equals(regCenter.getDirectly(jobNodePath.getServerNodePath(each)))) {
-                disabledServerCount++;
+        for (String each : regCenter.getChildrenKeys(jobNodePath.getServerNodePath())) {
+            if (!JobBriefInfo.JobStatus.DISABLED.name().equals(regCenter.getDirectly(jobNodePath.getServerNodePath(each)))) {
+                return false;
             }
         }
-        return disabledServerCount == serversPath.size();
+        return true;
     }
     
     private boolean isHasShardingFlag(final JobNodePath jobNodePath, final List<String> instances) {
-        Set<String> shardingInstances = new HashSet<>();
+        Set<String> liveInstances = new HashSet<>(instances);
+        boolean hasAssignment = false;
         for (String each : regCenter.getChildrenKeys(jobNodePath.getShardingNodePath())) {
             String instanceId = regCenter.getDirectly(jobNodePath.getShardingNodePath(each, "instance"));
-            if (null != instanceId && !instanceId.isEmpty()) {
-                shardingInstances.add(instanceId);
+            if (Strings.isNullOrEmpty(instanceId)) {
+                continue;
             }
+            if (!liveInstances.contains(instanceId)) {
+                return true;
+            }
+            hasAssignment = true;
         }
-        return !new HashSet<>(instances).containsAll(shardingInstances) || shardingInstances.isEmpty();
-    }
-    
-    private int getJobInstanceCount(final String jobName) {
-        return regCenter.getChildrenKeys(new JobNodePath(jobName).getInstancesNodePath()).size();
+        return !hasAssignment;
     }
     
     @Override
