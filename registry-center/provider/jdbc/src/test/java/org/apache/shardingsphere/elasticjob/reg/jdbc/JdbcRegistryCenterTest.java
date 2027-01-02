@@ -18,12 +18,17 @@
 package org.apache.shardingsphere.elasticjob.reg.jdbc;
 
 import org.apache.shardingsphere.elasticjob.reg.base.transaction.TransactionOperation;
+import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.UUID;
@@ -111,6 +116,73 @@ class JdbcRegistryCenterTest {
         assertThat(registry.get("/Job"), is("upper"));
         assertThat(registry.get("/job"), is("lower"));
         assertThat(registry.get("/job "), is("space"));
+    }
+    
+    @Test
+    void assertRepeatedInitializationPreservesNodesAndRootAliases() {
+        registry.persist("/job/", "");
+        registry.persist("/job/child", "value");
+        registry.persist("/job//extra", "");
+        registry.init();
+        assertTrue(registry.isExisted(""));
+        assertTrue(registry.isExisted("/job/child"));
+        assertThat(registry.getChildrenKeys("/job/"), is(Collections.singletonList("child")));
+        registry.remove("/job/");
+        assertFalse(registry.isExisted("/job/child"));
+        registry.persist("/other", "value");
+        registry.remove("");
+        assertFalse(registry.isExisted("/other"));
+    }
+    
+    @Test
+    void assertPoolInitializationFailureIsTranslated() {
+        JdbcConfiguration configuration = new JdbcConfiguration(url, "Prod");
+        configuration.setPassword("wrong");
+        try (JdbcRegistryCenter peer = new JdbcRegistryCenter(configuration)) {
+            assertThrows(RegException.class, peer::init);
+            configuration.setPassword("");
+            peer.init();
+            assertTrue(peer.isExisted("/"));
+        }
+    }
+    
+    @Test
+    void assertClosedRegistryCannotReadOrChangeNodes() {
+        registry.persist("/key", "value");
+        registry.close();
+        assertNull(registry.get("/key"));
+        assertNull(registry.getDirectly("/key"));
+        assertFalse(registry.isExisted("/key"));
+        assertFalse(registry.isExisted("/"));
+        assertFalse(registry.compareAndSet("/key", "value", "new"));
+        assertFalse(registry.compareAndSet("/key", null, "new"));
+        assertFalse(registry.removeIfEquals("/key", "value"));
+    }
+    
+    @Test
+    void assertTransactionDeletesOnlyTheRequestedSubtreeAndCanRollBack() {
+        registry.persist("/job", "");
+        registry.persist("/job/a/b", "child");
+        registry.persist("/job2", "sibling");
+        TransactionOperation delete = TransactionOperation.opDelete("/job");
+        assertThrows(JdbcConflictException.class, () -> registry.executeInTransaction(Arrays.asList(delete, TransactionOperation.opCheckExists("/job/a/b"))));
+        assertThat(registry.get("/job"), is(""));
+        assertThat(registry.get("/job/a/b"), is("child"));
+        registry.executeInTransaction(Collections.singletonList(delete));
+        assertFalse(registry.isExisted("/job"));
+        assertFalse(registry.isExisted("/job/a/b"));
+        assertThat(registry.get("/job2"), is("sibling"));
+    }
+    
+    @Test
+    void assertConstraintFailureIsNotTreatedAsAConditionalWriteConflict() throws SQLException {
+        try (
+                Connection connection = DriverManager.getConnection(url);
+                Statement statement = connection.createStatement()) {
+            statement.execute("ALTER TABLE elasticjob_reg_node ADD CONSTRAINT reject_key CHECK (path <> '/invalid')");
+            assertThrows(RegException.class, () -> registry.compareAndSet("/invalid", null, "value"));
+            assertFalse(registry.isExisted("/invalid"));
+        }
     }
     
     @Test

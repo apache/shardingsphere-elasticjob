@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.reg.jdbc;
 
 import com.google.common.base.Preconditions;
 import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.pool.HikariPool.PoolInitializationException;
 import lombok.RequiredArgsConstructor;
 import org.apache.shardingsphere.elasticjob.reg.base.RegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.base.transaction.TransactionOperation;
@@ -39,7 +40,7 @@ final class JdbcRegistryCenter implements RegistryCenter, AutoCloseable {
     
     private final JdbcConfiguration configuration;
     
-    private HikariDataSource dataSource;
+    private volatile HikariDataSource dataSource;
     
     private JdbcTransactions transactions;
     
@@ -50,11 +51,18 @@ final class JdbcRegistryCenter implements RegistryCenter, AutoCloseable {
         if (null != dataSource) {
             return;
         }
-        HikariDataSource pool = new HikariDataSource(configuration.toPoolConfig());
+        HikariDataSource pool;
+        try {
+            pool = new HikariDataSource(configuration.toPoolConfig());
+        } catch (final PoolInitializationException ex) {
+            throw new RegException(ex);
+        }
         try {
             try (Connection connection = pool.getConnection()) {
                 JdbcSchema.initialize(connection, configuration.isAutoCreateTables());
             }
+            transactions = new JdbcTransactions(pool);
+            nodes = new JdbcNodeStore(configuration.getNamespace());
             dataSource = pool;
         } catch (final SQLException | IOException ex) {
             throw new RegException(ex);
@@ -63,8 +71,6 @@ final class JdbcRegistryCenter implements RegistryCenter, AutoCloseable {
                 pool.close();
             }
         }
-        transactions = new JdbcTransactions(pool);
-        nodes = new JdbcNodeStore(configuration.getNamespace());
     }
     
     @Override
@@ -82,13 +88,13 @@ final class JdbcRegistryCenter implements RegistryCenter, AutoCloseable {
     
     String getDirectly(final String key) {
         checkKey(key);
-        return transactions.read(connection -> nodes.get(connection, key));
+        return null == dataSource ? null : transactions.read(connection -> nodes.get(connection, key));
     }
     
     @Override
     public boolean isExisted(final String key) {
         checkKey(key);
-        return isRoot(key) || transactions.read(connection -> nodes.exists(connection, key));
+        return null != dataSource && (isRoot(key) || transactions.read(connection -> nodes.exists(connection, key)));
     }
     
     List<String> getChildrenKeys(final String key) {
@@ -135,6 +141,9 @@ final class JdbcRegistryCenter implements RegistryCenter, AutoCloseable {
     }
     
     private boolean changeIfEquals(final String key, final String expectedValue, final String value) {
+        if (null == dataSource) {
+            return false;
+        }
         try {
             return transactions.write(connection -> null == expectedValue ? nodes.insertIfAbsent(connection, key, value) : nodes.replace(connection, key, expectedValue, value));
         } catch (final RegException ex) {
@@ -170,7 +179,11 @@ final class JdbcRegistryCenter implements RegistryCenter, AutoCloseable {
             case UPDATE:
                 return 1 == nodes.update(connection, key, operation.getValue());
             case DELETE:
-                return 1 == nodes.delete(connection, key);
+                if (!nodes.lock(connection, key)) {
+                    return false;
+                }
+                nodes.remove(connection, key);
+                return true;
             default:
                 throw new UnsupportedOperationException(operation.getType().name());
         }

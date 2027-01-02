@@ -64,6 +64,9 @@ class JdbcConfigurationTest {
     
     @Test
     void assertRejectInvalidSettings() {
+        assertThrows(IllegalArgumentException.class, () -> new JdbcConfiguration(null, "test").toPoolConfig());
+        assertThrows(IllegalArgumentException.class, () -> new JdbcConfiguration(URL, null).toPoolConfig());
+        assertThrows(IllegalArgumentException.class, () -> new JdbcConfiguration("jdbc:h2:mem:;MODE=MySQL", "test").toPoolConfig());
         assertThrows(IllegalArgumentException.class, () -> new JdbcConfiguration(URL, "").toPoolConfig());
         assertThrows(IllegalArgumentException.class, () -> new JdbcConfiguration(URL, String.join("", Collections.nCopies(65, "x"))).toPoolConfig());
         assertThrows(IllegalArgumentException.class, () -> new JdbcConfiguration("jdbc:h2:mem:", "test").toPoolConfig());

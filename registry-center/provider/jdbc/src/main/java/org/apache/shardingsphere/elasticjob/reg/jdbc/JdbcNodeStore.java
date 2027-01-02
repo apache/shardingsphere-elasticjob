@@ -144,13 +144,6 @@ final class JdbcNodeStore {
         }
     }
     
-    int delete(final Connection connection, final String key) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement(DELETE + KEY)) {
-            bindKey(statement, key);
-            return statement.executeUpdate();
-        }
-    }
-    
     int remove(final Connection connection, final String key) throws SQLException {
         if (key.isEmpty() || "/".equals(key)) {
             try (PreparedStatement statement = connection.prepareStatement(DELETE + " WHERE namespace = ?")) {

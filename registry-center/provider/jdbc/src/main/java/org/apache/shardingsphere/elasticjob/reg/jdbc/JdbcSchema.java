@@ -39,6 +39,7 @@ final class JdbcSchema {
     static void initialize(final Connection connection, final boolean autoCreateTables) throws SQLException, IOException {
         try (Statement statement = connection.createStatement()) {
             checkKeyOrdering(statement);
+            checkEmptyValues(statement);
             if (autoCreateTables) {
                 createTables(statement);
             }
@@ -55,6 +56,16 @@ final class JdbcSchema {
         try (ResultSet resultSet = statement.executeQuery(sql)) {
             if (resultSet.next()) {
                 throw new SQLException("JDBC registry keys require binary ordering. Check H2 setting " + resultSet.getString(1));
+            }
+        }
+    }
+    
+    private static void checkEmptyValues(final Statement statement) throws SQLException {
+        // H2 in Oracle mode converts the empty values used by the kernel to NULL.
+        try (ResultSet resultSet = statement.executeQuery("SELECT '' IS NULL")) {
+            resultSet.next();
+            if (resultSet.getBoolean(1)) {
+                throw new SQLException("JDBC registry values require empty strings. H2 Oracle mode is unsupported.");
             }
         }
     }

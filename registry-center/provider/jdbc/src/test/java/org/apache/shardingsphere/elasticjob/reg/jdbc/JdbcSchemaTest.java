@@ -54,6 +54,14 @@ class JdbcSchemaTest {
     }
     
     @Test
+    void assertRejectOracleModeBeforeStoringEmptyValues() {
+        try (JdbcRegistryCenter registry = new JdbcRegistryCenter(new JdbcConfiguration(url + ";MODE=Oracle", "job"))) {
+            RegException failure = assertThrows(RegException.class, registry::init);
+            assertTrue(failure.getCause().getMessage().contains("Oracle"));
+        }
+    }
+    
+    @Test
     void assertConcurrentInitializationPublishesOneVersion() throws Exception {
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try (
@@ -100,6 +108,21 @@ class JdbcSchemaTest {
             }
             registry.init();
             assertThat(registry.get("/key"), is("saved"));
+        }
+    }
+    
+    @Test
+    void assertManualSchemaRequiresExactlyOneVersion() throws SQLException {
+        JdbcConfiguration configuration = new JdbcConfiguration(url, "job");
+        configuration.setAutoCreateTables(false);
+        try (
+                Connection connection = DriverManager.getConnection(url);
+                Statement statement = connection.createStatement();
+                JdbcRegistryCenter registry = new JdbcRegistryCenter(configuration)) {
+            statement.execute("CREATE TABLE elasticjob_reg_schema (id INT PRIMARY KEY, version INT NOT NULL)");
+            assertThrows(RegException.class, registry::init);
+            statement.execute("INSERT INTO elasticjob_reg_schema VALUES (1, 1), (2, 1)");
+            assertThrows(RegException.class, registry::init);
         }
     }
     

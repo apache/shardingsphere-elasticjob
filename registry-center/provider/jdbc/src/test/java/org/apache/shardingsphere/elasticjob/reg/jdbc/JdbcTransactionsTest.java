@@ -28,12 +28,16 @@ import org.mockito.InOrder;
 import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.SQLNonTransientConnectionException;
+import java.sql.SQLRecoverableException;
+import java.sql.SQLTransientConnectionException;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -66,6 +70,48 @@ class JdbcTransactionsTest {
         order.verify(second).setAutoCommit(false);
         order.verify(second).commit();
         order.verify(second).close();
+    }
+    
+    @Test
+    void assertReadDistinguishesConnectionFailuresFromOtherErrors() throws SQLException {
+        SQLException other = new SQLException("Invalid query");
+        when(pool.getConnection()).thenThrow(new SQLTransientConnectionException(), new SQLNonTransientConnectionException(), new SQLRecoverableException(), other);
+        for (int i = 0; i < 3; i++) {
+            RegException failure = assertThrows(RegException.class, () -> transactions.read(connection -> true));
+            assertDoesNotThrow(() -> RegExceptionHandler.handleException(failure));
+        }
+        assertSame(other, assertThrows(RegException.class, () -> transactions.read(connection -> true)).getCause());
+    }
+    
+    @Test
+    void assertNonRetryableFailureRollsBackOnce() throws SQLException {
+        Connection connection = mock(Connection.class);
+        when(pool.getConnection()).thenReturn(connection);
+        SQLException failure = new SQLException("Invalid column", "42S22");
+        RegException actual = assertThrows(RegException.class, () -> transactions.write(ignored -> {
+            throw failure;
+        }));
+        assertSame(failure, actual.getCause());
+        verify(connection).rollback();
+        verify(pool).getConnection();
+    }
+    
+    @Test
+    void assertRetryStopsOnInterrupt() throws SQLException {
+        Connection connection = mock(Connection.class);
+        when(pool.getConnection()).thenReturn(connection);
+        try {
+            RegException failure = assertThrows(RegException.class, () -> transactions.write(ignored -> {
+                Thread.currentThread().interrupt();
+                throw new SQLException("Deadlock", "40001");
+            }));
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertTrue(failure.getCause() instanceof InterruptedException);
+        } finally {
+            Thread.interrupted();
+        }
+        verify(connection).rollback();
+        verify(pool).getConnection();
     }
     
     @Test
