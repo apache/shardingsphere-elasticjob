@@ -67,10 +67,12 @@ public final class SensitiveInfoUtils {
     private static final String MASK = "'******'";
     
     /**
-     * Mask the user names, passwords, secrets, tokens and URLs in the extra configurations of a job configuration, such as those of the data source of RDB tracing.
+     * Mask the user names, passwords, secrets, tokens, API keys, URLs and connection properties in the extra configurations of a job configuration, such as those of the data source of RDB tracing.
      *
-     * <p>A value is masked if its key, ignoring case, contains {@code password}, {@code secret} or {@code useroverrides}, or ends with {@code user}, {@code username}, {@code token} or {@code url}.
-     * The user overrides of c3p0 are keyed by user name, in a serialized form.
+     * <p>A value is masked if its key, ignoring case, contains {@code password}, {@code secret} or {@code useroverrides},
+     * or ends with {@code user}, {@code users}, {@code username}, {@code token}, {@code apikey}, {@code url} or {@code properties}. Every value under such a key is masked.
+     * The user overrides of c3p0 are keyed by user name, in a serialized form, and its {@code allUsers} is a list of user names.
+     * Connection properties in a string, such as those of Druid and Tomcat JDBC, may contain credentials.
      * The rest of the text is left as it is. Text which cannot be parsed and mentions extra configurations is masked as a whole.</p>
      *
      * @param jobConfigYaml job configuration in YAML
@@ -89,7 +91,7 @@ public final class SensitiveInfoUtils {
             if (root instanceof MappingNode) {
                 for (NodeTuple each : ((MappingNode) root).getValue()) {
                     if (JOB_EXTRA_CONFIGURATIONS_KEY.equals(getScalarValue(each.getKeyNode()))) {
-                        findSensitiveValues(each.getValueNode(), new HashSet<>(), sensitiveValues);
+                        findSensitiveValues(each.getValueNode(), false, new HashSet<>(), sensitiveValues);
                     }
                 }
             }
@@ -99,20 +101,20 @@ public final class SensitiveInfoUtils {
         return mask(jobConfigYaml, new ArrayList<>(sensitiveValues));
     }
     
-    private static void findSensitiveValues(final Node node, final Set<Node> visited, final Set<Node> result) {
+    private static void findSensitiveValues(final Node node, final boolean isSensitive, final Set<Node> visited, final Set<Node> result) {
+        if (isSensitive && node instanceof ScalarNode) {
+            result.add(node);
+            return;
+        }
         // An alias is the same node as its anchor, which may even contain the alias.
         if (!visited.add(node)) {
             return;
         }
         if (node instanceof SequenceNode) {
-            ((SequenceNode) node).getValue().forEach(each -> findSensitiveValues(each, visited, result));
+            ((SequenceNode) node).getValue().forEach(each -> findSensitiveValues(each, isSensitive, visited, result));
         } else if (node instanceof MappingNode) {
             for (NodeTuple each : ((MappingNode) node).getValue()) {
-                if (each.getValueNode() instanceof ScalarNode && isSensitiveKey(getScalarValue(each.getKeyNode()))) {
-                    result.add(each.getValueNode());
-                } else {
-                    findSensitiveValues(each.getValueNode(), visited, result);
-                }
+                findSensitiveValues(each.getValueNode(), isSensitive || isSensitiveKey(getScalarValue(each.getKeyNode())), visited, result);
             }
         }
     }
@@ -124,7 +126,8 @@ public final class SensitiveInfoUtils {
     private static boolean isSensitiveKey(final String key) {
         String lowerCaseKey = key.toLowerCase(Locale.ROOT);
         return lowerCaseKey.contains("password") || lowerCaseKey.contains("secret") || lowerCaseKey.contains("useroverrides")
-                || lowerCaseKey.endsWith("user") || lowerCaseKey.endsWith("username") || lowerCaseKey.endsWith("token") || lowerCaseKey.endsWith("url");
+                || lowerCaseKey.endsWith("user") || lowerCaseKey.endsWith("users") || lowerCaseKey.endsWith("username") || lowerCaseKey.endsWith("token")
+                || lowerCaseKey.endsWith("apikey") || lowerCaseKey.endsWith("url") || lowerCaseKey.endsWith("properties");
     }
     
     private static String mask(final String text, final List<Node> values) {

@@ -58,7 +58,7 @@ Answer:
 Distributed problems are very difficult to debug and reproduce. For this reason, `ElasticJob` provides the `dump` command.
 
 If you suspect a problem in some scenarios, you can refer to the [dump](/en/user-manual/operation/dump/) document to submit the job runtime information to the community.
-`ElasticJob` masks `IP` addresses and, in the settings of the RDB tracing data source, values whose keys name a password, secret, token, user or URL, but not other content such as `props` and `jobParameter` of the job, so check the dump file for secrets before you share it.
+`ElasticJob` masks `IP` addresses and, in the settings of the RDB tracing data source, values whose keys name a password, secret, token, API key, user, URL or connection properties, but not other content such as `props` and `jobParameter` of the job, so check the dump file for secrets before you share it.
 
 ## 7. Why can't the Console page display normally?
 

@@ -8,7 +8,7 @@ chapter = true
 
 由于无法在生产环境调试，通过 dump 命令可以把作业内部相关信息导出，方便开发者调试分析；
 另外为了不泄露隐私，已将相关信息中的 IPv4 和 IPv6 地址以 ip1, ip2... 的形式过滤，便于在互联网上传输环境信息，进一步完善 ElasticJob。
-作业配置的 `jobExtraConfigurations`（RDB 事件追踪的数据源保存于此）中，键名（不区分大小写）包含 `password`、`secret`、`userOverrides`，或以 `user`、`username`、`token`、`url` 结尾的值会被替换为 `******`。
+作业配置的 `jobExtraConfigurations`（RDB 事件追踪的数据源保存于此）中，键名（不区分大小写）包含 `password`、`secret`、`userOverrides`，或以 `user`、`users`、`username`、`token`、`apiKey`、`url`、`properties` 结尾的值会被替换为 `******`。
 其他内容按原样导出，包括作业的 `props` 和 `jobParameter`，分享导出结果前请先检查其中是否包含敏感信息。
 
 ## 开启监听端口

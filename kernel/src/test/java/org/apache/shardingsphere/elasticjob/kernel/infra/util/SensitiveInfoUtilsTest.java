@@ -150,6 +150,34 @@ class SensitiveInfoUtilsTest {
     }
     
     @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithApiKey() {
+        assertThat(SensitiveInfoUtils.maskSensitiveJobExtraConfigurations("jobExtraConfigurations:\n- props:\n    apiKey: foo\n    apiKeyEnabled: true\n"),
+                is("jobExtraConfigurations:\n- props:\n    apiKey: '******'\n    apiKeyEnabled: true\n"));
+    }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithUserList() {
+        String jobConfig = "jobExtraConfigurations:\n- props:\n    allUsers:\n    - %s\n    - %s\n    maximumPoolSize: 10\n";
+        assertThat(SensitiveInfoUtils.maskSensitiveJobExtraConfigurations(String.format(jobConfig, "sa", "admin")), is(String.format(jobConfig, "'******'", "'******'")));
+    }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithConnectionProperties() {
+        String actual = SensitiveInfoUtils.maskSensitiveJobExtraConfigurations("jobExtraConfigurations:\n"
+                + "- props:\n"
+                + "    connectionProperties: trustStorePassword=foo;\n"
+                + "    properties: '{trustStorePassword=foo}'\n"
+                + "    dataSourceProperties: {key: foo}\n"
+                + "    propertiesLoaded: true\n");
+        assertThat(actual, is("jobExtraConfigurations:\n"
+                + "- props:\n"
+                + "    connectionProperties: '******'\n"
+                + "    properties: '******'\n"
+                + "    dataSourceProperties: {key: '******'}\n"
+                + "    propertiesLoaded: true\n"));
+    }
+    
+    @Test
     void assertMaskSensitiveJobExtraConfigurationsWithAliasedMapping() {
         String jobConfig = "jobExtraConfigurations:\n"
                 + "- props: &id001\n"
