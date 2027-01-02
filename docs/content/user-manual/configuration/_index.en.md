@@ -172,6 +172,8 @@ When `monitorExecution` is `false`, the job does not write the `running` node of
 Misfire on a single job instance does not depend on the `running` node.
 If a trigger is missed because the previous execution on the same instance is still running, the sharding items are still marked as misfired and, when `misfire` is enabled, executed again after the current execution.
 
+See [Capacity and Tuning](/en/user-manual/operation/capacity) for the registry center calls and events saved by turning off `monitorExecution`.
+
 **failover:**
 
 When a job instance goes away while one of its executions is still running, for example because it crashed, the other job instances take over the sharding items of that execution.

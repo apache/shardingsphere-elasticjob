@@ -43,7 +43,7 @@ ElasticJob is a lightweight, decentralized solution that provides distributed ta
 - Elastic Schedule
   - Support job sharding and high availability in distributed system
   - Scale out for throughput and efficiency improvement
-  - Job processing capacity is flexible and scalable with the allocation of resources
+  - Job processing capacity is flexible and scalable with the allocation of resources (see [Capacity and Tuning](/en/user-manual/operation/capacity))
 
 - Resource Assign
   - Execute job on suitable time and assigned resources
