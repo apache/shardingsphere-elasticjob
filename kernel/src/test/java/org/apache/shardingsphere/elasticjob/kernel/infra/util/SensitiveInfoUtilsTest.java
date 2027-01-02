@@ -104,4 +104,109 @@ class SensitiveInfoUtilsTest {
         List<String> actual = Collections.singletonList("/simpleElasticDemoJob/config | " + content);
         assertThat(SensitiveInfoUtils.filterSensitiveIps(actual), is(actual));
     }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithDifferentValueStyles() {
+        // A character outside the Basic Multilingual Plane takes two chars but one position of SnakeYAML.
+        String description = "description: " + new String(Character.toChars(0x1F600)) + "\n";
+        String actual = SensitiveInfoUtils.maskSensitiveJobExtraConfigurations(description
+                + "jobExtraConfigurations:\n"
+                + "- props:\n"
+                + "    password: 'first line\n"
+                + "      second line'\n"
+                + "    keyStorePassword: |-\n"
+                + "      block\n"
+                + "    user: \"quoted\"\n"
+                + "    URL: jdbc:h2:mem:foo\n"
+                + "    healthCheck: {Password: flow, maximumPoolSize: 1}\n"
+                + "    idleTimeout: 1\n");
+        assertThat(actual, is(description
+                + "jobExtraConfigurations:\n"
+                + "- props:\n"
+                + "    password: '******'\n"
+                + "    keyStorePassword: '******'\n"
+                + "    user: '******'\n"
+                + "    URL: '******'\n"
+                + "    healthCheck: {Password: '******', maximumPoolSize: 1}\n"
+                + "    idleTimeout: 1\n"));
+    }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithTokensSecretsAndUserOverrides() {
+        String actual = SensitiveInfoUtils.maskSensitiveJobExtraConfigurations("jobExtraConfigurations:\n"
+                + "- props:\n"
+                + "    accessToken: foo\n"
+                + "    accessTokenCallbackClass: com.example.Callback\n"
+                + "    keyStoreSecret: foo\n"
+                + "    aADSecurePrincipalSecret: foo\n"
+                + "    userOverridesAsString: HexAsciiSerializedMap[ACED0005]\n");
+        assertThat(actual, is("jobExtraConfigurations:\n"
+                + "- props:\n"
+                + "    accessToken: '******'\n"
+                + "    accessTokenCallbackClass: com.example.Callback\n"
+                + "    keyStoreSecret: '******'\n"
+                + "    aADSecurePrincipalSecret: '******'\n"
+                + "    userOverridesAsString: '******'\n"));
+    }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithApiKey() {
+        assertThat(SensitiveInfoUtils.maskSensitiveJobExtraConfigurations("jobExtraConfigurations:\n- props:\n    apiKey: foo\n    apiKeyEnabled: true\n"),
+                is("jobExtraConfigurations:\n- props:\n    apiKey: '******'\n    apiKeyEnabled: true\n"));
+    }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithUserList() {
+        String jobConfig = "jobExtraConfigurations:\n- props:\n    allUsers:\n    - %s\n    - %s\n    maximumPoolSize: 10\n";
+        assertThat(SensitiveInfoUtils.maskSensitiveJobExtraConfigurations(String.format(jobConfig, "sa", "admin")), is(String.format(jobConfig, "'******'", "'******'")));
+    }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithConnectionProperties() {
+        String actual = SensitiveInfoUtils.maskSensitiveJobExtraConfigurations("jobExtraConfigurations:\n"
+                + "- props:\n"
+                + "    connectionProperties: trustStorePassword=foo;\n"
+                + "    properties: '{trustStorePassword=foo}'\n"
+                + "    dataSourceProperties: {key: foo}\n"
+                + "    propertiesLoaded: true\n");
+        assertThat(actual, is("jobExtraConfigurations:\n"
+                + "- props:\n"
+                + "    connectionProperties: '******'\n"
+                + "    properties: '******'\n"
+                + "    dataSourceProperties: {key: '******'}\n"
+                + "    propertiesLoaded: true\n"));
+    }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithAliasedMapping() {
+        String jobConfig = "jobExtraConfigurations:\n"
+                + "- props: &id001\n"
+                + "    password: %s\n"
+                + "    maximumPoolSize: 10\n"
+                + "- props: *id001\n";
+        assertThat(SensitiveInfoUtils.maskSensitiveJobExtraConfigurations(String.format(jobConfig, "foo")), is(String.format(jobConfig, "'******'")));
+    }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithAliasedValue() {
+        String actual = SensitiveInfoUtils.maskSensitiveJobExtraConfigurations("jobExtraConfigurations:\n- password: &id001 foo\n  user: *id001\n  maximumPoolSize: 10\n");
+        assertThat(actual, is("jobExtraConfigurations:\n- password: '******'\n  user: *id001\n  maximumPoolSize: 10\n"));
+    }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithRecursiveAlias() {
+        String jobConfig = "jobExtraConfigurations:\n- &id001\n  password: %s\n  self: *id001\n";
+        assertThat(SensitiveInfoUtils.maskSensitiveJobExtraConfigurations(String.format(jobConfig, "foo")), is(String.format(jobConfig, "'******'")));
+    }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsKeepsOtherContent() {
+        String jobConfig = "jobExtraConfigurations:\n- type: RDB\nprops:\n  email.password: foo\n";
+        assertThat(SensitiveInfoUtils.maskSensitiveJobExtraConfigurations(jobConfig), is(jobConfig));
+    }
+    
+    @Test
+    void assertMaskSensitiveJobExtraConfigurationsWithInvalidYaml() {
+        assertThat(SensitiveInfoUtils.maskSensitiveJobExtraConfigurations("jobExtraConfigurations:\n- password: 'foo"), is("'******'"));
+    }
 }

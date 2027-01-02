@@ -9,6 +9,8 @@ Using ElasticJob may meet some distributed problem which is not easy to observe.
 Because of developer cannot debug in production environment, ElasticJob provide `dump` command to export job runtime information for debugging.
 
 For security reason, the information dumped had already mask sensitive information: real IPv4 and IPv6 addresses are replaced with `ip1`, `ip2` ...  
+In `jobExtraConfigurations` of the job configuration, which holds the data source of RDB tracing, values whose key, ignoring case, contains `password`, `secret` or `userOverrides`, or ends with `user`, `users`, `username`, `token`, `apiKey`, `url` or `properties`, are replaced with `******`.
+Other content is dumped as it is, including `props` and `jobParameter` of the job, so check the dump for secrets before you share it.
 
 ## Open Listener Port
 

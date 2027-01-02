@@ -127,6 +127,23 @@ class SnapshotServiceTest {
     }
     
     @Test
+    void assertDumpJobDirectlyWithCredentialsOfTracingDataSource() {
+        String config = "jobExtraConfigurations:\n"
+                + "- !!org.apache.shardingsphere.elasticjob.kernel.tracing.yaml.YamlTracingConfiguration\n"
+                + "  tracingStorageConfiguration: !!org.apache.shardingsphere.elasticjob.tracing.rdb.yaml.YamlDataSourceConfiguration\n"
+                + "    props:\n"
+                + "      password: %s\n"
+                + "      jdbcUrl: jdbc:h2:mem:job_event_storage\n"
+                + "      username: sa\n"
+                + "  type: RDB\n";
+        mockChildren("/test_job", "config");
+        mockNode("/test_job/config", String.format(config, "new-secret"), String.format(config, "old-secret"));
+        String maskedConfig = config.replace("jdbc:h2:mem:job_event_storage", "'******'").replace("username: sa", "username: '******'");
+        String expectedValue = String.format(maskedConfig, "'******'");
+        assertThat(new SnapshotService(regCenter, 0).dumpJobDirectly("test_job"), is("/test_job/config | " + expectedValue + " | /test_job/config | " + expectedValue + "\n"));
+    }
+    
+    @Test
     void assertDumpJobThroughSocket() throws IOException {
         mockChildren("/test_job", "config");
         mockNode("/test_job/config", "new-value", "old-value");

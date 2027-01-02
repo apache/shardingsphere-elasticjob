@@ -58,7 +58,7 @@ ElasticJob 提出了 overwrite 概念，可通过 JobConfiguration 或 Spring �
 分布式问题非常难于调试和重现，为此 ElasticJob 提供了 dump 命令。
 
 如果您怀疑某些场景出现问题，可参照[作业信息导出](/cn/user-manual/operation/dump/)将作业运行时信息提交至社区。
-ElasticJob 已将 IP 地址等敏感信息过滤，导出的信息可在公网安全传输。
+ElasticJob 会过滤 IP 地址，以及 RDB 事件追踪数据源配置中键名表示密码、密钥、令牌、API key、用户名、URL 或连接属性的值，但不过滤作业的 `props`、`jobParameter` 等其他内容，分享导出结果前请先检查其中是否包含敏感信息。
 
 ## 7. 控制台界面无法正常显示?
 
