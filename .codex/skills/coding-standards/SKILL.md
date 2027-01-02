@@ -27,6 +27,7 @@ description: >-
 # Coding Standards
 
 Use this Skill in exactly one of the following modes. Both modes derive compliance only from written standards that actually apply to the target files.
+
 ## Implementation Guidance Mode
 
 Use this mode when implementing, fixing, refactoring, or reviewing code, or when modifying or reviewing a Maven POM, unless the user explicitly requests a standalone coding-standards compliance audit.

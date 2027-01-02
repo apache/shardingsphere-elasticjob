@@ -31,7 +31,7 @@ Follow this guide; paths are repository-relative.
 
 ## Instruction Sources and Routing
 
-1. Follow the [community code of conduct](https://shardingsphere.apache.org/community/en/involved/conduct/code/) as narrowed by `.codex/skills/coding-standards/references/rules/repository-conventions.md`.
+1. Follow `.codex/skills/coding-standards/references/rules/repository-conventions.md`. Of the rules of the [community code of conduct](https://shardingsphere.apache.org/community/en/involved/conduct/code/), only those which that file lists apply; the other rules of the page do not.
 2. Before Maven, E2E, Docker-backed tests, large structured analysis, or commands likely to exceed 100 lines, read or reuse `.codex/context/token-efficiency.md` and follow its Command Contract.
 3. Before changing production, tests, scripts, build logic, generated source, or behavior configuration, read `.codex/skills/code-implementation/SKILL.md` through EOF. Read-only and prose-only work does not activate it, and no Skill grants authority or scope.
 4. If Skill discovery omits a required Skill, load its repository file directly.

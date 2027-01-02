@@ -30,9 +30,8 @@ Apply these rules to fields, local variables, and parameters of methods, constru
 
 ## Generated Accessor Field Names
 
-- When Lombok generates a getter or setter from a field identifier, spell the listed words in that field identifier as `arguments`, `parameters`, `environment`, `configuration`, `configurations`, and `properties` instead of `args`, `params`, `env`, `config`, `configs`, and `props`.
-- An abbreviated field name is allowed when neither a Lombok getter nor a Lombok setter is generated for that field; account for class-level annotations and field-level `AccessLevel.NONE` overrides before deciding.
-- If either a Lombok getter or a Lombok setter is generated for a field, the full-word field-name rule applies even when generation of the other accessor is disabled.
+- A field for which Lombok generates a getter or setter follows the same abbreviations, such as `props` with `getProps` in `JobConfiguration`.
+- Keep the name of an existing field with a generated accessor, because callers, YAML keys and Spring property keys can depend on it.
 
 ## Returned Values
 

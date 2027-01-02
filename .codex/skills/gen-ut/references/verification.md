@@ -110,7 +110,7 @@ This repository has no coverage check goal, so read the counters from the XML re
 Verify every resolved target and compiled inner class in the current XML report and retain their raw per-class counters; aggregate-only evidence is insufficient.
 For an explicit numeric CLASS, LINE, or BRANCH target, compare only that metric against the requested threshold using the raw JaCoCo counters for every resolved target and inner class.
 Use covered and missed counts rather than rounded displayed percentages; a target's aggregate must not compensate for an unmet class, inner class, or another target.
-When several numeric metrics are requested, run the configured check separately for each requested metric and threshold against the same valid execution data.
+When several numeric metrics are requested, compare each requested threshold separately against the same valid execution data.
 Without an explicit numeric target, decide completion from the requested-behavior and affected-SUT-owned-branch map while still reporting the available counters.
 A missing target or mandatory CLASS or LINE counter blocks completion even without a numeric target; a zero Maven exit code alone is not coverage proof.
 A valid branchless class satisfies BRANCH coverage with zero missed branches, including a zero/zero counter.

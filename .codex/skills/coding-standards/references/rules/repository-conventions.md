@@ -19,7 +19,8 @@
 
 These are the rules of the [community code of conduct](https://shardingsphere.apache.org/community/en/involved/conduct/code/) which match this repository.
 Apply them to Java code added or changed by the current task, and do not rewrite existing code which differs.
-`src/resources/checkstyle.xml` and `src/resources/spotless/java.xml` take precedence over this file, and its rules for the ShardingSphere repository, such as SQL parsing, grammar files and `@HighFrequencyInvocation`, do not apply here.
+`src/resources/checkstyle.xml` and `src/resources/spotless/java.xml` take precedence over this file.
+Rules of the code of conduct which this file does not list, such as those for SQL parsing, grammar files and `@HighFrequencyInvocation`, do not apply here.
 
 ## Java Code
 

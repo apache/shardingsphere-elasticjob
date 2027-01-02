@@ -38,7 +38,7 @@ The tests directory is `tests` for `gen-ut` and `review-pr`, and `scripts/tests`
 - Coverage: every `test` run writes the JaCoCo report of each module to `<module>/target/site/jacoco/`
 - Spring Boot lines: `./mvnw -Pspring-boot-<2|3|4> -pl spring/boot-starter,spring/namespace -am clean test -Dtest='org.apache.shardingsphere.elasticjob.spring.**.*Test' -Dsurefire.failIfNoSpecifiedTests=false`
 - Native Image, which needs GraalVM CE 25: `./mvnw -PnativeTestInElasticJob -T1C clean test`
-- Full build: `./mvnw clean install -B -T1C -Pcheck`, which also applies Spotless to the sources
+- Full build, only when CI equivalence is required: `./mvnw clean install -B -T1C -Pcheck`, which also applies Spotless to the sources
 
 A change under `spring` runs the Spring Boot lines.
 A change which adds reflection, a resource lookup, an SPI file or serialized types checks the metadata under `reachability-metadata` as described in `docs/content/user-manual/configuration/graalvm-native-image.en.md`, where manual entries go into the `elasticjob-reachability-metadata` folder and `generated-reachability-metadata` is only written by the `generateMetadata` profile.
