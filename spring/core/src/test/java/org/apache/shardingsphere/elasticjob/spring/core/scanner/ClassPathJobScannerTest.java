@@ -108,9 +108,9 @@ class ClassPathJobScannerTest {
         DefaultListableBeanFactory registry = new DefaultListableBeanFactory();
         ClassPathJobScanner scanner = new ClassPathJobScanner(registry);
         scanner.scan("org.apache.shardingsphere.elasticjob.spring.core.util");
-        assertThat(registry.containsBeanDefinition("scheduledScannerJob"), is(false));
-        assertThat(registry.containsBeanDefinition("oneOffScannerJob"), is(false));
-        assertThat(registry.containsBeanDefinition("customRegistryScannerJob"), is(false));
+        assertFalse(registry.containsBeanDefinition("scheduledScannerJob"));
+        assertFalse(registry.containsBeanDefinition("oneOffScannerJob"));
+        assertFalse(registry.containsBeanDefinition("customRegistryScannerJob"));
     }
     
     @Test

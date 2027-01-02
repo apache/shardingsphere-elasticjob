@@ -24,6 +24,7 @@
 1. Lifecycle: Adds `JobStatisticsAPI#getAllJobNames()` to list job names without reading job status and exposes the job label in `JobBriefInfo` - [#2715](https://github.com/apache/shardingsphere-elasticjob/issues/2715)
 1. Registry Center: Adds the abstract method `CoordinatorRegistryCenter#removeIfEquals`, which removes a key only if its value equals the expected value. A registry center provider which implements `CoordinatorRegistryCenter` has to implement it - [#2643](https://github.com/apache/shardingsphere-elasticjob/issues/2643)
 1. Kernel: `JobFacade#registerJobCompleted` and `JobFacade#registerShardingItemsCompleted` take the ID of the job instance which executed the sharding items, so that their running nodes are removed only if they still belong to it. An implementation of `JobFacade` outside this repository has to be changed - [#2643](https://github.com/apache/shardingsphere-elasticjob/issues/2643)
+1. API: Adds `org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions`, which checks a condition and throws the exception of a lazy supplier, and the source annotation `org.apache.shardingsphere.elasticjob.infra.annotation.HighFrequencyInvocation` - [#3010](https://github.com/apache/shardingsphere-elasticjob/issues/3010)
 
 ### Enhancements
 

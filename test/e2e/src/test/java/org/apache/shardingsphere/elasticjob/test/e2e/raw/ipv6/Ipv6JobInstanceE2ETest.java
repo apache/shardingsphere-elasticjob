@@ -214,7 +214,7 @@ class Ipv6JobInstanceE2ETest extends BaseE2ETest {
     }
     
     private void awaitJobCompleted() {
-        Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertThat(((E2EFixtureTaskIdJobImpl) getElasticJob()).isCompleted(), is(true)));
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertTrue(((E2EFixtureTaskIdJobImpl) getElasticJob()).isCompleted()));
     }
     
     private JobBriefInfo findJobBriefInfoOnServer(final JobStatisticsAPI jobStatisticsAPI, final String jobName) {

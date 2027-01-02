@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.restful.serializer;
 
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 import org.apache.shardingsphere.elasticjob.restful.serializer.factory.SerializerFactory;
 import org.apache.shardingsphere.infra.spi.ShardingSphereServiceLoader;
 
@@ -85,9 +86,7 @@ public final class ResponseBodySerializerFactory {
                 result = RESPONSE_BODY_SERIALIZERS.get(contentType);
             }
         }
-        if (MISSING_SERIALIZER == result) {
-            throw new ResponseBodySerializerNotFoundException(contentType);
-        }
+        ElasticJobPreconditions.checkState(MISSING_SERIALIZER != result, () -> new ResponseBodySerializerNotFoundException(contentType));
         return result;
     }
     

@@ -67,6 +67,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.startsWith;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -148,14 +149,14 @@ class EtcdRegistryCenterSessionTest {
         stubSessionKeepAlive(1L);
         startSession();
         Txn txn = stubTransaction();
-        assertThat(registryCenter.compareAndSet(KEY, null, "value", true), is(true));
+        assertTrue(registryCenter.compareAndSet(KEY, null, "value", true));
         assertThat(getLeaseIdOfPut(txn), is(1L));
     }
     
     @Test
     void assertCompareAndSetWhichIsNotEphemeralDoesNotAttachKeyToSessionLease() {
         Txn txn = stubTransaction();
-        assertThat(registryCenter.compareAndSet(KEY, "old", "value", false), is(true));
+        assertTrue(registryCenter.compareAndSet(KEY, "old", "value", false));
         assertThat(getLeaseIdOfPut(txn), is(0L));
     }
     
@@ -252,7 +253,7 @@ class EtcdRegistryCenterSessionTest {
             verify(leaseClient, never()).revoke(2L);
             executed.set(true);
         });
-        assertThat(executed.get(), is(true));
+        assertTrue(executed.get());
         InOrder inOrder = inOrder(leaseClient, lockClient, lockKeepAliveClient);
         inOrder.verify(leaseClient).keepAlive(eq(2L), any());
         inOrder.verify(lockClient).lock(toByteSequence(LOCK_KEY), 2L);

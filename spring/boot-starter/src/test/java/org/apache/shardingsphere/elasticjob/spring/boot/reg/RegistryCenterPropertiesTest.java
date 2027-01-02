@@ -27,6 +27,8 @@ import org.junit.jupiter.api.Test;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RegistryCenterPropertiesTest {
     
@@ -42,8 +44,8 @@ class RegistryCenterPropertiesTest {
         assertThat(properties.getSessionTimeoutMilliseconds(), is(0));
         assertThat(properties.getConnectionTimeoutMilliseconds(), is(0));
         assertThat(properties.getTimeoutMs(), is(0L));
-        assertThat(properties.isEnsembleTracker(), is(true));
-        assertThat(properties.isSsl(), is(false));
+        assertTrue(properties.isEnsembleTracker());
+        assertFalse(properties.isSsl());
     }
     
     @Test
@@ -58,7 +60,7 @@ class RegistryCenterPropertiesTest {
         assertThat(actual.getSessionTimeoutMilliseconds(), is(0));
         assertThat(actual.getConnectionTimeoutMilliseconds(), is(0));
         assertThat(actual.getDigest(), is(nullValue()));
-        assertThat(actual.isEnsembleTracker(), is(true));
+        assertTrue(actual.isEnsembleTracker());
     }
     
     @Test
@@ -72,7 +74,7 @@ class RegistryCenterPropertiesTest {
         assertThat(actual.getSessionTimeoutMilliseconds(), is(5000));
         assertThat(actual.getConnectionTimeoutMilliseconds(), is(6000));
         assertThat(actual.getDigest(), is("user:digest"));
-        assertThat(actual.isEnsembleTracker(), is(false));
+        assertFalse(actual.isEnsembleTracker());
     }
     
     @Test
@@ -85,7 +87,7 @@ class RegistryCenterPropertiesTest {
         assertThat(actual.getSessionTimeoutMilliseconds(), is(30000L));
         assertThat(actual.getUsername(), is(nullValue()));
         assertThat(actual.getPassword(), is(nullValue()));
-        assertThat(actual.isSsl(), is(false));
+        assertFalse(actual.isSsl());
         assertThat(actual.getAuthority(), is(nullValue()));
     }
     
@@ -98,7 +100,7 @@ class RegistryCenterPropertiesTest {
         assertThat(actual.getSessionTimeoutMilliseconds(), is(5000L));
         assertThat(actual.getUsername(), is("root"));
         assertThat(actual.getPassword(), is("password"));
-        assertThat(actual.isSsl(), is(true));
+        assertTrue(actual.isSsl());
         assertThat(actual.getAuthority(), is("etcd-server:2379"));
     }
     

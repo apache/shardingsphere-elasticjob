@@ -19,8 +19,8 @@ package org.apache.shardingsphere.elasticjob.reg.zookeeper;
 
 import org.junit.jupiter.api.Test;
 
-import static org.hamcrest.CoreMatchers.is;
-import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ZookeeperRegistryCenterCreatorTest {
     
@@ -28,32 +28,32 @@ class ZookeeperRegistryCenterCreatorTest {
     
     @Test
     void assertSupportsZookeeperConnectString() {
-        assertThat(creator.supports("localhost:2181"), is(true));
+        assertTrue(creator.supports("localhost:2181"));
     }
     
     @Test
     void assertSupportsMultipleZookeeperConnectString() {
-        assertThat(creator.supports("host1:2181,host2:2181"), is(true));
+        assertTrue(creator.supports("host1:2181,host2:2181"));
     }
     
     @Test
     void assertSupportsOtherConnectStrings() {
-        assertThat(creator.supports("nacos://127.0.0.1:8848"), is(true));
-        assertThat(creator.supports("memory://localhost"), is(true));
+        assertTrue(creator.supports("nacos://127.0.0.1:8848"));
+        assertTrue(creator.supports("memory://localhost"));
     }
     
     @Test
     void assertNotSupportsEtcdConnectString() {
-        assertThat(creator.supports("http://localhost:2379"), is(false));
+        assertFalse(creator.supports("http://localhost:2379"));
     }
     
     @Test
     void assertIsDefault() {
-        assertThat(creator.isDefault(), is(true));
+        assertTrue(creator.isDefault());
     }
     
     @Test
     void assertCreate() {
-        assertThat(creator.create("localhost:2181", "test", null) instanceof ZookeeperRegistryCenter, is(true));
+        assertTrue(creator.create("localhost:2181", "test", null) instanceof ZookeeperRegistryCenter);
     }
 }

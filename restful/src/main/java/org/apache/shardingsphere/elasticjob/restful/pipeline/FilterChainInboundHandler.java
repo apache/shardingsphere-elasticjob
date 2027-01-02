@@ -33,9 +33,9 @@ import java.util.List;
 /**
  * Filter chain inbound handler.
  */
-@Slf4j
-@Sharable
 @RequiredArgsConstructor
+@Sharable
+@Slf4j
 public final class FilterChainInboundHandler extends ChannelInboundHandlerAdapter {
     
     private final List<Filter> filterInstances;

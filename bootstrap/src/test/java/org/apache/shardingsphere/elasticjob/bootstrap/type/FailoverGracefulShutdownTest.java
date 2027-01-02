@@ -62,7 +62,7 @@ class FailoverGracefulShutdownTest {
             awaitCondition(dir, "both instances to execute the job", () -> hasEvent(dir, "victim", "pass") && hasEvent(dir, "survivor", "pass"));
             Files.createFile(dir.resolve("block"));
             awaitCondition(dir, "the victim to start a sharding item", () -> hasEvent(dir, "victim", "start"));
-            final String item = readEvents(dir).stream().filter(each -> each.startsWith("victim ") && phaseOf(each).equals("start")).findFirst().map(each -> each.split(" ")[1]).get();
+            final String item = readEvents(dir).stream().filter(each -> each.startsWith("victim ") && phaseOf(each).equals("start")).findFirst().map(optional -> optional.split(" ")[1]).get();
             Files.createFile(dir.resolve("shutdown-victim"));
             awaitCondition(dir, "the victim to shut down", () -> hasEvent(dir, "victim", "shutdown"));
             // The victim keeps executing the sharding item after it has shut down, so the survivor must not take it over.

@@ -24,8 +24,6 @@ import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.TimeUnit;
 
-import static org.hamcrest.CoreMatchers.is;
-import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ScheduleEnabledJobE2ETest extends EnabledJobE2ETest {
@@ -42,7 +40,7 @@ class ScheduleEnabledJobE2ETest extends EnabledJobE2ETest {
     
     @Test
     void assertJobInit() {
-        Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertThat(((E2EFixtureJobImpl) getElasticJob()).isCompleted(), is(true)));
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertTrue(((E2EFixtureJobImpl) getElasticJob()).isCompleted()));
         assertTrue(getRegistryCenter().isExisted("/" + getJobName() + "/sharding"));
     }
 }
