@@ -6,7 +6,7 @@ chapter = true
 
 The console is developed and released in the [shardingsphere-elasticjob-ui](https://github.com/apache/shardingsphere-elasticjob-ui) repository. Its latest release is 3.0.2, which this page describes unless stated otherwise.
 
-Unzip `apache-shardingsphere-elasticjob-${version}-lite-ui-bin.tar.gz` and execute `bin/start.sh`, or `bin/start.bat` on Windows. `bin/start.sh` of 3.0.2 needs JDK 8.
+Unzip `apache-shardingsphere-elasticjob-${version}-lite-ui-bin.tar.gz` and execute `bin/start.sh`, or `bin/start.bat` on Windows. Both scripts of 3.0.2 need JDK 8.
 Open the browser and visit `http://localhost:8088/` to access the console.
 8088 is the default port number. You can customize the port number through `server.port` in `conf/application.properties`.
 
@@ -25,7 +25,7 @@ auth.token_expires_after_seconds=3600
 
 The console have integrated [Casdoor](https://casdoor.org/). We can choose it  for SSO.
 
-This is not part of a release yet, 3.0.2 does not include it. To use it, build the console from the source code of [shardingsphere-elasticjob-ui](https://github.com/apache/shardingsphere-elasticjob-ui).
+This is not part of a release yet, 3.0.2 does not include it.
 
 Step1: Deploy Casdoor
 

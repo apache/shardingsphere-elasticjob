@@ -6,7 +6,7 @@ chapter = true
 
 控制台在 [shardingsphere-elasticjob-ui](https://github.com/apache/shardingsphere-elasticjob-ui) 仓库中开发和发布，最新发布版本为 3.0.2。除非另有说明，本页描述的是该版本。
 
-解压缩 `apache-shardingsphere-elasticjob-${version}-lite-ui-bin.tar.gz` 并执行 `bin/start.sh`（Windows 上为 `bin/start.bat`）。3.0.2 的 `bin/start.sh` 需要 JDK 8。
+解压缩 `apache-shardingsphere-elasticjob-${version}-lite-ui-bin.tar.gz` 并执行 `bin/start.sh`（Windows 上为 `bin/start.bat`）。3.0.2 的这两个脚本都需要 JDK 8。
 打开浏览器访问 `http://localhost:8088/` 即可访问控制台。
 8088 为默认端口号，可通过 `conf/application.properties` 中的 `server.port` 自定义端口号。
 
@@ -25,7 +25,7 @@ auth.token_expires_after_seconds=3600
 
 控制台集成了[Casdoor](https://casdoor.org/)单点登录,用户可以选择 Casdoor 进行登录等一些列操作。
 
-该功能尚未包含在任何发布版本中，3.0.2 不包含该功能。如需使用，请从 [shardingsphere-elasticjob-ui](https://github.com/apache/shardingsphere-elasticjob-ui) 的源码构建控制台。
+该功能尚未包含在任何发布版本中，3.0.2 不包含该功能。
 
 步骤一: 部署 casdoor
 Casdoor的源代码托管在 GitHub: https://github.com/casdoor/casdoor 

@@ -90,8 +90,8 @@ It can be avoided by any one of the following ways:
 
 ## Operation and maintenance platform and RESTFul API deployment (optional)
 
-1. Unzip `apache-shardingsphere-elasticjob-${version}-lite-ui-bin.tar.gz` and execute `bin/start.sh`, or `bin/start.bat` on Windows. `bin/start.sh` of 3.0.2 needs JDK 8.
+1. Unzip `apache-shardingsphere-elasticjob-${version}-lite-ui-bin.tar.gz` and execute `bin/start.sh`, or `bin/start.bat` on Windows. Both scripts of 3.0.2 need JDK 8.
 1. Open the browser and visit `http://localhost:8088/` to access the console. 8088 is the default port number. You can customize the port number through `server.port` in `conf/application.properties`.
 1. The method of accessing RESTFul API is the same as the console.
-1. To build `apache-shardingsphere-elasticjob-${version}-lite-ui-bin.tar.gz` yourself, see the [shardingsphere-elasticjob-ui](https://github.com/apache/shardingsphere-elasticjob-ui) repository.
+1. To build `apache-shardingsphere-elasticjob-${version}-lite-ui-bin.tar.gz` yourself, check out the tag `3.0.2` of the [shardingsphere-elasticjob-ui](https://github.com/apache/shardingsphere-elasticjob-ui) repository and run `mvn clean package -Prelease`.
 
