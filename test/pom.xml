@@ -29,6 +29,7 @@
     
     <modules>
         <module>e2e</module>
+        <module>no-zookeeper</module>
         <module>util</module>
     </modules>
     

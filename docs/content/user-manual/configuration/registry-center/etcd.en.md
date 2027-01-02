@@ -16,6 +16,51 @@ etcd is a distributed key-value store system. ElasticJob supports using etcd3 as
 </dependency>
 ```
 
+## Without ZooKeeper
+
+Keep the registry center dependency above. To omit Curator and ZooKeeper, exclude the default provider on every dependency path to `elasticjob-bootstrap`, including through `elasticjob-lifecycle` if used.
+Apply the matching example to each dependency you already use.
+
+```xml
+<dependency>
+    <groupId>org.apache.shardingsphere.elasticjob</groupId>
+    <artifactId>elasticjob-bootstrap</artifactId>
+    <version>${elasticjob.version}</version>
+    <exclusions>
+        <exclusion>
+            <groupId>org.apache.shardingsphere.elasticjob</groupId>
+            <artifactId>elasticjob-registry-center-zookeeper-curator</artifactId>
+        </exclusion>
+    </exclusions>
+</dependency>
+<dependency>
+    <groupId>org.apache.shardingsphere.elasticjob</groupId>
+    <artifactId>elasticjob-spring-boot-starter</artifactId>
+    <version>${elasticjob.version}</version>
+    <exclusions>
+        <exclusion>
+            <groupId>org.apache.shardingsphere.elasticjob</groupId>
+            <artifactId>elasticjob-registry-center-zookeeper-curator</artifactId>
+        </exclusion>
+    </exclusions>
+</dependency>
+```
+
+Gradle (Groovy)
+
+```groovy
+implementation("org.apache.shardingsphere.elasticjob:elasticjob-bootstrap:${elasticjobVersion}") {
+    exclude group: 'org.apache.shardingsphere.elasticjob', module: 'elasticjob-registry-center-zookeeper-curator'
+}
+implementation("org.apache.shardingsphere.elasticjob:elasticjob-spring-boot-starter:${elasticjobVersion}") {
+    exclude group: 'org.apache.shardingsphere.elasticjob', module: 'elasticjob-registry-center-zookeeper-curator'
+}
+```
+
+Spring Boot defaults to `zookeeper`. Set `elasticjob.reg-center.type=etcd` explicitly.
+The lifecycle API selects the registry center by the prefix of the connect string. Use `http://` or `https://` for etcd, `nacos://` for Nacos and `memory://` for memory.
+A bare address selects ZooKeeper and fails with `No registry center creator found for connect string` after the exclusion.
+
 ## Configuration
 
 ### Configuration Properties

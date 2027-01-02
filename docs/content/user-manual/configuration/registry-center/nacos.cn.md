@@ -23,6 +23,51 @@ ElasticJob 的 namespace 映射为 Nacos 配置的 group。
 </dependency>
 ```
 
+## 不使用 ZooKeeper
+
+保留上面的注册中心依赖。若要移除 Curator 和 ZooKeeper，需在每条引入 `elasticjob-bootstrap` 的依赖路径上排除默认实现，包括通过 `elasticjob-lifecycle` 引入的路径。
+请按项目已有的依赖选用下面的示例。
+
+```xml
+<dependency>
+    <groupId>org.apache.shardingsphere.elasticjob</groupId>
+    <artifactId>elasticjob-bootstrap</artifactId>
+    <version>${elasticjob.version}</version>
+    <exclusions>
+        <exclusion>
+            <groupId>org.apache.shardingsphere.elasticjob</groupId>
+            <artifactId>elasticjob-registry-center-zookeeper-curator</artifactId>
+        </exclusion>
+    </exclusions>
+</dependency>
+<dependency>
+    <groupId>org.apache.shardingsphere.elasticjob</groupId>
+    <artifactId>elasticjob-spring-boot-starter</artifactId>
+    <version>${elasticjob.version}</version>
+    <exclusions>
+        <exclusion>
+            <groupId>org.apache.shardingsphere.elasticjob</groupId>
+            <artifactId>elasticjob-registry-center-zookeeper-curator</artifactId>
+        </exclusion>
+    </exclusions>
+</dependency>
+```
+
+Gradle (Groovy)
+
+```groovy
+implementation("org.apache.shardingsphere.elasticjob:elasticjob-bootstrap:${elasticjobVersion}") {
+    exclude group: 'org.apache.shardingsphere.elasticjob', module: 'elasticjob-registry-center-zookeeper-curator'
+}
+implementation("org.apache.shardingsphere.elasticjob:elasticjob-spring-boot-starter:${elasticjobVersion}") {
+    exclude group: 'org.apache.shardingsphere.elasticjob', module: 'elasticjob-registry-center-zookeeper-curator'
+}
+```
+
+Spring Boot 默认使用 `zookeeper`，请显式设置 `elasticjob.reg-center.type=nacos`。
+生命周期 API 根据连接字符串的前缀选择注册中心。etcd 使用 `http://` 或 `https://`，Nacos 使用 `nacos://`，内存注册中心使用 `memory://`。
+不带协议前缀的地址会选择 ZooKeeper，排除该依赖后会报错 `No registry center creator found for connect string`。
+
 ## 配置项
 
 ### 可配置属性

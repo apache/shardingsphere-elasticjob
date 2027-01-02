@@ -27,6 +27,7 @@
 
 ### Enhancements
 
+1. Registry Center: Document how to exclude the ZooKeeper provider and test scheduling with the in-memory registry center without Curator or ZooKeeper - [#2773](https://github.com/apache/shardingsphere-elasticjob/issues/2773)
 1. Tracing: Supports multiple tracing configurations for one job and adds a Micrometer tracing module for Prometheus-compatible execution, duration, failure, status, trigger delay, executor pool, running execution, misfire, failover, sharding and instance metrics - [#2237](https://github.com/apache/shardingsphere-elasticjob/issues/2237)
 1. Build: Pins `codecov/codecov-action` to a commit and lets Dependabot update the GitHub Actions - [#2851](https://github.com/apache/shardingsphere-elasticjob/pull/2851)
 1. Kernel: Supports IPv6 addresses of job servers, `elasticjob.preferred.network.ipv6` prefers them on a dual stack host. An IPv4 link-local address is only used if there is no other address, so a host which registered with one although it has another address gets another job server IP - [#2604](https://github.com/apache/shardingsphere-elasticjob/pull/2604)
