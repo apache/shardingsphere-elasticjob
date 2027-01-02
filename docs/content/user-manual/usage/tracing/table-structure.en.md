@@ -5,19 +5,19 @@ chapter = true
 +++
 
 When the relational database (RDB) tracing is used, ElasticJob automatically creates two tables `JOB_EXECUTION_LOG` and `JOB_STATUS_TRACE_LOG` in the database of the tracing data source, and creates the index `TASK_ID_STATE_INDEX` on the `task_id` and `state` columns of `JOB_STATUS_TRACE_LOG`.
-The tables and the index are only created when the tables do not exist, and existing tables are never altered.
+The tables and the index `TASK_ID_STATE_INDEX` are only created when the tables do not exist, and existing tables are not altered except for a one-time unique index migration on `JOB_STATUS_TRACE_LOG.id` in MySQL (see MySQL `JOB_STATUS_TRACE_LOG` Unique Index Migration below).
 A table of the same name in another schema of the database counts only if the data source reaches it without a schema name, for example through the schema search path.
 
 The column lengths below are the same as the DDL of every database, while the type names vary slightly between databases, for example Oracle uses `NUMBER` for integer columns, `is_success` is `BOOLEAN` in PostgreSQL and GaussDB, and SQLServer uses `DATETIME` for time columns.
 The DDL of each database is defined in `META-INF/sql/{database type}.properties` of `elasticjob-tracing-rdb`.
-In MySQL, both tables use the auto increment column `auto_id` as the primary key.
+In MySQL, both tables use the auto increment column `auto_id` as the primary key, while `id` is a unique key (`id` in `JOB_EXECUTION_LOG`, and `uq_job_status_trace_log_id` in newly created `JOB_STATUS_TRACE_LOG` tables or `JOB_STATUS_TRACE_LOG_ID_UNIQUE` after migration).
 In the tables which this version creates on SQL Server, the columns `job_name`, `task_id`, `original_task_id`, `hostname`, `failure_cause` and `message` are `NVARCHAR` instead of `VARCHAR`.
 
 ## JOB_EXECUTION_LOG Columns
 
 | Column name      | Column type   | Required | Describe                                                                                |
 |------------------|:--------------|:---------|:----------------------------------------------------------------------------------------|
-| id               | VARCHAR(40)   | Yes      | Primary key                                                                             |
+| id               | VARCHAR(40)   | Yes      | Primary key (unique key in MySQL, where `auto_id` is the primary key)                   |
 | job_name         | VARCHAR(100)  | Yes      | Job name                                                                                |
 | task_id          | VARCHAR(255)  | Yes      | Task name, see below for the format.                                                    |
 | hostname         | VARCHAR(255)  | Yes      | Hostname                                                                                |
@@ -39,7 +39,7 @@ There are two steps:
 
 | Column name      | Column type   | Required | Describe                                                                                                       |
 |------------------|:--------------|:---------|:---------------------------------------------------------------------------------------------------------------|
-| id               | VARCHAR(40)   | Yes      | Primary key                                                                                                    |
+| id               | VARCHAR(40)   | Yes      | Primary key (unique key in MySQL, where `auto_id` is the primary key)                                          |
 | job_name         | VARCHAR(100)  | Yes      | Job name                                                                                                       |
 | original_task_id | VARCHAR(255)  | Yes      | Original task name, the same as task_id if there is no original task.                    |
 | task_id          | VARCHAR(255)  | Yes      | Task name, see below for the format.                                                                           |
@@ -99,7 +99,7 @@ Do the same when you widen `task_id` of a table which already has `NVARCHAR` col
 Check that the index has been created successfully, as ElasticJob only creates it together with the table and never adds it to an existing table.
 
 If a custom sharding strategy assigns many non-consecutive sharding items to a job instance, `task_id` and `sharding_item` may still exceed the column lengths above, and writing the tracing data will fail.
-Since existing tables are never altered, the related columns need to be widened manually, for example in MySQL:
+Since ElasticJob does not alter existing column definitions, the related columns need to be widened manually, for example in MySQL:
 
 ```sql
 ALTER TABLE JOB_EXECUTION_LOG MODIFY task_id VARCHAR(1000) NOT NULL;
@@ -115,3 +115,28 @@ ALTER TABLE JOB_STATUS_TRACE_LOG ALTER COLUMN original_task_id TYPE VARCHAR(1000
 
 For other databases, please use the corresponding syntax.
 Altering columns of a large table may lock or rebuild the table, so please do it during off-peak hours.
+
+## MySQL JOB_STATUS_TRACE_LOG Unique Index Migration
+
+In MySQL, `JOB_STATUS_TRACE_LOG` tables created by ElasticJob 3.0.1 to 3.0.5 only define `PRIMARY KEY (auto_id)` and have no unique index on `id`.
+Newly created tables define `UNIQUE KEY uq_job_status_trace_log_id (id)`.
+
+When RDB tracing initializes for a MySQL data source while a job bootstrap is created, if an existing `JOB_STATUS_TRACE_LOG` table has no unique index on `id`, ElasticJob runs the following migration statements synchronously on the startup thread:
+
+1. If the `auto_id` column exists, scan for duplicated `id` values with `SELECT id FROM JOB_STATUS_TRACE_LOG GROUP BY id HAVING COUNT(*) > 1`.
+1. For each duplicated `id`, query `SELECT auto_id FROM JOB_STATUS_TRACE_LOG WHERE id = ? ORDER BY auto_id` and delete every row except the one with the lowest `auto_id` using `DELETE FROM JOB_STATUS_TRACE_LOG WHERE auto_id = ?`.
+1. Add the unique constraint with `ALTER TABLE JOB_STATUS_TRACE_LOG ADD CONSTRAINT JOB_STATUS_TRACE_LOG_ID_UNIQUE UNIQUE (id)`.
+
+Because the full-table scan and index build run synchronously during startup, job bootstrap creation blocks until they finish, which can take significant time on a large table (for example, millions of rows, since ElasticJob does not delete old tracing rows).
+The migration requires the `SELECT` and `ALTER` privileges on `JOB_STATUS_TRACE_LOG` (and `DELETE` if duplicate `id` rows exist), and deletes duplicate history rows with the same `id`.
+
+If the migration fails (for example, because the database account lacks the `ALTER` privilege), ElasticJob logs a warning and continues using the existing table without the unique constraint so that the RDB tracing listener stays registered and tracing events continue to be written.
+Because the table still lacks a unique index on `id`, duplicate status events with the same `id` are not deduplicated by the database, and the next process start (or another `DataSource` instance) will attempt the migration again.
+
+To avoid blocking application startup on a large table, deduplicate rows with the same `id` and add a unique index on `id` manually during off-peak hours before upgrading, for example:
+
+```sql
+ALTER TABLE JOB_STATUS_TRACE_LOG ADD CONSTRAINT JOB_STATUS_TRACE_LOG_ID_UNIQUE UNIQUE (id);
+```
+
+ElasticJob checks whether any unique index on `id` already exists in the current schema and skips the startup migration once one is present.

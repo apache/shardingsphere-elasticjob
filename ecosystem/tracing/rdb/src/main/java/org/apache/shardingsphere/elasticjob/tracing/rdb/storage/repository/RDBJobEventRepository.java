@@ -276,16 +276,28 @@ public final class RDBJobEventRepository {
         }
     }
     
-    private void createJobStatusTraceLogIdUniqueIndexIfNeeded(final Connection connection) throws SQLException {
+    private boolean existsJobStatusTraceLogIdUniqueIndex(final Connection connection) throws SQLException {
+        return existsUniqueIndex(connection, TABLE_JOB_STATUS_TRACE_LOG, JOB_STATUS_TRACE_LOG_ID_COLUMN)
+                || existsUniqueIndex(connection, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase(Locale.ROOT), JOB_STATUS_TRACE_LOG_ID_COLUMN);
+    }
+    
+    private void createJobStatusTraceLogIdUniqueIndexIfNeeded(final Connection connection) {
         String createUniqueIndexSql = sqlMapper.getCreateIndexForJobStatusTraceLogId();
         if (null == createUniqueIndexSql) {
             return;
         }
+        try {
+            migrateJobStatusTraceLogIdUniqueIndex(connection, createUniqueIndexSql);
+        } catch (final SQLException ex) {
+            log.warn("Failed to add the unique constraint on {}.id, continuing with the existing table.", TABLE_JOB_STATUS_TRACE_LOG, ex);
+        }
+    }
+    
+    private void migrateJobStatusTraceLogIdUniqueIndex(final Connection connection, final String createUniqueIndexSql) throws SQLException {
         SQLException lastFailure = null;
         for (int i = 0; i < STATUS_ID_UNIQUE_MIGRATION_ATTEMPTS; i++) {
             try {
-                if (existsUniqueIndex(connection, TABLE_JOB_STATUS_TRACE_LOG, JOB_STATUS_TRACE_LOG_ID_COLUMN)
-                        || existsUniqueIndex(connection, TABLE_JOB_STATUS_TRACE_LOG.toLowerCase(Locale.ROOT), JOB_STATUS_TRACE_LOG_ID_COLUMN)) {
+                if (existsJobStatusTraceLogIdUniqueIndex(connection)) {
                     return;
                 }
                 deduplicateJobStatusTraceEvents(connection);
@@ -302,6 +314,13 @@ public final class RDBJobEventRepository {
             if (i < STATUS_ID_UNIQUE_MIGRATION_ATTEMPTS - 1) {
                 waitForStatusIdUniqueMigrationRetry(i);
             }
+        }
+        try {
+            if (existsJobStatusTraceLogIdUniqueIndex(connection)) {
+                return;
+            }
+        } catch (final SQLException checkFailure) {
+            lastFailure.addSuppressed(checkFailure);
         }
         throw lastFailure;
     }

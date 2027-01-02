@@ -17,12 +17,19 @@
 
 package org.apache.shardingsphere.elasticjob.tracing.rdb.storage.repository;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.zaxxer.hikari.HikariDataSource;
+import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.tracing.event.JobTracingEventBus;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent.ExecutionSource;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
+import org.apache.shardingsphere.elasticjob.spi.tracing.storage.TracingStorageConfiguration;
 import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.TracingStorageDatabaseType;
 import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.impl.DB2TracingStorageDatabaseType;
@@ -36,6 +43,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.MockedStatic;
+import org.slf4j.LoggerFactory;
 
 import javax.sql.DataSource;
 import java.lang.reflect.InvocationTargetException;
@@ -61,12 +69,15 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -96,6 +107,8 @@ class RDBJobEventRepositoryDialectTest {
     private final List<String> nationalStringParameters = new ArrayList<>();
     
     private Throwable nationalStringFailure;
+    
+    private BeforePreparedStatement beforePrepareStatement;
     
     private HikariDataSource hikariDataSource;
     
@@ -189,6 +202,125 @@ class RDBJobEventRepositoryDialectTest {
             executorService.shutdownNow();
             secondDataSource.close();
         }
+    }
+    
+    @ParameterizedTest
+    @MethodSource("mySQLStatusTableMigrationFailures")
+    void assertMySQLStatusTableMigrationFailureKeepsTracingEnabled(final String name, final String statementPrefix, final SQLException failure) throws SQLException {
+        setUpDataSource("jdbc:h2:mem:mysql_migration_" + name + ";MODE=MySQL", "MySQL");
+        try (Connection connection = hikariDataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute(MYSQL_TABLE_WITHOUT_STATUS_ID_UNIQUE);
+        }
+        beforePrepareStatement = sql -> {
+            if (sql.startsWith(statementPrefix)) {
+                throw failure;
+            }
+        };
+        List<ILoggingEvent> warnings = collectWarnings(() -> {
+            JobTracingEventBus eventBus = new JobTracingEventBus(new TracingConfiguration<>("RDB", (TracingStorageConfiguration<DataSource>) () -> dataSource));
+            try {
+                assertTrue(eventBus.isEnabled());
+            } finally {
+                eventBus.close();
+            }
+        });
+        assertThat(warnings.size(), is(1));
+        assertTrue(warnings.get(0).getFormattedMessage().contains("JOB_STATUS_TRACE_LOG"));
+        assertThat(warnings.get(0).getThrowableProxy().getMessage(), is(failure.getMessage()));
+        assertFalse(existsUniqueIndex("JOB_STATUS_TRACE_LOG", "ID"));
+        assertThat(preparedSQLs.stream().filter(each -> each.startsWith(statementPrefix)).count(), is(1L));
+        RDBJobEventRepository repository = RDBJobEventRepository.getInstance(dataSource);
+        assertThat(preparedSQLs.stream().filter(each -> each.startsWith(statementPrefix)).count(), is(1L));
+        assertTrue(repository.addJobStatusTraceEvent(createJobStatusTraceEvent(State.TASK_RUNNING)));
+        JobExecutionEvent startEvent = createJobExecutionEvent();
+        assertTrue(repository.addJobExecutionEvent(startEvent));
+        assertTrue(repository.addJobExecutionEvent(startEvent.executionSuccess()));
+        assertThat(countRows("SELECT COUNT(*) FROM JOB_STATUS_TRACE_LOG"), is(1));
+        assertThat(countRows("SELECT COUNT(*) FROM JOB_EXECUTION_LOG"), is(1));
+    }
+    
+    private static Stream<Arguments> mySQLStatusTableMigrationFailures() {
+        return Stream.of(
+                Arguments.of("alter_denied", "ALTER TABLE JOB_STATUS_TRACE_LOG", new SQLException("ALTER command denied to user 'app'@'%' for table 'JOB_STATUS_TRACE_LOG'", "42000", 1142)),
+                Arguments.of("select_denied", "SELECT id FROM JOB_STATUS_TRACE_LOG", new SQLException("SELECT command denied to user 'app'@'%' for table 'JOB_STATUS_TRACE_LOG'", "42000", 1142)));
+    }
+    
+    @Test
+    void assertMySQLStatusTableMigrationTransientRetriesExhaustedKeepsTracingEnabled() throws SQLException {
+        setUpDataSource("jdbc:h2:mem:mysql_migration_retries_exhausted;MODE=MySQL", "MySQL");
+        try (Connection connection = hikariDataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute(MYSQL_TABLE_WITHOUT_STATUS_ID_UNIQUE);
+        }
+        SQLException failure = new SQLException("Duplicate entry for key 'JOB_STATUS_TRACE_LOG_ID_UNIQUE'", "23000", 1062);
+        beforePrepareStatement = sql -> {
+            if (sql.startsWith("ALTER TABLE JOB_STATUS_TRACE_LOG")) {
+                throw failure;
+            }
+        };
+        List<RDBJobEventRepository> repositories = new ArrayList<>();
+        List<ILoggingEvent> warnings = collectWarnings(() -> {
+            try {
+                repositories.add(RDBJobEventRepository.getInstance(dataSource));
+            } catch (final SQLException ex) {
+                throw new IllegalStateException(ex);
+            }
+        });
+        assertThat(repositories.size(), is(1));
+        assertThat(preparedSQLs.stream().filter(each -> each.startsWith("ALTER TABLE JOB_STATUS_TRACE_LOG")).count(), is(5L));
+        assertThat(warnings.size(), is(1));
+        assertTrue(warnings.get(0).getFormattedMessage().contains("JOB_STATUS_TRACE_LOG"));
+        assertThat(warnings.get(0).getThrowableProxy().getMessage(), is(failure.getMessage()));
+        assertFalse(existsUniqueIndex("JOB_STATUS_TRACE_LOG", "ID"));
+        assertTrue(repositories.get(0).addJobStatusTraceEvent(createJobStatusTraceEvent(State.TASK_RUNNING)));
+        assertThat(countRows("SELECT COUNT(*) FROM JOB_STATUS_TRACE_LOG"), is(1));
+    }
+    
+    @Test
+    void assertMySQLStatusTableMigrationCompletedConcurrentlyOnLastAttemptSkipsWarning() throws SQLException {
+        setUpDataSource("jdbc:h2:mem:mysql_migration_last_attempt;MODE=MySQL", "MySQL");
+        try (Connection connection = hikariDataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute(MYSQL_TABLE_WITHOUT_STATUS_ID_UNIQUE);
+        }
+        AtomicInteger alterAttempts = new AtomicInteger();
+        beforePrepareStatement = sql -> {
+            if (!sql.startsWith("ALTER TABLE JOB_STATUS_TRACE_LOG")) {
+                return;
+            }
+            if (alterAttempts.incrementAndGet() < 5) {
+                throw new SQLException("Duplicate entry for key 'JOB_STATUS_TRACE_LOG_ID_UNIQUE'", "23000", 1062);
+            }
+            try (Connection connection = hikariDataSource.getConnection(); Statement statement = connection.createStatement()) {
+                statement.execute(sql);
+            }
+        };
+        List<RDBJobEventRepository> repositories = new ArrayList<>();
+        List<ILoggingEvent> warnings = collectWarnings(() -> {
+            try {
+                repositories.add(RDBJobEventRepository.getInstance(dataSource));
+            } catch (final SQLException ex) {
+                throw new IllegalStateException(ex);
+            }
+        });
+        assertThat(repositories.size(), is(1));
+        assertThat(preparedSQLs.stream().filter(each -> each.startsWith("ALTER TABLE JOB_STATUS_TRACE_LOG")).count(), is(5L));
+        assertTrue(warnings.isEmpty());
+        assertTrue(existsUniqueIndex("JOB_STATUS_TRACE_LOG", "ID"));
+        assertTrue(repositories.get(0).addJobStatusTraceEvent(createJobStatusTraceEvent(State.TASK_RUNNING)));
+        assertThat(countRows("SELECT COUNT(*) FROM JOB_STATUS_TRACE_LOG"), is(1));
+    }
+    
+    private List<ILoggingEvent> collectWarnings(final Runnable action) {
+        Logger logger = (Logger) LoggerFactory.getLogger(RDBJobEventRepository.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            action.run();
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+        return appender.list.stream().filter(each -> Level.WARN == each.getLevel()).collect(Collectors.toList());
     }
     
     @Test
@@ -500,7 +632,11 @@ class RDBJobEventRepositoryDialectTest {
                 return databaseProductName;
             }
             if (Connection.class == type && "prepareStatement".equals(method.getName())) {
-                preparedSQLs.add((String) args[0]);
+                String sql = (String) args[0];
+                preparedSQLs.add(sql);
+                if (null != beforePrepareStatement) {
+                    beforePrepareStatement.accept(sql);
+                }
             }
             if (PreparedStatement.class == type && "setString".equals(method.getName()) && "PostgreSQL".equals(databaseProductName) && null != args[1] && ((String) args[1]).indexOf('\0') >= 0) {
                 throw new SQLException("invalid byte sequence for encoding \"UTF8\": 0x00");
@@ -531,5 +667,10 @@ class RDBJobEventRepositoryDialectTest {
             }
             return result;
         }));
+    }
+    
+    private interface BeforePreparedStatement {
+        
+        void accept(String sql) throws SQLException;
     }
 }

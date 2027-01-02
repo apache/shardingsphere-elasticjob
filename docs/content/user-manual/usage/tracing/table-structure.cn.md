@@ -5,19 +5,19 @@ chapter = true
 +++
 
 使用关系型数据库（RDB）事件追踪时，ElasticJob 会在事件追踪数据源对应的库中自动创建 JOB_EXECUTION_LOG 和 JOB_STATUS_TRACE_LOG 两张表，并在 JOB_STATUS_TRACE_LOG 的 task_id 和 state 字段上创建索引 TASK_ID_STATE_INDEX。
-表和索引只在表不存在时创建，已有的表不会被修改。
+表和索引 `TASK_ID_STATE_INDEX` 只在表不存在时创建；除 MySQL 上对已有 `JOB_STATUS_TRACE_LOG` 表的 `id` 唯一索引执行的一次性迁移外（见下文 MySQL `JOB_STATUS_TRACE_LOG` 唯一索引迁移），已有的表不会被修改。
 数据库其他 schema 中的同名表，仅当数据源不带 schema 名即可访问时（例如通过 schema 搜索路径）才视为已存在。
 
 下表中的字段长度与各数据库的建表语句一致，字段类型名称因数据库而略有差异，例如 Oracle 的整数字段为 `NUMBER`，PostgreSQL 和 GaussDB 的 `is_success` 为 `BOOLEAN`，SQLServer 的时间字段为 `DATETIME`。
 各数据库的建表语句见 `elasticjob-tracing-rdb` 中的 `META-INF/sql/{数据库类型}.properties`。
-在 MySQL 中，两张表以自增列 `auto_id` 作为主键。
+在 MySQL 中，两张表以自增列 `auto_id` 作为主键，`id` 为唯一键（`JOB_EXECUTION_LOG` 中为 `id`，新建的 `JOB_STATUS_TRACE_LOG` 中为 `uq_job_status_trace_log_id`，迁移后的已有表中为 `JOB_STATUS_TRACE_LOG_ID_UNIQUE`）。
 本版本在 SQL Server 上新建的表中，`job_name`、`task_id`、`original_task_id`、`hostname`、`failure_cause` 和 `message` 字段为 `NVARCHAR`，而不是 `VARCHAR`。
 
 ## JOB_EXECUTION_LOG 字段含义
 
 | 字段名称             | 字段类型          | 是否必填 | 描述                                           |
 |------------------|:--------------|:-----|:---------------------------------------------|
-| id               | VARCHAR(40)   | 是    | 主键                                           |
+| id               | VARCHAR(40)   | 是    | 主键（MySQL 中为唯一键，主键为 `auto_id`）                                           |
 | job_name         | VARCHAR(100)  | 是    | 作业名称                                         |
 | task_id          | VARCHAR(255)  | 是    | 任务名称，格式见下文                                   |
 | hostname         | VARCHAR(255)  | 是    | 主机名称                                         |
@@ -39,7 +39,7 @@ JOB_EXECUTION_LOG 记录作业每次执行时每个分片项的执行历史。
 
 | 字段名称             | 字段类型          | 是否必填 | 描述                                                                         |
 |------------------|:--------------|:-----|:---------------------------------------------------------------------------|
-| id               | VARCHAR(40)   | 是    | 主键                                                                         |
+| id               | VARCHAR(40)   | 是    | 主键（MySQL 中为唯一键，主键为 `auto_id`）                                                                         |
 | job_name         | VARCHAR(100)  | 是    | 作业名称                                                                       |
 | original_task_id | VARCHAR(255)  | 是    | 原任务名称，没有原任务时与 task_id 相同                                         |
 | task_id          | VARCHAR(255)  | 是    | 任务名称，格式见下文                                                                 |
@@ -99,7 +99,7 @@ CREATE INDEX TASK_ID_STATE_INDEX ON JOB_STATUS_TRACE_LOG (state) INCLUDE (task_i
 请确认索引已创建成功：ElasticJob 只在建表时一并创建该索引，不会为已有的表补建。
 
 如果自定义分片策略给作业实例分配了大量不连续的分片项，task_id 和 sharding_item 仍可能超出上述字段长度，导致事件追踪数据写入失败。
-由于已有的表不会被修改，此时需要手动加宽相关字段，例如 MySQL：
+由于 ElasticJob 不会修改已有表的字段定义，此时需要手动加宽相关字段，例如 MySQL：
 
 ```sql
 ALTER TABLE JOB_EXECUTION_LOG MODIFY task_id VARCHAR(1000) NOT NULL;
@@ -115,3 +115,28 @@ ALTER TABLE JOB_STATUS_TRACE_LOG ALTER COLUMN original_task_id TYPE VARCHAR(1000
 
 其他数据库请使用相应的语法。
 在数据量较大的表上修改字段可能会锁表或重建表，请在业务低峰期执行。
+
+## MySQL JOB_STATUS_TRACE_LOG 唯一索引迁移
+
+在 MySQL 中，ElasticJob 3.0.1 至 3.0.5 版本创建的 `JOB_STATUS_TRACE_LOG` 表仅定义了 `PRIMARY KEY (auto_id)`，未在 `id` 列上创建唯一索引。
+新创建的表已包含 `UNIQUE KEY uq_job_status_trace_log_id (id)`。
+
+在作业引导器创建期间初始化 MySQL 数据源的 RDB 事件追踪时，如果已有的 `JOB_STATUS_TRACE_LOG` 表在 `id` 列上没有唯一索引，ElasticJob 会在启动线程上同步执行以下迁移语句：
+
+1. 若表存在 `auto_id` 列，执行 `SELECT id FROM JOB_STATUS_TRACE_LOG GROUP BY id HAVING COUNT(*) > 1` 扫描重复的 `id`。
+1. 对每个重复的 `id`，执行 `SELECT auto_id FROM JOB_STATUS_TRACE_LOG WHERE id = ? ORDER BY auto_id`，并通过 `DELETE FROM JOB_STATUS_TRACE_LOG WHERE auto_id = ?` 删除除最小 `auto_id` 之外的重复记录。
+1. 执行 `ALTER TABLE JOB_STATUS_TRACE_LOG ADD CONSTRAINT JOB_STATUS_TRACE_LOG_ID_UNIQUE UNIQUE (id)` 添加唯一约束。
+
+由于全表扫描和构建索引都在启动时同步执行，作业引导器的创建会一直阻塞直到迁移完成；对于数据量较大的表（例如数百万行，因为 ElasticJob 不会自动清理历史追踪记录），启动阻塞耗时可能较长。
+迁移需要数据库账号具备 `JOB_STATUS_TRACE_LOG` 表的 `SELECT` 和 `ALTER` 权限（存在重复 `id` 记录时还需要 `DELETE` 权限），并且会删除重复的历史记录。
+
+如果迁移失败（例如数据库账号缺少 `ALTER` 权限），ElasticJob 会记录告警日志并继续使用已有表，不会因此禁用 RDB 事件追踪，事件追踪监听器仍会正常注册并继续写入追踪数据。
+在缺少 `id` 唯一索引的情况下，数据库不会对相同 `id` 的重复状态事件去重，且下次进程启动（或使用新的 `DataSource` 实例）时会再次尝试迁移。
+
+为避免大表阻塞应用启动，建议在升级前的业务低峰期手动清理重复的 `id` 记录并添加 `id` 列唯一索引，例如：
+
+```sql
+ALTER TABLE JOB_STATUS_TRACE_LOG ADD CONSTRAINT JOB_STATUS_TRACE_LOG_ID_UNIQUE UNIQUE (id);
+```
+
+ElasticJob 会检查当前 schema 中 `id` 列是否已存在任意唯一索引，存在时会在启动阶段跳过迁移。
