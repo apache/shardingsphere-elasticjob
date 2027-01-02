@@ -207,3 +207,36 @@ com.example.MyResultAggregationListener
 需要优先使用 IPv6 地址时，可以设置 `-Delasticjob.preferred.network.ipv6=true`；需要直接指定作业服务器 IP 时，可以设置 `-Delasticjob.instance.ip=2001:db8::1`。
 
 详细说明请参考[部署指南](/cn/user-manual/operation/deploy-guide)中的“IPv6”一节。
+
+## 15. 为什么轨迹表里会出现 `Sharding item for job '<name>' is empty.`？
+
+回答：
+
+当某个作业实例在一轮执行中没有获得任何分片项时，`ElasticJobExecutor` 会提前结束本轮而不运行作业，并发布一条状态为 `TASK_FINISHED`、消息为 `Sharding item for job '<name>' is empty.` 的 `JobStatusTraceEvent`（依赖作业在触发时如果没有就绪的分片项，会在发布该消息之前直接返回）。
+它出现在 RDB 事件追踪的 `JOB_STATUS_TRACE_LOG` 表（`message` 列，参见[表结构说明](/cn/user-manual/usage/tracing/table-structure)）以及任何读取 `JobStatusTraceEvent` 的追踪监听器或工具中，同时也会以 `TRACE` 级别输出日志。
+
+这条消息虽然看起来像报错，但在以下场景中属于正常现象：
+
+1. **实例数多于分片数**：例如 `shardingTotalCount=1` 且有三个实例时，只有一个实例持有分片项 `0`，其余两个实例没有分片项。
+1. **服务器或分片项被禁用**：该实例所在服务器处于禁用状态（`servers/<ip>` 的值为 `DISABLED`，通过 `JobConfiguration#disabled` 或 `JobOperateAPI#disable` 设置），或者分配给该实例的分片项全部被禁用（`sharding/<item>/disabled`，通过 `ShardingOperateAPI#disable` 设置）。
+1. **等待下一次分片**：实例在上一次分片之后才加入，在下一次分片执行前没有分片项。启用 `staticSharding` 时，新实例上线不会触发重新分片，因此新实例在 `shardingTotalCount` 或 `label` 变更或发生重新分片前一直不会分到分片项。
+1. **作业配置了 `label`**：配置了 `label` 的作业只在 `elasticjob.instance.labels`（或环境变量 `ELASTICJOB_INSTANCE_LABELS`）中包含完全相同标签（区分大小写，忽略首尾空白）的可用实例上运行。不带该标签的实例不会分到分片项；如果在执行分片时没有任何可用实例带有该标签，则所有分片项都不会分配给任何实例（`sharding/<item>/instance` 节点会被清空，且主节点会输出警告日志），直到带有该标签的实例上线。
+1. **分片项被失效转移接管**：开启 `failover` 后，如果该实例持有的所有分片项都已被其他实例接管（存在 `sharding/<item>/failover` 节点），该实例在本轮会跳过这些分片项。
+1. **单分片轮转（`SINGLE_SHARDING_BALANCE`）**：轮转将 `next-job-instance-ip` 设为下一实例所在服务器的 IP，并将 `sharding/0/fence` 更新为该实例的 `fencingToken:jobInstanceId`，不会改写 `sharding/0/instance`，因此未被本次轮转选中的实例（包括最近一次分片分配的实例）在再次轮到自己之前会拿到空分片列表。
+1. **开启 `monitorExecution` 时存在另一次执行的 `running` 节点**：单实例上的普通重叠触发会被记为 Quartz misfire，不会打印本消息。本场景适用于该实例持有的所有分片项均已存在来自另一次执行的 `sharding/<item>/running` 节点（此时 `ExecutionContextService` 会在执行前剔除这些分片项），且不包含本实例在超时或关闭后仍保留运行的执行。如果本 JVM 内仍有保留运行的分片项，下一次触发会走 `ElasticJobExecutor` 的 misfire 路径并报告 `Previous job '<name>' - shardingItems '...' is still running, misfired job will start after previous job completed.`。
+
+要区分正常现象与缺陷，可以检查当前分片分配情况（参见[操作 API](/cn/user-manual/usage/operation-api/)）：
+
+- `ShardingStatisticsAPI#getShardingInfo(jobName)` 返回每个分片项的 `serverIp`、`instanceId`、`status`（`DISABLED`、`RUNNING`、`SHARDING_FLAG` 或 `PENDING`）和 `failover`。如果分片项没有对应的在线实例，`serverIp` 和 `instanceId` 为 `null`，`status` 为 `SHARDING_FLAG`（除非处于 `DISABLED` 或 `RUNNING`）。对于 `SINGLE_SHARDING_BALANCE` 作业，轮转不会改写 `sharding/0/instance`，因此它仍显示最近一次分片分配的实例，而不是当前轮转持有者（例如在 A、B、C 三个实例之间从 A 轮转到 B 再到 C 后，它仍显示 A）。
+- `JobStatisticsAPI#getJobBriefInfo(jobName)` 返回作业级汇总信息（`status`、`instanceCount` 和 `shardingTotalCount`）。在非 `CRASHED` 且非 `DISABLED` 的情况下，如果没有任何分片项分配给实例，或存在分片项指向不在 `instances` 下的实例，其 `status` 为 `SHARDING_FLAG`。
+- 在注册中心中，可查看 `sharding/<item>/instance`（分片项分配的实例 ID；对于 `SINGLE_SHARDING_BALANCE`，轮转不会改写该节点，因此它仍保留最近一次分片分配的实例）、`instances/<instanceId>`（在线实例）、`servers/<ip>`（是否为 `DISABLED`）、`sharding/<item>/disabled`（是否禁用）和 `sharding/<item>/running`（是否运行中）。对于 `SINGLE_SHARDING_BALANCE`，请查看 `sharding/0/fence`（格式为 `fencingToken:jobInstanceId`）确认当前轮转持有者，并查看 `next-job-instance-ip` 确认下一实例所在服务器的 IP。
+
+如果每个分片项都已分配给在线实例，只是作业没有在其他实例上运行，或者满足上述任一正常场景，则该消息符合预期。
+如果出现以下任一情况，请按缺陷反馈：
+
+- 下一次触发执行重新分片后，存在可以运行该作业的在线可用实例（服务器和分片项均未禁用、不缺少带有作业 `label` 的实例、未开启 `staticSharding`，且原持有实例并非在执行完 CRON 表达式的最后一次触发后下线），但仍有分片项没有分配给任何在线实例。因为重新分片只在下一次触发时执行，所以重启后在下一次触发前分片项仍会指向旧实例 ID；开启 `staticSharding` 时，实例下线后监听器和 reconcile 都不会重新分片，分片项会一直保留在原实例上；在最后一次触发后下线的实例也会保留其分片项。
+- 作业关闭了 `failover`，持有分片项（见 `sharding/<item>/instance`）的实例在服务器（`servers/<ip>`）和分片项（`sharding/<item>/disabled`）均未禁用、依赖作业的该分片项已就绪、不存在 `sharding/<item>/running` 节点（开启 `monitorExecution` 时），且未发生 `SINGLE_SHARDING_BALANCE` 轮转将分片项 `0` 移至其他实例（请查看存储 `fencingToken:jobInstanceId` 的 `sharding/0/fence` 与存储服务器 IP 的 `next-job-instance-ip`）的情况下，仍没有执行该分片项。
+
+在 ElasticJob `3.0.5` 及更早版本中，重启后出现该消息可能是已知的本地缓存过期缺陷；不过应先排查上述正常场景，因为服务器或分片项被禁用以及 `label` 不匹配也会打印同样的消息。
+当时实例从异步更新的本地缓存读取分片项归属，因此单实例重启后可能读到旧实例 ID 而跳过执行，多实例场景下的从节点（follower）也可能以同样方式跳过或重复执行分片项（参见 [#2583](https://github.com/apache/shardingsphere-elasticjob/pull/2583)）。
+`3.0.6` 已通过直接从注册中心读取 `sharding/<item>/instance` 修复此问题。

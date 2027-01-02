@@ -24,9 +24,11 @@ import lombok.NoArgsConstructor;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.quartz.CronExpression;
 
+import java.time.ZoneId;
 import java.util.Calendar;
 import java.util.GregorianCalendar;
 import java.util.Locale;
+import java.util.Set;
 import java.util.TimeZone;
 
 /**
@@ -34,6 +36,10 @@ import java.util.TimeZone;
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class JobScheduleValidator {
+    
+    private static final Set<String> ZONE_IDS = ZoneId.getAvailableZoneIds();
+    
+    private static final String INVALID_TIME_ZONE = "Invalid time zone specification '%s'. Expected GMT, a GMT offset such as GMT+08:00 or a region ID such as America/New_York.";
     
     /**
      * Check that a job with a CRON expression can be scheduled, so that a configuration which cannot be is not stored.
@@ -76,18 +82,21 @@ public final class JobScheduleValidator {
     /**
      * Parse the time zone of a CRON expression.
      *
-     * @param timeZone time zone, which is GMT or a GMT offset such as GMT+08:00, or null or empty for the default one
+     * @param timeZone region ID, GMT or a GMT offset such as GMT+08:00, or null or empty for the JVM default
      * @return time zone
-     * @throws IllegalArgumentException if the time zone does not start with GMT or its offset cannot be parsed
+     * @throws IllegalArgumentException if the region ID is unknown or the GMT offset cannot be parsed
      */
     public static TimeZone parseTimeZone(final String timeZone) {
         if (Strings.isNullOrEmpty(timeZone)) {
             return TimeZone.getDefault();
         }
-        Preconditions.checkArgument(timeZone.startsWith("GMT"), "Invalid time zone specification '%s'.", timeZone);
+        if (!timeZone.startsWith("GMT")) {
+            Preconditions.checkArgument(ZONE_IDS.contains(timeZone), INVALID_TIME_ZONE, timeZone);
+            return TimeZone.getTimeZone(ZoneId.of(timeZone));
+        }
         TimeZone result = TimeZone.getTimeZone(timeZone);
         // An ID which cannot be parsed gives the zone GMT instead of an error, while an offset of zero keeps an ID such as GMT+00:00.
-        Preconditions.checkArgument(!"GMT".equals(result.getID()) || "GMT".equals(timeZone), "Invalid time zone specification '%s'.", timeZone);
+        Preconditions.checkArgument(!"GMT".equals(result.getID()) || "GMT".equals(timeZone), INVALID_TIME_ZONE, timeZone);
         return result;
     }
 }

@@ -47,6 +47,8 @@ import java.util.stream.Collectors;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Test of the namespace of {@link EtcdRegistryCenter} against a real etcd.
@@ -90,7 +92,7 @@ class EtcdRegistryCenterNamespaceTest {
         registryCenter.persist("/job/config", "value");
         registryCenter.persistEphemeral("/job/instances/1", "instance");
         String sequentialKey = registryCenter.persistSequential("/job/seq-", "sequential");
-        assertThat(sequentialKey.startsWith("/job/seq-"), is(true));
+        assertTrue(sequentialKey.startsWith("/job/seq-"));
         assertThat(getRawKeys("/prefix/"), is(Arrays.asList("/prefix/stored/job/config", "/prefix/stored/job/instances/1", "/prefix/stored" + sequentialKey)));
     }
     
@@ -113,13 +115,13 @@ class EtcdRegistryCenterNamespaceTest {
         first.persist("/job/config", "a");
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> "a".equals(first.get("/job/config")));
         assertThat(second.get("/job/config"), is(nullValue()));
-        assertThat(second.isExisted("/job/config"), is(false));
+        assertFalse(second.isExisted("/job/config"));
         assertThat(second.getChildrenKeys("/job"), is(Collections.emptyList()));
-        assertThat(second.compareAndSet("/job/config", "a", "b"), is(false));
-        assertThat(second.removeIfEquals("/job/config", "a"), is(false));
-        assertThat(second.compareAndSet("/job/config", null, "b"), is(true));
+        assertFalse(second.compareAndSet("/job/config", "a", "b"));
+        assertFalse(second.removeIfEquals("/job/config", "a"));
+        assertTrue(second.compareAndSet("/job/config", null, "b"));
         second.executeInTransaction(Arrays.asList(TransactionOperation.opCheckExists("/job/config"), TransactionOperation.opAdd("/job/added", "b")));
-        assertThat(first.isExisted("/job/added"), is(false));
+        assertFalse(first.isExisted("/job/added"));
         second.remove("/job");
         assertThat(first.getDirectly("/job/config"), is("a"));
         second.remove("/");

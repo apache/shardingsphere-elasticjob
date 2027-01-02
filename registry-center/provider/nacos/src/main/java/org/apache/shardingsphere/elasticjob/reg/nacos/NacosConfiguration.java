@@ -24,9 +24,9 @@ import lombok.Setter;
 /**
  * Nacos configuration.
  */
+@RequiredArgsConstructor
 @Getter
 @Setter
-@RequiredArgsConstructor
 public final class NacosConfiguration {
     
     /**

@@ -39,7 +39,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Test of closing {@link EtcdRegistryCenter} which waits for a leader latch of a real etcd, which is skipped if Docker does not run Linux containers.
@@ -91,7 +93,7 @@ class EtcdRegistryCenterLockCloseTest {
         // The generous timeout only ends a failing test.
         ExecutionException actual = assertThrows(ExecutionException.class, () -> waiting.get(60L, TimeUnit.SECONDS));
         assertThat(actual.getCause(), instanceOf(RegException.class));
-        assertThat(executed.get(), is(false));
+        assertFalse(executed.get());
         release.countDown();
         held.join();
         holder.close();
@@ -104,7 +106,7 @@ class EtcdRegistryCenterLockCloseTest {
         registryCenter.init();
         AtomicBoolean executed = new AtomicBoolean();
         registryCenter.executeInLeader("/leader/again", () -> executed.set(true));
-        assertThat(executed.get(), is(true));
+        assertTrue(executed.get());
         registryCenter.close();
     }
     
@@ -126,13 +128,13 @@ class EtcdRegistryCenterLockCloseTest {
         holding.await();
         AtomicBoolean executed = new AtomicBoolean();
         waiter.executeInLeader("/leader/given_up", () -> executed.set(true), () -> true);
-        assertThat(executed.get(), is(false));
-        assertThat(Thread.currentThread().isInterrupted(), is(false));
+        assertFalse(executed.get());
+        assertFalse(Thread.currentThread().isInterrupted());
         release.countDown();
         held.join();
         // The request which has been given up neither holds the lock nor queues for it any more.
         holder.executeInLeader("/leader/given_up", () -> executed.set(true));
-        assertThat(executed.get(), is(true));
+        assertTrue(executed.get());
         assertThat(holder.getChildrenKeys("/leader/given_up").size(), is(0));
         holder.close();
         waiter.close();
@@ -169,8 +171,8 @@ class EtcdRegistryCenterLockCloseTest {
             } catch (final RegException ignored) {
                 // The lock request may fail by itself before it is given up.
             }
-            assertThat(dropped.get(), is(true));
-            assertThat(executed.get(), is(false));
+            assertTrue(dropped.get());
+            assertFalse(executed.get());
             waiter.close();
         } finally {
             release.countDown();
@@ -178,7 +180,7 @@ class EtcdRegistryCenterLockCloseTest {
         }
         AtomicBoolean acquired = new AtomicBoolean();
         holder.executeInLeader("/leader/unreachable", () -> acquired.set(true));
-        assertThat(acquired.get(), is(true));
+        assertTrue(acquired.get());
         holder.close();
     }
     

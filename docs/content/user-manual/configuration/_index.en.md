@@ -49,7 +49,7 @@ Include IP and port, multiple addresses are separated by commas.
 | jobName                           | String     |                | Job name. A new one can not contain `/`                                             |
 | shardingTotalCount                | int        |                | Sharding total count                                                                |
 | cron                              | String     |                | CRON expression, control the job trigger time                                       |
-| timeZone                          | String     |                | time zone of CRON                                                                   |
+| timeZone                          | String     |                | CRON time zone (region ID or GMT offset)                                            |
 | fixedRateMillis                   | long       | 0 (not set)    | Fixed rate in milliseconds, an alternative to CRON expression, mutually exclusive with cron |
 | shardingItemParameters            | String     |                | Sharding item parameters                                                            |
 | jobParameter                      | String     |                | Job parameter                                                                       |
@@ -78,7 +78,19 @@ Include IP and port, multiple addresses are separated by commas.
 
 **cron and timeZone:**
 
-An invalid CRON expression, or a time zone of a CRON expression which does not start with `GMT` or whose offset cannot be parsed, such as `GMT+8:0` or a value with a trailing blank, is rejected with `IllegalArgumentException` before the configuration is stored.
+Set `timeZone` explicitly so all instances use the same time zone. If it is empty or omitted, each instance uses its JVM default.
+Use `GMT`, a fixed offset such as `GMT+08:00`, or a time zone ID from `ZoneId.getAvailableZoneIds()` such as `UTC`, `Asia/Shanghai` or `America/New_York`.
+Upgrade all instances of the job before using a region ID. Earlier versions reject these IDs.
+
+Quartz follows daylight saving changes for region IDs. In `America/New_York`, `0 30 2 * * ?` skips March 14, 2027, when 02:30 does not exist.
+The expression `0 30 1 * * ?` fires only once on November 7, 2027, when 01:30 occurs twice.
+
+For jobs that run hourly or more often, Quartz 2.4.0 skips the first occurrence of the repeated hour.
+In `America/New_York` on November 7, 2027, `0 0/15 * * * ?` goes from 00:45 EDT to 01:00 EST, a gap of 75 minutes.
+The hourly schedule `0 0 * * * ?` goes from 00:00 EDT to 01:00 EST, a gap of 120 minutes.
+Use `UTC` or a fixed GMT offset such as `GMT-05:00` if the job must keep its interval across daylight saving changes.
+
+An invalid CRON expression, an unknown time zone ID or a malformed offset such as `GMT+8:0` is rejected with `IllegalArgumentException` before the configuration is stored.
 A job whose stored time zone is such a value cannot be scheduled. To correct it, start the job with `overwrite` set to `true` or update the configuration with `JobConfigurationAPI`.
 `ScheduleJobBootstrap` also rejects a configuration which sets neither `cron` nor `fixedRateMillis` if it would be stored, that is, if `overwrite` is `true` or the registry center has no configuration of the job.
 ElasticJob schedules CRON jobs with Quartz, which takes the current year from the calendar of the default locale when it is loaded.
@@ -235,7 +247,9 @@ If the value is `true`, the sharding result is kept once the job has been sharde
 From then on, job instances going online or offline and the reconcile task no longer trigger resharding,
 so instances that start later get no sharding items, and the sharding items of an instance that goes offline are not given to other instances.
 If that instance goes offline while running its sharding items, failover can run those items once more on another instance, which requires both `failover` and `monitorExecution`.
-After that, the items are not executed until an instance with the same job instance ID, made of the IP address and the process ID, is online again, or until the job is resharded.
+After that, the items are not executed until an instance with the same job instance ID is online again, or until the job is resharded.
+The job instance ID is made of the IP address, the process ID and a random part generated once for each JVM, so only the same JVM comes back with it,
+for example after it reconnects to the registry center. A restarted process has a new job instance ID.
 A job with a single sharding item and the `SINGLE_SHARDING_BALANCE` sharding strategy moves the item to the next instance after each run, also with `staticSharding`.
 It is resharded if the instance whose turn it is has gone offline, so that the job keeps running.
 A change of `shardingTotalCount` or `label` still triggers resharding.

@@ -50,7 +50,7 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 | jobName                           | String     |                | 作业名称，新作业不能包含 `/`     |
 | shardingTotalCount                | int        |                | 作业分片总数               |
 | cron                              | String     |                | CRON 表达式，用于控制作业触发时间  |
-| timeZone                          | String     |                | CRON 的时区设置           |
+| timeZone                          | String     |                | CRON 时区（地区 ID 或 GMT 偏移量） |
 | fixedRateMillis                   | long       | 0（未设置）       | 固定频率毫秒数，可替代 CRON 表达式控制作业触发时间，与 cron 互斥 |
 | shardingItemParameters            | String     |                | 个性化分片参数              |
 | jobParameter                      | String     |                | 作业自定义参数              |
@@ -79,7 +79,19 @@ ElasticJob 支持多种注册中心类型，详细配置请参见[注册中心�
 
 **cron 与 timeZone：**
 
-无效的 CRON 表达式，或 CRON 表达式所用的时区不以 `GMT` 开头或其偏移量无法解析（例如 `GMT+8:0` 或带尾随空格的值），会在配置写入注册中心之前以 `IllegalArgumentException` 拒绝。
+建议显式设置 `timeZone`，使所有实例使用相同的时区。留空或省略时，每个实例使用各自 JVM 的默认时区。
+可以使用 `GMT`、固定偏移量（如 `GMT+08:00`），或 `ZoneId.getAvailableZoneIds()` 返回的时区 ID（如 `UTC`、`Asia/Shanghai` 和 `America/New_York`）。
+旧版本不支持地区 ID，请先升级该作业的所有实例，再使用地区 ID。
+
+使用地区 ID 时，Quartz 会根据夏令时调整触发时间。例如，在 `America/New_York` 时区，2027 年 3 月 14 日不存在 02:30，因此 `0 30 2 * * ?` 当天不会触发。
+2027 年 11 月 7 日的 01:30 出现两次，但 `0 30 1 * * ?` 当天只触发一次。
+
+对于每小时或更频繁触发的作业，Quartz 2.4.0 会跳过重复时段中的第一个小时。
+以 `America/New_York` 时区为例，2027 年 11 月 7 日，`0 0/15 * * * ?` 在 00:45（EDT）触发后，下次触发时间为 01:00（EST），相隔 75 分钟。
+每小时触发的 `0 0 * * * ?` 从 00:00（EDT）到 01:00（EST）相隔 120 分钟。
+如果作业需要在夏令时切换时保持固定的触发间隔，请使用 `UTC` 或固定的 GMT 偏移量，例如 `GMT-05:00`。
+
+无效的 CRON 表达式、未知的时区 ID 或格式错误的偏移量（如 `GMT+8:0`）会在配置写入注册中心之前被拒绝，并抛出 `IllegalArgumentException`。
 已保存的时区为此类值的作业无法被调度。如需修正，请以 `overwrite` 为 `true` 启动作业，或通过 `JobConfigurationAPI` 更新作业配置。
 如果 `cron` 与 `fixedRateMillis` 均未设置的配置将被写入注册中心，即 `overwrite` 为 `true` 或注册中心没有该作业的配置，`ScheduleJobBootstrap` 同样会拒绝。
 ElasticJob 使用 Quartz 调度 CRON 作业，Quartz 在被加载时从默认区域设置的日历中读取当前年份。
@@ -233,7 +245,9 @@ reconcile 是周期性检查，每 `reconcileIntervalMinutes` 分钟运行一次
 此后作业实例上线、下线以及 reconcile 都不再触发重新分片，
 因此之后启动的实例不会分到分片项，已下线实例的分片项也不会转给其他实例。
 如果实例下线时正在执行自己的分片项，失效转移可以在其他实例上把这些分片项再执行一次，前提是同时开启 `failover` 和 `monitorExecution`。
-之后这些分片项不再执行，直到作业实例 ID（由 IP 地址和进程号组成）相同的实例重新上线，或者作业重新分片。
+之后这些分片项不再执行，直到作业实例 ID 相同的实例重新上线，或者作业重新分片。
+作业实例 ID 由 IP 地址、进程号和每个 JVM 进程生成一次的随机部分组成，因此只有同一个 JVM 进程才会以相同的 ID 重新上线，
+例如它重新连接到注册中心之后。重启后的进程使用新的作业实例 ID。
 只有一个分片项且使用 `SINGLE_SHARDING_BALANCE` 分片策略的作业，即使启用了 `staticSharding`，每次运行后也会把分片项轮到下一个实例。
 轮到的实例已经下线时，作业会重新分片，使作业继续运行。
 修改 `shardingTotalCount` 或 `label` 仍会触发重新分片。

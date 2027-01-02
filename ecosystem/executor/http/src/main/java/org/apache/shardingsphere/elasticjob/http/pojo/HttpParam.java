@@ -17,13 +17,13 @@
 
 package org.apache.shardingsphere.elasticjob.http.pojo;
 
-import com.google.common.base.Strings;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import org.apache.shardingsphere.elasticjob.http.props.HttpJobProperties;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 
-import java.util.Arrays;
+import java.util.Locale;
 import java.util.Properties;
 
 /**
@@ -47,13 +47,10 @@ public final class HttpParam {
     
     public HttpParam(final Properties props) {
         url = props.getProperty(HttpJobProperties.URI_KEY);
-        if (Strings.isNullOrEmpty(url)) {
-            throw new JobConfigurationException("Cannot find HTTP URL, job is not executed.");
-        }
-        method = props.getProperty(HttpJobProperties.METHOD_KEY);
-        if (Strings.isNullOrEmpty(method)) {
-            throw new JobConfigurationException("Cannot find HTTP method, job is not executed.");
-        }
+        ElasticJobPreconditions.checkNotEmpty(url, () -> new JobConfigurationException("Cannot find HTTP URL, job is not executed."));
+        String configuredMethod = props.getProperty(HttpJobProperties.METHOD_KEY);
+        ElasticJobPreconditions.checkNotEmpty(configuredMethod, () -> new JobConfigurationException("Cannot find HTTP method, job is not executed."));
+        method = configuredMethod.toUpperCase(Locale.ENGLISH);
         contentType = props.getProperty(HttpJobProperties.CONTENT_TYPE_KEY);
         data = props.getProperty(HttpJobProperties.DATA_KEY);
         connectTimeoutMilliseconds = Integer.parseInt(props.getProperty(HttpJobProperties.CONNECT_TIMEOUT_KEY, "3000"));
@@ -66,7 +63,7 @@ public final class HttpParam {
      * @return write method or not
      */
     public boolean isWriteMethod() {
-        return Arrays.asList("POST", "PUT", "DELETE").contains(method.toUpperCase());
+        return "POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method) || "DELETE".equalsIgnoreCase(method);
     }
     
     /**

@@ -103,7 +103,7 @@ class EtcdRegistryCenterTest {
         ArgumentCaptor<WatchOption> optionCaptor = ArgumentCaptor.forClass(WatchOption.class);
         verify(watchClient).watch(eq(toByteSequence(CACHE_PATH + "/")), optionCaptor.capture(), any(Watch.Listener.class));
         assertThat(optionCaptor.getValue().getRevision(), is(11L));
-        assertThat(optionCaptor.getValue().isPrefix(), is(true));
+        assertTrue(optionCaptor.getValue().isPrefix());
     }
     
     @Test
@@ -190,7 +190,7 @@ class EtcdRegistryCenterTest {
         });
         Thread completionThread = new Thread(completionTask);
         completionThread.start();
-        assertThat(evictionStarted.await(5L, TimeUnit.SECONDS), is(true));
+        assertTrue(evictionStarted.await(5L, TimeUnit.SECONDS));
         FutureTask<Void> registrationTask = new FutureTask<>(() -> {
             registryCenter.addCacheData(CACHE_PATH);
             return null;
@@ -266,7 +266,7 @@ class EtcdRegistryCenterTest {
         when(emptySnapshot.getHeader()).thenReturn(header);
         when(kvClient.get(eq(toByteSequence("/job-b/")), any(GetOption.class))).thenReturn(CompletableFuture.completedFuture(emptySnapshot));
         CompletableFuture<Void> firstRegistration = CompletableFuture.runAsync(() -> registryCenter.addCacheData("/job-a"));
-        assertThat(firstSnapshotStarted.await(5L, TimeUnit.SECONDS), is(true));
+        assertTrue(firstSnapshotStarted.await(5L, TimeUnit.SECONDS));
         CompletableFuture<Void> secondRegistration = CompletableFuture.runAsync(() -> registryCenter.addCacheData("/job-b"));
         try {
             secondRegistration.get(5L, TimeUnit.SECONDS);
@@ -327,16 +327,16 @@ class EtcdRegistryCenterTest {
             }
             errorCallbackCompleted.countDown();
         });
-        assertThat(watchLockAcquired.await(5L, TimeUnit.SECONDS), is(true));
+        assertTrue(watchLockAcquired.await(5L, TimeUnit.SECONDS));
         CountDownLatch evictionCompleted = new CountDownLatch(1);
         CompletableFuture.runAsync(() -> {
             registryCenter.evictCacheData(CACHE_PATH);
             evictionCompleted.countDown();
         });
-        assertThat(closeStarted.await(5L, TimeUnit.SECONDS), is(true));
+        assertTrue(closeStarted.await(5L, TimeUnit.SECONDS));
         continueErrorCallback.complete(null);
-        assertThat(errorCallbackCompleted.await(5L, TimeUnit.SECONDS), is(true));
-        assertThat(evictionCompleted.await(5L, TimeUnit.SECONDS), is(true));
+        assertTrue(errorCallbackCompleted.await(5L, TimeUnit.SECONDS));
+        assertTrue(evictionCompleted.await(5L, TimeUnit.SECONDS));
     }
     
     @Test

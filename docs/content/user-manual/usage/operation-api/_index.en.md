@@ -159,6 +159,14 @@ Method signature: `int getJobsTotalCount()`
 
 * **Returns:** the total count of jobs
 
+### List all job names
+
+Method signature: `Collection<String> getAllJobNames()`
+
+The registry center implementation lists the root nodes once and returns job names in ascending order, excluding `elasticjob-probe`.
+It includes jobs without a configuration, just as `getJobsTotalCount()` does. For these jobs, `getJobBriefInfo(name)` returns `null`.
+To display a page of jobs, select the names for that page and request brief information only for those names.
+
 ### Get brief job information
 
 Method signature: `JobBriefInfo getJobBriefInfo(String jobName)`
@@ -166,7 +174,7 @@ Method signature: `JobBriefInfo getJobBriefInfo(String jobName)`
 * **Parameters:**
   * jobName — Job name
  
-* **Returns:** The brief job information
+* **Returns:** The brief job information, or `null` if the configuration is missing. Both this method and `getAllJobsBriefInfo()` include the configured `label`, which is `null` if it is missing, empty or contains only whitespace.
 
 ### Get brief information about all jobs.
 

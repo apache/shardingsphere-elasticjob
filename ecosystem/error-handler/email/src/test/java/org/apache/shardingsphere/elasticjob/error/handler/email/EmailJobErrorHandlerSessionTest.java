@@ -26,6 +26,7 @@ import java.util.Properties;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class EmailJobErrorHandlerSessionTest {
     
@@ -36,7 +37,7 @@ class EmailJobErrorHandlerSessionTest {
         assertSession(first, "smtp-a.example.com", 465, "user-a", "password-a", "100", "200");
         assertSession(second, "smtp-b.example.com", 2525, "user-b", "password-b", "300", "400");
         assertThat(first.getProperties().getProperty("mail.smtp.ssl.enable"), is("true"));
-        assertThat(second.getProperties().containsKey("mail.smtp.ssl.enable"), is(false));
+        assertFalse(second.getProperties().containsKey("mail.smtp.ssl.enable"));
     }
     
     @Test
@@ -49,7 +50,7 @@ class EmailJobErrorHandlerSessionTest {
         assertThat(((Session) ReflectionUtils.getFieldValue(handler, "session")).getProperties().getProperty("mail.smtp.ssl.checkserveridentity"), is("true"));
         props.setProperty(EmailPropertiesConstants.SSL_TRUST, "smtp.example.com");
         handler.init(props);
-        assertThat(((Session) ReflectionUtils.getFieldValue(handler, "session")).getProperties().containsKey("mail.smtp.ssl.checkserveridentity"), is(false));
+        assertFalse(((Session) ReflectionUtils.getFieldValue(handler, "session")).getProperties().containsKey("mail.smtp.ssl.checkserveridentity"));
     }
     
     private Session createSession(final String host, final int port, final String username, final String password, final boolean useSsl, final String connectTimeout, final String readTimeout) {

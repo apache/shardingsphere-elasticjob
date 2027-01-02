@@ -45,7 +45,7 @@ Configuration:
 | *Name*                             | *Data Type*    | *Description*          |  *Default Value*  |
 | ---------------------------------- | -----------    | ----------------       | --------          |
 | http.uri                           | String         | http request uri       | -                 |
-| http.method                        | String         | http request method    | -                 |
+| http.method                        | String         | HTTP request method (case-insensitive). Supported values are `GET`, `POST`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, `TRACE`. `HttpURLConnection` does not support `PATCH`. | -                 |
 | http.data                          | String         | http request data      | -                 |
 | http.connect.timeout.milliseconds  | String         | http connect timeout   | 3000              |
 | http.read.timeout.milliseconds     | String         | http read timeout      | 5000              |

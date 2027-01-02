@@ -106,7 +106,7 @@ public final class JobErrorHandlerFactory {
      */
     public static void validateProperties(final String jobErrorHandlerType, final Properties props) {
         for (String each : parseTypes(jobErrorHandlerType)) {
-            TypedSPILoader.findService(JobErrorHandlerPropertiesValidator.class, each, props).ifPresent(validator -> validator.validate(props));
+            TypedSPILoader.findService(JobErrorHandlerPropertiesValidator.class, each, props).ifPresent(optional -> optional.validate(props));
         }
     }
 }

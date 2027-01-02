@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit;
 import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JobInstanceLabelsE2ETest extends BaseE2ETest {
     
@@ -61,7 +62,7 @@ class JobInstanceLabelsE2ETest extends BaseE2ETest {
     
     @Test
     void assertShardingByJobInstanceLabels() {
-        Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertThat(((E2EFixtureJobImpl) getElasticJob()).isCompleted(), is(true)));
+        Awaitility.await().atMost(10L, TimeUnit.SECONDS).untilAsserted(() -> assertTrue(((E2EFixtureJobImpl) getElasticJob()).isCompleted()));
         JobInstance localJobInstance = JobRegistry.getInstance().getJobInstance(getJobName());
         assertThat(localJobInstance.getLabels(), is(LABELS));
         assertThat(getRegistryCenter().get("/" + getJobName() + "/instances/" + localJobInstance.getJobInstanceId()), containsString("labels: " + LABELS + "\n"));

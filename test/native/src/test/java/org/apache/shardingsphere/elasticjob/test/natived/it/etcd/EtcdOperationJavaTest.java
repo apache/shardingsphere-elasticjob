@@ -68,9 +68,13 @@ import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @EnabledInNativeImage
 class EtcdOperationJavaTest {
+    
+    private static final String NAMESPACE = "elasticjob-test-native-etcd-operation-java";
     
     private static GenericContainer<?> etcdContainer;
     
@@ -107,9 +111,9 @@ class EtcdOperationJavaTest {
     
     @BeforeEach
     void beforeEach() {
-        firstRegCenter = new EtcdRegistryCenter(new EtcdConfiguration(serverLists, "elasticjob-test-native-etcd-operation-java"));
+        firstRegCenter = new EtcdRegistryCenter(new EtcdConfiguration(serverLists, NAMESPACE));
         firstRegCenter.init();
-        secondRegCenter = new EtcdRegistryCenter(new EtcdConfiguration(serverLists, "elasticjob-test-native-etcd-operation-java"));
+        secondRegCenter = new EtcdRegistryCenter(new EtcdConfiguration(serverLists, NAMESPACE));
         secondRegCenter.init();
     }
     
@@ -117,7 +121,7 @@ class EtcdOperationJavaTest {
     void afterEach() {
         firstRegCenter.close();
         secondRegCenter.close();
-        CoordinatorRegistryCenter cleanupRegCenter = new EtcdRegistryCenter(new EtcdConfiguration(serverLists, "elasticjob-test-native-etcd-operation-cleanup"));
+        CoordinatorRegistryCenter cleanupRegCenter = new EtcdRegistryCenter(new EtcdConfiguration(serverLists, NAMESPACE));
         cleanupRegCenter.init();
         try {
             cleanupRegCenter.remove("/");
@@ -223,7 +227,7 @@ class EtcdOperationJavaTest {
         // The ephemeral nodes of etcd live as long as the session of the registry center, so the instance of the job is not lost while it is running.
         // The steady state after enable is PENDING (idle) or RUNNING (executing), SHARDING_FLAG is only seen while the sharding is in progress.
         shardingOperateAPI.enable(jobName, "0");
-        assertThat(secondRegCenter.isExisted("/" + jobName + "/sharding/0/disabled"), is(false));
+        assertFalse(secondRegCenter.isExisted("/" + jobName + "/sharding/0/disabled"));
         Awaitility.await()
                 .atMost(1L, TimeUnit.MINUTES)
                 .ignoreExceptions()
@@ -286,20 +290,20 @@ class EtcdOperationJavaTest {
         assertThat(serverStatisticsAPI.getServersTotalCount(), is(1));
         Collection<ServerBriefInfo> allServersBriefInfo = serverStatisticsAPI.getAllServersBriefInfo();
         assertThat(allServersBriefInfo.size(), is(1));
-        allServersBriefInfo.stream().findFirst().ifPresent(serverBriefInfo -> {
-            String serverIp = serverBriefInfo.getServerIp();
+        allServersBriefInfo.stream().findFirst().ifPresent(optional -> {
+            String serverIp = optional.getServerIp();
             assertThat(serverIp, notNullValue());
-            Set<String> instances = serverBriefInfo.getInstances();
+            Set<String> instances = optional.getInstances();
             assertThat(instances.size(), is(1));
-            assertThat(instances.stream().findFirst().isPresent(), is(true));
+            assertTrue(instances.stream().findFirst().isPresent());
             assertThat(instances.stream().findFirst().get(), startsWith(serverIp + "@-@"));
-            Set<String> jobNames = serverBriefInfo.getJobNames();
+            Set<String> jobNames = optional.getJobNames();
             assertThat(jobNames.size(), is(1));
-            assertThat(jobNames.stream().findFirst().isPresent(), is(true));
+            assertTrue(jobNames.stream().findFirst().isPresent());
             assertThat(jobNames.stream().findFirst().get(), is(jobName));
-            assertThat(serverBriefInfo.getInstancesNum(), is(1));
-            assertThat(serverBriefInfo.getJobsNum(), is(1));
-            assertThat(serverBriefInfo.getDisabledJobsNum().intValue(), is(0));
+            assertThat(optional.getInstancesNum(), is(1));
+            assertThat(optional.getJobsNum(), is(1));
+            assertThat(optional.getDisabledJobsNum().intValue(), is(0));
         });
         job.shutdown();
     }
@@ -333,7 +337,7 @@ class EtcdOperationJavaTest {
             ShardingInfo.ShardingStatus status = shardingInfo.getStatus();
             assertThat(status, not(ShardingInfo.ShardingStatus.SHARDING_FLAG));
             assertThat(status, not(ShardingInfo.ShardingStatus.DISABLED));
-            assertThat(shardingInfo.isFailover(), is(false));
+            assertFalse(shardingInfo.isFailover());
         });
         job.shutdown();
     }

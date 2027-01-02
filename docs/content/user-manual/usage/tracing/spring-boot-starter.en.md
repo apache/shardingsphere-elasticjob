@@ -5,7 +5,7 @@ chapter = true
 +++
 
 ElasticJob Spring Boot Starter has already integrated TracingConfiguration configuration.
-What developers need to do is register a bean of DataSource into the Spring IoC Container and set the type of data source.
+What developers need to do is set the type of tracing, and either register a bean of DataSource into the Spring IoC Container or set `elasticjob.tracing.data-source.*`.
 Then the Starter will create an instance of TracingConfiguration and register it into the container.
 Without `elasticjob.tracing.data-source.*`, the Starter uses the `DataSource` bean named `dataSource`.
 If there is no bean of that name, it uses the only `DataSource` bean, or the primary one if there are several.
@@ -105,10 +105,9 @@ Jobs defined by `@ElasticJobConfiguration` and registered by `@ElasticJobScan` r
 `includeJobNames` and `excludeJobNames` match the `jobName` of the annotation.
 If the annotation already specifies a tracing configuration with the same type, the Starter keeps it and does not add a duplicate container bean of that type. Tracing configurations of other types, such as Micrometer alongside RDB, are added too.
 
-The tracing configuration is saved in the registry center as part of the job configuration.
-When `overwrite` of the annotation is `false`, which is the default, and the registry center already has the configuration of the job,
-the job keeps using the saved configuration. Enabling tracing, or changing `includeJobNames` and `excludeJobNames`, has no effect on it
-until the job is started once with `overwrite = true`.
+The RDB tracing configuration is saved in the registry center as part of the job configuration, so for a job which is saved with it,
+disabling RDB tracing or excluding the job needs `overwrite = true` of the annotation.
+See [Choose the Jobs to Trace](#choose-the-jobs-to-trace) for when a change takes effect.
 
 ## Job Start
 
@@ -144,9 +143,16 @@ elasticjob.tracing.excludeJobNames=frequentJob,anotherFrequentJob
 In a properties file, separate the job names with commas and do not wrap them in brackets.
 `elasticjob.tracing.excludeJobNames=[ frequentJob ]` is read as a single job name `[ frequentJob ]`, so no job is excluded.
 
-Whether a job records trace events is saved in the registry center as part of the job configuration.
-When `overwrite` is `false`, which is the default, a job that is already in the registry center keeps using the saved configuration,
-so changing `includeJobNames` or `excludeJobNames` has no effect on it.
-After changing them, start the affected jobs once with `overwrite` set to `true`, for example `elasticjob.jobs.frequentJob.overwrite=true`.
+The RDB tracing configuration, including the settings of its data source, is saved in the registry center as part of the job configuration.
+When a job starts, a job instance uses the saved tracing configurations, and adds the local ones of a type which is not saved.
+With `overwrite` set to `false`, which is the default, this means for a job which is already in the registry center:
+
+- If the job is saved without RDB tracing, enabling it, or no longer excluding the job, takes effect on a job instance at its next start.
+  The saved configuration does not change, so each job instance follows its own local configuration.
+- If the job is saved with RDB tracing, it keeps being traced with the saved data source settings.
+  Disabling RDB tracing, excluding the job or changing the data source settings has no effect on it.
+- The Micrometer tracing configuration is not saved, so every change of it takes effect at the next start.
+
+To change the saved configuration, start the job once with `overwrite` set to `true`, for example `elasticjob.jobs.frequentJob.overwrite=true`.
 Note that this saves the whole local job configuration to the registry center, not only the tracing part.
 See [Spring Boot Starter Configuration](/en/user-manual/configuration/spring-boot-starter) for `overwrite`.

@@ -19,7 +19,10 @@ package org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.impl;
 
 import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.TracingStorageDatabaseType;
 
+import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 
 /**
  * Tracing storage database type for PostgreSQL.
@@ -31,6 +34,18 @@ public final class PostgreSQLTracingStorageDatabaseType implements TracingStorag
     @Override
     public String getType() {
         return "PostgreSQL";
+    }
+    
+    @Override
+    public boolean isTextLengthInBytes(final Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement(); ResultSet resultSet = statement.executeQuery("SHOW server_encoding")) {
+            return resultSet.next() && "SQL_ASCII".equals(resultSet.getString(1));
+        }
+    }
+    
+    @Override
+    public boolean isNulCharacterSupported() {
+        return false;
     }
     
     @Override
