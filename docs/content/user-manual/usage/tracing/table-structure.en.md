@@ -23,7 +23,7 @@ In MySQL, both tables use the auto increment column `auto_id` as the primary key
 | ip               | VARCHAR(50)   | Yes      | IP                                                                                      |
 | sharding_item    | INT           | Yes      | Sharding item                                                                           |
 | execution_source | VARCHAR(20)   | Yes      | Source of job execution. The value options are `NORMAL_TRIGGER`, `MISFIRE`, `FAILOVER`. |
-| failure_cause    | VARCHAR(4000) | No       | The reason for execution failure, truncated to 4000 characters, or to 4000 bytes of UTF-8 on Oracle, DB2, SQL Server and GaussDB.                         |
+| failure_cause    | VARCHAR(4000) | No       | The reason for execution failure, truncated to 4000 characters, or to 4000 bytes of UTF-8 on Oracle, DB2, SQL Server, GaussDB and PostgreSQL with `SQL_ASCII` server encoding.                         |
 | is_success       | INT           | Yes      | Execute successfully or not                                                             |
 | start_time       | TIMESTAMP     | No       | Job start time                                                                          |
 | complete_time    | TIMESTAMP     | No       | Job end time                                                                            |
@@ -46,7 +46,7 @@ There are two steps:
 | execution_type   | VARCHAR(20)   | Yes      | Type of job execution, the value options are `READY`, `FAILOVER`.                                              |
 | sharding_item    | VARCHAR(100)  | Yes      | Collection of sharding items, see below for the format, `[]` if there is none.                                                        |
 | state            | VARCHAR(20)   | Yes      | State of job execution, the values written by ElasticJob are `TASK_STAGING`, `TASK_RUNNING`, `TASK_FINISHED`, `TASK_ERROR`. |
-| message          | VARCHAR(4000) | No       | Message, truncated to 4000 characters, or to 4000 bytes of UTF-8 on Oracle, DB2, SQL Server and GaussDB.                                                                         |
+| message          | VARCHAR(4000) | No       | Message, truncated to 4000 characters, or to 4000 bytes of UTF-8 on Oracle, DB2, SQL Server, GaussDB and PostgreSQL with `SQL_ASCII` server encoding.                                                                         |
 | creation_time    | TIMESTAMP     | No       | Create time                                                                                                    |
 
 `JOB_STATUS_TRACE_LOG` record the job status changes.
@@ -64,7 +64,7 @@ For example, sharding items `0, 1, 2, 3, 5, 7, 8, 9` are written as `0-3,5,7-9`,
 The built-in sharding strategies assign each job instance a consecutive range of sharding items plus at most one remaining sharding item, so the length of `task_id` and `sharding_item` hardly grows with the sharding total count.
 Records written by earlier versions list every sharding item, for example `0,1,2` in `task_id` and `[0, 1, 2]` in `sharding_item`.
 
-Oracle, DB2, SQL Server and GaussDB (except in PG compatibility mode) count the length of `VARCHAR` in bytes. `job_name` is not truncated, so writing the tracing data fails if it is longer than 100 bytes, such as more than 33 Chinese characters in UTF-8. Shorten the job name or widen the column.
+Oracle, DB2, SQL Server, GaussDB (except in PG compatibility mode) and PostgreSQL with `SQL_ASCII` server encoding count the length of `VARCHAR` in bytes. `job_name` is not truncated, so writing the tracing data fails if it is longer than 100 bytes, such as more than 33 Chinese characters in UTF-8. Shorten the job name or widen the column.
 
 If a custom sharding strategy assigns many non-consecutive sharding items to a job instance, `task_id` and `sharding_item` may still exceed the column lengths above, and writing the tracing data will fail.
 Since existing tables are never altered, the related columns need to be widened manually, for example in MySQL:

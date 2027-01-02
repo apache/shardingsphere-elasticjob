@@ -29,6 +29,9 @@ on:
 jobs:
   build:
     if: github.repository == 'apache/shardingsphere-elasticjob'
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       matrix:
         java: [ 17, 21, 25 ]
@@ -58,9 +61,10 @@ jobs:
           ./mvnw --batch-mode --no-transfer-progress '-Dmaven.javadoc.skip=true' -Pspring-boot-4 -Dmaven.main.skip=true -pl spring/boot-starter,spring/namespace -am test -Dtest='org.apache.shardingsphere.elasticjob.spring.**.*Test' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false -T1C
       - name: Upload coverage to Codecov
         if: matrix.os == 'ubuntu-latest' && matrix.java == '17'
-        uses: codecov/codecov-action@ab904c41d6ece82784817410c45d8b8c02684457  # v3.1.6
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32  # v7.2.0
         with:
-          file: '**/target/site/jacoco/jacoco.xml'
+          # The action automatically uses tokenless uploads for pull requests from forks.
+          use_oidc: true
       - name: Build Examples with Maven
         run: ./mvnw clean package -B -f examples/pom.xml -T1C
 

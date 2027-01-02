@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type;
 import org.apache.shardingsphere.infra.spi.annotation.SingletonSPI;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPI;
 
+import java.sql.Connection;
 import java.sql.SQLException;
 
 /**
@@ -54,6 +55,17 @@ public interface TracingStorageDatabaseType extends TypedSPI {
      */
     default boolean isTextLengthInBytes() {
         return false;
+    }
+    
+    /**
+     * Judge whether the length of a character column is counted in bytes for the connected database.
+     *
+     * @param connection database connection
+     * @return length counted in bytes or not
+     * @throws SQLException SQL exception
+     */
+    default boolean isTextLengthInBytes(final Connection connection) throws SQLException {
+        return isTextLengthInBytes();
     }
     
     /**

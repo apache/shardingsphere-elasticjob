@@ -20,12 +20,14 @@ package org.apache.shardingsphere.elasticjob.tracing.rdb.storage.sql;
 import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.impl.DB2TracingStorageDatabaseType;
 import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.impl.OracleTracingStorageDatabaseType;
 import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.impl.MySQLTracingStorageDatabaseType;
+import org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type.impl.SQLServerTracingStorageDatabaseType;
 import org.junit.jupiter.api.Test;
 
 import java.util.Properties;
 import java.util.regex.Pattern;
 
 import static org.hamcrest.CoreMatchers.containsString;
+import static org.hamcrest.CoreMatchers.endsWith;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -36,6 +38,15 @@ class SQLPropertiesFactoryTest {
     void assertGetPropertiesForOracle() {
         Properties actual = SQLPropertiesFactory.getProperties(new OracleTracingStorageDatabaseType());
         assertThat(actual.getProperty("JOB_STATUS_TRACE_LOG.TABLE.CREATE"), containsString("original_task_id VARCHAR(255) NULL"));
+    }
+    
+    @Test
+    void assertGetPropertiesForSQLServerUpdatesByTypeOfId() {
+        Properties actual = SQLPropertiesFactory.getProperties(new SQLServerTracingStorageDatabaseType());
+        // The driver sends a String as nvarchar, which SQL Server would compare by converting every id of the table.
+        // The type is longer than the column, so that a longer ID is not cut to one which matches a row.
+        assertThat(actual.getProperty("JOB_EXECUTION_LOG.UPDATE"), endsWith("WHERE id = CAST(? AS VARCHAR(8000))"));
+        assertThat(actual.getProperty("JOB_EXECUTION_LOG.UPDATE_FAILURE"), endsWith("WHERE id = CAST(? AS VARCHAR(8000))"));
     }
     
     @Test
