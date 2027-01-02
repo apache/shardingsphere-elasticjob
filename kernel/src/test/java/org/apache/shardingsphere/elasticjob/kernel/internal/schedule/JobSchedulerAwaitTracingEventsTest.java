@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
 import com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.event.JobTracingEventBus;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.fixture.config.TracingStorageConfigurationFixture;
@@ -30,6 +31,7 @@ import org.apache.shardingsphere.elasticjob.reg.memory.MemoryRegistryCenter;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.CompletableFuture;
@@ -56,7 +58,7 @@ class JobSchedulerAwaitTracingEventsTest {
     void assertAwaitExecutionOfReplacedScheduler() throws InterruptedException, ExecutionException, TimeoutException {
         CoordinatorRegistryCenter regCenter = createRegistryCenter("await_replaced");
         JobScheduler replaced = new JobScheduler(regCenter, job, createJobConfiguration("await_replaced_job"));
-        replaced.getJobScheduleController().triggerJob();
+        triggerOnceShardingIsNecessary(replaced, regCenter, "await_replaced_job");
         assertTrue(started.await(30L, TimeUnit.SECONDS));
         JobScheduler jobScheduler = new JobScheduler(regCenter, job, createJobConfiguration("await_replaced_job"));
         jobScheduler.shutdown();
@@ -72,8 +74,9 @@ class JobSchedulerAwaitTracingEventsTest {
     // A context which a job closes is closed by a thread which the shutdown of that job has interrupted.
     @Test
     void assertAwaitExecutionWithInterruptedThread() throws InterruptedException, ExecutionException, TimeoutException {
-        JobScheduler jobScheduler = new JobScheduler(createRegistryCenter("await_interrupted"), job, createJobConfiguration("await_interrupted_job"));
-        jobScheduler.getJobScheduleController().triggerJob();
+        CoordinatorRegistryCenter regCenter = createRegistryCenter("await_interrupted");
+        JobScheduler jobScheduler = new JobScheduler(regCenter, job, createJobConfiguration("await_interrupted_job"));
+        triggerOnceShardingIsNecessary(jobScheduler, regCenter, "await_interrupted_job");
         assertTrue(started.await(30L, TimeUnit.SECONDS));
         jobScheduler.shutdown();
         CompletableFuture<Boolean> actual = CompletableFuture.supplyAsync(() -> {
@@ -103,9 +106,10 @@ class JobSchedulerAwaitTracingEventsTest {
             }
         };
         JobConfiguration jobConfig = createJobConfigurationBuilder("await_timed_out_job").executionTimeoutMillis(500L).build();
-        JobScheduler jobScheduler = new JobScheduler(createRegistryCenter("await_timed_out"), stuckJob, withTracing(jobConfig));
+        CoordinatorRegistryCenter regCenter = createRegistryCenter("await_timed_out");
+        JobScheduler jobScheduler = new JobScheduler(regCenter, stuckJob, withTracing(jobConfig));
         try {
-            jobScheduler.getJobScheduleController().triggerJob();
+            triggerOnceShardingIsNecessary(jobScheduler, regCenter, "await_timed_out_job");
             assertTrue(timedOut.await(30L, TimeUnit.SECONDS));
             jobScheduler.shutdown();
             CompletableFuture.runAsync(() -> jobScheduler.awaitTracingEvents(30000L)).get(10L, TimeUnit.SECONDS);
@@ -126,6 +130,12 @@ class JobSchedulerAwaitTracingEventsTest {
         } finally {
             BlockingTracingListenerFixtureFactory.RELEASE.countDown();
         }
+    }
+    
+    // A listener marks the sharding as necessary after the scheduler has started, and a job which is triggered before that gets no sharding item.
+    private void triggerOnceShardingIsNecessary(final JobScheduler jobScheduler, final CoordinatorRegistryCenter regCenter, final String jobName) {
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(new ShardingService(regCenter, jobName)::isNeedSharding);
+        jobScheduler.getJobScheduleController().triggerJob();
     }
     
     private CoordinatorRegistryCenter createRegistryCenter(final String namespace) {

@@ -19,7 +19,10 @@ package org.apache.shardingsphere.elasticjob.spring.namespace.job;
 
 import com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.shardingsphere.elasticjob.bootstrap.type.OneOffJobBootstrap;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
+import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.spring.namespace.fixture.job.blocking.BlockingElasticJob;
+import org.awaitility.Awaitility;
 import org.h2.api.Trigger;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -82,6 +85,8 @@ class RdbTracingContextCloseTest {
         ClassPathXmlApplicationContext result = new ClassPathXmlApplicationContext("classpath:META-INF/tracing/contextClose-" + config + ".xml");
         slowDownWrites(url);
         BlockingElasticJob job = result.getBean(BlockingElasticJob.class);
+        // A job which is triggered before a listener has marked the sharding as necessary gets no sharding item.
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(new ShardingService(result.getBean(CoordinatorRegistryCenter.class), jobName)::isNeedSharding);
         result.getBean(jobName, OneOffJobBootstrap.class).execute();
         assertTrue(job.getStarted().await(30L, TimeUnit.SECONDS));
         return result;

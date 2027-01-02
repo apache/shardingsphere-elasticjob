@@ -21,11 +21,13 @@ import com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobScheduler;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.fixture.config.TracingStorageConfigurationFixture;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.memory.MemoryConfiguration;
 import org.apache.shardingsphere.elasticjob.reg.memory.MemoryRegistryCenter;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -93,7 +95,7 @@ class JobTracingEventBusShutdownTest {
                     }
                     System.exit(0);
                 }, tracedJobConfig));
-                jobScheduler.get().getJobScheduleController().triggerJob();
+                triggerOnceShardingIsNecessary(jobScheduler.get(), regCenter, "traced_job");
                 return;
             }
             boolean untraced = "exitWithUntracedJob".equals(args[0]);
@@ -107,7 +109,7 @@ class JobTracingEventBusShutdownTest {
                 Uninterruptibles.sleepUninterruptibly(untraced ? 100L : 3L, TimeUnit.SECONDS);
             };
             JobScheduler jobScheduler = new JobScheduler(regCenter, job, untraced ? JobConfiguration.newBuilder("untraced_job", 1).build() : tracedJobConfig);
-            jobScheduler.getJobScheduleController().triggerJob();
+            triggerOnceShardingIsNecessary(jobScheduler, regCenter, untraced ? "untraced_job" : "traced_job");
             jobStarted.await();
             // The shutdown of the application interrupts the execution without waiting for it, and removes the shutdown hook of the scheduler.
             if (!"exitWhileRunning".equals(args[0])) {
@@ -119,5 +121,11 @@ class JobTracingEventBusShutdownTest {
             System.exit(0);
         }
         // CHECKSTYLE:ON
+        
+        // A listener marks the sharding as necessary after the scheduler has started, and a job which is triggered before that gets no sharding item.
+        private static void triggerOnceShardingIsNecessary(final JobScheduler jobScheduler, final CoordinatorRegistryCenter regCenter, final String jobName) {
+            Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(new ShardingService(regCenter, jobName)::isNeedSharding);
+            jobScheduler.getJobScheduleController().triggerJob();
+        }
     }
 }
