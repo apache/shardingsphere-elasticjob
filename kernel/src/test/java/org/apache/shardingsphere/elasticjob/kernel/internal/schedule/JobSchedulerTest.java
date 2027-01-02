@@ -1382,7 +1382,7 @@ class JobSchedulerTest {
         JobScheduler oldScheduler = new JobScheduler(regCenter, fooJob, createJobConfiguration(jobName));
         ConnectionStateChangedEventListener listener = captureConnectionStateListener(jobName);
         CoordinatorRegistryCenter otherRegCenter = mock(CoordinatorRegistryCenter.class);
-        when(otherRegCenter.get("/" + jobName + "/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(createJobConfiguration(jobName))));
+        lenient().when(otherRegCenter.get("/" + jobName + "/config")).thenReturn(YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(createJobConfiguration(jobName))));
         listener.onStateChanged(regCenter, State.UNAVAILABLE);
         try {
             // The new scheduler fails after its listeners are started, as the mock keeps changing the server status.
