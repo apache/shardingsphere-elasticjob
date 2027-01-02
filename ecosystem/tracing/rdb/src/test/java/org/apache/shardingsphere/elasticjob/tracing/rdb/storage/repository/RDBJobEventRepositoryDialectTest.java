@@ -32,6 +32,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 
 import javax.sql.DataSource;
@@ -43,12 +45,16 @@ import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -64,7 +70,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 /**
- * Run the SQL of the Oracle and DB2 dialects on H2 in its compatibility modes.
+ * Run the SQL of the dialects of other databases on H2 in its compatibility modes.
  *
  * <p>H2 reports its own product name in any compatibility mode, so it is replaced by the one of the database to be simulated.</p>
  */
@@ -81,6 +87,12 @@ class RDBJobEventRepositoryDialectTest {
             + "creation_time TIMESTAMP NULL, PRIMARY KEY (auto_id))";
     
     private final List<String> preparedSQLs = new ArrayList<>();
+    
+    private final List<String> stringParameters = new ArrayList<>();
+    
+    private final List<String> nationalStringParameters = new ArrayList<>();
+    
+    private Throwable nationalStringFailure;
     
     private HikariDataSource hikariDataSource;
     
@@ -260,6 +272,50 @@ class RDBJobEventRepositoryDialectTest {
         assertPostgreSQLTaskIdIndexCheckWithLocale(new Locale("az", "AZ"), "postgresql_task_index_az");
     }
     
+    @Test
+    void assertSQLServerBindUnicodeColumnsAsNationalStrings() throws SQLException {
+        setUpDataSource("jdbc:h2:mem:sqlserver_national_string;MODE=MSSQLServer", "Microsoft SQL Server");
+        addEventsOfEveryStatement(RDBJobEventRepository.getInstance(dataSource));
+        List<String> unicodeValues = Arrays.asList("job_name_value", "task_id_value", "original_task_id_value", "hostname_value", "failure_cause_value", "message_value");
+        assertThat(new HashSet<>(nationalStringParameters), is(new HashSet<>(unicodeValues)));
+        assertTrue(Collections.disjoint(stringParameters, unicodeValues));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(classes = {AbstractMethodError.class, SQLFeatureNotSupportedException.class})
+    void assertSQLServerWithDriverWithoutNationalString(final Class<? extends Throwable> failureType) throws ReflectiveOperationException, SQLException {
+        nationalStringFailure = failureType.getConstructor().newInstance();
+        setUpDataSource("jdbc:h2:mem:sqlserver_without_" + failureType.getSimpleName() + ";MODE=MSSQLServer", "Microsoft SQL Server");
+        addEventsOfEveryStatement(RDBJobEventRepository.getInstance(dataSource));
+        assertThat(countRows("SELECT COUNT(*) FROM JOB_EXECUTION_LOG WHERE job_name = 'job_name_value' AND task_id = 'task_id_value' AND hostname = 'hostname_value'"), is(4));
+        assertThat(countRows("SELECT COUNT(*) FROM JOB_EXECUTION_LOG WHERE failure_cause = 'failure_cause_value'"), is(2));
+        assertThat(countRows("SELECT COUNT(*) FROM JOB_STATUS_TRACE_LOG WHERE original_task_id = 'original_task_id_value' AND message = 'message_value'"), is(1));
+    }
+    
+    @Test
+    void assertOracleBindStringsWithoutNationalCharacterSet() throws SQLException {
+        setUpDataSource("jdbc:h2:mem:oracle_national_string;MODE=Oracle", "Oracle");
+        addEventsOfEveryStatement(RDBJobEventRepository.getInstance(dataSource));
+        assertThat(nationalStringParameters, is(Collections.emptyList()));
+    }
+    
+    private void addEventsOfEveryStatement(final RDBJobEventRepository repository) {
+        JobExecutionEvent success = createJobExecutionEvent();
+        assertTrue(repository.addJobExecutionEvent(success));
+        assertTrue(repository.addJobExecutionEvent(success.executionSuccess()));
+        JobExecutionEvent failure = createJobExecutionEvent();
+        assertTrue(repository.addJobExecutionEvent(failure));
+        assertTrue(repository.addJobExecutionEvent(failure.executionFailure("failure_cause_value")));
+        assertTrue(repository.addJobExecutionEvent(createJobExecutionEvent().executionSuccess()));
+        assertTrue(repository.addJobExecutionEvent(createJobExecutionEvent().executionFailure("failure_cause_value")));
+        assertTrue(repository.addJobStatusTraceEvent(new JobStatusTraceEvent(UUID.randomUUID().toString(), "job_name_value", "original_task_id_value", "task_id_value",
+                "fake_slave_id", ExecutionType.READY, "0", State.TASK_FINISHED, "message_value", new Date())));
+    }
+    
+    private JobExecutionEvent createJobExecutionEvent() {
+        return new JobExecutionEvent("hostname_value", "127.0.0.1", "task_id_value", "job_name_value", ExecutionSource.NORMAL_TRIGGER, 0);
+    }
+    
     private void assertPostgreSQLSecondStartWithLocale(final Locale locale, final String databaseName) throws SQLException {
         String jdbcUrl = "jdbc:h2:mem:" + databaseName + ";DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1";
         Locale originalLocale = Locale.getDefault();
@@ -434,6 +490,15 @@ class RDBJobEventRepositoryDialectTest {
             }
             if (PreparedStatement.class == type && "setString".equals(method.getName()) && "PostgreSQL".equals(databaseProductName) && null != args[1] && ((String) args[1]).indexOf('\0') >= 0) {
                 throw new SQLException("invalid byte sequence for encoding \"UTF8\": 0x00");
+            }
+            if (PreparedStatement.class == type && "setString".equals(method.getName())) {
+                stringParameters.add((String) args[1]);
+            }
+            if (PreparedStatement.class == type && "setNString".equals(method.getName())) {
+                if (null != nationalStringFailure) {
+                    throw nationalStringFailure;
+                }
+                nationalStringParameters.add((String) args[1]);
             }
             Object result;
             try {

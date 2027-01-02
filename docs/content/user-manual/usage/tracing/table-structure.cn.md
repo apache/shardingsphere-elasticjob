@@ -11,6 +11,7 @@ chapter = true
 下表中的字段长度与各数据库的建表语句一致，字段类型名称因数据库而略有差异，例如 Oracle 的整数字段为 `NUMBER`，PostgreSQL 和 GaussDB 的 `is_success` 为 `BOOLEAN`，SQLServer 的时间字段为 `DATETIME`。
 各数据库的建表语句见 `elasticjob-tracing-rdb` 中的 `META-INF/sql/{数据库类型}.properties`。
 在 MySQL 中，两张表以自增列 `auto_id` 作为主键。
+在 SQL Server 上，`job_name`、`task_id`、`original_task_id`、`hostname`、`failure_cause` 和 `message` 字段为 `NVARCHAR`，而不是 `VARCHAR`。
 
 ## JOB_EXECUTION_LOG 字段含义
 
@@ -67,6 +68,8 @@ JOB_STATUS_TRACE_LOG 的 sharding_item 字段使用相同的分片项格式。
 Oracle、DB2、GaussDB（PG 兼容模式除外）和服务器编码为 `SQL_ASCII` 的 PostgreSQL 按字节计算 `VARCHAR` 的长度。job_name 不会被截断，超过 100 字节时（例如 UTF-8 编码下超过 33 个汉字），事件追踪数据写入失败，请缩短作业名称或加宽该字段。
 
 在 SQL Server 上，`job_name`、`task_id`、`original_task_id`、`hostname`、`failure_cause` 和 `message` 字段为 `NVARCHAR`，因此无论数据库使用何种排序规则（collation）都能存储任意字符。其长度按 UTF-16 编码单元计算，所以 `job_name` 可容纳 100 个汉字。
+ElasticJob 以国家字符集字符串（national character string）绑定这些值，因此连接 URL 中设置 `sendStringParametersAsUnicode=false` 时也能完整保存。
+jTDS 1.3.1 不支持这样绑定：使用 jTDS 且设置 `sendStringParametersAsUnicode=false` 时，代码页中没有的字符仍会存储为 `?`，请保留该属性的默认值 `true`。
 旧版本创建的表使用 `VARCHAR` 字段，排序规则的代码页中没有的字符会存储为 `?`，且长度按字节计算。请在没有作业写入事件追踪数据时手动修改这些字段，如果曾经加宽过字段，请使用实际的长度：
 
 ```sql
@@ -93,7 +96,7 @@ CREATE INDEX TASK_ID_STATE_INDEX ON JOB_STATUS_TRACE_LOG (state) INCLUDE (task_i
 
 此时按 `task_id` 查询只能扫描该索引，无法按键查找。如果仍以 `(task_id, state)` 为键，已存储的 `task_id` 过长时索引会创建失败；否则，`task_id` 超过 840 个字符的事件追踪数据可能写入失败。
 把已经是 `NVARCHAR` 字段的表的 `task_id` 加宽到超过 840 时，也请同样处理。
-请保留一个名为 `TASK_ID_STATE_INDEX` 的索引：如果缺少它，ElasticJob 启动时会按 `(task_id, state)` 创建。
+请确认索引已创建成功：ElasticJob 只在建表时一并创建该索引，不会为已有的表补建。
 
 如果自定义分片策略给作业实例分配了大量不连续的分片项，task_id 和 sharding_item 仍可能超出上述字段长度，导致事件追踪数据写入失败。
 由于已有的表不会被修改，此时需要手动加宽相关字段，例如 MySQL：

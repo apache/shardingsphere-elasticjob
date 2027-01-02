@@ -11,6 +11,7 @@ A table of the same name in another schema of the database counts only if the da
 The column lengths below are the same as the DDL of every database, while the type names vary slightly between databases, for example Oracle uses `NUMBER` for integer columns, `is_success` is `BOOLEAN` in PostgreSQL and GaussDB, and SQLServer uses `DATETIME` for time columns.
 The DDL of each database is defined in `META-INF/sql/{database type}.properties` of `elasticjob-tracing-rdb`.
 In MySQL, both tables use the auto increment column `auto_id` as the primary key.
+On SQL Server, the columns `job_name`, `task_id`, `original_task_id`, `hostname`, `failure_cause` and `message` are `NVARCHAR` instead of `VARCHAR`.
 
 ## JOB_EXECUTION_LOG Columns
 
@@ -67,6 +68,8 @@ Records written by earlier versions list every sharding item, for example `0,1,2
 Oracle, DB2, GaussDB (except in PG compatibility mode) and PostgreSQL with `SQL_ASCII` server encoding count the length of `VARCHAR` in bytes. `job_name` is not truncated, so writing the tracing data fails if it is longer than 100 bytes, such as more than 33 Chinese characters in UTF-8. Shorten the job name or widen the column.
 
 On SQL Server, the columns `job_name`, `task_id`, `original_task_id`, `hostname`, `failure_cause` and `message` are `NVARCHAR`, so that they store any character whatever the collation of the database. Their length counts UTF-16 code units, so `job_name` holds 100 Chinese characters.
+ElasticJob binds these values as national character strings, so they are also kept if the connection URL has `sendStringParametersAsUnicode=false`.
+jTDS 1.3.1 cannot do this: with jTDS and `sendStringParametersAsUnicode=false`, characters missing from the code page are still stored as `?`, so leave the property at its default `true`.
 Tables created by earlier versions have `VARCHAR` columns, which store the characters missing from the code page of the collation as `?`, and count the length in bytes. Change them manually, with the lengths of your tables if you have widened them, while no job is writing tracing data:
 
 ```sql
@@ -93,7 +96,7 @@ CREATE INDEX TASK_ID_STATE_INDEX ON JOB_STATUS_TRACE_LOG (state) INCLUDE (task_i
 
 Queries by `task_id` then scan the index instead of seeking in it. With `(task_id, state)` as the key, creating the index fails if a stored `task_id` is too long for it, and otherwise writing the tracing data of a `task_id` of more than 840 characters may fail.
 Do the same when you widen `task_id` of a table which already has `NVARCHAR` columns beyond 840.
-Keep an index named `TASK_ID_STATE_INDEX`, as ElasticJob creates it on `(task_id, state)` at startup if it is missing.
+Check that the index has been created successfully, as ElasticJob only creates it together with the table and never adds it to an existing table.
 
 If a custom sharding strategy assigns many non-consecutive sharding items to a job instance, `task_id` and `sharding_item` may still exceed the column lengths above, and writing the tracing data will fail.
 Since existing tables are never altered, the related columns need to be widened manually, for example in MySQL:

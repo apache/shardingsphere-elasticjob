@@ -44,6 +44,11 @@ public final class SQLServerTracingStorageDatabaseType implements TracingStorage
     }
     
     @Override
+    public boolean isNationalCharacterStringRequired() {
+        return true;
+    }
+    
+    @Override
     public int getDuplicateRecordErrorCode() {
         return 2627;
     }
