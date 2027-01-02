@@ -70,6 +70,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -89,7 +90,10 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     
     private static final long LEADER_LATCH_CHECK_MILLISECONDS = 100L;
     
-    // Added to the longest sleep between two retries, before the removal of a server watch is made again.
+    // The time for which Curator sleeps before it looks again whether it is connected, to send a request which it holds back while it is not.
+    private static final long CURATOR_QUEUE_SLEEP_MILLISECONDS = 1000L;
+    
+    // Added to the longest sleep of Curator, before the removal of a server watch is made again.
     private static final long WATCH_REMOVAL_REPEAT_MARGIN_MILLISECONDS = 1000L;
     
     /**
@@ -114,7 +118,8 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
     // Held while a cache is started or a server watch is removed, so that a removal cannot reach the server after the watch of a newer cache of the same path.
     private final Object serverWatchLock = new Object();
     
-    // The paths whose server watch the server has not confirmed as removed yet, with the last request to remove it. They are sent again after a reconnection.
+    // The paths whose server watch was removed since the last reconnection, with the last request to remove it. They are removed again after the next reconnection,
+    // as Curator may send the request which adds the watch after the first removal.
     private final Map<String, Object> pendingWatchRemovals = new ConcurrentHashMap<>();
     
     /**
@@ -180,7 +185,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         client.getConnectionStateListenable().addListener((curatorFramework, newState) -> {
             if (ConnectionState.RECONNECTED == newState) {
                 retryFailedRemovals();
-                pendingWatchRemovals.keySet().forEach(this::removeServerWatchesAndRepeat);
+                pendingWatchRemovals.keySet().forEach(each -> removeServerWatchesAndRepeat(each, true));
             }
         });
         client.start();
@@ -718,21 +723,24 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         CuratorCache cache = caches.remove(cachePath + "/");
         if (null != cache) {
             cache.close();
-            removeServerWatchesAndRepeat(cachePath);
+            removeServerWatchesAndRepeat(cachePath, false);
         }
     }
     
-    // Curator may send the request which adds a watch again after a connection loss, even once the cache is closed, so that it arrives after the removal.
-    // The removal is therefore made once more, when Curator has had the time to send such a request.
-    private void removeServerWatchesAndRepeat(final String path) {
-        removeServerWatches(path);
-        if (!sessionLossReporter.isShutdown()) {
-            sessionLossReporter.schedule(() -> removeServerWatches(path), zkConfig.getMaxSleepTimeMilliseconds() + WATCH_REMOVAL_REPEAT_MARGIN_MILLISECONDS, TimeUnit.MILLISECONDS);
+    // Curator holds back the request which adds a watch while it is not connected, and sends it once it is connected again, even if the cache is closed by then.
+    // The removal is therefore made again once Curator has had the time to send it, now for a connection which was just regained, and after the next reconnection for one which is lost.
+    private void removeServerWatchesAndRepeat(final String path, final boolean afterReconnection) {
+        removeServerWatches(path, false);
+        long delayMillis = Math.max(zkConfig.getMaxSleepTimeMilliseconds(), CURATOR_QUEUE_SLEEP_MILLISECONDS) + WATCH_REMOVAL_REPEAT_MARGIN_MILLISECONDS;
+        try {
+            sessionLossReporter.schedule(() -> removeServerWatches(path, afterReconnection), delayMillis, TimeUnit.MILLISECONDS);
+        } catch (final RejectedExecutionException ex) {
+            log.debug("Elastic job: the registry center is closed, the watch of `{}` is not removed again.", path, ex);
         }
     }
     
     // Closing a cache only removes its watcher in the client, so the server is asked to drop its watch unless another cache still watches the path.
-    private void removeServerWatches(final String path) {
+    private void removeServerWatches(final String path, final boolean last) {
         synchronized (serverWatchLock) {
             if (isClientClosed() || caches.containsKey(path + "/") || watchCaches.containsKey(path + "/")) {
                 return;
@@ -744,7 +752,9 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
                 // The request is asynchronous, so that shutting a job down does not wait for a registry center which is unreachable.
                 client.getZookeeperClient().getZooKeeper().removeAllWatches(ZKPaths.fixForNamespace(client.getNamespace(), path), Watcher.WatcherType.Any, false,
                         (resultCode, ignoredPath, ignoredContext) -> {
-                            if (KeeperException.Code.OK.intValue() == resultCode || KeeperException.Code.NOWATCHER.intValue() == resultCode) {
+                            // Without a watch of its own, the client may answer NOWATCHER for a request which is lost with the connection.
+                            boolean noWatch = KeeperException.Code.NOWATCHER.intValue() == resultCode && client.getZookeeperClient().isConnected();
+                            if (last && (KeeperException.Code.OK.intValue() == resultCode || noWatch)) {
                                 pendingWatchRemovals.remove(path, removal);
                             }
                         }, null);
@@ -835,7 +845,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
         CuratorCache watchCache = watchCaches.remove(key + "/");
         if (null != watchCache) {
             watchCache.close();
-            removeServerWatchesAndRepeat(key);
+            removeServerWatchesAndRepeat(key, false);
         }
     }
     

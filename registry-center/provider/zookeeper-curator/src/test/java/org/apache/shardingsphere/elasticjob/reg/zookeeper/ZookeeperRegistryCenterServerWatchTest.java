@@ -26,6 +26,8 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
@@ -37,9 +39,16 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class ZookeeperRegistryCenterServerWatchTest {
     
@@ -122,7 +131,23 @@ class ZookeeperRegistryCenterServerWatchTest {
     }
     
     @Test
-    void assertEvictCacheDataRemovesWatchWhichIsStillBeingAddedWhenConnectionIsLost() throws IOException, InterruptedException {
+    void assertEvictCacheDataDoesNotFailWhileTheRegistryCenterIsClosed() {
+        ScheduledExecutorService closedExecutor = mock(ScheduledExecutorService.class);
+        when(closedExecutor.schedule(any(Runnable.class), anyLong(), any(TimeUnit.class))).thenThrow(RejectedExecutionException.class);
+        zkRegCenter.addCacheData("/closing_job");
+        Object executor = ReflectionUtils.getFieldValue(zkRegCenter, "sessionLossReporter");
+        ReflectionUtils.setFieldValue(zkRegCenter, "sessionLossReporter", closedExecutor);
+        try {
+            assertDoesNotThrow(() -> zkRegCenter.evictCacheData("/closing_job"));
+        } finally {
+            ReflectionUtils.setFieldValue(zkRegCenter, "sessionLossReporter", executor);
+        }
+    }
+    
+    // The longer outage lasts beyond the time at which the removal is first made again.
+    @ParameterizedTest
+    @ValueSource(longs = {1000L, 8000L})
+    void assertEvictCacheDataRemovesWatchWhichIsStillBeingAddedWhenConnectionIsLost(final long outageMilliseconds) throws IOException, InterruptedException {
         ZookeeperConfiguration zookeeperConfiguration = new ZookeeperConfiguration("localhost:" + port, ZookeeperRegistryCenterServerWatchTest.class.getSimpleName());
         // Curator sends a request again after a connection loss, unlike that of the other tests.
         ZookeeperRegistryCenter retryingRegCenter = new ZookeeperRegistryCenter(zookeeperConfiguration);
@@ -132,7 +157,7 @@ class ZookeeperRegistryCenterServerWatchTest {
             // Stopped at once, so that the server does not confirm the watch.
             serverConnectionFactory.shutdown();
             retryingRegCenter.evictCacheData("/still_being_added_job");
-            Thread.sleep(3000L);
+            Thread.sleep(outageMilliseconds);
             restartServer();
             Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(() -> retryingRegCenter.getClient().getZookeeperClient().isConnected());
             // Long enough for the request which adds the watch to arrive, and for the removal to be made again after it.
