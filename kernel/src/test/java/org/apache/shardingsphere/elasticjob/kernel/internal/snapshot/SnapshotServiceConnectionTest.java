@@ -303,7 +303,7 @@ class SnapshotServiceConnectionTest {
             }
         });
         mockJob("value");
-        Socket client = openClient("dump@test_job\n");
+        final Socket client = openClient("dump@test_job\n");
         awaitLatch(responding);
         snapshotService.close();
         closed.countDown();
