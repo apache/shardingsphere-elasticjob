@@ -21,8 +21,11 @@ import io.grpc.CallOptions;
 import io.grpc.Channel;
 import io.grpc.ClientCall;
 import io.grpc.Deadline;
+import io.grpc.LoadBalancer.Subchannel;
 import io.grpc.Metadata;
 import io.grpc.MethodDescriptor;
+import io.grpc.Status;
+import org.apache.shardingsphere.elasticjob.reg.etcd.EtcdLoadBalancerProvider.Selection;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -40,6 +43,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -57,6 +61,24 @@ class EtcdKeepAliveInterceptorTest {
     @Mock
     private ClientCall.Listener<String> listener;
     
+    @Mock
+    private Channel channel;
+    
+    @Mock
+    private ClientCall<String, String> alternate;
+    
+    @Mock
+    private ClientCall<String, String> retry;
+    
+    @Mock
+    private Subchannel member;
+    
+    @Mock
+    private Runnable markSilent;
+    
+    @Captor
+    private ArgumentCaptor<ClientCall.Listener<String>> replies;
+    
     @Captor
     private ArgumentCaptor<ClientCall.Listener<String>> responses;
     
@@ -67,43 +89,106 @@ class EtcdKeepAliveInterceptorTest {
     void assertOtherStreamsPassThroughUnchanged() {
         MethodDescriptor<String, String> watch = MethodDescriptor.newBuilder(marshaller, marshaller)
                 .setType(MethodDescriptor.MethodType.BIDI_STREAMING).setFullMethodName("etcdserverpb.Watch/Watch").build();
-        Channel channel = mock(Channel.class);
         when(channel.newCall(watch, CallOptions.DEFAULT)).thenReturn(delegate);
         assertSame(delegate, new EtcdKeepAliveInterceptor(10L).interceptCall(watch, CallOptions.DEFAULT, channel));
     }
     
     @Test
-    void assertExpiredRenewalIsForwardedWhileWaitingForMemberSelection() {
+    void assertOnlyTimeAfterMemberSelectionCounts() {
         ClientCall<String, String> call = startKeepAlive(10L);
-        call.sendMessage("renew");
-        now.set(TimeUnit.SECONDS.toNanos(3L));
-        // A pending pick has no member to blame, even after the renewal deadline.
-        call.sendMessage("retry");
-        verify(delegate).sendMessage("retry");
+        call.sendMessage("queued");
+        now.set(TimeUnit.MILLISECONDS.toNanos(2100L));
+        selectMember();
+        call.sendMessage("first retry");
+        now.addAndGet(TimeUnit.MILLISECONDS.toNanos(500L));
+        call.sendMessage("second retry");
+        verify(delegate).sendMessage("first retry");
+        verify(alternate, never()).start(any(), any());
         verify(delegate, never()).cancel(any(), any());
+        verify(markSilent, never()).run();
     }
     
     @ParameterizedTest
-    @CsvSource({"10, 1200", "10, 1600", "30, 2000", "30, 3000"})
-    void assertDelayedRenewalKeepsStreamOpenUntilMemberGoesSilent(final long ttlSeconds, final long delayMilliseconds) {
+    @CsvSource({"5, 1200", "10, 2400", "10, 3000", "10, 3600", "30, 3000"})
+    void assertDelayedOriginalReplyStillRenewsLease(final long ttlSeconds, final long delayMilliseconds) {
         ClientCall<String, String> call = startKeepAlive(ttlSeconds);
-        Runnable markSilent = mock(Runnable.class);
-        options.getValue().getOption(EtcdLoadBalancerProvider.MARK_SILENT).set(markSilent);
+        selectMember();
         call.sendMessage("renew");
-        now.addAndGet(TimeUnit.MILLISECONDS.toNanos(delayMilliseconds));
+        now.set(TimeUnit.MILLISECONDS.toNanos(delayMilliseconds - 100L));
         call.sendMessage("retry");
+        verify(alternate).start(replies.capture(), any(Metadata.class));
+        now.set(TimeUnit.MILLISECONDS.toNanos(delayMilliseconds));
         responses.getValue().onMessage("renewed");
+        verify(alternate).cancel(any(), any());
+        replies.getValue().onMessage("late");
         verify(listener).onMessage("renewed");
-        // The reply cleared the pending deadline, so the normal idle time does not count against the next renewal.
+        verify(listener, never()).onMessage("late");
         now.addAndGet(TimeUnit.SECONDS.toNanos(ttlSeconds) / 3L);
         call.sendMessage("next renewal");
+        verify(channel, times(2)).newCall(any(), any());
         verify(markSilent, never()).run();
         verify(delegate, never()).cancel(any(), any());
-        // With no reply this time, switch members before the session reports loss at three quarters of the TTL.
-        now.addAndGet(TimeUnit.SECONDS.toNanos(ttlSeconds) / 4L);
+    }
+    
+    @Test
+    void assertOnlySuccessfulAlternateRenewalMovesStream() {
+        ClientCall<String, String> call = startKeepAlive(5L);
+        selectMember();
+        call.sendMessage("renew");
+        now.set(TimeUnit.MILLISECONDS.toNanos(500L));
         call.sendMessage("retry");
+        verify(channel, times(2)).newCall(any(), options.capture());
+        assertSame(member, options.getValue().getOption(EtcdLoadBalancerProvider.AVOID));
+        verify(alternate).start(replies.capture(), any(Metadata.class));
+        verify(alternate).sendMessage("retry");
+        verify(alternate).halfClose();
+        verify(markSilent, never()).run();
+        verify(delegate, never()).cancel(any(), any());
+        replies.getValue().onMessage("renewed");
+        verify(listener).onMessage("renewed");
         verify(markSilent).run();
-        verify(delegate).cancel("No reply to etcd lease keep alive", null);
+        verify(delegate).cancel("Another etcd member answered the renewal first", null);
+    }
+    
+    @Test
+    void assertNextRetryCanReachANewLeaderWhileFirstProbeIsStillPending() {
+        ClientCall<String, String> call = startKeepAlive(5L);
+        selectMember();
+        call.sendMessage("renew");
+        now.set(TimeUnit.MILLISECONDS.toNanos(500L));
+        call.sendMessage("first retry");
+        call.sendMessage("another lease");
+        verify(alternate, never()).sendMessage("another lease");
+        now.set(TimeUnit.MILLISECONDS.toNanos(1000L));
+        call.sendMessage("second retry");
+        verify(retry).start(replies.capture(), any(Metadata.class));
+        replies.getValue().onMessage("renewed");
+        verify(alternate).cancel(any(), any());
+        verify(listener).onMessage("renewed");
+        verify(markSilent).run();
+        verify(delegate).cancel(any(), any());
+    }
+    
+    @Test
+    void assertFailedProbeLeavesOriginalStreamOpenAndCloseStopsOutstandingProbes() {
+        ClientCall<String, String> call = startKeepAlive(5L);
+        selectMember();
+        call.sendMessage("renew");
+        now.set(TimeUnit.MILLISECONDS.toNanos(500L));
+        call.sendMessage("retry");
+        verify(alternate).start(replies.capture(), any(Metadata.class));
+        replies.getValue().onClose(Status.UNAVAILABLE, new Metadata());
+        now.set(TimeUnit.MILLISECONDS.toNanos(1000L));
+        call.sendMessage("retry again");
+        verify(retry).sendMessage("retry again");
+        responses.getValue().onClose(Status.CANCELLED, new Metadata());
+        verify(retry).cancel(any(), any());
+        verify(delegate, never()).cancel(any(), any());
+        verify(markSilent, never()).run();
+    }
+    
+    private void selectMember() {
+        options.getValue().getOption(EtcdLoadBalancerProvider.SELECTION).set(new Selection(member, markSilent));
     }
     
     private ClientCall<String, String> startKeepAlive(final long ttlSeconds) {
@@ -111,8 +196,7 @@ class EtcdKeepAliveInterceptorTest {
         when(ticker.nanoTime()).thenAnswer(invocation -> now.get());
         MethodDescriptor<String, String> method = MethodDescriptor.newBuilder(marshaller, marshaller)
                 .setType(MethodDescriptor.MethodType.BIDI_STREAMING).setFullMethodName("etcdserverpb.Lease/LeaseKeepAlive").build();
-        Channel channel = mock(Channel.class);
-        when(channel.newCall(eq(method), any(CallOptions.class))).thenReturn(delegate);
+        when(channel.newCall(eq(method), any(CallOptions.class))).thenReturn(delegate, alternate, retry);
         ClientCall<String, String> result = new EtcdKeepAliveInterceptor(ttlSeconds, ticker).interceptCall(method, CallOptions.DEFAULT, channel);
         verify(channel).newCall(eq(method), options.capture());
         result.start(listener, new Metadata());

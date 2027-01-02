@@ -26,18 +26,22 @@ import io.grpc.ForwardingClientCall.SimpleForwardingClientCall;
 import io.grpc.ForwardingClientCallListener.SimpleForwardingClientCallListener;
 import io.grpc.Metadata;
 import io.grpc.MethodDescriptor;
+import io.grpc.Status;
 import lombok.RequiredArgsConstructor;
+import org.apache.shardingsphere.elasticjob.reg.etcd.EtcdLoadBalancerProvider.Selection;
 
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Moves the lease keep alive stream off a silent etcd member.
+ * Tries a second member without discarding a delayed lease renewal.
  *
  * <p>
- * jetcd sends a renewal every 500 ms until it gets an answer. Start the timeout at the first unanswered request,
- * not when the stream opens: a healthy stream can be idle for a third of the lease TTL.
- * Cancelling just the stream makes jetcd open another one for the same leases.
+ * jetcd resends unanswered renewals every 500 ms. A resend can probe another member on a separate stream.
+ * Only a reply on that stream can retire the original stream, which jetcd then reopens for all its leases.
  * </p>
  */
 @RequiredArgsConstructor
@@ -58,47 +62,122 @@ final class EtcdKeepAliveInterceptor implements ClientInterceptor {
         if (!KEEP_ALIVE_METHOD.equals(method.getFullMethodName())) {
             return next.newCall(method, callOptions);
         }
-        AtomicReference<Runnable> markSilent = new AtomicReference<>();
-        return new KeepAliveCall<>(next.newCall(method, callOptions.withOption(EtcdLoadBalancerProvider.MARK_SILENT, markSilent)), markSilent);
+        AtomicReference<Selection> selection = new AtomicReference<>();
+        return new KeepAliveCall<>(next, method, callOptions, selection);
     }
     
     private final class KeepAliveCall<R, S> extends SimpleForwardingClientCall<R, S> {
         
-        private final AtomicReference<Runnable> markSilent;
+        private final Channel channel;
         
-        private volatile Deadline pending;
+        private final MethodDescriptor<R, S> method;
         
-        private KeepAliveCall(final ClientCall<R, S> delegate, final AtomicReference<Runnable> markSilent) {
-            super(delegate);
-            this.markSilent = markSilent;
+        private final CallOptions options;
+        
+        private final AtomicReference<Selection> selection;
+        
+        private final Metadata headers = new Metadata();
+        
+        private final Set<ClientCall<R, S>> probes = new HashSet<>();
+        
+        private Listener<S> listener;
+        
+        private Deadline probeAfter;
+        
+        private KeepAliveCall(final Channel channel, final MethodDescriptor<R, S> method, final CallOptions options, final AtomicReference<Selection> selection) {
+            super(channel.newCall(method, options.withOption(EtcdLoadBalancerProvider.SELECTION, selection)));
+            this.channel = channel;
+            this.method = method;
+            this.options = options;
+            this.selection = selection;
         }
         
         @Override
-        public void start(final Listener<S> responseListener, final Metadata headers) {
+        public void start(final Listener<S> responseListener, final Metadata metadata) {
+            headers.merge(metadata);
+            listener = responseListener;
             super.start(new SimpleForwardingClientCallListener<S>(responseListener) {
                 
                 @Override
                 public void onMessage(final S message) {
-                    pending = null;
+                    clearProbes();
                     super.onMessage(message);
                 }
-            }, headers);
+                
+                @Override
+                public void onClose(final Status status, final Metadata trailers) {
+                    selection.set(null);
+                    clearProbes();
+                    super.onClose(status, trailers);
+                }
+            }, metadata);
         }
         
         @Override
-        public void sendMessage(final R message) {
-            Deadline deadline = pending;
-            Runnable action = markSilent.get();
-            if (null == deadline) {
-                // jetcd renews after 1/3 of the TTL and EtcdSession reports loss at 3/4. Use about half of that gap
-                // for the first member and leave the rest for jetcd to reopen the stream and renew on another member.
-                pending = Deadline.after(TimeUnit.SECONDS.toMillis(ttlSeconds) / 5L, TimeUnit.MILLISECONDS, ticker);
-            } else if (null != action && deadline.isExpired()) {
-                action.run();
-                cancel("No reply to etcd lease keep alive", null);
+        public synchronized void sendMessage(final R message) {
+            super.sendMessage(message);
+            Selection selected = selection.get();
+            if (null == selected) {
                 return;
             }
-            super.sendMessage(message);
+            // Start only after a pick. Leave time for the probe even for a short TTL or a leader election.
+            if (null == probeAfter) {
+                probeAfter = Deadline.after(TimeUnit.SECONDS.toMillis(ttlSeconds) / 12L, TimeUnit.MILLISECONDS, ticker);
+            } else if (probeAfter.isExpired()) {
+                // A follower may still be waiting on the previous leader. Allow a fresh pick after an election,
+                // but do not start a probe per lease when jetcd resends several renewals together.
+                probeAfter = Deadline.after(400L, TimeUnit.MILLISECONDS, ticker);
+                probe(message, selected);
+            }
+        }
+        
+        private void probe(final R message, final Selection selected) {
+            // Bound the lifetime of the additional requests only. A slow original response is still valid.
+            CallOptions alternate = options.withOption(EtcdLoadBalancerProvider.AVOID, selected.getMember())
+                    .withDeadlineAfter(2L, TimeUnit.SECONDS);
+            ClientCall<R, S> call = channel.newCall(method, alternate);
+            probes.add(call);
+            Metadata metadata = new Metadata();
+            metadata.merge(headers);
+            call.start(new Listener<S>() {
+                
+                @Override
+                public void onMessage(final S response) {
+                    onProbeResponse(call, selected, response);
+                }
+                
+                @Override
+                public void onClose(final Status status, final Metadata trailers) {
+                    synchronized (KeepAliveCall.this) {
+                        probes.remove(call);
+                    }
+                }
+            }, metadata);
+            call.request(1);
+            call.sendMessage(message);
+            call.halfClose();
+        }
+        
+        private synchronized void onProbeResponse(final ClientCall<R, S> call, final Selection selected, final S response) {
+            if (probes.remove(call)) {
+                selection.set(null);
+                clearProbes();
+                selected.getMarkSilent().run();
+                // Pass the renewal to jetcd before it schedules a replacement stream.
+                listener.onMessage(response);
+                cancel("Another etcd member answered the renewal first", null);
+            }
+        }
+        
+        private synchronized void clearProbes() {
+            probeAfter = null;
+            // Cancellation can invoke onClose inline.
+            Iterator<ClientCall<R, S>> iterator = probes.iterator();
+            while (iterator.hasNext()) {
+                ClientCall<R, S> each = iterator.next();
+                iterator.remove();
+                each.cancel("Lease renewal answered or stream closed", null);
+            }
         }
     }
 }

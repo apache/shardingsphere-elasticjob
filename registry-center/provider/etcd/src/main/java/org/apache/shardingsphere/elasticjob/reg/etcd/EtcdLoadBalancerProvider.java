@@ -29,6 +29,7 @@ import io.grpc.LoadBalancer.SubchannelPicker;
 import io.grpc.LoadBalancerProvider;
 import io.grpc.LoadBalancerRegistry;
 import io.grpc.util.ForwardingLoadBalancerHelper;
+import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
 import java.time.Duration;
@@ -47,7 +48,9 @@ public final class EtcdLoadBalancerProvider extends LoadBalancerProvider {
     static final Duration KEEP_ALIVE_TIMEOUT = Duration.ofSeconds(3L);
     
     // The interceptor creates the call before gRPC picks its member. Only the picker knows which member the stream should report.
-    static final CallOptions.Key<AtomicReference<Runnable>> MARK_SILENT = CallOptions.Key.create("elasticjob-etcd-mark-silent");
+    static final CallOptions.Key<AtomicReference<Selection>> SELECTION = CallOptions.Key.create("elasticjob-etcd-selection");
+    
+    static final CallOptions.Key<Subchannel> AVOID = CallOptions.Key.create("elasticjob-etcd-avoid");
     
     @Override
     public boolean isAvailable() {
@@ -67,6 +70,15 @@ public final class EtcdLoadBalancerProvider extends LoadBalancerProvider {
     @Override
     public LoadBalancer newLoadBalancer(final Helper helper) {
         return LoadBalancerRegistry.getDefaultRegistry().getProvider("round_robin").newLoadBalancer(new EtcdHelper(helper, Deadline.getSystemTicker()));
+    }
+    
+    @Getter
+    @RequiredArgsConstructor
+    static final class Selection {
+        
+        private final Subchannel member;
+        
+        private final Runnable markSilent;
     }
     
     @RequiredArgsConstructor
@@ -100,13 +112,14 @@ public final class EtcdLoadBalancerProvider extends LoadBalancerProvider {
         // Pick only once more: if no other member is ready, keep trying the only one.
         private synchronized PickResult pick(final SubchannelPicker picker, final PickSubchannelArgs args) {
             PickResult result = picker.pickSubchannel(args);
-            if (null != result.getSubchannel() && result.getSubchannel() == silent && !retry.isExpired()) {
+            Subchannel avoid = args.getCallOptions().getOption(AVOID);
+            if (null != result.getSubchannel() && (result.getSubchannel() == avoid || result.getSubchannel() == silent && !retry.isExpired())) {
                 result = picker.pickSubchannel(args);
             }
-            AtomicReference<Runnable> callback = args.getCallOptions().getOption(MARK_SILENT);
+            AtomicReference<Selection> callback = args.getCallOptions().getOption(SELECTION);
             Subchannel selected = result.getSubchannel();
             if (null != selected && null != callback) {
-                callback.set(() -> markSilent(selected));
+                callback.set(new Selection(selected, () -> markSilent(selected)));
             }
             return result;
         }
