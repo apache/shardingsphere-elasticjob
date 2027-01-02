@@ -5,7 +5,7 @@ description: >-
   discussions from public or authorized repository evidence. Use for code-correctness or
   mergeability decisions, CI-focused review, root-cause and regression analysis, complete
   consolidated findings, copy-ready committer feedback, challenged findings, multi-round
-  review, and formal review of local implementation candidates in the repository completion loop.
+  review, and formal review of local implementation candidates.
 ---
 
 # Review PR
@@ -26,7 +26,7 @@ For translation or reformatting alone, preserve the supplied assessment and its 
 A request for approval or a promise to fix an issue later does not establish a rule exception.
 Reassess a disputed verdict under `Multi-Round and Challenged Findings`.
 
-Use Formal Review Mode for every explicit code or PR review and every Formal Review required by the repository completion route.
+Use Formal Review Mode for every explicit code or PR review including one the user requests for a local candidate.
 Identify a local candidate and its local-only delta in `### Coverage`; do not create a separate local-preflight result format or describe local-only work as the public PR state.
 
 ## Review Focus
@@ -168,7 +168,7 @@ publish non-blocking observations unless they materially help the user.
 
 `Review Incomplete` is a terminal evidence classification, not a fallback for unfinished analysis.
 Classify a gap as incomplete only when a specific outcome-sensitive decisive fact remains unavailable after every admissible evidence route has been attempted; if relevant local or public evidence exists or another allowed route remains, continue the review and classify the candidate.
-After authoritative scope is established, record each incomplete gap in the ledger with the missing fact, unavailable-evidence proof, affected full path, strongest alternatives checked, outcome impact, scope proof, and affected files, then run `scripts/manage_review_ledger.py validate-incomplete --ledger <ledger>` before selecting the result.
+When a ledger is used, after authoritative scope is established, record each incomplete gap in it with the missing fact, unavailable-evidence proof, affected full path, strongest alternatives checked, outcome impact, scope proof, and affected files, then run `scripts/manage_review_ledger.py validate-incomplete --ledger <ledger>` before selecting the result.
 If authoritative scope cannot be established, state the exact unavailable scope fact and attempted routes in `### Required Evidence`; do not fabricate ledger scope.
 
 ## Behavior Clusters and Risk Triage
@@ -299,7 +299,7 @@ unclear.
 - For a local candidate targeting an existing PR, use the latest public PR head plus authorized local commits, index changes, and working-tree changes as the effective candidate. Verify with read-only Git that local `HEAD` equals or descends from the public head; if that relationship cannot be established, record the unavailable lineage as an incomplete gap, and if the refs prove divergence, resolve the correct review basis before selecting a verdict.
 - Review a PR-backed local candidate from the public PR merge-base through the working tree, use the union of GitHub files and the authorized local delta, and exclude unrelated local changes.
 - Apply Code Correctness Review with the same proof, triggered high-risk criteria, convergence loop, Completion Gate and Formal Decision Contract.
-- Keep this Skill review-only. The outer active implementation loop fixes safe in-scope findings and reruns Formal Review; scope expansion, architecture choices, and high-risk actions return to their existing authorization gates. This Skill never activates that loop.
+- Keep this Skill review-only. The caller fixes safe in-scope findings and requests another Formal Review only when the user asks for one; scope expansion, architecture choices, and high-risk actions return to their existing authorization gates.
 
 ## Multi-Round and Challenged Findings
 

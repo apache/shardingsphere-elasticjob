@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.infra.env;
 import com.google.common.net.InetAddresses;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 
 import java.net.Inet6Address;
 import java.net.InetAddress;
@@ -31,7 +32,6 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 
 /**
  * IP address utility.

@@ -255,7 +255,7 @@ def main() -> int:
         event = json.load(sys.stdin)
         if not isinstance(event, dict):
             raise ValueError("Codex hook input must be a JSON object")
-        state_directory = Path(tempfile.gettempdir()) / "elasticjob-codex-code-handoff"
+        state_directory = Path(tempfile.gettempdir()) / f"elasticjob-codex-code-handoff-{getattr(os, 'getuid', lambda: 0)()}"
         result = process_event(event, state_directory)
     except (OSError, TypeError, ValueError, json.JSONDecodeError):
         result = {
