@@ -45,6 +45,8 @@ public final class RestfulServiceChannelInitializer extends ChannelInitializer<C
     
     private static final long IDLE_CHECK_SECONDS = 30L;
     
+    private static final long CLOSE_DELAY_SECONDS = 1L;
+    
     private final ContextInitializationInboundHandler contextInitializationInboundHandler;
     
     private final FilterChainInboundHandler filterChainInboundHandler;
@@ -69,7 +71,7 @@ public final class RestfulServiceChannelInitializer extends ChannelInitializer<C
     @Override
     protected void initChannel(final Channel channel) {
         ChannelPipeline pipeline = channel.pipeline();
-        pipeline.addLast("idleConnectionCloser", new IdleConnectionCloser(TimeUnit.SECONDS.toMillis(IDLE_CHECK_SECONDS)));
+        pipeline.addLast("idleConnectionCloser", new IdleConnectionCloser(TimeUnit.SECONDS.toMillis(IDLE_CHECK_SECONDS), TimeUnit.SECONDS.toMillis(CLOSE_DELAY_SECONDS)));
         pipeline.addLast("codec", new HttpServerCodec());
         pipeline.addLast("requestAfterCloseDiscarder", new RequestAfterCloseDiscarder());
         pipeline.addLast("keepAlive", new HttpServerKeepAliveHandler());
@@ -83,20 +85,39 @@ public final class RestfulServiceChannelInitializer extends ChannelInitializer<C
     }
     
     /**
-     * Close a connection at the second idle event in a row, so after twice the given time.
+     * Close a connection shortly after the second idle event in a row, so after twice the given time plus the delay.
      *
-     * <p>The first idle event can come before a request is read which has been waiting for a busy event loop.
+     * <p>An idle event can come before a request is read which has been waiting for a busy event loop.
+     * The delay lets the event loop read such a request first, and the connection is kept if anything has been read in the meantime.
      * A connection with a response which has not been sent completely is kept, as a slow client may not take any of it between two idle events.</p>
      */
     static final class IdleConnectionCloser extends IdleStateHandler {
         
-        IdleConnectionCloser(final long idleCheckMillis) {
+        private final long closeDelayMillis;
+        
+        private long readCount;
+        
+        IdleConnectionCloser(final long idleCheckMillis, final long closeDelayMillis) {
             super(true, 0L, 0L, idleCheckMillis, TimeUnit.MILLISECONDS);
+            this.closeDelayMillis = closeDelayMillis;
+        }
+        
+        @Override
+        public void channelRead(final ChannelHandlerContext ctx, final Object msg) throws Exception {
+            readCount++;
+            super.channelRead(ctx, msg);
         }
         
         @Override
         protected void channelIdle(final ChannelHandlerContext ctx, final IdleStateEvent evt) {
             if (!evt.isFirst() && !hasPendingResponse(ctx.channel())) {
+                long readCountWhenIdle = readCount;
+                ctx.executor().schedule(() -> closeIfStillIdle(ctx, readCountWhenIdle), closeDelayMillis, TimeUnit.MILLISECONDS);
+            }
+        }
+        
+        private void closeIfStillIdle(final ChannelHandlerContext ctx, final long readCountWhenIdle) {
+            if (readCount == readCountWhenIdle && !hasPendingResponse(ctx.channel())) {
                 ctx.close();
             }
         }

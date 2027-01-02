@@ -130,11 +130,26 @@ class ConnectionPersistenceTest {
     }
     
     @Test
-    void assertCloseConnectionAtSecondIdleEventInARow() throws InterruptedException {
-        EmbeddedChannel idleChannel = new EmbeddedChannel(new IdleConnectionCloser(100L));
+    void assertCloseConnectionAfterSecondIdleEventInARow() throws InterruptedException {
+        EmbeddedChannel idleChannel = new EmbeddedChannel(new IdleConnectionCloser(100L, 50L));
         waitForIdleEvent(idleChannel);
         assertThat(idleChannel.isOpen(), is(true));
         idleChannel.writeInbound("request");
+        waitForIdleEvent(idleChannel);
+        waitForIdleEvent(idleChannel);
+        assertThat(idleChannel.isOpen(), is(true));
+        waitForIdleEvent(idleChannel);
+        assertThat(idleChannel.isOpen(), is(false));
+    }
+    
+    @Test
+    void assertKeepConnectionWithRequestReadAfterSecondIdleEvent() throws InterruptedException {
+        EmbeddedChannel idleChannel = new EmbeddedChannel(new IdleConnectionCloser(100L, 50L));
+        waitForIdleEvent(idleChannel);
+        waitForIdleEvent(idleChannel);
+        // The request was waiting for the event loop when the second idle event came.
+        idleChannel.writeInbound("request");
+        waitForIdleEvent(idleChannel);
         waitForIdleEvent(idleChannel);
         assertThat(idleChannel.isOpen(), is(true));
         waitForIdleEvent(idleChannel);
@@ -143,15 +158,16 @@ class ConnectionPersistenceTest {
     
     @Test
     void assertKeepIdleConnectionWithPendingResponse() throws InterruptedException {
-        EmbeddedChannel idleChannel = new EmbeddedChannel(new IdleConnectionCloser(100L));
+        EmbeddedChannel idleChannel = new EmbeddedChannel(new IdleConnectionCloser(100L, 50L));
         idleChannel.write(Unpooled.copiedBuffer("response", StandardCharsets.US_ASCII));
         for (int i = 0; i < 4; i++) {
             waitForIdleEvent(idleChannel);
             assertThat(idleChannel.isOpen(), is(true));
         }
         idleChannel.flush();
-        waitForIdleEvent(idleChannel);
-        waitForIdleEvent(idleChannel);
+        for (int i = 0; i < 3; i++) {
+            waitForIdleEvent(idleChannel);
+        }
         assertThat(idleChannel.isOpen(), is(false));
         idleChannel.finishAndReleaseAll();
     }
