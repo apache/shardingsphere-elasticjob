@@ -170,6 +170,8 @@ reconcile 是周期性检查，每 `reconcileIntervalMinutes` 分钟运行一次
 单个作业实例上的错过任务重新执行不依赖 `running` 节点。
 如果因为同一实例上一次执行尚未结束而错过了触发，分片项仍会被标记为错过执行，开启 `misfire` 时会在本次执行结束后重新执行。
 
+关闭 `monitorExecution` 可减少的注册中心调用和事件数量，参见[容量与调优](/cn/user-manual/operation/capacity)。
+
 **failover:**
 
 作业实例消失（例如崩溃）时，如果它的某次执行仍在进行，其他作业实例会接管这次执行的分片项。
