@@ -42,8 +42,10 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.CoreMatchers.startsWith;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class ConnectionPersistenceTest {
+class RestfulServiceChannelInitializerTest {
     
     private final AtomicInteger requestCount = new AtomicInteger();
     
@@ -73,55 +75,55 @@ class ConnectionPersistenceTest {
     @ParameterizedTest
     @ValueSource(strings = {"/", "/not/found"})
     void assertCloseAfterConnectionCloseRequest(final String path) {
-        String response = request("GET " + path + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-        assertThat(response, startsWith("http/1.1 "));
-        assertThat(response, containsString("connection: close"));
-        assertThat(channel.isOpen(), is(false));
+        String actual = request("GET " + path + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        assertThat(actual, startsWith("http/1.1 "));
+        assertThat(actual, containsString("connection: close"));
+        assertFalse(channel.isOpen());
     }
     
     @ParameterizedTest
     @ValueSource(strings = {"/", "/not/found"})
     void assertCloseAfterHttp10Request(final String path) {
-        String response = request("GET " + path + " HTTP/1.0\r\n\r\n");
-        assertThat(response, startsWith("http/1."));
-        assertThat(response, not(containsString("keep-alive")));
-        assertThat(channel.isOpen(), is(false));
+        String actual = request("GET " + path + " HTTP/1.0\r\n\r\n");
+        assertThat(actual, startsWith("http/1."));
+        assertThat(actual, not(containsString("keep-alive")));
+        assertFalse(channel.isOpen());
     }
     
     @ParameterizedTest
     @ValueSource(strings = {"HTTP/1.1\r\nHost: localhost", "HTTP/1.0\r\nConnection: keep-alive"})
     void assertServeNextRequestOnPersistentConnection(final String versionAndHeader) {
         for (int i = 0; i < 2; i++) {
-            String response = request("GET / " + versionAndHeader + "\r\n\r\n");
-            assertThat(response, containsString(" 200 "));
-            assertThat(response, not(containsString("connection: close")));
-            assertThat(channel.isOpen(), is(true));
+            String actual = request("GET / " + versionAndHeader + "\r\n\r\n");
+            assertThat(actual, containsString(" 200 "));
+            assertThat(actual, not(containsString("connection: close")));
+            assertTrue(channel.isOpen());
         }
     }
     
     @ParameterizedTest
     @ValueSource(strings = {"HTTP/1.1\r\nHost: localhost\r\nConnection: close", "HTTP/1.0"})
     void assertDiscardRequestAfterLastRequest(final String versionAndHeader) {
-        String response = request("GET / " + versionAndHeader + "\r\nContent-Length: 2\r\n\r\nab" + "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
-        assertThat(response, containsString(" 200 "));
+        String actual = request("GET / " + versionAndHeader + "\r\nContent-Length: 2\r\n\r\nab" + "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assertThat(actual, containsString(" 200 "));
         assertThat(requestCount.get(), is(1));
-        assertThat(channel.isOpen(), is(false));
+        assertFalse(channel.isOpen());
     }
     
     @Test
     void assertDiscardRequestAfterFilterRespondsWithConnectionClose() {
-        String response = request("GET / HTTP/1.1\r\nHost: localhost\r\nClose-By-Filter: true\r\n\r\nGET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
-        assertThat(response, containsString(" 200 "));
-        assertThat(response, containsString("connection: close"));
+        String actual = request("GET / HTTP/1.1\r\nHost: localhost\r\nClose-By-Filter: true\r\n\r\nGET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assertThat(actual, containsString(" 200 "));
+        assertThat(actual, containsString("connection: close"));
         assertThat(requestCount.get(), is(1));
-        assertThat(channel.isOpen(), is(false));
+        assertFalse(channel.isOpen());
     }
     
     @Test
     void assertServePipelinedRequestsOnPersistentConnection() {
         request("GET / HTTP/1.1\r\nHost: localhost\r\n\r\nGET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
         assertThat(requestCount.get(), is(2));
-        assertThat(channel.isOpen(), is(true));
+        assertTrue(channel.isOpen());
     }
     
     @Test
@@ -131,50 +133,72 @@ class ConnectionPersistenceTest {
     
     @Test
     void assertCloseConnectionAfterSecondIdleEventInARow() throws InterruptedException {
-        EmbeddedChannel idleChannel = new EmbeddedChannel(new IdleConnectionCloser(100L, 50L));
+        EmbeddedChannel idleChannel = createIdleChannel();
         waitForIdleEvent(idleChannel);
-        assertThat(idleChannel.isOpen(), is(true));
+        assertTrue(idleChannel.isOpen());
         idleChannel.writeInbound("request");
         waitForIdleEvent(idleChannel);
         waitForIdleEvent(idleChannel);
-        assertThat(idleChannel.isOpen(), is(true));
-        waitForIdleEvent(idleChannel);
-        assertThat(idleChannel.isOpen(), is(false));
+        assertTrue(idleChannel.isOpen());
+        assertClosedSoon(idleChannel);
     }
     
     @Test
     void assertKeepConnectionWithRequestReadAfterSecondIdleEvent() throws InterruptedException {
-        EmbeddedChannel idleChannel = new EmbeddedChannel(new IdleConnectionCloser(100L, 50L));
+        EmbeddedChannel idleChannel = createIdleChannel();
         waitForIdleEvent(idleChannel);
         waitForIdleEvent(idleChannel);
         // The request was waiting for the event loop when the second idle event came.
         idleChannel.writeInbound("request");
         waitForIdleEvent(idleChannel);
         waitForIdleEvent(idleChannel);
-        assertThat(idleChannel.isOpen(), is(true));
+        assertTrue(idleChannel.isOpen());
+        assertClosedSoon(idleChannel);
+    }
+    
+    @Test
+    void assertKeepConnectionWhenEventLoopIsBlockedDuringCloseDelay() throws InterruptedException {
+        EmbeddedChannel idleChannel = createIdleChannel();
         waitForIdleEvent(idleChannel);
-        assertThat(idleChannel.isOpen(), is(false));
+        waitForIdleEvent(idleChannel);
+        // The task which closes the connection runs too late, so a request may be waiting which was sent in the meantime.
+        TimeUnit.MILLISECONDS.sleep(300L);
+        idleChannel.runScheduledPendingTasks();
+        assertTrue(idleChannel.isOpen());
+        idleChannel.writeInbound("request");
+        waitForIdleEvent(idleChannel);
+        assertTrue(idleChannel.isOpen());
+        assertClosedSoon(idleChannel);
     }
     
     @Test
     void assertKeepIdleConnectionWithPendingResponse() throws InterruptedException {
-        EmbeddedChannel idleChannel = new EmbeddedChannel(new IdleConnectionCloser(100L, 50L));
+        EmbeddedChannel idleChannel = createIdleChannel();
         idleChannel.write(Unpooled.copiedBuffer("response", StandardCharsets.US_ASCII));
         for (int i = 0; i < 4; i++) {
             waitForIdleEvent(idleChannel);
-            assertThat(idleChannel.isOpen(), is(true));
+            assertTrue(idleChannel.isOpen());
         }
         idleChannel.flush();
-        for (int i = 0; i < 3; i++) {
-            waitForIdleEvent(idleChannel);
-        }
-        assertThat(idleChannel.isOpen(), is(false));
+        assertClosedSoon(idleChannel);
         idleChannel.finishAndReleaseAll();
+    }
+    
+    private EmbeddedChannel createIdleChannel() {
+        return new EmbeddedChannel(new IdleConnectionCloser(100L, 50L));
     }
     
     private void waitForIdleEvent(final EmbeddedChannel idleChannel) throws InterruptedException {
         TimeUnit.MILLISECONDS.sleep(150L);
         idleChannel.runScheduledPendingTasks();
+    }
+    
+    private void assertClosedSoon(final EmbeddedChannel idleChannel) throws InterruptedException {
+        for (int i = 0; i < 500 && idleChannel.isOpen(); i++) {
+            TimeUnit.MILLISECONDS.sleep(10L);
+            idleChannel.runScheduledPendingTasks();
+        }
+        assertFalse(idleChannel.isOpen());
     }
     
     private String request(final String request) {

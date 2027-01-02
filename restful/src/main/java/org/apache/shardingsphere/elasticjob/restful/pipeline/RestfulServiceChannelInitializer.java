@@ -89,9 +89,13 @@ public final class RestfulServiceChannelInitializer extends ChannelInitializer<C
      *
      * <p>An idle event can come before a request is read which has been waiting for a busy event loop.
      * The delay lets the event loop read such a request first, and the connection is kept if anything has been read in the meantime.
-     * A connection with a response which has not been sent completely is kept, as a slow client may not take any of it between two idle events.</p>
+     * If the event loop is blocked during the delay, a request may still be waiting when the delay is over, so the connection is kept until the delay after a later idle event ends in time.</p>
+     *
+     * <p>A connection with a response which has not been sent completely is kept, as a slow client may not take any of it between two idle events.</p>
      */
     static final class IdleConnectionCloser extends IdleStateHandler {
+        
+        private static final long MAX_CLOSE_LATENESS_MILLIS = 100L;
         
         private final long closeDelayMillis;
         
@@ -112,12 +116,14 @@ public final class RestfulServiceChannelInitializer extends ChannelInitializer<C
         protected void channelIdle(final ChannelHandlerContext ctx, final IdleStateEvent evt) {
             if (!evt.isFirst() && !hasPendingResponse(ctx.channel())) {
                 long readCountWhenIdle = readCount;
-                ctx.executor().schedule(() -> closeIfStillIdle(ctx, readCountWhenIdle), closeDelayMillis, TimeUnit.MILLISECONDS);
+                long scheduledNanos = System.nanoTime();
+                ctx.executor().schedule(() -> closeIfStillIdle(ctx, readCountWhenIdle, scheduledNanos), closeDelayMillis, TimeUnit.MILLISECONDS);
             }
         }
         
-        private void closeIfStillIdle(final ChannelHandlerContext ctx, final long readCountWhenIdle) {
-            if (readCount == readCountWhenIdle && !hasPendingResponse(ctx.channel())) {
+        private void closeIfStillIdle(final ChannelHandlerContext ctx, final long readCountWhenIdle, final long scheduledNanos) {
+            boolean isInTime = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - scheduledNanos) <= closeDelayMillis + MAX_CLOSE_LATENESS_MILLIS;
+            if (isInTime && readCount == readCountWhenIdle && !hasPendingResponse(ctx.channel())) {
                 ctx.close();
             }
         }
