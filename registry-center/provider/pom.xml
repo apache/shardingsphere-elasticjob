@@ -32,5 +32,6 @@
         <module>etcd</module>
         <module>memory</module>
         <module>nacos</module>
+        <module>jdbc</module>
     </modules>
 </project>
