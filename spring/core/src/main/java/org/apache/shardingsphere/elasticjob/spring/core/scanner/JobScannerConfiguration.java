@@ -31,8 +31,8 @@ import org.springframework.util.Assert;
  * BeanDefinitionRegistryPostProcessor that searches recursively starting from a base package for interfaces.
  *
  */
-@Getter
 @RequiredArgsConstructor
+@Getter
 public class JobScannerConfiguration implements BeanDefinitionRegistryPostProcessor, InitializingBean {
     
     private final String[] basePackages;

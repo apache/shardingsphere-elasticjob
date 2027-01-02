@@ -39,8 +39,8 @@ import java.util.stream.Collectors;
 /**
  * Job Configuration API implementation class.
  */
-@Slf4j
 @RequiredArgsConstructor
+@Slf4j
 public final class JobConfigurationAPIImpl implements JobConfigurationAPI {
     
     private final CoordinatorRegistryCenter regCenter;

@@ -17,7 +17,6 @@
 
 package org.apache.shardingsphere.elasticjob.script.executor;
 
-import com.google.common.base.Strings;
 import org.apache.commons.exec.CommandLine;
 import org.apache.commons.exec.DefaultExecutor;
 import org.apache.commons.exec.OS;
@@ -25,6 +24,7 @@ import org.apache.commons.exec.PumpStreamHandler;
 import org.apache.commons.exec.StreamPumper;
 import org.apache.shardingsphere.elasticjob.api.ElasticJob;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.JobRuntimeService;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.type.TypedJobItemExecutor;
@@ -139,23 +139,17 @@ public final class ScriptJobExecutor implements TypedJobItemExecutor {
                 inWord = true;
             }
         }
-        if (0 != quote) {
-            throw new JobConfigurationException("Unbalanced quotes in script command line `%s`.", scriptCommandLine);
-        }
+        ElasticJobPreconditions.checkState(0 == quote, () -> new JobConfigurationException("Unbalanced quotes in script command line `%s`.", scriptCommandLine));
         if (inWord) {
             result.add(word.toString());
         }
-        if (result.isEmpty() || result.get(0).trim().isEmpty()) {
-            throw new JobConfigurationException("Cannot find script command line, job is not executed.");
-        }
+        ElasticJobPreconditions.checkState(!result.isEmpty() && !result.get(0).trim().isEmpty(), () -> new JobConfigurationException("Cannot find script command line, job is not executed."));
         return result;
     }
     
     private String getScriptCommandLine(final Properties props) {
         String result = props.getProperty(ScriptJobProperties.SCRIPT_KEY);
-        if (Strings.isNullOrEmpty(result)) {
-            throw new JobConfigurationException("Cannot find script command line, job is not executed.");
-        }
+        ElasticJobPreconditions.checkNotEmpty(result, () -> new JobConfigurationException("Cannot find script command line, job is not executed."));
         return result;
     }
     

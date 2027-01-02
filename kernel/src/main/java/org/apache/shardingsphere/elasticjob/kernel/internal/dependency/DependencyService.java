@@ -22,6 +22,7 @@ import com.google.common.util.concurrent.Uninterruptibles;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
 import org.apache.shardingsphere.elasticjob.api.JobDependencyMode;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationNode;
@@ -124,18 +125,16 @@ public final class DependencyService {
         while (!pending.isEmpty()) {
             JobConfiguration current = pending.pop();
             for (String each : current.getDependsOn()) {
-                if (jobConfig.getJobName().equals(each)) {
-                    throw new JobConfigurationException("Circular dependency found while checking job '%s', which is depended on by job '%s'.",
-                            jobConfig.getJobName(), current.getJobName());
-                }
+                ElasticJobPreconditions.checkState(!jobConfig.getJobName().equals(each),
+                        () -> new JobConfigurationException("Circular dependency found while checking job '%s', which is depended on by job '%s'.",
+                                jobConfig.getJobName(), current.getJobName()));
                 Optional<JobConfiguration> upstream = findJobConfiguration(regCenter, each);
                 if (!upstream.isPresent()) {
                     continue;
                 }
-                if (JobDependencyMode.ITEM == current.getDependencyMode() && current.getShardingTotalCount() != upstream.get().getShardingTotalCount()) {
-                    throw new JobConfigurationException("Job '%s' depends on job '%s' in item mode, so they must have the same sharding total count, but they are %s and %s.",
-                            current.getJobName(), each, current.getShardingTotalCount(), upstream.get().getShardingTotalCount());
-                }
+                ElasticJobPreconditions.checkState(JobDependencyMode.ITEM != current.getDependencyMode() || current.getShardingTotalCount() == upstream.get().getShardingTotalCount(),
+                        () -> new JobConfigurationException("Job '%s' depends on job '%s' in item mode, so they must have the same sharding total count, but they are %s and %s.",
+                                current.getJobName(), each, current.getShardingTotalCount(), upstream.get().getShardingTotalCount()));
                 if (visited.add(each)) {
                     pending.push(upstream.get());
                 }
@@ -153,10 +152,9 @@ public final class DependencyService {
             if (!downstream.isPresent() || !downstream.get().getDependsOn().contains(jobConfig.getJobName())) {
                 continue;
             }
-            if (JobDependencyMode.ITEM == downstream.get().getDependencyMode() && downstream.get().getShardingTotalCount() != jobConfig.getShardingTotalCount()) {
-                throw new JobConfigurationException("Job '%s' is depended on by job '%s' in item mode, so they must have the same sharding total count, but they are %s and %s.",
-                        jobConfig.getJobName(), each, jobConfig.getShardingTotalCount(), downstream.get().getShardingTotalCount());
-            }
+            ElasticJobPreconditions.checkState(JobDependencyMode.ITEM != downstream.get().getDependencyMode() || downstream.get().getShardingTotalCount() == jobConfig.getShardingTotalCount(),
+                    () -> new JobConfigurationException("Job '%s' is depended on by job '%s' in item mode, so they must have the same sharding total count, but they are %s and %s.",
+                            jobConfig.getJobName(), each, jobConfig.getShardingTotalCount(), downstream.get().getShardingTotalCount()));
         }
     }
     
@@ -541,13 +539,11 @@ public final class DependencyService {
     private <T> T readRegistryCenter(final Supplier<T> reader) {
         JobRegistry jobRegistry = JobRegistry.getInstance();
         OptionalLong connectionVersion = jobRegistry.findAvailableRegistryCenterConnectionVersion(jobName);
-        if (!connectionVersion.isPresent()) {
-            throw new JobSystemException("Cannot read the dependencies of job '%s', its registry center connection is unavailable.", jobName);
-        }
+        ElasticJobPreconditions.checkState(connectionVersion.isPresent(),
+                () -> new JobSystemException("Cannot read the dependencies of job '%s', its registry center connection is unavailable.", jobName));
         T result = reader.get();
-        if (!connectionVersion.equals(jobRegistry.findAvailableRegistryCenterConnectionVersion(jobName))) {
-            throw new JobSystemException("Cannot read the dependencies of job '%s', its registry center connection was lost while reading.", jobName);
-        }
+        ElasticJobPreconditions.checkState(connectionVersion.equals(jobRegistry.findAvailableRegistryCenterConnectionVersion(jobName)),
+                () -> new JobSystemException("Cannot read the dependencies of job '%s', its registry center connection was lost while reading.", jobName));
         return result;
     }
     

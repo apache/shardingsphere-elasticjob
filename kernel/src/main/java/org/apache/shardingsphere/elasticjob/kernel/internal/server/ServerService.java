@@ -247,8 +247,8 @@ public final class ServerService {
     /**
      * Status of a server node, which a scheduler replaces when it persists its online status.
      */
-    @Getter
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
+    @Getter
     public static final class ServerStatusReplacement {
         
         /**

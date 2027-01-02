@@ -31,6 +31,8 @@ import java.util.Date;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -59,12 +61,12 @@ class JobTriggerListenerTest {
     
     @Test
     void assertVetoJobExecutionWhenSchedulerIsReplaced() {
-        assertThat(new JobTriggerListener(executionService, shardingService, () -> false).vetoJobExecution(trigger, null), is(true));
+        assertTrue(new JobTriggerListener(executionService, shardingService, () -> false).vetoJobExecution(trigger, null));
     }
     
     @Test
     void assertNotVetoJobExecutionWhenSchedulerIsCurrent() {
-        assertThat(jobTriggerListener.vetoJobExecution(trigger, null), is(false));
+        assertFalse(jobTriggerListener.vetoJobExecution(trigger, null));
     }
     
     @Test

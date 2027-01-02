@@ -46,6 +46,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HttpJobExecutorResponseCodeTest {
     
@@ -145,7 +146,7 @@ class HttpJobExecutorResponseCodeTest {
         });
         ShardingContext context = new ShardingContext("café", "task", 1, "🚀", 0, "北京", 1L);
         process("GET", "/context", null, context);
-        assertThat(StandardCharsets.US_ASCII.newEncoder().canEncode(header.get()), is(true));
+        assertTrue(StandardCharsets.US_ASCII.newEncoder().canEncode(header.get()));
         ShardingContext actual = GsonFactory.getGson().fromJson(header.get(), ShardingContext.class);
         assertThat(actual.getJobName(), is(context.getJobName()));
         assertThat(actual.getJobParameter(), is(context.getJobParameter()));

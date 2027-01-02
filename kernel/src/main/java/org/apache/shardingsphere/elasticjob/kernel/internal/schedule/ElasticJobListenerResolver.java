@@ -21,6 +21,7 @@ import com.google.common.collect.Lists;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
@@ -71,13 +72,11 @@ final class ElasticJobListenerResolver {
                 matched.add(each);
             }
         }
-        if (matched.size() > 1) {
-            throw new JobConfigurationException("Job listener type `%s` of job `%s` is ambiguous, it matches more than one listener: %s. Keep only one listener for the type.",
-                    type, jobName, matched.stream().map(each -> getListenerClassName(each)).collect(Collectors.toList()));
-        }
-        if (!matched.isEmpty() && matched.get(0) instanceof UnusableElasticJobListener) {
-            throw new JobConfigurationException("Job listener type `%s` of job `%s` cannot be used. %s", type, jobName, ((UnusableElasticJobListener) matched.get(0)).getReason());
-        }
+        ElasticJobPreconditions.checkState(matched.size() <= 1,
+                () -> new JobConfigurationException("Job listener type `%s` of job `%s` is ambiguous, it matches more than one listener: %s. Keep only one listener for the type.",
+                        type, jobName, matched.stream().map(each -> getListenerClassName(each)).collect(Collectors.toList())));
+        ElasticJobPreconditions.checkState(matched.isEmpty() || !(matched.get(0) instanceof UnusableElasticJobListener),
+                () -> new JobConfigurationException("Job listener type `%s` of job `%s` cannot be used. %s", type, jobName, ((UnusableElasticJobListener) matched.get(0)).getReason()));
         return matched.stream().findFirst();
     }
     

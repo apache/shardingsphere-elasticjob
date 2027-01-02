@@ -57,6 +57,19 @@ class SQLPropertiesFactoryTest {
     }
     
     @Test
+    void assertGetPropertiesForSQLServerUnicodeColumns() {
+        Properties actual = SQLPropertiesFactory.getProperties(new SQLServerTracingStorageDatabaseType());
+        String executionTable = actual.getProperty("JOB_EXECUTION_LOG.TABLE.CREATE");
+        for (String each : new String[]{"job_name NVARCHAR(100)", "task_id NVARCHAR(255)", "hostname NVARCHAR(255)", "failure_cause NVARCHAR(4000)"}) {
+            assertThat(executionTable, containsString(each));
+        }
+        String statusTraceTable = actual.getProperty("JOB_STATUS_TRACE_LOG.TABLE.CREATE");
+        for (String each : new String[]{"job_name NVARCHAR(100)", "original_task_id NVARCHAR(255)", "task_id NVARCHAR(255)", "message NVARCHAR(4000)"}) {
+            assertThat(statusTraceTable, containsString(each));
+        }
+    }
+    
+    @Test
     void assertGetPropertiesForDB2() {
         Properties actual = SQLPropertiesFactory.getProperties(new DB2TracingStorageDatabaseType());
         assertThat(actual.getProperty("TASK_ID_STATE_INDEX.INDEX.CREATE"), is("CREATE INDEX TASK_ID_STATE_INDEX ON JOB_STATUS_TRACE_LOG (task_id, state)"));

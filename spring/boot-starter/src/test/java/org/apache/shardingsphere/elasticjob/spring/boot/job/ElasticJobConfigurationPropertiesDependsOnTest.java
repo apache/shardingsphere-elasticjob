@@ -31,6 +31,7 @@ import java.util.Map;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ElasticJobConfigurationPropertiesDependsOnTest {
     
@@ -50,7 +51,7 @@ class ElasticJobConfigurationPropertiesDependsOnTest {
         ElasticJobConfigurationProperties properties = new ElasticJobConfigurationProperties();
         properties.setShardingTotalCount(3);
         JobConfiguration actual = properties.toJobConfiguration("test_job");
-        assertThat(actual.getDependsOn().isEmpty(), is(true));
+        assertTrue(actual.getDependsOn().isEmpty());
         assertThat(actual.getDependencyMode(), is(JobDependencyMode.JOB));
     }
     

@@ -27,9 +27,8 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
-import static org.hamcrest.CoreMatchers.is;
-import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class NettyRestfulServiceStartupFailureTest {
@@ -48,7 +47,7 @@ class NettyRestfulServiceStartupFailureTest {
             threads.removeAll(threadsBefore);
             for (Thread each : threads) {
                 each.join(TimeUnit.SECONDS.toMillis(10L));
-                assertThat(each.getName(), each.isAlive(), is(false));
+                assertFalse(each.isAlive(), each.getName());
             }
             assertDoesNotThrow(restfulService::shutdown);
         }

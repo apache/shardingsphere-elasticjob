@@ -24,6 +24,7 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.api.ElasticJob;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.SingleShardingJobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErrorHandlerFactory;
 import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
@@ -1097,9 +1098,8 @@ public final class JobScheduler {
         regCenter.remove(jobPath);
         new DependencyService(regCenter, jobConfig.getJobName()).unregisterFromUpstreamJobs(jobConfig.getDependsOn());
         // The registry center may have become unavailable in the meantime and ignored the removal.
-        if (!regCenter.isExisted("/") || regCenter.isExisted(jobPath)) {
-            throw new JobSystemException("Cannot remove job '%s', its data may be left in the registry center.", jobConfig.getJobName());
-        }
+        ElasticJobPreconditions.checkState(regCenter.isExisted("/") && !regCenter.isExisted(jobPath),
+                () -> new JobSystemException("Cannot remove job '%s', its data may be left in the registry center.", jobConfig.getJobName()));
     }
     
     private void checkRegistryCenterWritable() {
@@ -1109,8 +1109,7 @@ public final class JobScheduler {
         if (regCenter.isExisted("/")) {
             jobNodeStorage.fillJobNode(PROBE_NODE, "");
         }
-        if (!jobNodeStorage.isJobNodeExisted(PROBE_NODE)) {
-            throw new JobSystemException("Cannot remove job '%s', the registry center is closed or unavailable.", jobConfig.getJobName());
-        }
+        ElasticJobPreconditions.checkState(jobNodeStorage.isJobNodeExisted(PROBE_NODE),
+                () -> new JobSystemException("Cannot remove job '%s', the registry center is closed or unavailable.", jobConfig.getJobName()));
     }
 }

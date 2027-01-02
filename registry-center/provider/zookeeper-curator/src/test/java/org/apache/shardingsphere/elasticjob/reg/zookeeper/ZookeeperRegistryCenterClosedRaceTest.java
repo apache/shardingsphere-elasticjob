@@ -109,7 +109,7 @@ class ZookeeperRegistryCenterClosedRaceTest {
         inOrder.verify(cache).close();
         inOrder.verify(client).close();
         // Curator removes the watches of a closed cache asynchronously, so the client is only closed after a short pause.
-        assertThat(clientClosedAt.get() - cacheClosedAt.get() >= TimeUnit.MILLISECONDS.toNanos(450L), is(true));
+        assertTrue(clientClosedAt.get() - cacheClosedAt.get() >= TimeUnit.MILLISECONDS.toNanos(450L));
     }
     
     @Test
@@ -125,7 +125,7 @@ class ZookeeperRegistryCenterClosedRaceTest {
         when(client.getState()).thenReturn(CuratorFrameworkState.STARTED, CuratorFrameworkState.STOPPED);
         when(client.getChildren()).thenReturn(getChildrenBuilder);
         when(getChildrenBuilder.forPath("/test")).thenThrow(new IllegalStateException("Client is not started or has been closed"));
-        assertThat(newRegCenter().getChildrenKeys("/test").isEmpty(), is(true));
+        assertTrue(newRegCenter().getChildrenKeys("/test").isEmpty());
     }
     
     @Test

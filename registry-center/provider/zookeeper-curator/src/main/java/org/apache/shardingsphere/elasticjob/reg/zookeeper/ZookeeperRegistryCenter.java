@@ -222,7 +222,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
             return getDirectly(key);
         }
         Optional<ChildData> resultInCache = cache.get(key);
-        return resultInCache.map(v -> null == v.getData() ? null : new String(v.getData(), StandardCharsets.UTF_8)).orElseGet(() -> getDirectly(key));
+        return resultInCache.map(optional -> null == optional.getData() ? null : new String(optional.getData(), StandardCharsets.UTF_8)).orElseGet(() -> getDirectly(key));
     }
     
     private CuratorCache findCuratorCache(final String key) {
@@ -560,7 +560,7 @@ public final class ZookeeperRegistryCenter implements CoordinatorRegistryCenter 
                 Stat stat = new Stat();
                 byte[] data = readData(each.getKey(), stat);
                 if (null != data && client.getZookeeperClient().getZooKeeper().getSessionId() == stat.getEphemeralOwner()
-                        && each.getValue().map(value -> value.equals(new String(data, StandardCharsets.UTF_8))).orElse(true)) {
+                        && each.getValue().map(optional -> optional.equals(new String(data, StandardCharsets.UTF_8))).orElse(true)) {
                     deleteWithoutResending(each.getKey(), stat.getVersion());
                 }
                 failedRemovals.remove(each.getKey(), each.getValue());

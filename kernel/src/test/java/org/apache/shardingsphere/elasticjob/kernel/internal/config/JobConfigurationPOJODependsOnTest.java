@@ -29,6 +29,7 @@ import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 class JobConfigurationPOJODependsOnTest {
@@ -68,7 +69,7 @@ class JobConfigurationPOJODependsOnTest {
     @Test
     void assertUnmarshalWithoutDependsOnIsNotDependent() {
         JobConfiguration actual = YamlEngine.unmarshal("jobName: test_job\nshardingTotalCount: 1\n", JobConfigurationPOJO.class).toJobConfiguration();
-        assertThat(actual.isDependent(), is(false));
+        assertFalse(actual.isDependent());
         assertThat(actual.getDependencyMode(), is(JobDependencyMode.JOB));
     }
 }

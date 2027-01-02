@@ -24,9 +24,9 @@ import lombok.ToString;
 
 import java.io.Serializable;
 
+@AllArgsConstructor
 @Getter
 @ToString
-@AllArgsConstructor
 public final class Foo implements Serializable {
     
     private static final long serialVersionUID = 2706842871078949451L;

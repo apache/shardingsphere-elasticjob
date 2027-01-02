@@ -484,7 +484,7 @@ class SingleShardingJobFacadeTest {
         JobShardingEvent actual = (JobShardingEvent) captor.getValue();
         assertThat(actual.getJobName(), is("test_job"));
         assertThat(actual.getShardingItemCount(), is(1));
-        assertThat(actual.isResharded(), is(true));
+        assertTrue(actual.isResharded());
     }
     
     @Test
@@ -496,7 +496,7 @@ class SingleShardingJobFacadeTest {
         singleShardingJobFacade.getShardingContexts();
         org.mockito.ArgumentCaptor<JobEvent> captor = org.mockito.ArgumentCaptor.forClass(JobEvent.class);
         verify(jobTracingEventBus).post(captor.capture());
-        assertThat(((JobShardingEvent) captor.getValue()).isResharded(), is(false));
+        assertFalse(((JobShardingEvent) captor.getValue()).isResharded());
     }
     
     @Test
@@ -966,7 +966,7 @@ class SingleShardingJobFacadeTest {
     @Test
     void assertMisfireIfRunning() {
         when(executionService.misfireIfHasRunningItems(Arrays.asList(0, 1))).thenReturn(true);
-        assertThat(singleShardingJobFacade.misfireIfRunning(Arrays.asList(0, 1)), is(true));
+        assertTrue(singleShardingJobFacade.misfireIfRunning(Arrays.asList(0, 1)));
     }
     
     @Test
@@ -978,7 +978,7 @@ class SingleShardingJobFacadeTest {
     @Test
     void assertIsNeedSharding() {
         when(shardingService.isNeedSharding()).thenReturn(true);
-        assertThat(singleShardingJobFacade.isNeedSharding(), is(true));
+        assertTrue(singleShardingJobFacade.isNeedSharding());
     }
     
     @Test

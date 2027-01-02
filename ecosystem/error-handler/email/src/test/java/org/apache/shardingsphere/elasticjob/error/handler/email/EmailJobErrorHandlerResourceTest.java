@@ -46,6 +46,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EmailJobErrorHandlerResourceTest {
     
@@ -59,7 +60,7 @@ class EmailJobErrorHandlerResourceTest {
             handler.handleException("test_job", new RuntimeException("test"));
             Set<Thread> leftThreads = getNonDaemonThreads();
             leftThreads.removeAll(threadsBefore);
-            assertThat(leftThreads.toString(), leftThreads.isEmpty(), is(true));
+            assertTrue(leftThreads.isEmpty(), leftThreads.toString());
             try (Socket accepted = silentServer.accept()) {
                 accepted.setSoTimeout(5000);
                 // Reading reaches the end of the stream only if the handler has closed the connection.
@@ -108,7 +109,7 @@ class EmailJobErrorHandlerResourceTest {
                 assertThat(accepted.getInputStream().read(), is((int) 'x'));
             }
             factory.closeSocket();
-            assertThat(socket.isClosed(), is(true));
+            assertTrue(socket.isClosed());
         }
     }
     

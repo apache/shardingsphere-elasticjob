@@ -23,6 +23,7 @@ import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
+import org.apache.shardingsphere.elasticjob.test.fixture.jdbc.MockedDataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -356,9 +357,7 @@ class RDBJobEventRepositoryTest {
         }
         when(connection.getMetaData().getTables(any(), any(), any(), any()).next()).thenReturn(true);
         when(connection.prepareStatement(anyString())).thenReturn(preparedStatement);
-        DataSource result = mock(DataSource.class);
-        when(result.getConnection()).thenReturn(connection);
-        return result;
+        return new MockedDataSource(connection);
     }
     
     @Test
@@ -408,7 +407,11 @@ class RDBJobEventRepositoryTest {
         JobStatusTraceEvent event = new JobStatusTraceEvent("test_job", "fake_task_id", "fake_slave_id", ExecutionType.READY, "0", State.TASK_ERROR, message);
         assertTrue(RDBJobEventRepository.getInstance(mockDataSource(databaseProductName, preparedStatement)).addJobStatusTraceEvent(event));
         ArgumentCaptor<String> actual = ArgumentCaptor.forClass(String.class);
-        verify(preparedStatement).setString(eq(9), actual.capture());
+        if ("Microsoft SQL Server".equals(databaseProductName)) {
+            verify(preparedStatement).setNString(eq(9), actual.capture());
+        } else {
+            verify(preparedStatement).setString(eq(9), actual.capture());
+        }
         return actual.getValue();
     }
     

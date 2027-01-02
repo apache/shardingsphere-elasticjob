@@ -65,6 +65,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -734,7 +735,8 @@ class NacosRegistryCenterTest {
             server.setAvailable(1 == i % 2);
             actual = reportedOnCurrentThread.poll(1500L, TimeUnit.MILLISECONDS);
         }
-        assertThat(actual, is(true));
+        assertNotNull(actual);
+        assertTrue(actual);
     }
     
     // While its connection is lost, the naming client asks the server for its status over HTTP, which can block for as long as the server does not answer.

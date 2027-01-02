@@ -27,6 +27,7 @@ import org.springframework.context.support.GenericApplicationContext;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EtcdBeanDefinitionParserTest {
     
@@ -45,7 +46,7 @@ class EtcdBeanDefinitionParserTest {
         assertThat(config.getSessionTimeoutMilliseconds(), is(45000L));
         assertThat(config.getUsername(), is("root"));
         assertThat(config.getPassword(), is("password"));
-        assertThat(config.isSsl(), is(true));
+        assertTrue(config.isSsl());
         assertThat(config.getAuthority(), is("etcd-server:2379"));
     }
     

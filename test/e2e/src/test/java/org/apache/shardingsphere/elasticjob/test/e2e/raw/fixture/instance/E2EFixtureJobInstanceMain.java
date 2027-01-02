@@ -45,8 +45,8 @@ import java.io.IOException;
  * Arguments: the connect string and the namespace of the registry center, the job name, the name of the job instance, and whether the job blocks when it is executed.
  * </p>
  */
-@Slf4j
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
+@Slf4j
 public final class E2EFixtureJobInstanceMain {
     
     private static final int SESSION_TIMEOUT_MILLISECONDS = 10000;

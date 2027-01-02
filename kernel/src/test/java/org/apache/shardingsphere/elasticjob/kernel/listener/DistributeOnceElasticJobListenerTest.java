@@ -56,7 +56,9 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -300,7 +302,7 @@ class DistributeOnceElasticJobListenerTest {
         Thread.currentThread().interrupt();
         try {
             distributeOnceElasticJobListener.beforeJobExecuted(shardingContexts);
-            assertThat(Thread.currentThread().isInterrupted(), is(true));
+            assertTrue(Thread.currentThread().isInterrupted());
         } finally {
             Thread.interrupted();
         }
@@ -517,7 +519,7 @@ class DistributeOnceElasticJobListenerTest {
         Thread.currentThread().interrupt();
         try {
             distributeOnceElasticJobListener.afterJobExecuted(shardingContexts);
-            assertThat(Thread.currentThread().isInterrupted(), is(true));
+            assertTrue(Thread.currentThread().isInterrupted());
         } finally {
             Thread.interrupted();
         }
@@ -590,9 +592,9 @@ class DistributeOnceElasticJobListenerTest {
         Awaitility.await().atMost(5L, TimeUnit.SECONDS).until(() -> countRegistrationReads() >= 2L);
         waitingThread.interrupt();
         waitingThread.join(5000L);
-        assertThat(waitingThread.isAlive(), is(false));
+        assertFalse(waitingThread.isAlive());
         assertThat(uncaughtException.get(), is(nullValue()));
-        assertThat(interruptStatusRestored.get(), is(true));
+        assertTrue(interruptStatusRestored.get());
     }
     
     private long countRegistrationReads() {

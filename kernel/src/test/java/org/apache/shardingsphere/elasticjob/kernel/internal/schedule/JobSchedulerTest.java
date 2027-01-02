@@ -290,7 +290,7 @@ class JobSchedulerTest {
             oldScheduler.shutdown();
             JobConfigurationException actual = assertThrows(JobConfigurationException.class,
                     () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("other_shutdown_job"), Collections.singletonList(listener)));
-            assertThat(actual.getMessage().contains("is bound to job `shutdown_job`"), is(true));
+            assertTrue(actual.getMessage().contains("is bound to job `shutdown_job`"));
         } finally {
             DistributeOnceListenerBinder.release("shutdown_job", Collections.singletonList(listener));
         }
@@ -311,7 +311,7 @@ class JobSchedulerTest {
         try {
             JobConfigurationException actual = assertThrows(JobConfigurationException.class,
                     () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("other_leak_job"), Collections.singletonList(listener)));
-            assertThat(actual.getMessage().contains("is bound to job `leak_job`"), is(true));
+            assertTrue(actual.getMessage().contains("is bound to job `leak_job`"));
         } finally {
             DistributeOnceListenerBinder.release("leak_job", Collections.singletonList(listener));
         }
