@@ -26,13 +26,15 @@ import org.apache.shardingsphere.elasticjob.spi.tracing.listener.TracingListener
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Factory of a listener which does not write a status trace event until it is released.
  */
 public final class BlockingTracingListenerFixtureFactory implements TracingListenerFactory<TracingStorageFixture> {
     
-    public static final CountDownLatch RELEASE = new CountDownLatch(1);
+    // Replaced with a new latch by a test which has released it.
+    public static final AtomicReference<CountDownLatch> RELEASE = new AtomicReference<>(new CountDownLatch(1));
     
     @Override
     public TracingListener create(final TracingStorageFixture storage) {
@@ -44,7 +46,7 @@ public final class BlockingTracingListenerFixtureFactory implements TracingListe
             
             @Override
             public void listen(final JobStatusTraceEvent jobStatusTraceEvent) {
-                Uninterruptibles.awaitUninterruptibly(RELEASE, 60L, TimeUnit.SECONDS);
+                Uninterruptibles.awaitUninterruptibly(RELEASE.get(), 60L, TimeUnit.SECONDS);
             }
         };
     }

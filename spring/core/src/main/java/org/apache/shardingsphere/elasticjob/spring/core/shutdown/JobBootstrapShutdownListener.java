@@ -31,13 +31,7 @@ import java.util.Collection;
 import java.util.Collections;
 
 /**
- * Shuts the job bootstraps down as soon as their application context closes, and waits for their tracing events before the context destroys its beans.
- *
- * <p>
- * The destroy methods of the job bootstraps are not enough for the tracing events, as Spring may destroy the data source of the events before a bootstrap which does not
- * depend on it, and the events of a running execution are still to be written once its bootstrap is shut down. The waiting is done when the lifecycle beans of the lowest
- * phase are stopped, so that the beans of the higher phases, such as the web server, stop first. Stopping the context without closing it does not wait.
- * </p>
+ * Shuts the job bootstraps down when their application context closes, and waits for their tracing events before the context destroys its beans.
  */
 @Setter
 public final class JobBootstrapShutdownListener implements ApplicationListener<ContextClosedEvent>, ApplicationContextAware, SmartLifecycle {
@@ -68,8 +62,7 @@ public final class JobBootstrapShutdownListener implements ApplicationListener<C
     }
     
     /**
-     * Have the event published on the closing thread by an asynchronous event multicaster too, so that it is handled before the lifecycle beans are stopped.
-     * Spring Framework 6.1 and later ask for it.
+     * Judge whether the event may be handled on another thread than the closing one, which Spring Framework 6.1 and later ask.
      *
      * @return false
      */

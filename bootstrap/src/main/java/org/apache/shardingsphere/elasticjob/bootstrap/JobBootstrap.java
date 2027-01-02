@@ -29,10 +29,7 @@ public interface JobBootstrap {
     
     /**
      * Wait until the traced executions of the job have ended and the tracing events are written, so that the storage of the events, such as a data source, can be closed.
-     *
-     * <p>
      * It is to be called after {@link #shutdown()}. An execution which calls it, or which is exiting the JVM, is not waited for.
-     * </p>
      *
      * @param maxWaitMillis max time to wait
      */

@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-package org.apache.shardingsphere.elasticjob.spring.boot.tracing;
+package org.apache.shardingsphere.elasticjob.spring.boot.job;
 
 import com.google.common.util.concurrent.Uninterruptibles;
 import com.zaxxer.hikari.HikariDataSource;
@@ -55,17 +55,18 @@ import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-class RDBTracingContextCloseTest {
+class JobBootstrapShutdownListenerRegistrarTest {
     
     @ParameterizedTest
     @CsvSource({"spring.datasource,false", "elasticjob.tracing.data-source,false", "spring.datasource,true", "elasticjob.tracing.data-source,true"})
-    void assertEventsOfRunningJobAreWrittenBeforeDataSourceIsClosed(final String dataSourcePrefix, final boolean exit,
-                                                                    @TempDir final Path tempDir) throws IOException, InterruptedException, SQLException {
+    void assertRegisterBeanDefinitionsWithRunningJobWhenContextCloses(final String dataSourcePrefix, final boolean exit,
+                                                                      @TempDir final Path tempDir) throws IOException, InterruptedException, SQLException {
         String url = "jdbc:h2:file:" + tempDir.resolve("tracing").toAbsolutePath() + ";DB_CLOSE_ON_EXIT=FALSE";
         if (exit) {
             runInAnotherJvm(dataSourcePrefix, url, tempDir.resolve("output.txt"));
@@ -77,20 +78,20 @@ class RDBTracingContextCloseTest {
     
     // The web server shuts down gracefully in such a phase, and accepts requests until then.
     @Test
-    void assertHigherPhasesAreStoppedWhileJobIsStillRunning(@TempDir final Path tempDir) throws InterruptedException, SQLException {
+    void assertRegisterBeanDefinitionsWithLifecycleOfHigherPhase(@TempDir final Path tempDir) throws InterruptedException, SQLException {
         String url = "jdbc:h2:file:" + tempDir.resolve("tracing").toAbsolutePath() + ";DB_CLOSE_ON_EXIT=FALSE";
         ConfigurableApplicationContext context = startJob("spring.datasource", url);
         BlockingJob job = context.getBean(BlockingJob.class);
         WebServerLikeLifecycle webServer = context.getBean(WebServerLikeLifecycle.class);
         context.close();
         assertFalse(webServer.jobEndedBeforeStop);
-        assertEquals(0L, job.ended.getCount());
+        assertThat(job.ended.getCount(), is(0L));
         assertEventsAreWritten(url);
     }
     
     // Spring Framework 6.1 and later let a listener ask for the closing thread.
     @Test
-    void assertEventsAreWrittenWithAsynchronousEventMulticaster(@TempDir final Path tempDir) throws InterruptedException, SQLException {
+    void assertRegisterBeanDefinitionsWithAsynchronousEventMulticaster(@TempDir final Path tempDir) throws InterruptedException, SQLException {
         assumeTrue(Arrays.stream(ApplicationListener.class.getMethods()).anyMatch(each -> "supportsAsyncExecution".equals(each.getName())));
         String url = "jdbc:h2:file:" + tempDir.resolve("tracing").toAbsolutePath() + ";DB_CLOSE_ON_EXIT=FALSE";
         startJob("spring.datasource", url, AsynchronousEventsApplication.class).close();
@@ -99,8 +100,8 @@ class RDBTracingContextCloseTest {
     
     private void assertEventsAreWritten(final String url) throws SQLException {
         try (Connection connection = DriverManager.getConnection(url, "sa", ""); Statement statement = connection.createStatement()) {
-            assertEquals(1, count(statement, "SELECT COUNT(*) FROM JOB_EXECUTION_LOG WHERE complete_time IS NOT NULL"));
-            assertEquals(1, count(statement, "SELECT COUNT(*) FROM JOB_STATUS_TRACE_LOG WHERE state = 'TASK_FINISHED'"));
+            assertThat(count(statement, "SELECT COUNT(*) FROM JOB_EXECUTION_LOG WHERE complete_time IS NOT NULL"), is(1));
+            assertThat(count(statement, "SELECT COUNT(*) FROM JOB_STATUS_TRACE_LOG WHERE state = 'TASK_FINISHED'"), is(1));
         }
     }
     
@@ -113,7 +114,7 @@ class RDBTracingContextCloseTest {
         } finally {
             process.destroyForcibly();
         }
-        assertEquals(0, process.exitValue(), new String(Files.readAllBytes(output)));
+        assertThat(new String(Files.readAllBytes(output)), process.exitValue(), is(0));
     }
     
     private static ConfigurableApplicationContext startJob(final String dataSourcePrefix, final String url) throws InterruptedException, SQLException {

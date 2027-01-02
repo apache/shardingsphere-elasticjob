@@ -23,7 +23,7 @@ import org.springframework.context.annotation.ImportBeanDefinitionRegistrar;
 import org.springframework.core.type.AnnotationMetadata;
 
 /**
- * Registers {@link JobBootstrapShutdownListener}, which the scanner of the annotation jobs may have registered already.
+ * Registrar of {@link JobBootstrapShutdownListener}.
  */
 final class JobBootstrapShutdownListenerRegistrar implements ImportBeanDefinitionRegistrar {
     

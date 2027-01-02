@@ -87,12 +87,16 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
     public static void awaitShutdownHooks() throws InterruptedException {
         long startNanos = System.nanoTime();
         for (Thread each : SHUTDOWN_HOOKS) {
-            // The JVM starts its hooks one after another, and joining a thread which has not started yet returns at once. A thread which does not start soon is
-            // not waited for, as its hook has been removed without the plugin.
-            while (Thread.State.NEW == each.getState() && System.nanoTime() - startNanos < TimeUnit.SECONDS.toNanos(1L)) {
-                TimeUnit.MILLISECONDS.sleep(10L);
-            }
+            awaitStart(each, startNanos);
             each.join();
+        }
+    }
+    
+    // The JVM starts its hooks one after another, and joining a thread which has not started yet returns at once. A thread which does not start soon is not waited
+    // for, as its hook has been removed without the plugin.
+    private static void awaitStart(final Thread hook, final long startNanos) throws InterruptedException {
+        while (Thread.State.NEW == hook.getState() && System.nanoTime() - startNanos < TimeUnit.SECONDS.toNanos(1L)) {
+            TimeUnit.MILLISECONDS.sleep(10L);
         }
     }
     

@@ -925,24 +925,16 @@ public final class JobScheduler {
     }
     
     /**
-     * Wait until the traced executions of the job have ended and the posted tracing events are delivered, so that the storage of the events can be closed.
-     *
-     * <p>
-     * It is to be called after {@link #shutdown()}. The executions of the schedulers which this one has replaced are waited for too. An execution which runs on the current thread, or which is
-     * exiting the JVM, is not waited for. An interrupt status which the current thread has already, for example after a job has shut itself down, does not end the waiting, while a later
-     * interruption does. It returns at once if the job is not traced and has no traced execution, so that it does not wait for the events of other jobs.
-     * </p>
+     * Wait until the traced executions of the job, also of the schedulers which this one has replaced, have ended and the events of the job are delivered, to be called after
+     * {@link #shutdown()}. A later interruption of the current thread ends the waiting, an interrupt status which it has already does not.
      *
      * @param maxWaitMillis max time to wait
      */
     public void awaitTracingEvents(final long maxWaitMillis) {
-        if (!jobFacade.isTracingEnabled() && !ElasticJobExecutor.hasTracedExecutions(jobConfig.getJobName())) {
-            return;
-        }
         boolean interrupted = Thread.interrupted();
         try {
             long startNanos = System.nanoTime();
-            while (ElasticJobExecutor.hasTracedExecutions(jobConfig.getJobName()) || JobTracingEventBus.hasPendingEvents()) {
+            while (ElasticJobExecutor.hasTracedExecutions(jobConfig.getJobName()) || JobTracingEventBus.hasPendingEvents(jobConfig.getJobName())) {
                 if (System.nanoTime() - startNanos >= TimeUnit.MILLISECONDS.toNanos(maxWaitMillis)) {
                     log.warn("Stop waiting for the tracing events of job '{}', the ones which are not written yet may be lost.", jobConfig.getJobName());
                     return;

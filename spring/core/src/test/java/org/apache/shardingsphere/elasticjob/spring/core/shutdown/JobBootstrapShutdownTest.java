@@ -17,15 +17,22 @@
 
 package org.apache.shardingsphere.elasticjob.spring.core.shutdown;
 
+import java.util.Collection;
 import org.apache.shardingsphere.elasticjob.bootstrap.JobBootstrap;
+import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
+import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 
 import java.util.Arrays;
+import org.springframework.context.support.GenericApplicationContext;
 
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -34,7 +41,25 @@ import static org.mockito.Mockito.verify;
 class JobBootstrapShutdownTest {
     
     @Test
-    void assertInterruptionEndsWaitingForAllJobBootstraps() {
+    void assertShutdownWithFailingJobBootstraps() {
+        JobBootstrap first = mock(JobBootstrap.class);
+        doThrow(new JobSystemException("failure")).when(first).shutdown();
+        JobBootstrap second = mock(JobBootstrap.class);
+        doThrow(new RegException(new IllegalStateException("failure"))).when(second).shutdown();
+        JobBootstrap third = mock(JobBootstrap.class);
+        try (GenericApplicationContext applicationContext = new GenericApplicationContext()) {
+            applicationContext.refresh();
+            applicationContext.getBeanFactory().registerSingleton("first", first);
+            applicationContext.getBeanFactory().registerSingleton("second", second);
+            applicationContext.getBeanFactory().registerSingleton("third", third);
+            Collection<JobBootstrap> actual = JobBootstrapShutdown.shutdown(applicationContext);
+            assertThat(actual.size(), is(3));
+        }
+        verify(third).shutdown();
+    }
+    
+    @Test
+    void assertAwaitTracingEventsWithInterruptionWhileWaiting() {
         JobBootstrap first = mock(JobBootstrap.class);
         JobBootstrap second = mock(JobBootstrap.class);
         doAnswer(invocation -> {
@@ -47,7 +72,7 @@ class JobBootstrapShutdownTest {
     }
     
     @Test
-    void assertAwaitAllJobBootstrapsWithInterruptedThread() {
+    void assertAwaitTracingEventsWithInterruptedThread() {
         JobBootstrap first = mock(JobBootstrap.class);
         JobBootstrap second = mock(JobBootstrap.class);
         Thread.currentThread().interrupt();

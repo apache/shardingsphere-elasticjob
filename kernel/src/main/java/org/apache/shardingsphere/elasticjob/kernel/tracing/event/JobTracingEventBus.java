@@ -34,12 +34,12 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Job tracing event bus.
@@ -49,13 +49,17 @@ public final class JobTracingEventBus {
     
     private static final long EXIT_TIMEOUT_SECONDS = 120L;
     
-    private static final AtomicInteger PENDING_EVENTS = new AtomicInteger();
+    // The numbers of the deliveries which are still to be done, by job name.
+    private static final Map<String, Integer> PENDING_EVENTS = new ConcurrentHashMap<>();
     
     private static final Executor EXECUTOR;
     
     private final EventBus eventBus;
     
     private final Collection<TracingListener> listeners = new CopyOnWriteArrayList<>();
+    
+    // The events of a bus are of one job.
+    private volatile String jobName;
     
     private volatile boolean isRegistered;
     
@@ -77,7 +81,7 @@ public final class JobTracingEventBus {
     public JobTracingEventBus(final Collection<TracingConfiguration<?>> tracingConfigs) {
         Map<String, TracingConfiguration<?>> tracingConfigsByType = new LinkedHashMap<>(tracingConfigs.size(), 1);
         tracingConfigs.forEach(each -> tracingConfigsByType.putIfAbsent(each.getType(), each));
-        eventBus = tracingConfigsByType.isEmpty() ? null : new AsyncEventBus(EXECUTOR);
+        eventBus = tracingConfigsByType.isEmpty() ? null : new AsyncEventBus(this::deliver);
         if (null != eventBus) {
             tracingConfigsByType.values().forEach(this::register);
         }
@@ -85,21 +89,21 @@ public final class JobTracingEventBus {
     
     private static Executor createExecutor(final int threadSize) {
         ThreadPoolExecutor result = new ThreadPoolExecutor(threadSize, threadSize, 5L, TimeUnit.MINUTES,
-                new LinkedBlockingQueue<>(), new BasicThreadFactory.Builder().namingPattern(String.join("-", "job-event", "%s")).daemon(true).build()) {
-            
-            @Override
-            public void execute(final Runnable command) {
-                PENDING_EVENTS.incrementAndGet();
-                super.execute(command);
-            }
-            
-            @Override
-            protected void afterExecute(final Runnable command, final Throwable cause) {
-                PENDING_EVENTS.decrementAndGet();
-            }
-        };
+                new LinkedBlockingQueue<>(), new BasicThreadFactory.Builder().namingPattern(String.join("-", "job-event", "%s")).daemon(true).build());
         result.allowCoreThreadTimeOut(true);
         return result;
+    }
+    
+    private void deliver(final Runnable delivery) {
+        String pendingJobName = jobName;
+        PENDING_EVENTS.merge(pendingJobName, 1, Integer::sum);
+        EXECUTOR.execute(() -> {
+            try {
+                delivery.run();
+            } finally {
+                PENDING_EVENTS.computeIfPresent(pendingJobName, (key, count) -> 1 == count ? null : count - 1);
+            }
+        });
     }
     
     /*
@@ -161,7 +165,17 @@ public final class JobTracingEventBus {
      * @return true if an event is still to be delivered
      */
     public static boolean hasPendingEvents() {
-        return 0 != PENDING_EVENTS.get();
+        return !PENDING_EVENTS.isEmpty();
+    }
+    
+    /**
+     * Judge whether some of the events of a job are not delivered to the listeners yet.
+     *
+     * @param jobName job name
+     * @return true if an event is still to be delivered
+     */
+    public static boolean hasPendingEvents(final String jobName) {
+        return PENDING_EVENTS.containsKey(jobName);
     }
     
     /**
@@ -186,6 +200,7 @@ public final class JobTracingEventBus {
      */
     public void post(final JobEvent event) {
         if (isEnabled()) {
+            jobName = event.getJobName();
             eventBus.post(event);
         }
     }

@@ -123,10 +123,9 @@ public final class ElasticJobExecutor {
     
     private final JobErrorHandlerReloader jobErrorHandlerReloader;
     
-    private final Map<Thread, Integer> itemProcessingThreads = new ConcurrentHashMap<>();
+    private final Map<Thread, ShardingItemExecution> itemProcessingThreads = new ConcurrentHashMap<>();
     
-    // The threads of itemProcessingThreads whose sharding items have timed out and have been reported, so that their return posts no event.
-    private final Set<Thread> timedOutThreads = ConcurrentHashMap.newKeySet();
+    private volatile boolean shutDownByOwnExecution;
     
     // The threads which are releasing what their executions hold, which a loss of the registry center connection does not interrupt. Added to under startLock.
     private final Set<Thread> releasingThreads = ConcurrentHashMap.newKeySet();
@@ -204,12 +203,18 @@ public final class ElasticJobExecutor {
     }
     
     /**
-     * Judge whether a traced execution of the job, of any scheduler of it in this JVM, is in progress and can still end.
+     * Judge whether a traced execution of any job in this JVM is in progress and can still post events, see {@link #hasTracedExecutions(String)}.
      *
-     * <p>
-     * An executor whose execution runs on the current thread does not count, and neither does one with an execution thread which is exiting the JVM, as both are waiting for the caller. A sharding
-     * item which has timed out does not count, even if its thread still runs it, as its failure has been traced.
-     * </p>
+     * @return whether there is such an execution
+     */
+    public static boolean hasTracedExecutions() {
+        return ACTIVE_EXECUTORS.keySet().stream().anyMatch(ElasticJobExecutor::hasTracedExecutions);
+    }
+    
+    /**
+     * Judge whether a traced execution of the job, of any scheduler of it in this JVM, is in progress and can still post events before the caller goes on.
+     * A sharding item whose result has been reported, an execution which waits for the current thread or is exiting the JVM, and, while the JVM is shutting down, an execution which
+     * has shut down its own job do not count.
      *
      * @param jobName job name
      * @return whether there is such an execution
@@ -218,26 +223,31 @@ public final class ElasticJobExecutor {
         return ACTIVE_EXECUTORS.getOrDefault(jobName, Collections.emptySet()).stream().anyMatch(each -> each.jobFacade.isTracingEnabled() && each.hasUnreportedThreads() && !each.isWaitingForCaller());
     }
     
-    /**
-     * Judge whether a traced execution of any job in this JVM is in progress and can still end, see {@link #hasTracedExecutions(String)}.
-     *
-     * @return whether there is such an execution
-     */
-    public static boolean hasTracedExecutions() {
-        return ACTIVE_EXECUTORS.keySet().stream().anyMatch(ElasticJobExecutor::hasTracedExecutions);
-    }
-    
     private boolean hasUnreportedThreads() {
-        return !executionThreads.isEmpty() || !timedOutThreads.containsAll(itemProcessingThreads.keySet());
+        return !executionThreads.isEmpty() || itemProcessingThreads.values().stream().anyMatch(each -> !each.isReported());
     }
     
+    // An execution which has shut down its own job, and then calls System.exit or waits for a thread which does, does not end while the JVM is shutting down.
     private boolean isWaitingForCaller() {
-        return Stream.concat(executionThreads.stream(), itemProcessingThreads.keySet().stream()).anyMatch(each -> each == Thread.currentThread() || isExitingJvm(each));
+        return Stream.concat(executionThreads.stream(), itemProcessingThreads.keySet().stream()).anyMatch(each -> each == Thread.currentThread() || isExitingJvm(each))
+                || shutDownByOwnExecution && isJvmShuttingDown();
     }
     
     // A thread which calls System.exit does not return until the shutdown hooks have ended, and one of them can be the one which waits.
     private static boolean isExitingJvm(final Thread thread) {
         return Arrays.stream(thread.getStackTrace()).anyMatch(each -> "java.lang.Shutdown".equals(each.getClassName()));
+    }
+    
+    // No shutdown hook can be added any more once the JVM is shutting down.
+    private static boolean isJvmShuttingDown() {
+        try {
+            Thread probe = new Thread();
+            Runtime.getRuntime().addShutdownHook(probe);
+            Runtime.getRuntime().removeShutdownHook(probe);
+            return false;
+        } catch (final IllegalStateException ignored) {
+            return true;
+        }
     }
     
     /**
@@ -923,10 +933,6 @@ public final class ElasticJobExecutor {
         }
         execution.getFuture().cancel(true);
         reportFailure(execution, cause, itemErrorMessages);
-        // The sharding item cannot return while its execution is locked here, so its thread is removed after this.
-        if (execution.isExecuting()) {
-            timedOutThreads.add(execution.getThread());
-        }
     }
     
     // The sharding items whose threads still execute them after their timeouts. An execution is removed once it is no longer executing, as its thread has returned,
@@ -1013,8 +1019,7 @@ public final class ElasticJobExecutor {
             if (processingItemsSnapshotTaken) {
                 return;
             }
-            timedOutThreads.remove(Thread.currentThread());
-            itemProcessingThreads.put(Thread.currentThread(), execution.getItem());
+            itemProcessingThreads.put(Thread.currentThread(), execution);
             register();
         }
         boolean keptItemReturned = false;
@@ -1056,7 +1061,6 @@ public final class ElasticJobExecutor {
         boolean stoppedRunning;
         synchronized (RUNNING_LOCK) {
             itemProcessingThreads.remove(Thread.currentThread());
-            timedOutThreads.remove(Thread.currentThread());
             deregisterIfIdle();
             stoppedRunning = resetJobRunningIfIdle(jobName);
         }
@@ -1348,7 +1352,7 @@ public final class ElasticJobExecutor {
     private Collection<Integer> takeProcessingItemsSnapshot() {
         synchronized (startLock) {
             processingItemsSnapshotTaken = true;
-            return new HashSet<>(itemProcessingThreads.values());
+            return itemProcessingThreads.values().stream().map(ShardingItemExecution::getItem).collect(Collectors.toSet());
         }
     }
     
@@ -1362,6 +1366,7 @@ public final class ElasticJobExecutor {
     public void prepareShutdown() {
         synchronized (startLock) {
             shuttingDownThread = Thread.currentThread();
+            shutDownByOwnExecution |= executionThreads.contains(shuttingDownThread) || itemProcessingThreads.containsKey(shuttingDownThread);
         }
     }
     

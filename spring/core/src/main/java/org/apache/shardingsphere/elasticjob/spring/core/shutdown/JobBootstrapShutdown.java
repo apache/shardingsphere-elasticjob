@@ -47,40 +47,10 @@ public final class JobBootstrapShutdown {
      * @return job bootstraps which have been shut down
      */
     public static Collection<JobBootstrap> shutdown(final ApplicationContext applicationContext) {
-        return shutdownJobBootstraps(applicationContext);
-    }
-    
-    /**
-     * Wait for the tracing events of job bootstraps which have been shut down, at most 120 seconds in total.
-     *
-     * <p>
-     * An interrupt status which the current thread has already does not end the waiting, while a later interruption ends the waiting for all of them.
-     * </p>
-     *
-     * @param jobBootstraps job bootstraps
-     */
-    static void awaitTracingEvents(final Collection<JobBootstrap> jobBootstraps) {
-        boolean interrupted = Thread.interrupted();
-        try {
-            long startNanos = System.nanoTime();
-            for (JobBootstrap each : jobBootstraps) {
-                each.awaitTracingEvents(MAX_TRACING_WAIT_MILLIS - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
-                if (Thread.currentThread().isInterrupted()) {
-                    return;
-                }
-            }
-        } finally {
-            if (interrupted) {
-                Thread.currentThread().interrupt();
-            }
-        }
-    }
-    
-    // Creating a lazy singleton here would register its job in the registry center while the context closes.
-    // A bean which is not a singleton is looked up as before, as that also shuts down the scheduler of its job.
-    private static Collection<JobBootstrap> shutdownJobBootstraps(final ApplicationContext applicationContext) {
         Collection<JobBootstrap> result = new ArrayList<>();
         SingletonBeanRegistry singletonBeanRegistry = (SingletonBeanRegistry) applicationContext.getAutowireCapableBeanFactory();
+        // Creating a lazy singleton here would register its job in the registry center while the context closes.
+        // A bean which is not a singleton is looked up as before, as that also shuts down the scheduler of its job.
         for (String each : applicationContext.getBeanNamesForType(JobBootstrap.class, true, false)) {
             if (applicationContext.isSingleton(each) && !singletonBeanRegistry.containsSingleton(each)) {
                 continue;
@@ -96,5 +66,23 @@ public final class JobBootstrapShutdown {
             }
         }
         return result;
+    }
+    
+    // Waits at most 120 seconds in total. An interrupt status which the current thread has already does not end the waiting, a later interruption ends it for all.
+    static void awaitTracingEvents(final Collection<JobBootstrap> jobBootstraps) {
+        boolean interrupted = Thread.interrupted();
+        try {
+            long startNanos = System.nanoTime();
+            for (JobBootstrap each : jobBootstraps) {
+                each.awaitTracingEvents(MAX_TRACING_WAIT_MILLIS - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
+                if (Thread.currentThread().isInterrupted()) {
+                    return;
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 }

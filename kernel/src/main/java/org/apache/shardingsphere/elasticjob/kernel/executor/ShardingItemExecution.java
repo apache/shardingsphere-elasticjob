@@ -78,6 +78,10 @@ final class ShardingItemExecution {
     
     private boolean completed;
     
+    // Read without the lock, which a thread holds while it reports the result.
+    @Getter
+    private volatile boolean reported;
+    
     private boolean keptRunningNode;
     
     private boolean fenced;
@@ -128,6 +132,7 @@ final class ShardingItemExecution {
         }
         completed = true;
         report.run();
+        reported = true;
         return true;
     }
     
