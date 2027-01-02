@@ -24,15 +24,20 @@ import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfigu
 import org.apache.shardingsphere.elasticjob.simple.job.SimpleJob;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
 import org.h2.api.Trigger;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ApplicationListener;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.event.SimpleApplicationEventMulticaster;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -43,11 +48,14 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class RDBTracingContextCloseTest {
     
@@ -61,6 +69,32 @@ class RDBTracingContextCloseTest {
         } else {
             startJob(dataSourcePrefix, url).close();
         }
+        assertEventsAreWritten(url);
+    }
+    
+    // The web server shuts down gracefully in such a phase, and accepts requests until then.
+    @Test
+    void assertHigherPhasesAreStoppedWhileJobIsStillRunning(@TempDir final Path tempDir) throws InterruptedException, SQLException {
+        String url = "jdbc:h2:file:" + tempDir.resolve("tracing").toAbsolutePath() + ";DB_CLOSE_ON_EXIT=FALSE";
+        ConfigurableApplicationContext context = startJob("spring.datasource", url);
+        BlockingJob job = context.getBean(BlockingJob.class);
+        WebServerLikeLifecycle webServer = context.getBean(WebServerLikeLifecycle.class);
+        context.close();
+        assertFalse(webServer.jobEndedBeforeStop);
+        assertEquals(0L, job.ended.getCount());
+        assertEventsAreWritten(url);
+    }
+    
+    // Spring Framework 6.1 and later let a listener ask for the closing thread.
+    @Test
+    void assertEventsAreWrittenWithAsynchronousEventMulticaster(@TempDir final Path tempDir) throws InterruptedException, SQLException {
+        assumeTrue(Arrays.stream(ApplicationListener.class.getMethods()).anyMatch(each -> "supportsAsyncExecution".equals(each.getName())));
+        String url = "jdbc:h2:file:" + tempDir.resolve("tracing").toAbsolutePath() + ";DB_CLOSE_ON_EXIT=FALSE";
+        startJob("spring.datasource", url, AsynchronousEventsApplication.class).close();
+        assertEventsAreWritten(url);
+    }
+    
+    private void assertEventsAreWritten(final String url) throws SQLException {
         try (Connection connection = DriverManager.getConnection(url, "sa", ""); Statement statement = connection.createStatement()) {
             assertEquals(1, count(statement, "SELECT COUNT(*) FROM JOB_EXECUTION_LOG WHERE complete_time IS NOT NULL"));
             assertEquals(1, count(statement, "SELECT COUNT(*) FROM JOB_STATUS_TRACE_LOG WHERE state = 'TASK_FINISHED'"));
@@ -80,8 +114,12 @@ class RDBTracingContextCloseTest {
     }
     
     private static ConfigurableApplicationContext startJob(final String dataSourcePrefix, final String url) throws InterruptedException, SQLException {
+        return startJob(dataSourcePrefix, url, Application.class);
+    }
+    
+    private static ConfigurableApplicationContext startJob(final String dataSourcePrefix, final String url, final Class<?> application) throws InterruptedException, SQLException {
         String name = "closeJob" + Math.abs(url.hashCode());
-        ConfigurableApplicationContext result = new SpringApplicationBuilder(Application.class).web(WebApplicationType.NONE).run(
+        ConfigurableApplicationContext result = new SpringApplicationBuilder(application).web(WebApplicationType.NONE).run(
                 "--elasticjob.reg-center.type=memory", "--elasticjob.reg-center.namespace=" + name, "--elasticjob.tracing.type=RDB",
                 "--" + dataSourcePrefix + ".url=" + url, "--" + dataSourcePrefix + ".username=sa",
                 "--elasticjob.jobs." + name + ".elastic-job-class=" + BlockingJob.class.getName(), "--elasticjob.jobs." + name + ".sharding-total-count=1",
@@ -142,17 +180,75 @@ class RDBTracingContextCloseTest {
         BlockingJob blockingJob() {
             return new BlockingJob();
         }
+        
+        @Bean
+        WebServerLikeLifecycle webServerLikeLifecycle(final BlockingJob job) {
+            return new WebServerLikeLifecycle(job);
+        }
+    }
+    
+    @Configuration(proxyBeanMethods = false)
+    @Import(Application.class)
+    static class AsynchronousEventsApplication {
+        
+        // Each listener which may run on another thread runs late, after the lifecycle beans have been stopped.
+        @Bean
+        SimpleApplicationEventMulticaster applicationEventMulticaster() {
+            SimpleApplicationEventMulticaster result = new SimpleApplicationEventMulticaster();
+            result.setTaskExecutor(task -> new Thread(() -> {
+                Uninterruptibles.sleepUninterruptibly(1L, TimeUnit.SECONDS);
+                task.run();
+            }).start());
+            return result;
+        }
+    }
+    
+    static final class WebServerLikeLifecycle implements SmartLifecycle {
+        
+        private final BlockingJob job;
+        
+        private volatile boolean running;
+        
+        private volatile boolean jobEndedBeforeStop;
+        
+        WebServerLikeLifecycle(final BlockingJob job) {
+            this.job = job;
+        }
+        
+        @Override
+        public void start() {
+            running = true;
+        }
+        
+        @Override
+        public void stop() {
+            running = false;
+            jobEndedBeforeStop = 0L == job.ended.getCount();
+        }
+        
+        @Override
+        public boolean isRunning() {
+            return running;
+        }
+        
+        @Override
+        public int getPhase() {
+            return Integer.MAX_VALUE - 1024;
+        }
     }
     
     static final class BlockingJob implements SimpleJob {
         
         private final CountDownLatch started = new CountDownLatch(1);
         
+        private final CountDownLatch ended = new CountDownLatch(1);
+        
         @Override
         public void execute(final ShardingContext shardingContext) {
             started.countDown();
             // Goes on when it is interrupted, so that it is still running while the context closes.
             Uninterruptibles.sleepUninterruptibly(3L, TimeUnit.SECONDS);
+            ended.countDown();
         }
     }
 }

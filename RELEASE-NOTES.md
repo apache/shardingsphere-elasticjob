@@ -24,6 +24,8 @@
 1. Lifecycle: Adds `JobStatisticsAPI#getAllJobNames()` to list job names without reading job status and exposes the job label in `JobBriefInfo` - [#2715](https://github.com/apache/shardingsphere-elasticjob/issues/2715)
 1. Registry Center: Adds the abstract method `CoordinatorRegistryCenter#removeIfEquals`, which removes a key only if its value equals the expected value. A registry center provider which implements `CoordinatorRegistryCenter` has to implement it - [#2643](https://github.com/apache/shardingsphere-elasticjob/issues/2643)
 1. Kernel: `JobFacade#registerJobCompleted` and `JobFacade#registerShardingItemsCompleted` take the ID of the job instance which executed the sharding items, so that their running nodes are removed only if they still belong to it. An implementation of `JobFacade` outside this repository has to be changed - [#2643](https://github.com/apache/shardingsphere-elasticjob/issues/2643)
+1. Bootstrap: Adds the default method `JobBootstrap#awaitTracingEvents(maxWaitMillis)`, which waits for the traced executions of a job which has been shut down and for the tracing events, before their storage is closed - [#3006](https://github.com/apache/shardingsphere-elasticjob/pull/3006)
+1. Spring: Closing an application context shuts its jobs down at once, and waits at most 120 seconds for their traced executions and the tracing events before the beans are destroyed - [#3006](https://github.com/apache/shardingsphere-elasticjob/pull/3006)
 
 ### Enhancements
 

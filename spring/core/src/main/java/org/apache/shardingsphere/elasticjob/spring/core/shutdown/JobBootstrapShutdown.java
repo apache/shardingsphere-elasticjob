@@ -41,12 +41,21 @@ public final class JobBootstrapShutdown {
     private static final long MAX_TRACING_WAIT_MILLIS = TimeUnit.SECONDS.toMillis(120L);
     
     /**
-     * Shut down the job bootstraps, and then wait for their tracing events to be written, before the context destroys the beans which store them.
+     * Shut down the job bootstraps. Their executions are interrupted, and not waited for.
      *
      * @param applicationContext application context
+     * @return job bootstraps which have been shut down
      */
-    public static void shutdown(final ApplicationContext applicationContext) {
-        Collection<JobBootstrap> jobBootstraps = shutdownJobBootstraps(applicationContext);
+    public static Collection<JobBootstrap> shutdown(final ApplicationContext applicationContext) {
+        return shutdownJobBootstraps(applicationContext);
+    }
+    
+    /**
+     * Wait for the tracing events of job bootstraps which have been shut down, at most 120 seconds in total.
+     *
+     * @param jobBootstraps job bootstraps
+     */
+    static void awaitTracingEvents(final Collection<JobBootstrap> jobBootstraps) {
         long startNanos = System.nanoTime();
         for (JobBootstrap each : jobBootstraps) {
             each.awaitTracingEvents(MAX_TRACING_WAIT_MILLIS - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));

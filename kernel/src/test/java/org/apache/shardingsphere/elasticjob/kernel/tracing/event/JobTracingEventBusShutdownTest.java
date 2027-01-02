@@ -38,50 +38,82 @@ import java.nio.file.Paths;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.hamcrest.CoreMatchers.hasItems;
+import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JobTracingEventBusShutdownTest {
     
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void assertEventsOfRunningJobAreDeliveredWhenJvmShutsDown(final boolean shutdownBeforeExit, @TempDir final Path tempDir) throws IOException, InterruptedException {
-        Path output = tempDir.resolve("output.txt");
+    @ValueSource(strings = {"exitWhileRunning", "exitAfterAwaiting"})
+    void assertEventsOfRunningJobAreDeliveredWhenJvmShutsDown(final String mode, @TempDir final Path tempDir) throws IOException, InterruptedException {
+        assertThat(runInAnotherJvm(mode, tempDir.resolve("output.txt")), hasItems("execution completed", "TASK_FINISHED"));
+    }
+    
+    // Waiting for such an execution takes 100 seconds or more, so that the JVM does not exit in time.
+    @ParameterizedTest
+    @ValueSource(strings = {"exitFromJob", "exitFromJobWhileAwaiting", "exitWithUntracedJob"})
+    void assertJvmExitsWithoutWaitingForExecution(final String mode, @TempDir final Path tempDir) throws IOException, InterruptedException {
+        runInAnotherJvm(mode, tempDir.resolve("output.txt"));
+    }
+    
+    private List<String> runInAnotherJvm(final String mode, final Path output) throws IOException, InterruptedException {
         String java = Paths.get(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
-        Process process = new ProcessBuilder(java, "-cp", classpath, Child.class.getName(), String.valueOf(shutdownBeforeExit))
-                .redirectErrorStream(true).redirectOutput(output.toFile()).start();
+        Process process = new ProcessBuilder(java, "-cp", classpath, Child.class.getName(), mode).redirectErrorStream(true).redirectOutput(output.toFile()).start();
         try {
             assertTrue(process.waitFor(60L, TimeUnit.SECONDS), "the JVM has not exited");
         } finally {
             process.destroyForcibly();
         }
-        List<String> actual = Files.readAllLines(output, StandardCharsets.UTF_8);
-        assertThat(actual, hasItems("execution completed", "TASK_FINISHED"));
+        List<String> result = Files.readAllLines(output, StandardCharsets.UTF_8);
+        assertThat(String.join(System.lineSeparator(), result), process.exitValue(), is(0));
+        return result;
     }
     
     static final class Child {
         
         // CHECKSTYLE:OFF
         public static void main(final String[] args) throws InterruptedException {
-            CountDownLatch jobStarted = new CountDownLatch(1);
-            FooJob job = shardingContext -> {
-                jobStarted.countDown();
-                Uninterruptibles.sleepUninterruptibly(3L, TimeUnit.SECONDS);
-            };
             CoordinatorRegistryCenter regCenter = new MemoryRegistryCenter(new MemoryConfiguration("tracing_shutdown"));
             regCenter.init();
-            JobConfiguration jobConfig = JobConfiguration.newBuilder("tracing_shutdown_job", 1).build();
+            JobConfiguration tracedJobConfig = JobConfiguration.newBuilder("traced_job", 1).build();
             // Without a storage, as the job configuration is stored in YAML.
-            jobConfig.getExtraConfigurations().add(TracingConfiguration.fromStorageConfiguration("PRINT", new TracingStorageConfigurationFixture(null)));
-            JobScheduler jobScheduler = new JobScheduler(regCenter, job, jobConfig);
+            tracedJobConfig.getExtraConfigurations().add(TracingConfiguration.fromStorageConfiguration("PRINT", new TracingStorageConfigurationFixture(null)));
+            CountDownLatch jobStarted = new CountDownLatch(1);
+            if (args[0].startsWith("exitFromJob")) {
+                AtomicReference<JobScheduler> jobScheduler = new AtomicReference<>();
+                jobScheduler.set(new JobScheduler(regCenter, (FooJob) shardingContext -> {
+                    jobScheduler.get().shutdown();
+                    if ("exitFromJobWhileAwaiting".equals(args[0])) {
+                        Runtime.getRuntime().addShutdownHook(new Thread(() -> jobScheduler.get().awaitTracingEvents(100000L)));
+                    }
+                    System.exit(0);
+                }, tracedJobConfig));
+                jobScheduler.get().getJobScheduleController().triggerJob();
+                return;
+            }
+            boolean untraced = "exitWithUntracedJob".equals(args[0]);
+            if (untraced) {
+                // A traced job of the same JVM, which is not running.
+                new JobScheduler(regCenter, (FooJob) shardingContext -> { }, tracedJobConfig).shutdown();
+            }
+            FooJob job = shardingContext -> {
+                jobStarted.countDown();
+                Uninterruptibles.sleepUninterruptibly(untraced ? 100L : 3L, TimeUnit.SECONDS);
+            };
+            JobScheduler jobScheduler = new JobScheduler(regCenter, job, untraced ? JobConfiguration.newBuilder("untraced_job", 1).build() : tracedJobConfig);
             jobScheduler.getJobScheduleController().triggerJob();
             jobStarted.await();
             // The shutdown of the application interrupts the execution without waiting for it, and removes the shutdown hook of the scheduler.
-            if (Boolean.parseBoolean(args[0])) {
+            if (!"exitWhileRunning".equals(args[0])) {
                 jobScheduler.shutdown();
+            }
+            if ("exitAfterAwaiting".equals(args[0])) {
+                jobScheduler.awaitTracingEvents(100000L);
             }
             System.exit(0);
         }

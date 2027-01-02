@@ -53,6 +53,7 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.tracing.event.JobTracingEventBus;
 import org.quartz.TriggerKey;
 import org.quartz.Trigger;
 import org.quartz.CronTrigger;
@@ -924,29 +925,32 @@ public final class JobScheduler {
     }
     
     /**
-     * Wait until the executions of the job have ended and their tracing events are delivered, so that the storage of the events can be closed.
+     * Wait until the traced executions of the job have ended and the posted tracing events are delivered, so that the storage of the events can be closed.
      *
      * <p>
-     * It is to be called after {@link #shutdown()}. It returns at once if the job is not traced, or if it is called by an execution of the job.
+     * It is to be called after {@link #shutdown()}. The executions of the schedulers which this one has replaced are waited for too. An execution which runs on the current thread, or which is
+     * exiting the JVM, is not waited for. An interrupt status which the current thread has already, for example after a job has shut itself down, does not end the waiting, while a later
+     * interruption does.
      * </p>
      *
      * @param maxWaitMillis max time to wait
      */
     public void awaitTracingEvents(final long maxWaitMillis) {
-        if (!jobFacade.isTracingEnabled() || jobExecutor.isExecutingOn(Thread.currentThread())) {
-            return;
-        }
-        long startNanos = System.nanoTime();
-        while (jobExecutor.isExecuting() || jobFacade.hasPendingTracingEvents()) {
-            if (System.nanoTime() - startNanos >= TimeUnit.MILLISECONDS.toNanos(maxWaitMillis)) {
-                log.warn("Stop waiting for the tracing events of job '{}', the ones which are not written yet may be lost.", jobConfig.getJobName());
-                return;
-            }
-            try {
+        boolean interrupted = Thread.interrupted();
+        try {
+            long startNanos = System.nanoTime();
+            while (ElasticJobExecutor.hasTracedExecutions(jobConfig.getJobName()) || JobTracingEventBus.hasPendingEvents()) {
+                if (System.nanoTime() - startNanos >= TimeUnit.MILLISECONDS.toNanos(maxWaitMillis)) {
+                    log.warn("Stop waiting for the tracing events of job '{}', the ones which are not written yet may be lost.", jobConfig.getJobName());
+                    return;
+                }
                 TimeUnit.MILLISECONDS.sleep(10L);
-            } catch (final InterruptedException ignored) {
+            }
+        } catch (final InterruptedException ignored) {
+            interrupted = true;
+        } finally {
+            if (interrupted) {
                 Thread.currentThread().interrupt();
-                return;
             }
         }
     }

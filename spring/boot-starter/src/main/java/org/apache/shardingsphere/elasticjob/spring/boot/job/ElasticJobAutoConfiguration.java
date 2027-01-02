@@ -44,7 +44,7 @@ import org.springframework.context.annotation.Import;
 public class ElasticJobAutoConfiguration {
     
     @Configuration(proxyBeanMethods = false)
-    @Import({ElasticJobBootstrapConfiguration.class, ScheduleJobBootstrapStartupRunner.class})
+    @Import({ElasticJobBootstrapConfiguration.class, ScheduleJobBootstrapStartupRunner.class, JobBootstrapShutdownListenerRegistrar.class})
     protected static class ElasticJobConfiguration {
     }
 }

@@ -1,0 +1,98 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.shardingsphere.elasticjob.kernel.internal.schedule;
+
+import com.google.common.util.concurrent.Uninterruptibles;
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.fixture.job.FooJob;
+import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.tracing.fixture.config.TracingStorageConfigurationFixture;
+import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.memory.MemoryConfiguration;
+import org.apache.shardingsphere.elasticjob.reg.memory.MemoryRegistryCenter;
+import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class JobSchedulerAwaitTracingEventsTest {
+    
+    private final CountDownLatch started = new CountDownLatch(1);
+    
+    private final CountDownLatch release = new CountDownLatch(1);
+    
+    private final FooJob job = shardingContext -> {
+        started.countDown();
+        Uninterruptibles.awaitUninterruptibly(release, 30L, TimeUnit.SECONDS);
+    };
+    
+    @Test
+    void assertAwaitExecutionOfReplacedScheduler() throws InterruptedException, ExecutionException, TimeoutException {
+        CoordinatorRegistryCenter regCenter = createRegistryCenter("await_replaced");
+        JobScheduler replaced = new JobScheduler(regCenter, job, createJobConfiguration("await_replaced_job"));
+        replaced.getJobScheduleController().triggerJob();
+        assertTrue(started.await(30L, TimeUnit.SECONDS));
+        JobScheduler jobScheduler = new JobScheduler(regCenter, job, createJobConfiguration("await_replaced_job"));
+        jobScheduler.shutdown();
+        CompletableFuture<Void> actual = CompletableFuture.runAsync(() -> jobScheduler.awaitTracingEvents(30000L));
+        try {
+            assertThrows(TimeoutException.class, () -> actual.get(1L, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+        }
+        actual.get(10L, TimeUnit.SECONDS);
+    }
+    
+    // A context which a job closes is closed by a thread which the shutdown of that job has interrupted.
+    @Test
+    void assertAwaitExecutionWithInterruptedThread() throws InterruptedException, ExecutionException, TimeoutException {
+        JobScheduler jobScheduler = new JobScheduler(createRegistryCenter("await_interrupted"), job, createJobConfiguration("await_interrupted_job"));
+        jobScheduler.getJobScheduleController().triggerJob();
+        assertTrue(started.await(30L, TimeUnit.SECONDS));
+        jobScheduler.shutdown();
+        CompletableFuture<Boolean> actual = CompletableFuture.supplyAsync(() -> {
+            Thread.currentThread().interrupt();
+            jobScheduler.awaitTracingEvents(30000L);
+            return Thread.interrupted();
+        });
+        try {
+            assertThrows(TimeoutException.class, () -> actual.get(1L, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+        }
+        assertTrue(actual.get(10L, TimeUnit.SECONDS));
+    }
+    
+    private CoordinatorRegistryCenter createRegistryCenter(final String namespace) {
+        CoordinatorRegistryCenter result = new MemoryRegistryCenter(new MemoryConfiguration(namespace));
+        result.init();
+        return result;
+    }
+    
+    private JobConfiguration createJobConfiguration(final String jobName) {
+        JobConfiguration result = JobConfiguration.newBuilder(jobName, 1).build();
+        result.getExtraConfigurations().add(TracingConfiguration.fromStorageConfiguration("PRINT", new TracingStorageConfigurationFixture(null)));
+        return result;
+    }
+}

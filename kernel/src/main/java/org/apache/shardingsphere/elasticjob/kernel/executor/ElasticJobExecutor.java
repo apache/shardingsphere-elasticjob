@@ -52,6 +52,7 @@ import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEven
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -78,6 +79,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * ElasticJob executor.
@@ -199,31 +201,26 @@ public final class ElasticJobExecutor {
     }
     
     /**
-     * Judge whether any job has an execution in progress or a sharding item being processed in this JVM.
+     * Judge whether a traced execution of the job, of any scheduler of it in this JVM, is in progress and can still end.
      *
-     * @return whether anything is being executed
+     * <p>
+     * An executor whose execution runs on the current thread does not count, and neither does one with an execution thread which is exiting the JVM, as both are waiting for the caller.
+     * </p>
+     *
+     * @param jobName job name
+     * @return whether there is such an execution
      */
-    public static boolean hasActiveExecutions() {
-        return !ACTIVE_EXECUTORS.isEmpty();
+    public static boolean hasTracedExecutions(final String jobName) {
+        return ACTIVE_EXECUTORS.getOrDefault(jobName, Collections.emptySet()).stream().anyMatch(each -> each.jobFacade.isTracingEnabled() && !each.isWaitingForCaller());
     }
     
-    /**
-     * Judge whether this executor has an execution in progress or processes a sharding item.
-     *
-     * @return whether it is executing
-     */
-    public boolean isExecuting() {
-        return !executionThreads.isEmpty() || !itemProcessingThreads.isEmpty();
+    private boolean isWaitingForCaller() {
+        return Stream.concat(executionThreads.stream(), itemProcessingThreads.keySet().stream()).anyMatch(each -> each == Thread.currentThread() || isExitingJvm(each));
     }
     
-    /**
-     * Judge whether the thread runs an execution or a sharding item of this executor.
-     *
-     * @param thread thread
-     * @return whether the thread is executing
-     */
-    public boolean isExecutingOn(final Thread thread) {
-        return executionThreads.contains(thread) || itemProcessingThreads.containsKey(thread);
+    // A thread which calls System.exit does not return until the shutdown hooks have ended, and one of them can be the one which waits.
+    private static boolean isExitingJvm(final Thread thread) {
+        return Arrays.stream(thread.getStackTrace()).anyMatch(each -> "java.lang.Shutdown".equals(each.getClassName()));
     }
     
     /**

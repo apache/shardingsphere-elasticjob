@@ -381,13 +381,4 @@ public interface JobFacade {
     default boolean isTracingEnabled() {
         return false;
     }
-    
-    /**
-     * Judge whether some of the posted tracing events are not delivered to the listeners yet.
-     *
-     * @return true if an event is still to be delivered
-     */
-    default boolean hasPendingTracingEvents() {
-        return false;
-    }
 }

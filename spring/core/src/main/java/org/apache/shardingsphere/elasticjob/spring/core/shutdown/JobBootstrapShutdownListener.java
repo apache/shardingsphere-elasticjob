@@ -18,25 +18,34 @@
 package org.apache.shardingsphere.elasticjob.spring.core.shutdown;
 
 import lombok.Setter;
+import org.apache.shardingsphere.elasticjob.bootstrap.JobBootstrap;
 import org.springframework.beans.factory.support.BeanDefinitionBuilder;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
 import org.springframework.context.ApplicationListener;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.context.event.ContextClosedEvent;
 
+import java.util.Collection;
+import java.util.Collections;
+
 /**
- * Shuts the job bootstraps down as soon as their application context closes.
+ * Shuts the job bootstraps down as soon as their application context closes, and waits for their tracing events before the context destroys its beans.
  *
  * <p>
  * The destroy methods of the job bootstraps are not enough for the tracing events, as Spring may destroy the data source of the events before a bootstrap which does not
- * depend on it, and the events of a running execution are still to be written once its bootstrap is shut down.
+ * depend on it, and the events of a running execution are still to be written once its bootstrap is shut down. The waiting is done when the lifecycle beans of the lowest
+ * phase are stopped, so that the beans of the higher phases, such as the web server, stop first. Stopping the context without closing it does not wait.
  * </p>
  */
 @Setter
-public final class JobBootstrapShutdownListener implements ApplicationListener<ContextClosedEvent>, ApplicationContextAware {
+public final class JobBootstrapShutdownListener implements ApplicationListener<ContextClosedEvent>, ApplicationContextAware, SmartLifecycle {
     
     private ApplicationContext applicationContext;
+    
+    // Empty until the context closes.
+    private volatile Collection<JobBootstrap> shutdownJobBootstraps = Collections.emptyList();
     
     /**
      * Register the listener, unless it is registered already.
@@ -54,7 +63,37 @@ public final class JobBootstrapShutdownListener implements ApplicationListener<C
     public void onApplicationEvent(final ContextClosedEvent event) {
         // The event of a child context reaches the listeners of its parent too.
         if (event.getApplicationContext() == applicationContext) {
-            JobBootstrapShutdown.shutdown(applicationContext);
+            shutdownJobBootstraps = JobBootstrapShutdown.shutdown(applicationContext);
         }
+    }
+    
+    /**
+     * Have the event published on the closing thread by an asynchronous event multicaster too, so that it is handled before the lifecycle beans are stopped.
+     * Spring Framework 6.1 and later ask for it.
+     *
+     * @return false
+     */
+    public boolean supportsAsyncExecution() {
+        return false;
+    }
+    
+    @Override
+    public void start() {
+    }
+    
+    @Override
+    public void stop() {
+        JobBootstrapShutdown.awaitTracingEvents(shutdownJobBootstraps);
+    }
+    
+    // Always true, so that stop() is called on close also if the context has been stopped before.
+    @Override
+    public boolean isRunning() {
+        return true;
+    }
+    
+    @Override
+    public int getPhase() {
+        return Integer.MIN_VALUE;
     }
 }
