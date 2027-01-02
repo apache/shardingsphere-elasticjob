@@ -57,6 +57,7 @@
 
 ### Bug Fixes
 
+1. Tracing: Fixes the issue that multibyte failure causes and status messages exceeding 4000 bytes cannot be stored on PostgreSQL with `SQL_ASCII` server encoding - [#2990](https://github.com/apache/shardingsphere-elasticjob/issues/2990)
 1. Doc: Fixes the HTTP job property name from `http.url` to `http.uri` in the English and Chinese guides - [#2948](https://github.com/apache/shardingsphere-elasticjob/pull/2948)
 1. Doc: Fixes the favicon, broken badges and dead links on the documentation website - [#2927](https://github.com/apache/shardingsphere-elasticjob/pull/2927)
 1. Doc: Fixes the Spring Boot Starter YAML example for multiple error handlers by placing `jobErrorHandlerType` and `props` under the job name - [#2949](https://github.com/apache/shardingsphere-elasticjob/pull/2949)
@@ -77,6 +78,7 @@
 1. Executor: Fixes the issue that the HTTP job reads the whole response body into memory, so a large response causes OutOfMemoryError - [#2965](https://github.com/apache/shardingsphere-elasticjob/pull/2965)
 1. Kernel: Fixes the issue that a job configuration with a missing or invalid `cron` or `timeZone` is stored before it is validated - [#2884](https://github.com/apache/shardingsphere-elasticjob/pull/2884)
 1. Kernel: Fixes the issue that a graceful shutdown, such as the one when the JVM exits, never returns when the execution which it waits for takes over a sharding item by failover - [#2840](https://github.com/apache/shardingsphere-elasticjob/issues/2840)
+1. Registry Center: Fixes stale reads in the memory registry center after another instance in the same namespace updates or removes a key - [#2738](https://github.com/apache/shardingsphere-elasticjob/issues/2738)
 1. Registry Center: Fixes the issue that the JVM may never exit when the jobs of a Nacos registry center shut down while it renews an expired session - [#2843](https://github.com/apache/shardingsphere-elasticjob/issues/2843)
 1. Kernel: Fixes the issue that a new job whose name contains `/` is stored inside the node of another job - [#2885](https://github.com/apache/shardingsphere-elasticjob/pull/2885)
 1. Error Handler: Fixes the issue that the WECHAT error handler sends a text longer than the 2048 bytes which the webhook accepts - [#2966](https://github.com/apache/shardingsphere-elasticjob/pull/2966)
@@ -129,6 +131,7 @@
 1. Failover: Fixes the issue that a sharding item claimed for failover and not started stays claimed by the instance whose job is shut down - [#2894](https://github.com/apache/shardingsphere-elasticjob/pull/2894)
 1. Doc: Corrects when enabling or disabling tracing of a job which is already in the registry center needs `overwrite` - [#2982](https://github.com/apache/shardingsphere-elasticjob/pull/2982)
 1. RESTful: Fixes the issue that every unknown `Content-Type` stays in memory, and that `Content-Type` is matched case-sensitively for request bodies - [#2964](https://github.com/apache/shardingsphere-elasticjob/pull/2964)
+1. Executor: Fixes the issue that a SCRIPT job passes the non-ASCII characters of the job name, job parameter and sharding parameter as `?` if the JVM cannot encode them, for example under a POSIX locale. In this case only, and not on Windows, the script now gets every non-ASCII character of the sharding context as a `\uXXXX` escape, so parse the argument as JSON. The escapes make the argument longer, and a long one may exceed the limit of the operating system, so that the script fails to start - [#2987](https://github.com/apache/shardingsphere-elasticjob/pull/2987)
 1. Registry Center: Fixes the issue that the Nacos registry center reports a namespace which Nacos rejects as `Cannot connect` - [#2869](https://github.com/apache/shardingsphere-elasticjob/pull/2869)
 1. Kernel: Fixes the issue that the sharding and leader election wait loops block indefinitely when the registry center never clears the awaited state - [#2546](https://github.com/apache/shardingsphere-elasticjob/pull/2546)
 1. Spring Boot Starter: Fixes the issue that RDB tracing adds a second DataSource bean, so that the JdbcTemplate and transaction manager auto configurations of Spring Boot back off - [#2921](https://github.com/apache/shardingsphere-elasticjob/pull/2921)
@@ -142,6 +145,7 @@
 1. Kernel: Fixes the issue that a job whose sharding item leaves its thread interrupted keeps its `running` node and is never executed again - [#2590](https://github.com/apache/shardingsphere-elasticjob/pull/2590)
 1. Kernel: Fixes the issue that a running node left behind under the ID of the local instance keeps its sharding item from being executed - [#2897](https://github.com/apache/shardingsphere-elasticjob/pull/2897)
 1. Kernel: Fixes the issue that `SnapshotService` stops serving after a dump request fails - [#2871](https://github.com/apache/shardingsphere-elasticjob/pull/2871)
+1. Tracing: Fixes the issue that RDB tracing on SQL Server stores characters which the code page of the collation does not have as `?` - [#3007](https://github.com/apache/shardingsphere-elasticjob/pull/3007)
 1. Kernel: Fixes the issue that `SnapshotService` retries without a pause and logs every failure while no connection can be accepted - [#2763](https://github.com/apache/shardingsphere-elasticjob/issues/2763)
 1. Spring Boot Starter: Fixes the issue that closing the context creates lazy job bootstraps, and that one bean which cannot be created keeps all jobs from being shut down - [#2922](https://github.com/apache/shardingsphere-elasticjob/pull/2922)
 1. Registry Center: Fixes the issue that the etcd registry center returns incorrect child keys under a nested path - [#2538](https://github.com/apache/shardingsphere-elasticjob/issues/2538)
@@ -149,6 +153,7 @@
 1. Kernel: Fixes the issue that the distributed once listener never calls its once methods, and failover never happens, on the etcd, Nacos and in-memory registry centers - [#2622](https://github.com/apache/shardingsphere-elasticjob/pull/2622)
 1. RESTful: Fixes the issue that the buffers of requests which are answered with an error are not released - [#2872](https://github.com/apache/shardingsphere-elasticjob/pull/2872)
 1. Tracing: Fixes the issue that RDB tracing creates no tables in its own schema if another schema of the database already has them - [#2923](https://github.com/apache/shardingsphere-elasticjob/pull/2923)
+1. Tracing: Fixes the issue that RDB tracing on SQL Server with a SQL collation, such as the default `SQL_Latin1_General_CP1_CI_AS`, reads the whole `JOB_EXECUTION_LOG` to complete every execution - [#2988](https://github.com/apache/shardingsphere-elasticjob/pull/2988)
 1. Kernel: Fixes the issue that a CRON change made between the `ScheduleJobBootstrap` constructor and `schedule()` is ignored - [#2900](https://github.com/apache/shardingsphere-elasticjob/pull/2900)
 1. Kernel: Fixes the issue that a job instance shuts itself down when its instance node is removed by an expired session, the removal is confirmed before the job is shut down - [#2587](https://github.com/apache/shardingsphere-elasticjob/pull/2587)
 1. Registry Center: Fixes the issue that the etcd registry center does not report the root path as existed - [#2538](https://github.com/apache/shardingsphere-elasticjob/issues/2538)
@@ -209,10 +214,12 @@
 1. Kernel: Fixes the issue that the completed round of a sharding item which returns after its job was shut down is not counted, so the jobs which depend on it may miss the round - [#2831](https://github.com/apache/shardingsphere-elasticjob/issues/2831)
 1. Kernel: Fixes the issue that the nodes of a job are removed from etcd when one of its sharding items returns after the job was shut down - [#2833](https://github.com/apache/shardingsphere-elasticjob/issues/2833)
 1. Build: Fixes the issue that an HTTP job sends an empty sharding context under GraalVM Native Image when the script executor is not on the classpath, as the reachability metadata registered the fields of `ShardingContext` for the script executor only - [#2837](https://github.com/apache/shardingsphere-elasticjob/issues/2837)
+1. Doc: Removes DINGTALK and WECHAT from the unavailable error handlers on the GraalVM Native Image pages, as both work - [#2814](https://github.com/apache/shardingsphere-elasticjob/issues/2814)
 1. RESTful: Fixes the issue that an absent header or an empty query parameter fails the request with 500 even if the parameter is not required. An empty value is now an empty string for a `String` parameter and `null` for other object types; a primitive parameter still rejects it - [#2755](https://github.com/apache/shardingsphere-elasticjob/issues/2755)
 1. RESTful: Preserve the full query string when adding a trailing slash and avoid a 404 for requests ending in `?` - [#2756](https://github.com/apache/shardingsphere-elasticjob/issues/2756)
 1. RESTful: Fixes the issue that the event loop threads keep running if the port cannot be bound, and that `shutdown` fails if the service was not started - [#2761](https://github.com/apache/shardingsphere-elasticjob/issues/2761)
 1. Kernel: The dump command now uses UTF-8 for the request and the output instead of the JVM default charset. Upgrade the dump client and all job instances together if job names or dump output contain non-ASCII characters - [#2748](https://github.com/apache/shardingsphere-elasticjob/issues/2748)
+1. Kernel: Fixes the issue that a tracing configuration stored in the registry center by 3.0.4 and earlier cannot be read because `YamlTracingConfiguration` moved to a new package in 3.0.5. Newly stored configurations continue to use the 3.0.5 class name - [#2816](https://github.com/apache/shardingsphere-elasticjob/issues/2816)
 
 ## 3.0.5
 
