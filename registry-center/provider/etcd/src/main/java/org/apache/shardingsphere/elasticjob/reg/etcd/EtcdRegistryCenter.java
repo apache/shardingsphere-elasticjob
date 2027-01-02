@@ -148,13 +148,21 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
         Preconditions.checkArgument(etcdConfig.getSessionTimeoutMilliseconds() > 0L, "Session timeout milliseconds of etcd registry center must be positive.");
         deadlineInterceptor = new EtcdDeadlineInterceptor(etcdConfig.getConnectionTimeoutMilliseconds());
         try {
+            String[] endpoints = etcdConfig.getServerLists().split(",");
             ClientBuilder builder = Client.builder()
-                    .endpoints(etcdConfig.getServerLists().split(","))
+                    .endpoints(endpoints)
                     .connectTimeout(Duration.ofMillis(etcdConfig.getConnectionTimeoutMilliseconds()))
                     .interceptor(deadlineInterceptor)
                     // The client retries requests on this executor. Its own one is shut down when the client is closed,
                     // so a request which is waiting for a retry then would never complete. The idle threads of this one end by themselves.
                     .executorService(Executors.newCachedThreadPool(new ThreadFactoryBuilder().setNameFormat("ElasticJob-Etcd-Client-%d").setDaemon(true).build()));
+            if (endpoints.length > 1) {
+                // Detect silent transports, including ones used only by watches. gRPC clamps the ping interval to at least ten seconds,
+                // so a short lease also needs to move to another member before the transport times out.
+                builder.loadBalancerPolicy(EtcdLoadBalancerProvider.POLICY)
+                        .keepaliveTime(EtcdLoadBalancerProvider.KEEP_ALIVE_TIME).keepaliveTimeout(EtcdLoadBalancerProvider.KEEP_ALIVE_TIMEOUT)
+                        .interceptor(new EtcdKeepAliveInterceptor(getLeaseTtlSeconds()));
+            }
             if (!Strings.isNullOrEmpty(etcdConfig.getUsername()) && !Strings.isNullOrEmpty(etcdConfig.getPassword())) {
                 builder.user(ByteSequence.from(etcdConfig.getUsername(), StandardCharsets.UTF_8));
                 builder.password(ByteSequence.from(etcdConfig.getPassword(), StandardCharsets.UTF_8));

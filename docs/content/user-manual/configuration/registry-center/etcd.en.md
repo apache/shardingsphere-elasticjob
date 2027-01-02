@@ -37,6 +37,10 @@ etcd is a distributed key-value store system. ElasticJob supports using etcd3 as
 
 Include IP and port, multiple addresses are separated by commas, protocol prefix is required, such as: `http://host1:2379,http://host2:2379`
 
+Lease failover is enabled only when `serverLists` contains more than one endpoint.
+In that case the client uses round-robin load balancing and HTTP/2 keepalive with a 10-second interval and a 3-second timeout.
+If a member stops responding to lease renewals, the client tries to renew the same lease through another available member.
+
 **connectionTimeoutMilliseconds:**
 
 The time to wait for a connection, and for the answer to a request.
@@ -95,13 +99,14 @@ Earlier 3.0.6 snapshots ignored every failed request, so grant the registry cent
 ### Session
 
 - `init()` grants the session lease, and fails if etcd cannot be reached within `connectionTimeoutMilliseconds`.
-- The session lease is renewed in the background. An interruption shorter than the session timeout does not affect the ephemeral nodes.
+- The session lease is renewed in the background. With multiple endpoints, if a renewal remains unanswered for one twelfth of the TTL after a member is selected, the client tries another available member on a subsequent retry. The original renewal remains pending until a member replies.
+  Failover can only renew a lease that etcd still recognizes. If etcd revokes the lease when a former leader rejoins, the registry center has to obtain a new lease and the instance must register its ephemeral nodes again.
 - The session also asks etcd about its lease every second, so a lease which is revoked while etcd is reachable is found within about a second, and handled like an expired one described below.
-- A job does not notice an interruption which is shorter than the session timeout. A session timeout close to the minimum of etcd, about 2 seconds, makes the session sensitive to short hiccups.
+- A session timeout close to the minimum of etcd, about 2 seconds, makes the session sensitive to short interruptions and leader elections.
 - `close()` revokes the session lease, so the ephemeral nodes disappear immediately instead of after the session timeout.
 - If the process dies, etcd removes the ephemeral nodes of the session after the session timeout.
 - If the registry center cannot reach etcd for longer than the session timeout, the session lease expires and etcd removes the ephemeral nodes of the session.
-  The registry center notifies its connection state listeners of `LOST` when etcd no longer knows the lease, and already once the lease has not been kept alive for three quarters of its TTL, which is before it can expire unless the responses of the renewals are delayed by more than a quarter of the TTL minus the interval of this check, which is at most a second.
+  The registry center notifies its connection state listeners of `LOST` when etcd no longer knows the lease or when no renewal has been confirmed for three quarters of its TTL. A delayed response can therefore trigger `LOST` even if the lease has not expired.
   It notifies `RECONNECTED` once the lease is kept alive again, or, if the lease is lost, once it has granted a new session lease, retrying until etcd is reachable.
   ElasticJob pauses the jobs of the instance and interrupts their running sharding items on `LOST`, and registers the instance again and resumes the jobs on `RECONNECTED`.
 - A job which shuts down after `LOST` and before `RECONNECTED` stops waiting to become the leader or to take over a failed sharding item, so that the shutdown can complete.
