@@ -85,8 +85,10 @@ public final class YamlEngine {
             
             @Override
             public boolean setProperty(final Object object, final String name, final Object value) {
+                if (CURRENT_JOB_EXECUTOR_THREAD_POOL_SIZE_PROVIDER_TYPE.equals(name)) {
+                    return null == value;
+                }
                 return LEGACY_JOB_EXECUTOR_SERVICE_HANDLER_TYPE.equals(name)
-                        && object instanceof JobConfigurationPOJO
                         && null != ((JobConfigurationPOJO) object).getJobExecutorThreadPoolSizeProviderType();
             }
         };

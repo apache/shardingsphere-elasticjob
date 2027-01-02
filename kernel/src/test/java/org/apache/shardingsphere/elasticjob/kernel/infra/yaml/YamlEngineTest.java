@@ -160,6 +160,23 @@ class YamlEngineTest {
     }
     
     @Test
+    void assertUnmarshalUsesLegacyWhenCurrentJobExecutorThreadPoolSizeProviderTypeIsNull() {
+        String legacyFirstYaml = JOB_WITH_LEGACY_EXECUTOR_HANDLER_TYPE_YAML + "jobExecutorThreadPoolSizeProviderType: null\n";
+        assertThat(YamlEngine.unmarshal(legacyFirstYaml, JobConfigurationPOJO.class).getJobExecutorThreadPoolSizeProviderType(), is("SINGLE_THREAD"));
+        String currentFirstYaml = "cron: 0/2 * * * * ?\n"
+                + "jobExecutorThreadPoolSizeProviderType: null\n"
+                + "jobExecutorServiceHandlerType: SINGLE_THREAD\n"
+                + "jobName: demoJob\n"
+                + "shardingTotalCount: 1\n";
+        assertThat(YamlEngine.unmarshal(currentFirstYaml, JobConfigurationPOJO.class).getJobExecutorThreadPoolSizeProviderType(), is("SINGLE_THREAD"));
+        String currentNullOnlyYaml = "cron: 0/2 * * * * ?\n"
+                + "jobExecutorThreadPoolSizeProviderType: null\n"
+                + "jobName: demoJob\n"
+                + "shardingTotalCount: 1\n";
+        assertNull(YamlEngine.unmarshal(currentNullOnlyYaml, JobConfigurationPOJO.class).getJobExecutorThreadPoolSizeProviderType());
+    }
+    
+    @Test
     void assertMarshalJobExecutorThreadPoolSizeProviderTypeUsesCurrentProperty() {
         JobConfigurationPOJO pojo = YamlEngine.unmarshal(JOB_WITH_LEGACY_EXECUTOR_HANDLER_TYPE_YAML, JobConfigurationPOJO.class);
         String actual = YamlEngine.marshal(pojo);
