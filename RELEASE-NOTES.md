@@ -58,6 +58,7 @@
 
 ### Bug Fixes
 
+1. Registry Center: Fixes the issue that an application which depends on `elasticjob-registry-center-etcd` fails to start the etcd registry center with `NoClassDefFoundError: io/grpc/InternalGlobalInterceptors`, because it resolved `grpc-api` at the version of ElasticJob's `grpc-bom` together with `grpc-core` from jetcd. The etcd module now declares the gRPC artifacts that jetcd uses so consumers get one gRPC version without importing that BOM - [#3015](https://github.com/apache/shardingsphere-elasticjob/issues/3015)
 1. Tracing: Fixes the issue that multibyte failure causes and status messages exceeding 4000 bytes cannot be stored on PostgreSQL with `SQL_ASCII` server encoding - [#2990](https://github.com/apache/shardingsphere-elasticjob/issues/2990)
 1. Doc: Fixes the HTTP job property name from `http.url` to `http.uri` in the English and Chinese guides - [#2948](https://github.com/apache/shardingsphere-elasticjob/pull/2948)
 1. Doc: Fixes the favicon, broken badges and dead links on the documentation website - [#2927](https://github.com/apache/shardingsphere-elasticjob/pull/2927)
@@ -126,6 +127,7 @@
 1. Executor: Fixes the issue that a SCRIPT job does not finish while a process started by the script keeps its standard output or standard error open - [#2911](https://github.com/apache/shardingsphere-elasticjob/pull/2911)
 1. RESTful: Fixes the issue that a path variable name with `_` or `-` fails each request, and that characters such as `.` in a path pattern are treated as a regular expression - [#2962](https://github.com/apache/shardingsphere-elasticjob/pull/2962)
 1. Doc: Fixes the format of the job instance ID in the descriptions of `task_id` and `staticSharding` - [#2981](https://github.com/apache/shardingsphere-elasticjob/pull/2981)
+1. Doc: Documents that the `THROW` error handler strategy only interrupts the job for a failed or timed out sharding item if the job instance runs a single sharding item - [#2677](https://github.com/apache/shardingsphere-elasticjob/issues/2677)
 1. Spring Boot Starter: Fixes the issue that RDB tracing only finds a DataSource bean named dataSource, and reports a misleading error otherwise - [#2929](https://github.com/apache/shardingsphere-elasticjob/pull/2929)
 1. Spring Boot Starter: Fixes the issue that RDB tracing fails with a `NullPointerException` when `elasticjob.tracing.data-source.driver-class-name` is not set, so `driver-class-name` is now optional - [#2931](https://github.com/apache/shardingsphere-elasticjob/issues/2931) - [#2933](https://github.com/apache/shardingsphere-elasticjob/pull/2933)
 1. Kernel: Fixes the issue that the instance that owns a sharding item is read from a stale cache of the registry center - [#2583](https://github.com/apache/shardingsphere-elasticjob/pull/2583)
@@ -163,6 +165,7 @@
 1. Tracing: Fixes the issue that RDB tracing stays off for a job instance which creates the tables at the same time as another instance - [#2924](https://github.com/apache/shardingsphere-elasticjob/pull/2924)
 1. Tracing: Fixes the issue that the RDB tracing stores nothing when the data source has auto-commit turned off - [#2873](https://github.com/apache/shardingsphere-elasticjob/pull/2873)
 1. Doc: Adds the missing job instance to the Java tracing example for `ScheduleJobBootstrap` - [#2709](https://github.com/apache/shardingsphere-elasticjob/issues/2709)
+1. Doc: Aligns the archive name, port, login and Casdoor descriptions of the console with its 3.0.2 release - [#2806](https://github.com/apache/shardingsphere-elasticjob/issues/2806)
 1. Doc: Fixes registry center initialization in the Java HTTP job and dump examples and calls `SnapshotService.listen()` separately - [#2708](https://github.com/apache/shardingsphere-elasticjob/issues/2708)
 1. Tracing: Fixes the issue that the RDB tracing fails to find its existing tables and index on subsequent starts on databases that fold unquoted identifiers to lower case, such as PostgreSQL, when the default JVM locale is Turkish or Azerbaijani - [#2810](https://github.com/apache/shardingsphere-elasticjob/issues/2810)
 1. Kernel: Fixes the issue that kernel messages and the snapshot service thread name format numbers with localized digits on JDK 9+ when the default JVM locale uses non-ASCII digits such as Arabic, Persian or Bengali - [#2812](https://github.com/apache/shardingsphere-elasticjob/issues/2812)
@@ -222,6 +225,7 @@
 1. RESTful: Fixes the issue that the event loop threads keep running if the port cannot be bound, and that `shutdown` fails if the service was not started - [#2761](https://github.com/apache/shardingsphere-elasticjob/issues/2761)
 1. Kernel: The dump command now uses UTF-8 for the request and the output instead of the JVM default charset. Upgrade the dump client and all job instances together if job names or dump output contain non-ASCII characters - [#2748](https://github.com/apache/shardingsphere-elasticjob/issues/2748)
 1. Kernel: Fixes the issue that a tracing configuration stored in the registry center by 3.0.4 and earlier cannot be read because `YamlTracingConfiguration` moved to a new package in 3.0.5. Newly stored configurations continue to use the 3.0.5 class name - [#2816](https://github.com/apache/shardingsphere-elasticjob/issues/2816)
+1. Kernel: Fixes the issue that a job configuration stored in the registry center by 3.0.4 and earlier with `jobExecutorServiceHandlerType` cannot be read after it was renamed to `jobExecutorThreadPoolSizeProviderType` in 3.0.5. Newly stored configurations continue to use `jobExecutorThreadPoolSizeProviderType` - [#3000](https://github.com/apache/shardingsphere-elasticjob/issues/3000)
 
 ## 3.0.5
 
