@@ -43,8 +43,9 @@ The listener has no authentication, so open the port only to hosts which you tru
 * sending the response must finish within 30 seconds, which a client that reads too slowly prevents.
 
 A connection which exceeds one of the first two limits is closed without a response.
-A connection whose response is not sent in time is reset, as is a connection whose response is being sent when the listener is closed.
-What was received of such a response is incomplete.
+When the listener is closed, it closes its connections, except those whose response is being sent, which receive it completely within the limit above.
+A connection whose response is not sent in time is reset, so what was received of the response is incomplete.
+On macOS, a client which is still receiving may miss the reset. It then receives nothing more, and `dump` of the operation API fails after its timeout.
 The `dump` method of the operation API fails if it cannot connect within 10 seconds or receives nothing for 60 seconds,
 and if the connection is closed or reset instead of responding completely,
 which is also the case for a job name which the listener does not accept, such as one with `/` or `@`.

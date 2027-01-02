@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.snapshot;
 
 import com.google.common.base.Preconditions;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 import org.apache.shardingsphere.elasticjob.kernel.infra.util.SensitiveInfoUtils;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 
@@ -223,12 +224,13 @@ public final class SnapshotService {
         } finally {
             commandTimeout.cancel(false);
         }
-        if (null != cmdLine && cmdLine.startsWith(DUMP_COMMAND) && cmdLine.split("@").length == 2) {
+        if (cmdLine.startsWith(DUMP_COMMAND) && cmdLine.split("@").length == 2) {
             String jobName = cmdLine.split("@")[1];
             if (isValidJobName(jobName)) {
                 String result = dumpJobDirectly(jobName);
-                if (!startResponding(socket)) {
-                    return;
+                // close() either has closed the connection before this, or leaves it to receive the whole response.
+                synchronized (respondingConnections) {
+                    respondingConnections.add(socket);
                 }
                 Future<?> writeTimeout = closeAfter(socket, writeTimeoutMillis, "the response is not sent", timeoutExecutor);
                 try {
@@ -237,13 +239,6 @@ public final class SnapshotService {
                     writeTimeout.cancel(false);
                 }
             }
-        }
-    }
-    
-    private boolean startResponding(final Socket socket) {
-        // Guarded against close(), which has either closed the connection already or leaves it to receive the whole response.
-        synchronized (respondingConnections) {
-            return connections.contains(socket) && respondingConnections.add(socket);
         }
     }
     
@@ -262,7 +257,7 @@ public final class SnapshotService {
         while (-1 != each && '\n' != each && '\r' != each) {
             if (MAX_COMMAND_LENGTH == result.length()) {
                 log.warn("ElasticJob: Snapshot service reject a command longer than {} characters", MAX_COMMAND_LENGTH);
-                return null;
+                return "";
             }
             result.append((char) each);
             each = reader.read();
@@ -326,10 +321,9 @@ public final class SnapshotService {
                 sb.append(line).append("\n");
             }
             // A response ends with a line break even if the job has no node.
-            if (0 == sb.length()) {
-                throw new IOException("The snapshot service closed the connection without a response");
-            }
-            return sb.toString();
+            String result = sb.toString();
+            ElasticJobPreconditions.checkNotEmpty(result, () -> new IOException("The snapshot service closed the connection without a response"));
+            return result;
         }
     }
     
@@ -356,8 +350,6 @@ public final class SnapshotService {
     
     /**
      * Close listener.
-     *
-     * <p>Connections are closed, except those whose response is being sent, which are closed once it is sent or the time limit for sending it is over.</p>
      */
     public void close() {
         if (null != serverSocket && !serverSocket.isClosed()) {
@@ -367,6 +359,7 @@ public final class SnapshotService {
                 log.error("ElasticJob: Snapshot service close failure, error is: ", ex);
             }
         }
+        // A connection whose response is being sent is closed once it is sent or the time limit for sending it is over.
         synchronized (respondingConnections) {
             connections.stream().filter(each -> !respondingConnections.contains(each)).forEach(this::closeConnection);
         }
