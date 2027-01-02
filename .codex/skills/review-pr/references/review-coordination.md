@@ -19,7 +19,7 @@
 
 This procedure applies only when the user asks for a blind review by several independent reviewers.
 Otherwise one reviewer completes the Review Workflow and reports it, and the rest of this file does not apply.
-That outer loop alone owns code changes, their verification and coding-task completion.
+The caller alone owns code changes, their verification and coding-task completion.
 
 ## Independent Reviewer Roles
 
