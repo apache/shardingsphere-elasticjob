@@ -289,37 +289,25 @@ class SnapshotServiceConnectionTest {
     
     @Test
     void assertCloseWithResponseAboutToBeSent() throws IOException {
-        CountDownLatch closing = new CountDownLatch(1);
-        CountDownLatch responded = new CountDownLatch(1);
+        CountDownLatch responding = new CountDownLatch(1);
+        CountDownLatch closed = new CountDownLatch(1);
         ReflectionUtils.setFieldValue(snapshotService, "respondingConnections", new CopyOnWriteArraySet<Object>() {
             
             @Override
-            public boolean contains(final Object element) {
-                boolean result = super.contains(element);
-                closing.countDown();
-                // Gives the connection thread time to send the response, unless it waits for close() to finish.
-                awaitBriefly(responded);
-                return result;
-            }
-            
-            @Override
-            public boolean remove(final Object element) {
-                boolean result = super.remove(element);
-                responded.countDown();
+            public boolean add(final Object element) {
+                boolean result = super.add(element);
+                responding.countDown();
+                // Gives close() time to stop the service, unless it waits for the response to be ready to be sent.
+                awaitBriefly(closed);
                 return result;
             }
         });
-        when(regCenter.getChildrenKeys("/test_job")).thenAnswer(invocation -> {
-            awaitLatch(closing);
-            return Collections.singletonList("config");
-        });
-        when(regCenter.getChildrenKeys("/test_job/config")).thenReturn(Collections.emptyList());
-        when(regCenter.getDirectly("/test_job/config")).thenReturn("value");
-        when(regCenter.get("/test_job/config")).thenReturn("value");
+        mockJob("value");
         Socket client = openClient("dump@test_job\n");
-        awaitConnection();
+        awaitLatch(responding);
         snapshotService.close();
-        assertTrue(isClosedByServer(client));
+        closed.countDown();
+        assertThat(readLine(client), is("/test_job/config | value"));
     }
     
     @Test

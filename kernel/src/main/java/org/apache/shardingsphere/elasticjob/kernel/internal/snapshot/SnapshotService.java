@@ -228,11 +228,13 @@ public final class SnapshotService {
             String jobName = cmdLine.split("@")[1];
             if (isValidJobName(jobName)) {
                 String result = dumpJobDirectly(jobName);
+                Future<?> writeTimeout;
                 // close() either has closed the connection before this, or leaves it to receive the whole response.
+                // It also stops the timeouts, so the one of this response has to be scheduled before.
                 synchronized (respondingConnections) {
                     respondingConnections.add(socket);
+                    writeTimeout = closeAfter(socket, writeTimeoutMillis, "the response is not sent", timeoutExecutor);
                 }
-                Future<?> writeTimeout = closeAfter(socket, writeTimeoutMillis, "the response is not sent", timeoutExecutor);
                 try {
                     outputMessage(socket, result);
                 } finally {
@@ -352,15 +354,15 @@ public final class SnapshotService {
      * Close listener.
      */
     public void close() {
-        if (null != serverSocket && !serverSocket.isClosed()) {
-            try {
-                serverSocket.close();
-            } catch (final IOException ex) {
-                log.error("ElasticJob: Snapshot service close failure, error is: ", ex);
-            }
-        }
-        // A connection whose response is being sent is closed once it is sent or the time limit for sending it is over.
         synchronized (respondingConnections) {
+            if (null != serverSocket && !serverSocket.isClosed()) {
+                try {
+                    serverSocket.close();
+                } catch (final IOException ex) {
+                    log.error("ElasticJob: Snapshot service close failure, error is: ", ex);
+                }
+            }
+            // A connection whose response is being sent is closed once it is sent or the time limit for sending it is over.
             connections.stream().filter(each -> !respondingConnections.contains(each)).forEach(this::closeConnection);
         }
     }
