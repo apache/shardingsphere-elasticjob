@@ -935,6 +935,9 @@
                                     <exclude>**/node_modules/**</exclude>
                                     <exclude>**/test/coverage/**</exclude>
                                     <exclude>**/package-lock.json</exclude>
+                                    <!-- agent skills and the caches of their Python scripts -->
+                                    <exclude>**/.codex/**</exclude>
+                                    <exclude>**/__pycache__/**</exclude>
                                     <!-- example files -->
                                     <exclude>/examples/**</exclude>
                                     <!-- GraalVM Reachability Metadata is not in JSON5 format.-->
