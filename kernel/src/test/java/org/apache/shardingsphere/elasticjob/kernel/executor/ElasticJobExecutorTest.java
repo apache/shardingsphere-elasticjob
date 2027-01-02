@@ -52,11 +52,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
-import org.mockito.invocation.InvocationOnMock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
-import org.mockito.stubbing.Answer;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Arrays;
@@ -582,6 +580,45 @@ class ElasticJobExecutorTest {
         when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true, false);
         elasticJobExecutor.execute();
         assertThat(getPostedExecutionSources(4), is(Arrays.asList(ExecutionSource.NORMAL_TRIGGER, ExecutionSource.NORMAL_TRIGGER, ExecutionSource.MISFIRE, ExecutionSource.MISFIRE)));
+    }
+    
+    @Test
+    void assertExecuteManuallyWithManualTriggerExecutionSource() {
+        prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
+        elasticJobExecutor.executeManually();
+        assertThat(getPostedExecutionSources(2), is(Arrays.asList(ExecutionSource.MANUAL_TRIGGER, ExecutionSource.MANUAL_TRIGGER)));
+    }
+    
+    @Test
+    void assertExecuteManuallyWithManualTriggerExecutionSourceOfFixedRateJob() {
+        when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(JobConfiguration.newBuilder("test_job", 1).fixedRateMillis(1000L).build());
+        prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
+        elasticJobExecutor.executeManually();
+        assertThat(getPostedExecutionSources(2), is(Arrays.asList(ExecutionSource.MANUAL_TRIGGER, ExecutionSource.MANUAL_TRIGGER)));
+    }
+    
+    @Test
+    void assertExecuteManuallyWithNormalTriggerExecutionSourceOfOneOffJob() {
+        when(jobFacade.loadJobConfiguration(anyBoolean())).thenReturn(JobConfiguration.newBuilder("test_job", 1).build());
+        prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.READY));
+        elasticJobExecutor.executeManually();
+        assertThat(getPostedExecutionSources(2), is(Arrays.asList(ExecutionSource.NORMAL_TRIGGER, ExecutionSource.NORMAL_TRIGGER)));
+    }
+    
+    @Test
+    void assertExecuteManuallyWithFailoverExecutionSource() {
+        prepareForIsNotMisfire(jobFacade, createSingleShardingContexts(ExecutionType.FAILOVER));
+        elasticJobExecutor.executeManually();
+        assertThat(getPostedExecutionSources(2), is(Arrays.asList(ExecutionSource.FAILOVER, ExecutionSource.FAILOVER)));
+    }
+    
+    @Test
+    void assertExecuteManuallyWithMisfireExecutionSource() {
+        ShardingContexts shardingContexts = createSingleShardingContexts(ExecutionType.READY);
+        when(jobFacade.getShardingContexts()).thenReturn(shardingContexts);
+        when(jobFacade.isExecuteMisfired(shardingContexts.getShardingItemParameters().keySet())).thenReturn(true, false);
+        elasticJobExecutor.executeManually();
+        assertThat(getPostedExecutionSources(4), is(Arrays.asList(ExecutionSource.MANUAL_TRIGGER, ExecutionSource.MANUAL_TRIGGER, ExecutionSource.MISFIRE, ExecutionSource.MISFIRE)));
     }
     
     private List<ExecutionSource> getPostedExecutionSources(final int expectedEventCount) {
@@ -1935,64 +1972,5 @@ class ElasticJobExecutorTest {
         verify(jobFacade).registerJobBegin(shardingContexts);
         verify(jobFacade).registerJobCompleted(eq(shardingContexts), any());
         verify(jobFacade).afterJobExecuted(shardingContexts);
-    }
-    
-    private static final class StuckJob implements Answer<Object> {
-        
-        private final Collection<Integer> stuckItems;
-        
-        private final boolean failAfterRelease;
-        
-        private final CountDownLatch started;
-        
-        private final CountDownLatch interrupted;
-        
-        private final CountDownLatch released = new CountDownLatch(1);
-        
-        private volatile Thread stuckThread;
-        
-        StuckJob(final boolean failAfterRelease, final Integer... stuckItems) {
-            this.stuckItems = Arrays.asList(stuckItems);
-            this.failAfterRelease = failAfterRelease;
-            started = new CountDownLatch(stuckItems.length);
-            interrupted = new CountDownLatch(stuckItems.length);
-        }
-        
-        @Override
-        public Object answer(final InvocationOnMock invocation) {
-            ShardingContext shardingContext = invocation.getArgument(3);
-            if (!stuckItems.contains(shardingContext.getShardingItem())) {
-                return null;
-            }
-            stuckThread = Thread.currentThread();
-            started.countDown();
-            while (0L < released.getCount()) {
-                try {
-                    released.await();
-                } catch (final InterruptedException ex) {
-                    interrupted.countDown();
-                }
-            }
-            if (failAfterRelease) {
-                throw new IllegalStateException("Failed after timeout.");
-            }
-            return null;
-        }
-        
-        boolean awaitStarted() throws InterruptedException {
-            return started.await(5L, TimeUnit.SECONDS);
-        }
-        
-        Thread getStuckThread() {
-            return stuckThread;
-        }
-        
-        boolean awaitInterrupted() throws InterruptedException {
-            return interrupted.await(5L, TimeUnit.SECONDS);
-        }
-        
-        void release() {
-            released.countDown();
-        }
     }
 }

@@ -76,6 +76,16 @@ class MicrometerTracingListenerTest {
     }
     
     @Test
+    void assertListenManuallyTriggeredExecutionEvent() {
+        JobExecutionEvent event = new JobExecutionEvent("host", "127.0.0.1", "task", "test_job", JobExecutionEvent.ExecutionSource.MANUAL_TRIGGER, 0);
+        event.setCompleteTime(new Date(event.getStartTime().getTime() + 250L));
+        event.setSuccess(true);
+        listener.listen(event);
+        assertThat(meterRegistry.find("elasticjob.job.executions").tag("source", "MANUAL_TRIGGER").counter().count(), is(1.0));
+        assertThat(meterRegistry.find("elasticjob.job.execution.duration").tag("source", "MANUAL_TRIGGER").timer().count(), is(1L));
+    }
+    
+    @Test
     void assertRepeatedCompletedExecutionIsCountedOnce() {
         JobExecutionEvent event = new JobExecutionEvent("host", "127.0.0.1", "same-task", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0);
         event.setCompleteTime(new Date(event.getStartTime().getTime() + 250L));

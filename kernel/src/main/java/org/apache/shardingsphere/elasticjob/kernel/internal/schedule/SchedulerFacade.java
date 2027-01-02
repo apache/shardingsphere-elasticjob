@@ -23,8 +23,10 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.instance.InstanceSer
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.quartz.Trigger;
 
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * Scheduler facade.
@@ -71,7 +73,7 @@ public final class SchedulerFacade {
      * @return job trigger listener
      */
     public JobTriggerListener newJobTriggerListener(final BooleanSupplier isCurrentScheduler) {
-        return newJobTriggerListener(isCurrentScheduler, () -> {
+        return newJobTriggerListener(isCurrentScheduler, trigger -> {
         }, () -> false);
     }
     
@@ -79,11 +81,11 @@ public final class SchedulerFacade {
      * Create job trigger listener.
      *
      * @param isCurrentScheduler tells whether the scheduler of the listener is still the current one of the job
-     * @param vetoedExecutionHandler handles an execution which is vetoed because the scheduler is not the current one
+     * @param vetoedExecutionHandler handles the trigger of an execution which is vetoed because the scheduler is not the current one
      * @param isSchedulerBeingReplaced tells whether a newer scheduler of the job, which may still fail to start, is replacing the one of the listener
      * @return job trigger listener
      */
-    public JobTriggerListener newJobTriggerListener(final BooleanSupplier isCurrentScheduler, final Runnable vetoedExecutionHandler,
+    public JobTriggerListener newJobTriggerListener(final BooleanSupplier isCurrentScheduler, final Consumer<Trigger> vetoedExecutionHandler,
                                                     final BooleanSupplier isSchedulerBeingReplaced) {
         return new JobTriggerListener(executionService, shardingService, isCurrentScheduler, vetoedExecutionHandler, isSchedulerBeingReplaced);
     }

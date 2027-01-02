@@ -23,7 +23,7 @@ chapter = true
 | hostname         | VARCHAR(255)  | 是    | 主机名称                                         |
 | ip               | VARCHAR(50)   | 是    | 主机IP                                         |
 | sharding_item    | INT           | 是    | 分片项                                          |
-| execution_source | VARCHAR(20)   | 是    | 作业执行来源。可选值为NORMAL_TRIGGER, MISFIRE, FAILOVER |
+| execution_source | VARCHAR(20)   | 是    | 作业执行来源。可选值为NORMAL_TRIGGER, MANUAL_TRIGGER, MISFIRE, FAILOVER。MANUAL_TRIGGER 表示通过 `JobOperateAPI#trigger` 触发的定时作业执行，一次性作业始终记录为 NORMAL_TRIGGER |
 | failure_cause    | VARCHAR(4000) | 否    | 执行失败原因，超过 4000 个字符（Oracle、DB2、SQL Server、GaussDB 和服务器编码为 `SQL_ASCII` 的 PostgreSQL 上为 4000 字节的 UTF-8 编码）的部分会被截断                    |
 | is_success       | INT           | 是    | 是否执行成功                                       |
 | start_time       | TIMESTAMP     | 否    | 作业开始执行时间                                     |

@@ -36,6 +36,7 @@
 1. Spring: The `ElasticJobListener` beans of the Spring container can be used as job listeners - [#2603](https://github.com/apache/shardingsphere-elasticjob/pull/2603)
 1. Build: Bump the JDK requirement for build time from JDK 8 to JDK 17 - [#2509](https://github.com/apache/shardingsphere-elasticjob/issues/2509)
 1. Kernel: Adds `shutdownAfterLastFire` to shut down a job whose CRON expression has no more fire times - [#2602](https://github.com/apache/shardingsphere-elasticjob/pull/2602)
+1. Tracing: Records the execution source `MANUAL_TRIGGER` for the executions of scheduled jobs which are triggered by `JobOperateAPI#trigger`. A filter such as `execution_source = 'NORMAL_TRIGGER'` no longer returns them - [#2718](https://github.com/apache/shardingsphere-elasticjob/issues/2718)
 1. Build: Supports building ElasticJob GraalVM Native Images via GraalVM CE `25.0.2` - [#2520](https://github.com/apache/shardingsphere-elasticjob/pull/2520)
 1. Kernel: Adds `fixedRateMillis`, an alternative to `cron` to trigger a job at a fixed rate. Earlier versions cannot read a job configuration which sets it, so upgrade all the instances of a job before using it - [#2598](https://github.com/apache/shardingsphere-elasticjob/pull/2598)
 1. Registry Center: Support etcd as a registry center - [#2221](https://github.com/apache/shardingsphere-elasticjob/issues/2221)

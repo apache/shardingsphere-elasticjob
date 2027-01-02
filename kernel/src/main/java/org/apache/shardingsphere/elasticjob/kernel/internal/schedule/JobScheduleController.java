@@ -53,6 +53,9 @@ public final class JobScheduleController {
     
     static final String JOB_EXECUTOR_DATA_MAP_KEY = "jobExecutor";
     
+    // Quartz sets it to the property of the same name of LiteJob.
+    static final String MANUAL_TRIGGERED_DATA_MAP_KEY = "manualTriggered";
+    
     private final Object assignmentLock = new Object();
     
     private final Lock shutdownLock = new ReentrantLock();
@@ -111,6 +114,9 @@ public final class JobScheduleController {
     
     // Set when a triggered execution of the job is vetoed because this scheduler is not the current one, so that it is fired again once it is restored.
     private final AtomicBoolean fireVetoed = new AtomicBoolean();
+    
+    // Set when one of the vetoed executions was triggered on request. They are all fired again as one execution, which keeps that source.
+    private final AtomicBoolean manualFireVetoed = new AtomicBoolean();
     
     // The job configuration which rescheduleJob has been given last, guarded by this.
     private JobConfiguration rescheduledJobConfig;
@@ -225,14 +231,17 @@ public final class JobScheduleController {
         }
     }
     
-    void markFireVetoed() {
+    void markFireVetoed(final boolean manualTriggered) {
+        if (manualTriggered) {
+            manualFireVetoed.set(true);
+        }
         fireVetoed.set(true);
     }
     
     // Taking the vetoed execution and triggering it are atomic for shutdownIfIdle, which would otherwise find nothing to run in between.
     synchronized void triggerVetoedExecution() {
         if (fireVetoed.getAndSet(false)) {
-            triggerJob();
+            triggerJob(manualFireVetoed.getAndSet(false));
         }
     }
     
@@ -499,14 +508,23 @@ public final class JobScheduleController {
     /**
      * Trigger job.
      */
-    public synchronized void triggerJob() {
+    public void triggerJob() {
+        triggerJob(false);
+    }
+    
+    /**
+     * Trigger job.
+     *
+     * @param manualTriggered whether the job is triggered on request, which is recorded as the source of the execution if the job has a schedule
+     */
+    public synchronized void triggerJob(final boolean manualTriggered) {
         try {
             if (isShutdownStarted() || scheduler.isShutdown()) {
                 return;
             }
             // A manual trigger never takes the identity of the schedule trigger, so that it is neither mistaken for the schedule nor replaced by it.
             // Quartz removes the job, which has no schedule, as soon as its previous execution completes, so add the job and the trigger in one step.
-            scheduler.scheduleJob(jobDetail, Collections.singleton(createManualTrigger()), true);
+            scheduler.scheduleJob(jobDetail, Collections.singleton(createManualTrigger(manualTriggered)), true);
             if (!scheduler.isStarted()) {
                 scheduler.start();
             }
@@ -515,10 +533,11 @@ public final class JobScheduleController {
         }
     }
     
-    private Trigger createManualTrigger() {
+    private Trigger createManualTrigger(final boolean manualTriggered) {
         // Manual triggers are usually queued while the only worker thread is busy, so they always misfire with the 1 ms misfire threshold.
         // With the default smart policy, RAMJobStore keeps re-applying the misfire to them while holding its lock and never fires them once there are enough of them.
-        return TriggerBuilder.newTrigger().forJob(jobDetail).withSchedule(SimpleScheduleBuilder.simpleSchedule().withMisfireHandlingInstructionIgnoreMisfires()).build();
+        return TriggerBuilder.newTrigger().forJob(jobDetail).usingJobData(MANUAL_TRIGGERED_DATA_MAP_KEY, manualTriggered)
+                .withSchedule(SimpleScheduleBuilder.simpleSchedule().withMisfireHandlingInstructionIgnoreMisfires()).build();
     }
     
     /**

@@ -44,6 +44,16 @@ class LiteJobTest {
     }
     
     @Test
+    void assertExecuteWhenManualTriggered() {
+        ElasticJobExecutor jobExecutor = mock(ElasticJobExecutor.class);
+        LiteJob liteJob = new LiteJob();
+        liteJob.setJobExecutor(jobExecutor);
+        liteJob.setManualTriggered(true);
+        liteJob.execute(null);
+        verify(jobExecutor).executeManually();
+    }
+    
+    @Test
     void assertExecuteWhenJobErrorHandlerTypeIsDuplicatedAtRuntime() {
         JobConfiguration validJobConfig = JobConfiguration.newBuilder("test_job", 1).jobErrorHandlerType("FOO").build();
         JobConfiguration duplicatedJobConfig = JobConfiguration.newBuilder("test_job", 1).jobErrorHandlerType("FOO,FOO").build();

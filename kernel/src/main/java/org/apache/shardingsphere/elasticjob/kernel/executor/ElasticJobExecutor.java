@@ -202,6 +202,10 @@ public final class ElasticJobExecutor {
      * Execute job.
      */
     public void execute() {
+        execute(false);
+    }
+    
+    private void execute(final boolean manualTriggered) {
         JobConfiguration jobConfig = jobFacade.loadJobConfiguration(true);
         if (!beginExecution()) {
             return;
@@ -209,7 +213,7 @@ public final class ElasticJobExecutor {
         boolean completed = false;
         try {
             prepareResources(jobConfig);
-            executeJob(jobConfig);
+            executeJob(jobConfig, manualTriggered);
             completed = true;
         } finally {
             // An execution which has thrown has not checked the failover, and neither has one whose check ran while a kept sharding item was still executing.
@@ -219,7 +223,14 @@ public final class ElasticJobExecutor {
         }
     }
     
-    private void executeJob(final JobConfiguration jobConfig) {
+    /**
+     * Execute job which is triggered on request instead of by its schedule.
+     */
+    public void executeManually() {
+        execute(true);
+    }
+    
+    private void executeJob(final JobConfiguration jobConfig, final boolean manualTriggered) {
         JobErrorHandler jobErrorHandler = jobErrorHandlerReloader.getJobErrorHandler();
         try {
             jobFacade.checkJobExecutionEnvironment();
@@ -266,7 +277,7 @@ public final class ElasticJobExecutor {
         }
         // A listener which has been called before the job is called after it too, also if the execution is aborted, for example by a job error handler which throws.
         try {
-            executeWithListeners(jobConfig, shardingContexts, jobErrorHandler, connectionVersion, localJobInstanceId);
+            executeWithListeners(jobConfig, shardingContexts, getExecutionSource(jobConfig, shardingContexts.getTaskId(), manualTriggered), jobErrorHandler, connectionVersion, localJobInstanceId);
         } finally {
             completeJobListeners(jobConfig.getJobName(), shardingContexts);
         }
@@ -283,8 +294,8 @@ public final class ElasticJobExecutor {
         }
     }
     
-    private void executeWithListeners(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final JobErrorHandler jobErrorHandler,
-                                      final long connectionVersion, final String localJobInstanceId) {
+    private void executeWithListeners(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final ExecutionSource executionSource,
+                                      final JobErrorHandler jobErrorHandler, final long connectionVersion, final String localJobInstanceId) {
         try {
             jobFacade.beforeJobExecuted(shardingContexts);
             // CHECKSTYLE:OFF
@@ -296,7 +307,7 @@ public final class ElasticJobExecutor {
         AtomicBoolean runCompleted = new AtomicBoolean();
         Throwable runFailure = null;
         try {
-            executeItems(jobConfig, shardingContexts, getExecutionSource(shardingContexts.getTaskId()), connectionVersion, localJobInstanceId, runCompleted);
+            executeItems(jobConfig, shardingContexts, executionSource, connectionVersion, localJobInstanceId, runCompleted);
             // Misfired executions are not started once the job is shut down or the scheduler is replaced, or while a kept sharding item is still executing on its thread, as they are left to
             // the next run of the job, which starts them after the thread has returned.
             ShardingContexts misfiredContexts = shardingContexts;
@@ -705,8 +716,12 @@ public final class ElasticJobExecutor {
         }
     }
     
-    private ExecutionSource getExecutionSource(final String taskId) {
-        return ExecutionType.FAILOVER == TaskContext.from(taskId).getType() ? ExecutionSource.FAILOVER : ExecutionSource.NORMAL_TRIGGER;
+    private ExecutionSource getExecutionSource(final JobConfiguration jobConfig, final String taskId, final boolean manualTriggered) {
+        if (ExecutionType.FAILOVER == TaskContext.from(taskId).getType()) {
+            return ExecutionSource.FAILOVER;
+        }
+        // A one-off job has no schedule, it is always triggered on request.
+        return manualTriggered && jobConfig.isSchedule() ? ExecutionSource.MANUAL_TRIGGER : ExecutionSource.NORMAL_TRIGGER;
     }
     
     private boolean process(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,

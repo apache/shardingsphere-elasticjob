@@ -34,13 +34,19 @@ public final class LiteJob implements InterruptableJob {
     
     private ElasticJobExecutor jobExecutor;
     
+    private boolean manualTriggered;
+    
     private volatile Thread currentThread;
     
     @Override
     public void execute(final JobExecutionContext context) {
         try {
             currentThread = Thread.currentThread();
-            jobExecutor.execute();
+            if (manualTriggered) {
+                jobExecutor.executeManually();
+            } else {
+                jobExecutor.execute();
+            }
         } catch (final JobConfigurationException ignored) {
             // The job configuration may be removed while this trigger fires, so there is nothing to execute.
         } finally {

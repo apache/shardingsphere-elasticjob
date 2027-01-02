@@ -39,6 +39,7 @@ import org.mockito.ArgumentCaptor;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
 import org.quartz.Trigger;
+import org.quartz.TriggerBuilder;
 import org.quartz.impl.matchers.GroupMatcher;
 
 import java.lang.reflect.Method;
@@ -320,9 +321,9 @@ class JobSchedulerReplacementTest {
         String jobName = "late_veto_job";
         JobScheduler scheduler = new JobScheduler(regCenter, createBlockingJob(), JobConfiguration.newBuilder(jobName, 1).overwrite(true).build());
         Awaitility.await().atMost(10L, TimeUnit.SECONDS).until(() -> regCenter.isExisted("/" + jobName + "/leader/sharding/necessary"));
-        Method recordVetoedExecution = JobScheduler.class.getDeclaredMethod("recordVetoedExecution");
+        Method recordVetoedExecution = JobScheduler.class.getDeclaredMethod("recordVetoedExecution", Trigger.class);
         recordVetoedExecution.setAccessible(true);
-        recordVetoedExecution.invoke(scheduler);
+        recordVetoedExecution.invoke(scheduler, TriggerBuilder.newTrigger().build());
         assertTrue(started.await(10L, TimeUnit.SECONDS));
         released.countDown();
         scheduler.shutdown();

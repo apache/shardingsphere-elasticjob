@@ -363,12 +363,12 @@ public final class JobScheduler {
     }
     
     // An execution vetoed because this scheduler is not the current one is handed over to the scheduler, which fires it again if it is restored.
-    private void recordVetoedExecution() {
+    private void recordVetoedExecution(final Trigger trigger) {
         JobScheduleController self = getCurrentController();
         if (null == self) {
             return;
         }
-        self.markFireVetoed();
+        self.markFireVetoed(Boolean.TRUE.equals(trigger.getJobDataMap().get(JobScheduleController.MANUAL_TRIGGERED_DATA_MAP_KEY)));
         // The scheduler may have been restored since the execution was vetoed, and then the rollback may have looked for a vetoed execution already.
         if (isCurrent()) {
             triggerAgain(jobConfig.getJobName(), self);
