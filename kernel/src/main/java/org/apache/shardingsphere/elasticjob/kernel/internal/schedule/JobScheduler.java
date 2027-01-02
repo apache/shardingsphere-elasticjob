@@ -930,12 +930,15 @@ public final class JobScheduler {
      * <p>
      * It is to be called after {@link #shutdown()}. The executions of the schedulers which this one has replaced are waited for too. An execution which runs on the current thread, or which is
      * exiting the JVM, is not waited for. An interrupt status which the current thread has already, for example after a job has shut itself down, does not end the waiting, while a later
-     * interruption does.
+     * interruption does. It returns at once if the job is not traced and has no traced execution, so that it does not wait for the events of other jobs.
      * </p>
      *
      * @param maxWaitMillis max time to wait
      */
     public void awaitTracingEvents(final long maxWaitMillis) {
+        if (!jobFacade.isTracingEnabled() && !ElasticJobExecutor.hasTracedExecutions(jobConfig.getJobName())) {
+            return;
+        }
         boolean interrupted = Thread.interrupted();
         try {
             long startNanos = System.nanoTime();

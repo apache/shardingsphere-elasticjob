@@ -48,7 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class JobTracingEventBusShutdownTest {
     
     @ParameterizedTest
-    @ValueSource(strings = {"exitWhileRunning", "exitAfterAwaiting"})
+    @ValueSource(strings = {"exitWhileRunning", "exitAfterShutdown", "exitAfterAwaiting"})
     void assertEventsOfRunningJobAreDeliveredWhenJvmShutsDown(final String mode, @TempDir final Path tempDir) throws IOException, InterruptedException {
         assertThat(runInAnotherJvm(mode, tempDir.resolve("output.txt")), hasItems("execution completed", "TASK_FINISHED"));
     }
@@ -99,7 +99,8 @@ class JobTracingEventBusShutdownTest {
             boolean untraced = "exitWithUntracedJob".equals(args[0]);
             if (untraced) {
                 // A traced job of the same JVM, which is not running.
-                new JobScheduler(regCenter, (FooJob) shardingContext -> { }, tracedJobConfig).shutdown();
+                new JobScheduler(regCenter, (FooJob) shardingContext -> {
+                }, tracedJobConfig).shutdown();
             }
             FooJob job = shardingContext -> {
                 jobStarted.countDown();

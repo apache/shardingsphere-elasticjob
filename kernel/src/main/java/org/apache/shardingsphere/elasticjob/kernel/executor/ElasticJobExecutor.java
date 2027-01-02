@@ -125,6 +125,9 @@ public final class ElasticJobExecutor {
     
     private final Map<Thread, Integer> itemProcessingThreads = new ConcurrentHashMap<>();
     
+    // The threads of itemProcessingThreads whose sharding items have timed out and have been reported, so that their return posts no event.
+    private final Set<Thread> timedOutThreads = ConcurrentHashMap.newKeySet();
+    
     // The threads which are releasing what their executions hold, which a loss of the registry center connection does not interrupt. Added to under startLock.
     private final Set<Thread> releasingThreads = ConcurrentHashMap.newKeySet();
     
@@ -204,14 +207,28 @@ public final class ElasticJobExecutor {
      * Judge whether a traced execution of the job, of any scheduler of it in this JVM, is in progress and can still end.
      *
      * <p>
-     * An executor whose execution runs on the current thread does not count, and neither does one with an execution thread which is exiting the JVM, as both are waiting for the caller.
+     * An executor whose execution runs on the current thread does not count, and neither does one with an execution thread which is exiting the JVM, as both are waiting for the caller. A sharding
+     * item which has timed out does not count, even if its thread still runs it, as its failure has been traced.
      * </p>
      *
      * @param jobName job name
      * @return whether there is such an execution
      */
     public static boolean hasTracedExecutions(final String jobName) {
-        return ACTIVE_EXECUTORS.getOrDefault(jobName, Collections.emptySet()).stream().anyMatch(each -> each.jobFacade.isTracingEnabled() && !each.isWaitingForCaller());
+        return ACTIVE_EXECUTORS.getOrDefault(jobName, Collections.emptySet()).stream().anyMatch(each -> each.jobFacade.isTracingEnabled() && each.hasUnreportedThreads() && !each.isWaitingForCaller());
+    }
+    
+    /**
+     * Judge whether a traced execution of any job in this JVM is in progress and can still end, see {@link #hasTracedExecutions(String)}.
+     *
+     * @return whether there is such an execution
+     */
+    public static boolean hasTracedExecutions() {
+        return ACTIVE_EXECUTORS.keySet().stream().anyMatch(ElasticJobExecutor::hasTracedExecutions);
+    }
+    
+    private boolean hasUnreportedThreads() {
+        return !executionThreads.isEmpty() || !timedOutThreads.containsAll(itemProcessingThreads.keySet());
     }
     
     private boolean isWaitingForCaller() {
@@ -906,6 +923,10 @@ public final class ElasticJobExecutor {
         }
         execution.getFuture().cancel(true);
         reportFailure(execution, cause, itemErrorMessages);
+        // The sharding item cannot return while its execution is locked here, so its thread is removed after this.
+        if (execution.isExecuting()) {
+            timedOutThreads.add(execution.getThread());
+        }
     }
     
     // The sharding items whose threads still execute them after their timeouts. An execution is removed once it is no longer executing, as its thread has returned,
@@ -992,6 +1013,7 @@ public final class ElasticJobExecutor {
             if (processingItemsSnapshotTaken) {
                 return;
             }
+            timedOutThreads.remove(Thread.currentThread());
             itemProcessingThreads.put(Thread.currentThread(), execution.getItem());
             register();
         }
@@ -1034,6 +1056,7 @@ public final class ElasticJobExecutor {
         boolean stoppedRunning;
         synchronized (RUNNING_LOCK) {
             itemProcessingThreads.remove(Thread.currentThread());
+            timedOutThreads.remove(Thread.currentThread());
             deregisterIfIdle();
             stoppedRunning = resetJobRunningIfIdle(jobName);
         }

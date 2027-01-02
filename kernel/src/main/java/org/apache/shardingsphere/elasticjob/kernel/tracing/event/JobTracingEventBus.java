@@ -21,6 +21,7 @@ import com.google.common.eventbus.AsyncEventBus;
 import com.google.common.eventbus.EventBus;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.concurrent.BasicThreadFactory;
+import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobShutdownHookPlugin;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.apache.shardingsphere.elasticjob.spi.tracing.exception.TracingConfigurationException;
@@ -102,15 +103,15 @@ public final class JobTracingEventBus {
     }
     
     /*
-     * The JVM runs its shutdown hooks at the same time, and the running jobs post events until they end, so the thread pool is never shut down. Instead, this hook keeps
-     * the JVM alive until the shutdown hooks of the job schedulers, which wait for their executions, have ended, and the posted events are delivered. It does not wait
-     * for an execution itself, as the exit of the JVM can be what the execution waits for.
+     * The JVM runs its shutdown hooks at the same time, and the running jobs post events until they end, so the thread pool is never shut down. Instead, this hook keeps the JVM alive until the
+     * shutdown hooks of the job schedulers have ended, the traced executions are over and the posted events are delivered. An execution which is exiting the JVM is not waited for.
      */
     private static void awaitEventsOnExit() {
         try {
             JobShutdownHookPlugin.awaitShutdownHooks();
             long startNanos = System.nanoTime();
-            while (hasPendingEvents() && System.nanoTime() - startNanos < TimeUnit.SECONDS.toNanos(EXIT_TIMEOUT_SECONDS)) {
+            // A scheduler which has been shut down by other means, such as a hook of the application, interrupts its executions without waiting for them.
+            while ((ElasticJobExecutor.hasTracedExecutions() || hasPendingEvents()) && System.nanoTime() - startNanos < TimeUnit.SECONDS.toNanos(EXIT_TIMEOUT_SECONDS)) {
                 TimeUnit.MILLISECONDS.sleep(10L);
             }
         } catch (final InterruptedException ignored) {

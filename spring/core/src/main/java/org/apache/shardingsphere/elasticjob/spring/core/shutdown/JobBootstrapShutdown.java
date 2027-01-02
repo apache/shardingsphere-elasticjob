@@ -53,12 +53,26 @@ public final class JobBootstrapShutdown {
     /**
      * Wait for the tracing events of job bootstraps which have been shut down, at most 120 seconds in total.
      *
+     * <p>
+     * An interrupt status which the current thread has already does not end the waiting, while a later interruption ends the waiting for all of them.
+     * </p>
+     *
      * @param jobBootstraps job bootstraps
      */
     static void awaitTracingEvents(final Collection<JobBootstrap> jobBootstraps) {
-        long startNanos = System.nanoTime();
-        for (JobBootstrap each : jobBootstraps) {
-            each.awaitTracingEvents(MAX_TRACING_WAIT_MILLIS - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
+        boolean interrupted = Thread.interrupted();
+        try {
+            long startNanos = System.nanoTime();
+            for (JobBootstrap each : jobBootstraps) {
+                each.awaitTracingEvents(MAX_TRACING_WAIT_MILLIS - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
+                if (Thread.currentThread().isInterrupted()) {
+                    return;
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
     
