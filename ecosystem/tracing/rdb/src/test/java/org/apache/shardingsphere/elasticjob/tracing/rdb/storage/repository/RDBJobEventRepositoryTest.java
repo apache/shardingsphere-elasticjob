@@ -408,7 +408,11 @@ class RDBJobEventRepositoryTest {
         JobStatusTraceEvent event = new JobStatusTraceEvent("test_job", "fake_task_id", "fake_slave_id", ExecutionType.READY, "0", State.TASK_ERROR, message);
         assertTrue(RDBJobEventRepository.getInstance(mockDataSource(databaseProductName, preparedStatement)).addJobStatusTraceEvent(event));
         ArgumentCaptor<String> actual = ArgumentCaptor.forClass(String.class);
-        verify(preparedStatement).setString(eq(9), actual.capture());
+        if ("Microsoft SQL Server".equals(databaseProductName)) {
+            verify(preparedStatement).setNString(eq(9), actual.capture());
+        } else {
+            verify(preparedStatement).setString(eq(9), actual.capture());
+        }
         return actual.getValue();
     }
     

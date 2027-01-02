@@ -78,6 +78,16 @@ public interface TracingStorageDatabaseType extends TypedSPI {
     }
     
     /**
+     * Judge whether the text which may hold any character has to be bound as a national character string,
+     * as a JDBC driver may otherwise convert it to the code page of the database before sending it.
+     *
+     * @return bound as a national character string or not
+     */
+    default boolean isNationalCharacterStringRequired() {
+        return false;
+    }
+    
+    /**
      * Get duplicate record error code.
      * 
      * @return duplicate record error code
