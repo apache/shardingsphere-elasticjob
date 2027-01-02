@@ -20,9 +20,13 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.config;
 import com.google.common.base.Preconditions;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErrorHandlerFactory;
+import org.apache.shardingsphere.elasticjob.kernel.executor.threadpool.JobExecutorThreadPoolSizeProvider;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobExecutionEnvironmentException;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.strategy.JobShardingStrategy;
+import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
@@ -97,8 +101,26 @@ public final class ConfigurationService {
      * @return accepted job configuration
      */
     public JobConfiguration setUpJobConfiguration(final String jobClassName, final JobConfiguration jobConfig) {
+        return setUpJobConfiguration(jobClassName, jobConfig, () -> {
+        });
+    }
+    
+    /**
+     * Set up job configuration, with a check which only runs if the job configuration is going to be stored.
+     * 
+     * @param jobClassName job class name
+     * @param jobConfig job configuration to be updated
+     * @param checkBeforeStore check of the job configuration, which throws to keep it from being stored
+     * @return accepted job configuration
+     */
+    public JobConfiguration setUpJobConfiguration(final String jobClassName, final JobConfiguration jobConfig, final Runnable checkBeforeStore) {
         checkConflictJob(jobClassName, jobConfig);
         if (!jobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT) || jobConfig.isOverwrite()) {
+            // An unknown sharding strategy type would fail the sharding of every instance, so it is looked up before it is stored.
+            TypedSPILoader.getService(JobShardingStrategy.class, jobConfig.getJobShardingStrategyType());
+            // Every instance reads the stored job configuration, so an unknown thread pool size provider type would keep all of them from starting.
+            TypedSPILoader.getService(JobExecutorThreadPoolSizeProvider.class, jobConfig.getJobExecutorThreadPoolSizeProviderType());
+            checkBeforeStore.run();
             checkNamesWithSlash(regCenter, jobConfig);
             // Reject invalid job error handler types before they are stored, as every instance reads the stored job configuration.
             JobErrorHandlerFactory.parseTypes(jobConfig.getJobErrorHandlerType());
@@ -162,10 +184,8 @@ public final class ConfigurationService {
             return;
         }
         String originalJobClassName = jobNodeStorage.getJobRootNodeData();
-        if (StringUtils.isNotBlank(originalJobClassName) && !originalJobClassName.equals(newJobClassName)) {
-            throw new JobConfigurationException(
-                    "Job conflict with register center. The job '%s' in register center's class is '%s', your job class is '%s'", jobConfig.getJobName(), originalJobClassName, newJobClassName);
-        }
+        ElasticJobPreconditions.checkState(StringUtils.isBlank(originalJobClassName) || originalJobClassName.equals(newJobClassName), () -> new JobConfigurationException(
+                "Job conflict with register center. The job '%s' in register center's class is '%s', your job class is '%s'", jobConfig.getJobName(), originalJobClassName, newJobClassName));
     }
     
     /**
@@ -179,9 +199,7 @@ public final class ConfigurationService {
             return;
         }
         long timeDiff = Math.abs(timeService.getCurrentMillis() - jobNodeStorage.getRegistryCenterTime());
-        if (timeDiff > maxTimeDiffSeconds * 1000L) {
-            throw new JobExecutionEnvironmentException(
-                    "Time different between job server and register center exceed '%s' seconds, max time different is '%s' seconds.", timeDiff / 1000, maxTimeDiffSeconds);
-        }
+        ElasticJobPreconditions.checkState(timeDiff <= maxTimeDiffSeconds * 1000L, () -> new JobExecutionEnvironmentException(
+                "Time different between job server and register center exceed '%s' seconds, max time different is '%s' seconds.", timeDiff / 1000, maxTimeDiffSeconds));
     }
 }

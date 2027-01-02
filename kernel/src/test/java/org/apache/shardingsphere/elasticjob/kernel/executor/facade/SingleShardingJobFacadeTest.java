@@ -199,14 +199,12 @@ class SingleShardingJobFacadeTest {
     void assertRegisterJobCompletedWhenRunningOnCurrentHost() {
         final ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap());
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").failover(true).monitorExecution(true).build());
-        JobInstance jobInstance = new JobInstance();
-        jobInstance.setServerIp("192.168.1.2");
+        JobInstance jobInstance = createJobInstance("192.168.1.2");
         JobRegistry jobRegistry = JobRegistry.getInstance();
         jobRegistry.addJobInstance("test_job", jobInstance);
         List<JobInstance> availJobInst = new ArrayList<>();
         availJobInst.add(jobInstance);
-        JobInstance jobInstance2 = new JobInstance();
-        jobInstance2.setServerIp("192.168.1.3");
+        JobInstance jobInstance2 = createJobInstance("192.168.1.3");
         availJobInst.add(jobInstance2);
         when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
         
@@ -216,7 +214,7 @@ class SingleShardingJobFacadeTest {
         verify(failoverService).updateFailoverComplete(eq(shardingContexts.getShardingItemParameters().keySet()), any());
         verify(jobNodeStorage, times(0)).fillEphemeralJobNode("next-job-instance-ip", availJobInst.get(1).getServerIp());
         stubRotationFence();
-        singleShardingJobFacade.registerRunCompleted("192.168.1.2");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.2@-@0");
         verify(jobNodeStorage).fillEphemeralJobNode("next-job-instance-ip", availJobInst.get(1).getServerIp());
     }
     
@@ -232,17 +230,15 @@ class SingleShardingJobFacadeTest {
     @Test
     void assertRegisterRunCompletedRotatesNextJobInstance() {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
-        JobInstance jobInstance = new JobInstance();
-        jobInstance.setServerIp("192.168.1.2");
+        JobInstance jobInstance = createJobInstance("192.168.1.2");
         JobRegistry.getInstance().addJobInstance("test_job", jobInstance);
         List<JobInstance> availJobInst = new ArrayList<>();
         availJobInst.add(jobInstance);
-        JobInstance jobInstance2 = new JobInstance();
-        jobInstance2.setServerIp("192.168.1.3");
+        JobInstance jobInstance2 = createJobInstance("192.168.1.3");
         availJobInst.add(jobInstance2);
         when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
         stubRotationFence();
-        singleShardingJobFacade.registerRunCompleted("192.168.1.2");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.2@-@0");
         verify(jobNodeStorage).fillEphemeralJobNode("next-job-instance-ip", availJobInst.get(1).getServerIp());
         // A fence which cannot be read does not tell that it has been replaced.
         verify(jobNodeStorage, never()).removeJobNodeIfEquals(anyString(), anyString());
@@ -256,7 +252,7 @@ class SingleShardingJobFacadeTest {
         // A sharding which assigned the item again while the server IP was written has removed the server IP before.
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/fence")).thenReturn("2:192.168.1.3@-@0");
         when(jobNodeStorage.getJobNodeDataDirectly("next-job-instance-ip")).thenReturn(null, "192.168.1.4");
-        singleShardingJobFacade.registerRunCompleted("192.168.1.3");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.3@-@0");
         InOrder inOrder = inOrder(jobNodeStorage);
         inOrder.verify(jobNodeStorage).fillEphemeralJobNode("next-job-instance-ip", "192.168.1.4");
         inOrder.verify(jobNodeStorage).removeJobNodeIfEquals("next-job-instance-ip", "192.168.1.4");
@@ -269,10 +265,10 @@ class SingleShardingJobFacadeTest {
         stubRotationFence();
         // The first write of the next server IP is lost, so the one before it stays, and the second one is read back.
         when(jobNodeStorage.getJobNodeDataDirectly("next-job-instance-ip")).thenReturn("192.168.1.3", "192.168.1.3", "192.168.1.3", "192.168.1.4");
-        singleShardingJobFacade.registerRunCompleted("192.168.1.3");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.3@-@0");
         verify(jobNodeStorage).fillJobNode("fenced-next-job-instance-ip", "192.168.1.3,192.168.1.4");
         verify(jobNodeStorage, never()).fillJobNode("fenced-next-job-instance-ip", "192.168.1.4");
-        singleShardingJobFacade.registerRunCompleted("192.168.1.3");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.3@-@0");
         verify(jobNodeStorage).fillJobNode("fenced-next-job-instance-ip", "192.168.1.4");
     }
     
@@ -283,7 +279,7 @@ class SingleShardingJobFacadeTest {
         when(shardingService.increaseFencingToken()).thenReturn(1L);
         // The sharding item has been assigned again since the run began, so the fence is not the one the rotation expects, and the rotation is left out.
         when(jobNodeStorage.compareAndSetJobNode(eq("sharding/0/fence"), isNull(), anyString(), eq(false))).thenReturn(false);
-        singleShardingJobFacade.registerRunCompleted("192.168.1.4");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.4@-@0");
         verify(jobNodeStorage, never()).fillJobNode(anyString(), any());
         verify(jobNodeStorage, never()).fillEphemeralJobNode(eq(ShardingNode.NEXT_JOB_INSTANCE_IP), anyString());
     }
@@ -292,13 +288,11 @@ class SingleShardingJobFacadeTest {
     void assertRegisterRunCompletedHandsOverWhenLocalInstanceIsNotAvailable() {
         final ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap());
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").failover(true).monitorExecution(true).build());
-        JobInstance jobInstance = new JobInstance();
-        jobInstance.setServerIp("192.168.1.2");
+        JobInstance jobInstance = createJobInstance("192.168.1.2");
         JobRegistry jobRegistry = JobRegistry.getInstance();
         jobRegistry.addJobInstance("test_job", jobInstance);
         List<JobInstance> availJobInst = new ArrayList<>();
-        JobInstance jobInstance2 = new JobInstance();
-        jobInstance2.setServerIp("192.168.1.3");
+        JobInstance jobInstance2 = createJobInstance("192.168.1.3");
         availJobInst.add(jobInstance2);
         when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
         
@@ -308,7 +302,7 @@ class SingleShardingJobFacadeTest {
         verify(failoverService).updateFailoverComplete(eq(shardingContexts.getShardingItemParameters().keySet()), any());
         verify(jobNodeStorage, never()).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.3");
         stubRotationFence();
-        singleShardingJobFacade.registerRunCompleted("192.168.1.2");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.2@-@0");
         verify(jobNodeStorage).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.3");
     }
     
@@ -323,7 +317,7 @@ class SingleShardingJobFacadeTest {
         when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
         // The local instance has left the registry but is still listed as available, so the rotation goes on to the one which follows it.
         stubRotationFence();
-        singleShardingJobFacade.registerRunCompleted("192.168.1.3");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.3@-@0");
         verify(jobNodeStorage).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.4");
         verify(jobNodeStorage, never()).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.3");
     }
@@ -334,8 +328,19 @@ class SingleShardingJobFacadeTest {
         when(instanceService.getAvailableJobInstances())
                 .thenReturn(Arrays.asList(createJobInstance("192.168.1.3"), createJobInstance("192.168.1.4"), createJobInstance("192.168.1.5")));
         stubRotationFence();
-        singleShardingJobFacade.registerRunCompleted("192.168.1.4");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.4@-@0");
         verify(jobNodeStorage).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.5");
+    }
+    
+    @Test
+    void assertRegisterRunCompletedRotatesAmongJobInstancesWithSameServerIp() {
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
+        when(instanceService.getAvailableJobInstances()).thenReturn(Arrays.asList(new JobInstance("192.168.1.3@-@0", null, "192.168.1.3"),
+                new JobInstance("192.168.1.3@-@1", null, "192.168.1.3"), new JobInstance("192.168.1.3@-@2", null, "192.168.1.3")));
+        stubRotationFence();
+        singleShardingJobFacade.registerRunCompleted("192.168.1.3@-@1");
+        verify(jobNodeStorage).compareAndSetJobNode("sharding/0/fence", null, "1:192.168.1.3@-@2", false);
+        verify(jobNodeStorage).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.3");
     }
     
     @Test
@@ -346,12 +351,12 @@ class SingleShardingJobFacadeTest {
         availJobInst.add(createJobInstance("192.168.1.4"));
         when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
         stubRotationFence();
-        singleShardingJobFacade.registerRunCompleted("192.168.1.4");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.4@-@0");
         verify(jobNodeStorage).fillEphemeralJobNode(ShardingNode.NEXT_JOB_INSTANCE_IP, "192.168.1.3");
     }
     
     @Test
-    void assertRegisterRunCompletedStartsFromFirstInstanceWithoutLocalServerIp() {
+    void assertRegisterRunCompletedStartsFromFirstInstanceWithoutLocalJobInstance() {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
         List<JobInstance> availJobInst = new ArrayList<>();
         availJobInst.add(createJobInstance("192.168.1.3"));
@@ -368,7 +373,7 @@ class SingleShardingJobFacadeTest {
         List<JobInstance> availJobInst = new ArrayList<>();
         availJobInst.add(createJobInstance("192.168.1.3"));
         when(instanceService.getAvailableJobInstances()).thenReturn(availJobInst);
-        singleShardingJobFacade.registerRunCompleted("192.168.1.3");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.3@-@0");
         verify(jobNodeStorage, never()).fillEphemeralJobNode(anyString(), anyString());
         // Nor is the sharding item assigned to the local instance again, which would fence the executions of its current assignment.
         verify(shardingService, never()).increaseFencingToken();
@@ -378,7 +383,7 @@ class SingleShardingJobFacadeTest {
     void assertRegisterRunCompletedLeavesRotationWhenNoInstanceIsAvailable() {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").build());
         when(instanceService.getAvailableJobInstances()).thenReturn(new ArrayList<>());
-        singleShardingJobFacade.registerRunCompleted("192.168.1.3");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.3@-@0");
         verify(jobNodeStorage, never()).fillEphemeralJobNode(anyString(), anyString());
     }
     
@@ -415,7 +420,7 @@ class SingleShardingJobFacadeTest {
         when(executionContextService.getJobShardingContext(any())).thenReturn(new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap()));
         singleShardingJobFacade.getShardingContexts();
         when(shardingService.increaseFencingToken()).thenReturn(5L);
-        singleShardingJobFacade.registerRunCompleted("192.168.1.2");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.2@-@0");
         verify(jobNodeStorage).compareAndSetJobNode("sharding/0/fence", "3:192.168.1.3@-@0", "5:192.168.1.3@-@0", false);
         JobRegistry.getInstance().shutdown("test_job");
     }
@@ -426,9 +431,7 @@ class SingleShardingJobFacadeTest {
     }
     
     private JobInstance createJobInstance(final String serverIp) {
-        JobInstance result = new JobInstance();
-        result.setServerIp(serverIp);
-        return result;
+        return new JobInstance(serverIp + "@-@0", null, serverIp);
     }
     
     @Test
@@ -440,7 +443,7 @@ class SingleShardingJobFacadeTest {
         JobInstance grayJobInstance = new JobInstance("192.168.1.4@-@0", "zone-a,gray", "192.168.1.4");
         when(instanceService.getAvailableJobInstances()).thenReturn(Arrays.asList(jobInstance, blueJobInstance, grayJobInstance));
         stubRotationFence();
-        singleShardingJobFacade.registerRunCompleted("192.168.1.2");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.2@-@0");
         verify(jobNodeStorage).fillEphemeralJobNode("next-job-instance-ip", "192.168.1.4");
     }
     
@@ -453,7 +456,7 @@ class SingleShardingJobFacadeTest {
         JobInstance grayJobInstance = new JobInstance("192.168.1.3@-@0", "gray", "192.168.1.3");
         when(instanceService.getAvailableJobInstances()).thenReturn(Arrays.asList(blueJobInstance, grayJobInstance, jobInstance));
         stubRotationFence();
-        singleShardingJobFacade.registerRunCompleted("192.168.1.4");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.4@-@0");
         verify(jobNodeStorage).fillEphemeralJobNode("next-job-instance-ip", "192.168.1.3");
     }
     
@@ -461,7 +464,7 @@ class SingleShardingJobFacadeTest {
     void assertRegisterRunCompletedDoesNotRotateWhenJobInstanceCannotRunJob() {
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 1).cron("0/1 * * * * ?").label("gray").build());
         JobRegistry.getInstance().addJobInstance("test_job", new JobInstance("192.168.1.3@-@0", "blue", "192.168.1.3"));
-        singleShardingJobFacade.registerRunCompleted("192.168.1.3");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.3@-@0");
         // A job instance which cannot run the job is not part of the rotation, so the rotation does not look at the job instances at all.
         verify(instanceService, never()).getAvailableJobInstances();
         verify(shardingService, never()).increaseFencingToken();
@@ -481,7 +484,7 @@ class SingleShardingJobFacadeTest {
         JobShardingEvent actual = (JobShardingEvent) captor.getValue();
         assertThat(actual.getJobName(), is("test_job"));
         assertThat(actual.getShardingItemCount(), is(1));
-        assertThat(actual.isResharded(), is(true));
+        assertTrue(actual.isResharded());
     }
     
     @Test
@@ -493,7 +496,7 @@ class SingleShardingJobFacadeTest {
         singleShardingJobFacade.getShardingContexts();
         org.mockito.ArgumentCaptor<JobEvent> captor = org.mockito.ArgumentCaptor.forClass(JobEvent.class);
         verify(jobTracingEventBus).post(captor.capture());
-        assertThat(((JobShardingEvent) captor.getValue()).isResharded(), is(false));
+        assertFalse(((JobShardingEvent) captor.getValue()).isResharded());
     }
     
     @Test
@@ -583,7 +586,7 @@ class SingleShardingJobFacadeTest {
                 .thenReturn(new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.singletonMap(0, "")));
         singleShardingJobFacade.getShardingContexts();
         when(shardingService.increaseFencingToken()).thenReturn(5L);
-        singleShardingJobFacade.registerRunCompleted("192.168.1.2");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.2@-@0");
         verify(jobNodeStorage).compareAndSetJobNode("sharding/0/fence", "4:192.168.1.2@-@0", "5:192.168.1.3@-@0", false);
     }
     
@@ -649,7 +652,7 @@ class SingleShardingJobFacadeTest {
         when(jobNodeStorage.compareAndSetJobNode("sharding/0/fence", "3:192.168.1.2@-@0", "4:192.168.1.3@-@0", false)).thenReturn(true);
         
         assertThat(singleShardingJobFacade.getShardingContexts(), is(shardingContexts));
-        singleShardingJobFacade.registerRunCompleted("192.168.1.2");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.2@-@0");
         
         InOrder inOrder = inOrder(jobNodeStorage);
         // The fence is read after the server IP, which the rotation writes after the fence.
@@ -711,7 +714,7 @@ class SingleShardingJobFacadeTest {
                 .thenReturn(new ShardingContexts("fake_task_id", "test_job", 1, "", Collections.emptyMap()));
         singleShardingJobFacade.getShardingContexts();
         when(shardingService.increaseFencingToken()).thenReturn(5L);
-        singleShardingJobFacade.registerRunCompleted("192.168.1.2");
+        singleShardingJobFacade.registerRunCompleted("192.168.1.2@-@0");
         verify(jobNodeStorage).compareAndSetJobNode("sharding/0/fence", "4:192.168.1.2@-@0", "5:192.168.1.3@-@0", false);
     }
     
@@ -855,8 +858,7 @@ class SingleShardingJobFacadeTest {
         when(shardingService.isNeedSharding()).thenReturn(false);
         when(jobNodeStorage.getJobNodeDataDirectly("sharding/0/fence")).thenReturn(null);
         when(jobNodeStorage.getJobNodeDataDirectly("next-job-instance-ip")).thenReturn("192.168.1.2");
-        JobInstance jobInstance = new JobInstance();
-        jobInstance.setServerIp("192.168.1.2");
+        JobInstance jobInstance = createJobInstance("192.168.1.2");
         JobRegistry jobRegistry = JobRegistry.getInstance();
         jobRegistry.addJobInstance("test_job", jobInstance);
         when(executionContextService.getJobShardingContext(Collections.singletonList(0))).thenReturn(shardingContexts);
@@ -964,7 +966,7 @@ class SingleShardingJobFacadeTest {
     @Test
     void assertMisfireIfRunning() {
         when(executionService.misfireIfHasRunningItems(Arrays.asList(0, 1))).thenReturn(true);
-        assertThat(singleShardingJobFacade.misfireIfRunning(Arrays.asList(0, 1)), is(true));
+        assertTrue(singleShardingJobFacade.misfireIfRunning(Arrays.asList(0, 1)));
     }
     
     @Test
@@ -976,7 +978,7 @@ class SingleShardingJobFacadeTest {
     @Test
     void assertIsNeedSharding() {
         when(shardingService.isNeedSharding()).thenReturn(true);
-        assertThat(singleShardingJobFacade.isNeedSharding(), is(true));
+        assertTrue(singleShardingJobFacade.isNeedSharding());
     }
     
     @Test

@@ -24,9 +24,11 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.elasticjob.api.ElasticJob;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.SingleShardingJobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.executor.error.handler.JobErrorHandlerFactory;
 import org.apache.shardingsphere.elasticjob.kernel.executor.ElasticJobExecutor;
+import org.apache.shardingsphere.elasticjob.kernel.executor.item.JobItemExecutorFactory;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.infra.util.BlockUtils;
@@ -34,6 +36,7 @@ import org.apache.shardingsphere.elasticjob.kernel.infra.util.BoundedWaitGuard;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.ShardingJobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.executor.facade.JobFacade;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
+import org.apache.shardingsphere.elasticjob.spi.executor.item.type.TypedJobItemExecutor;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.listener.AbstractDistributeOnceElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.ConfigurationService;
@@ -49,6 +52,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodePath;
 import org.apache.shardingsphere.elasticjob.kernel.internal.storage.JobNodeStorage;
 import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
+import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.quartz.TriggerKey;
 import org.quartz.Trigger;
@@ -165,8 +169,12 @@ public final class JobScheduler {
         this.regCenter = regCenter;
         String jobClassName = JobClassNameProviderFactory.getProvider().getJobClassName(elasticJob);
         localTracingConfigurations = findLocalTracingConfigurations(jobConfig);
-        this.jobConfig = setUpJobConfiguration(regCenter, jobClassName, jobConfig);
-        jobListeners = ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates);
+        // A job without an executor fails here, before anything of it is stored.
+        JobItemExecutorFactory.getExecutor(elasticJob.getClass());
+        AtomicReference<Collection<ElasticJobListener>> checkedListeners = new AtomicReference<>();
+        this.jobConfig = setUpJobConfiguration(regCenter, jobClassName, jobConfig,
+                () -> checkedListeners.set(ElasticJobListenerResolver.resolve(jobConfig, listenerCandidates)));
+        jobListeners = null == checkedListeners.get() ? ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates) : checkedListeners.get();
         JobScheduleController replaced = null;
         Collection<Runnable> rollbackActions = new ArrayList<>();
         boolean created = false;
@@ -228,8 +236,12 @@ public final class JobScheduler {
         Preconditions.checkNotNull(listenerCandidates, "Listener candidates cannot be null.");
         this.regCenter = regCenter;
         localTracingConfigurations = findLocalTracingConfigurations(jobConfig);
-        this.jobConfig = setUpJobConfiguration(regCenter, elasticJobType, jobConfig);
-        jobListeners = ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates);
+        // An unknown job type would be stored as the type of the job, which a job of another type conflicts with, so it is looked up before anything is stored.
+        TypedSPILoader.getService(TypedJobItemExecutor.class, elasticJobType);
+        AtomicReference<Collection<ElasticJobListener>> checkedListeners = new AtomicReference<>();
+        this.jobConfig = setUpJobConfiguration(regCenter, elasticJobType, jobConfig,
+                () -> checkedListeners.set(ElasticJobListenerResolver.resolve(jobConfig, listenerCandidates)));
+        jobListeners = null == checkedListeners.get() ? ElasticJobListenerResolver.resolve(this.jobConfig, listenerCandidates) : checkedListeners.get();
         JobScheduleController replaced = null;
         Collection<Runnable> rollbackActions = new ArrayList<>();
         boolean created = false;
@@ -269,9 +281,9 @@ public final class JobScheduler {
         shutdownIfSuperseded();
     }
     
-    private JobConfiguration setUpJobConfiguration(final CoordinatorRegistryCenter regCenter, final String jobClassName, final JobConfiguration jobConfig) {
+    private JobConfiguration setUpJobConfiguration(final CoordinatorRegistryCenter regCenter, final String jobClassName, final JobConfiguration jobConfig, final Runnable checkBeforeStore) {
         ConfigurationService configService = new ConfigurationService(regCenter, jobConfig.getJobName());
-        return configService.setUpJobConfiguration(jobClassName, jobConfig);
+        return configService.setUpJobConfiguration(jobClassName, jobConfig, checkBeforeStore);
     }
     
     private Collection<TracingConfiguration<?>> findLocalTracingConfigurations(final JobConfiguration jobConfig) {
@@ -758,6 +770,8 @@ public final class JobScheduler {
         // Quartz returns the scheduler of the same name from its repository, so schedulers of one job would share a Quartz scheduler, and the shutdown of an
         // older one would shut the newer one down. Each scheduler therefore has its own name.
         result.put("org.quartz.scheduler.instanceName", getJobConfig().getJobName() + "_" + UUID.randomUUID());
+        // Before JDK 19 the thread group of a scheduler which is shut down is only removed if it is a daemon group, and this property makes it one.
+        result.put("org.quartz.scheduler.makeSchedulerThreadDaemon", Boolean.TRUE.toString());
         result.put("org.quartz.jobStore.misfireThreshold", "1");
         result.put("org.quartz.plugin.shutdownhook.class", JobShutdownHookPlugin.class.getName());
         result.put("org.quartz.plugin.shutdownhook.cleanShutdown", Boolean.TRUE.toString());
@@ -873,6 +887,7 @@ public final class JobScheduler {
             // them again.
             setUpFacade.stopDependencyListeners();
             releaseDistributeOnceListeners();
+            jobFacade.closeTracing();
             setUpFacade.shutdownFinished();
         }
     }
@@ -934,6 +949,7 @@ public final class JobScheduler {
             boolean replaced = prepareExecutorShutdown(null);
             setUpFacade.tearDown(isCurrent());
             shutdownExecutor(replaced);
+            jobFacade.closeTracing();
             // What a failed start has written is dealt with by releaseRegistryCenterWhichIsNotUsed().
             if (!failedToStart && !isCurrent()) {
                 cleanUpLeftRegistryCenter(null, Collections.emptyList());
@@ -1055,9 +1071,8 @@ public final class JobScheduler {
         regCenter.remove(jobPath);
         new DependencyService(regCenter, jobConfig.getJobName()).unregisterFromUpstreamJobs(jobConfig.getDependsOn());
         // The registry center may have become unavailable in the meantime and ignored the removal.
-        if (!regCenter.isExisted("/") || regCenter.isExisted(jobPath)) {
-            throw new JobSystemException("Cannot remove job '%s', its data may be left in the registry center.", jobConfig.getJobName());
-        }
+        ElasticJobPreconditions.checkState(regCenter.isExisted("/") && !regCenter.isExisted(jobPath),
+                () -> new JobSystemException("Cannot remove job '%s', its data may be left in the registry center.", jobConfig.getJobName()));
     }
     
     private void checkRegistryCenterWritable() {
@@ -1067,8 +1082,7 @@ public final class JobScheduler {
         if (regCenter.isExisted("/")) {
             jobNodeStorage.fillJobNode(PROBE_NODE, "");
         }
-        if (!jobNodeStorage.isJobNodeExisted(PROBE_NODE)) {
-            throw new JobSystemException("Cannot remove job '%s', the registry center is closed or unavailable.", jobConfig.getJobName());
-        }
+        ElasticJobPreconditions.checkState(jobNodeStorage.isJobNodeExisted(PROBE_NODE),
+                () -> new JobSystemException("Cannot remove job '%s', the registry center is closed or unavailable.", jobConfig.getJobName()));
     }
 }

@@ -22,6 +22,7 @@ import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.Locale;
 
 /**
  * One shot cron.
@@ -45,7 +46,8 @@ final class OneShotCron {
      * @return cron expression
      */
     static String createFiringAt(final LocalDateTime fireTime) {
-        return String.format("%d %d %d %d %d ? %d", fireTime.getSecond(), fireTime.getMinute(), fireTime.getHour(), fireTime.getDayOfMonth(), fireTime.getMonthValue(), fireTime.getYear());
+        return String.format(Locale.ROOT, "%d %d %d %d %d ? %d", fireTime.getSecond(), fireTime.getMinute(), fireTime.getHour(), fireTime.getDayOfMonth(), fireTime.getMonthValue(),
+                fireTime.getYear());
     }
     
     /**
@@ -59,7 +61,7 @@ final class OneShotCron {
         if (firstFireTime.getMinute() != secondFireTime.getMinute()) {
             return null;
         }
-        return String.format("%d,%d %d %d %d %d ? %d", firstFireTime.getSecond(), secondFireTime.getSecond(),
+        return String.format(Locale.ROOT, "%d,%d %d %d %d %d ? %d", firstFireTime.getSecond(), secondFireTime.getSecond(),
                 firstFireTime.getMinute(), firstFireTime.getHour(), firstFireTime.getDayOfMonth(), firstFireTime.getMonthValue(), firstFireTime.getYear());
     }
     

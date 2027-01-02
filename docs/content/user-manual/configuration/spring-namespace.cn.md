@@ -51,12 +51,12 @@ chapter = true
 | 属性名                               | 是否必填 |
 |-----------------------------------|:-----|
 | id                                | 是    |
-| class                             | 否    |
+| job-type                          | 否    |
 | job-ref                           | 否    |
 | registry-center-ref               | 是    |
 | tracing-ref                       | 否    |
-| cron                              | 是    |
-| timeZone                          | 否    |
+| cron                              | 否    |
+| time-zone                         | 否    |
 | fixed-rate-millis                 | 否    |
 | sharding-total-count              | 是    |
 | sharding-item-parameters          | 否    |
@@ -71,7 +71,6 @@ chapter = true
 | job-error-handler-type            | 否    |
 | job-listener-types                | 否    |
 | description                       | 否    |
-| props                             | 否    |
 | disabled                          | 否    |
 | overwrite                         | 否    |
 | label                             | 否    |
@@ -81,6 +80,9 @@ chapter = true
 | execution-timeout-millis          | 否    |
 | depends-on                        | 否    |
 | dependency-mode                   | 否    |
+
+使用 `job-ref` 引用作业 Bean，或使用 `job-type` 指定作业类型（例如 `SCRIPT`）。
+如需配置作业属性，请在 `<elasticjob:job>` 中添加 Spring 的 `<props>` 子元素。
 
 `fixed-rate-millis` 的单位为毫秒，可替代 `cron`，缺省值为 `0`，表示未设置。
 它与 `cron` 互斥。配置了 `fixed-rate-millis` 而没有配置 `cron` 的作业会自动调度，其行为详见 [fixedRateMillis](/cn/user-manual/configuration)。

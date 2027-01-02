@@ -89,7 +89,7 @@ They are mutually exclusive, see [fixedRateMillis](/en/user-manual/configuration
 elasticjob:
   jobs:
     fixedRateJob:
-      elasticJobClass: org.apache.shardingsphere.elasticjob.kernel.example.job.SpringBootSimpleJob
+      elasticJobClass: org.apache.shardingsphere.elasticjob.example.job.SpringBootSimpleJob
       fixedRateMillis: 90000
       shardingTotalCount: 3
 ```
@@ -126,6 +126,7 @@ public class ElasticJobConfig {
 
 Notes:
 
+- Put `@ElasticJobConfiguration` on the job class or one of its superclasses. The scanner ignores a class which only has a custom annotation that is itself annotated with `@ElasticJobConfiguration`.
 - Do not annotate the job class with `@Component`. `@ElasticJobScan` registers the job bean (`annotationSimpleJob` here) automatically.
   If the job bean is already registered via ordinary component scanning, the scanner reuses it and still registers its bootstrap.
 - The bootstrap bean name defaults to the `jobName`, which must differ from the scanned job bean name. A non-empty `cron` creates a `ScheduleJobBootstrap`
@@ -346,18 +347,19 @@ Multiple strategies can be configured for one job by separating the types with c
 ```yaml
 elasticjob:
   regCenter:
-    ...
+    # ...
   jobs:
-    ...
-    jobErrorHandlerType: EMAIL,DINGTALK,THROW
-    props:
-      email:
-        host: host
-        port: 465
-        username: username
-        password: password
-        from: from@xxx.xx
-        to: to1@xxx.xx,to2@xxx.xx
-      dingtalk:
-        webhook: you_webhook
+    myJob:
+      # ...
+      jobErrorHandlerType: EMAIL,DINGTALK,THROW
+      props:
+        email:
+          host: host
+          port: 465
+          username: username
+          password: password
+          from: from@xxx.xx
+          to: to1@xxx.xx,to2@xxx.xx
+        dingtalk:
+          webhook: you_webhook
 ```

@@ -34,8 +34,8 @@ import java.util.concurrent.RejectedExecutionException;
 /**
  * Listener of a key of a {@link NacosDocument} and of the nodes under it.
  */
-@Slf4j
 @RequiredArgsConstructor
+@Slf4j
 final class NacosDocumentWatch {
     
     @Getter

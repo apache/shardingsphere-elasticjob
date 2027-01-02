@@ -75,9 +75,11 @@ Remove trailing colons which do not belong to the password, for example `user:pw
 
 ## Registry Center Time
 
-The Nacos registry center does not ask the server for its time, so the registry center time is the local time of the job server.
-The `maxTimeDiffSeconds` check of a job therefore always passes with this registry center, and does not detect a wrong clock.
-Synchronize the clocks of the job servers by other means, such as NTP.
+Nacos has no API which returns its time, so the registry center time is taken from the `Date` header of an HTTP response of the server,
+with an accuracy of about one second. The request is only made for a job whose `maxTimeDiffSeconds` check is on, and needs no authentication.
+The addresses of `serverLists` are asked in turn, each within `timeoutMs`, and the job fails to start if none of them tells the time.
+A proxy in front of Nacos may set the header itself, and then the time of the proxy is compared.
+Earlier 3.0.6 snapshots returned the local time of the job server, so that the check always passed.
 
 ## Usage Examples
 

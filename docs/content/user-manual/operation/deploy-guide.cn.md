@@ -90,7 +90,7 @@ ElasticJob 支持使用 IPv6 地址的作业服务器。作业服务器 IP 以�
 
 ## 运维平台和 RESTFul API 部署(可选)
 
-1. 解压缩 `elasticjob-console-${version}.tar.gz` 并执行 `bin\start.sh`。
-1. 打开浏览器访问 `http://localhost:8899/` 即可访问控制台。8899 为默认端口号，可通过启动脚本输入 `-p` 自定义端口号。
+1. 解压缩 `apache-shardingsphere-elasticjob-${version}-lite-ui-bin.tar.gz` 并执行 `bin/start.sh`（Windows 上为 `bin/start.bat`）。3.0.2 的这两个脚本都需要 JDK 8。
+1. 打开浏览器访问 `http://localhost:8088/` 即可访问控制台。8088 为默认端口号，可通过 `conf/application.properties` 中的 `server.port` 自定义端口号。
 1. 访问 RESTFul API 方法同控制台。
-1. `elasticjob-console-${version}.tar.gz` 可通过 `mvn install` 编译获取。
+1. 如需自行构建 `apache-shardingsphere-elasticjob-${version}-lite-ui-bin.tar.gz`，请检出 [shardingsphere-elasticjob-ui](https://github.com/apache/shardingsphere-elasticjob-ui) 仓库的 `3.0.2` 标签，并执行 `mvn clean package -Prelease`。

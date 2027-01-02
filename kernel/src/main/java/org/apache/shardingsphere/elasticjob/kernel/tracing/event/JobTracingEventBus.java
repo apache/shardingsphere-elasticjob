@@ -22,6 +22,8 @@ import com.google.common.eventbus.EventBus;
 import com.google.common.util.concurrent.MoreExecutors;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.concurrent.BasicThreadFactory;
+import org.apache.shardingsphere.elasticjob.infra.annotation.HighFrequencyInvocation;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
 import org.apache.shardingsphere.elasticjob.spi.tracing.exception.TracingConfigurationException;
 import org.apache.shardingsphere.elasticjob.spi.tracing.listener.TracingListener;
@@ -33,6 +35,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -47,6 +50,8 @@ public final class JobTracingEventBus {
     private static final ExecutorService EXECUTOR_SERVICE;
     
     private final EventBus eventBus;
+    
+    private final Collection<TracingListener> listeners = new CopyOnWriteArrayList<>();
     
     private volatile boolean isRegistered;
     
@@ -83,11 +88,11 @@ public final class JobTracingEventBus {
     @SuppressWarnings("unchecked")
     private void register(final TracingConfiguration<?> tracingConfig) {
         try {
-            if (null == tracingConfig.getTracingStorageConfiguration()) {
-                throw new TracingConfigurationException(String.format("Can not find executor service handler type '%s'.", tracingConfig.getType()));
-            }
+            ElasticJobPreconditions.checkNotNull(tracingConfig.getTracingStorageConfiguration(),
+                    () -> new TracingConfigurationException(String.format("Can not find executor service handler type '%s'.", tracingConfig.getType())));
             TracingListener listener = TypedSPILoader.getService(TracingListenerFactory.class, tracingConfig.getType()).create(tracingConfig.getTracingStorageConfiguration().getStorage());
             eventBus.register(listener);
+            listeners.add(listener);
             isRegistered = true;
             if (listener.isRuntimeEventListener()) {
                 isRuntimeEventRegistered = true;
@@ -116,10 +121,26 @@ public final class JobTracingEventBus {
     }
     
     /**
+     * Close the listeners, once the scheduler of the job is shut down. A failure of a listener is only logged, so that it does not stop the shutdown.
+     */
+    public void close() {
+        for (TracingListener each : listeners) {
+            try {
+                each.close();
+                // CHECKSTYLE:OFF
+            } catch (final RuntimeException ex) {
+                // CHECKSTYLE:ON
+                log.warn("Elastic job: failed to close tracing listener '{}'.", each.getClass().getName(), ex);
+            }
+        }
+    }
+    
+    /**
      * Post event.
      *
      * @param event job event
      */
+    @HighFrequencyInvocation
     public void post(final JobEvent event) {
         if (isEnabled()) {
             eventBus.post(event);

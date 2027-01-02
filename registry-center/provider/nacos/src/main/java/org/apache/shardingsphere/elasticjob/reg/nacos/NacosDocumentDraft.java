@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.reg.nacos;
 
 import java.util.Iterator;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.Set;
@@ -85,7 +86,7 @@ final class NacosDocumentDraft {
     }
     
     String putSequential(final String keyPrefix, final String value, final String owner) {
-        String result = keyPrefix + String.format("%010d", ++sequence);
+        String result = keyPrefix + String.format(Locale.ROOT, "%010d", ++sequence);
         put(result, value, owner);
         return result;
     }

@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.internal.sharding;
 import com.google.common.base.Strings;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 
 import java.util.Collections;
@@ -57,9 +58,8 @@ public final class ShardingItemParameters {
     
     private ShardingItem parse(final String shardingItemParameter, final String originalShardingItemParameters) {
         String[] pair = shardingItemParameter.trim().split(KEY_VALUE_DELIMITER);
-        if (2 != pair.length) {
-            throw new JobConfigurationException("Sharding item parameters '%s' format error, should be int=xx,int=xx", originalShardingItemParameters);
-        }
+        ElasticJobPreconditions.checkState(2 == pair.length,
+                () -> new JobConfigurationException("Sharding item parameters '%s' format error, should be int=xx,int=xx", originalShardingItemParameters));
         try {
             return new ShardingItem(Integer.parseInt(pair[0].trim()), pair[1].trim());
         } catch (final NumberFormatException ex) {

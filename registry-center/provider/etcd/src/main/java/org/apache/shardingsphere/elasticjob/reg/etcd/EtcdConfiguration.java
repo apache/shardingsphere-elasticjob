@@ -24,9 +24,9 @@ import lombok.Setter;
 /**
  * Etcd configuration.
  */
+@RequiredArgsConstructor
 @Getter
 @Setter
-@RequiredArgsConstructor
 public final class EtcdConfiguration {
     
     /**
@@ -42,7 +42,7 @@ public final class EtcdConfiguration {
     private final String serverLists;
     
     /**
-     * Namespace.
+     * Namespace, the keys of the registry center are stored below {@code /namespace}.
      */
     private final String namespace;
     
@@ -73,7 +73,8 @@ public final class EtcdConfiguration {
     private String password;
     
     /**
-     * Whether to use HTTPs.
+     * Whether to connect with TLS, which is also done if an address of the server list starts with {@code https://}.
+     * The certificate of the server is verified with the trust store of the JVM.
      */
     private boolean ssl;
     

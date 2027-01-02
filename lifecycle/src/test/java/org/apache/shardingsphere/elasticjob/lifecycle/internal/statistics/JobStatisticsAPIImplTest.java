@@ -24,15 +24,22 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -56,6 +63,63 @@ class JobStatisticsAPIImplTest {
     }
     
     @Test
+    void assertDefaultGetAllJobNamesForExistingImplementations() {
+        JobStatisticsAPI api = mock(JobStatisticsAPI.class);
+        JobBriefInfo first = new JobBriefInfo();
+        first.setJobName("first");
+        JobBriefInfo second = new JobBriefInfo();
+        second.setJobName("second");
+        when(api.getAllJobsBriefInfo()).thenReturn(Arrays.asList(second, first));
+        when(api.getAllJobNames()).thenCallRealMethod();
+        assertThat(api.getAllJobNames(), is(Arrays.asList("first", "second")));
+    }
+    
+    @Test
+    void assertGetAllJobNamesWithOneRegistryRead() {
+        when(regCenter.getChildrenKeys("/")).thenReturn(Arrays.asList("test_job_2", "elasticjob-probe", "test_job_1"));
+        Collection<String> actual = jobStatisticsAPI.getAllJobNames();
+        assertThat(actual, is(Arrays.asList("test_job_1", "test_job_2")));
+        verify(regCenter).getChildrenKeys("/");
+        verifyNoMoreInteractions(regCenter);
+        assertThat(actual.size(), is(jobStatisticsAPI.getJobsTotalCount()));
+        assertNull(jobStatisticsAPI.getJobBriefInfo("test_job_1"));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"label: ''", "label: '   '", "label: \"\\xA0\""})
+    void assertGetJobBriefInfoWithBlankLabel(final String labelYaml) {
+        when(regCenter.getDirectly("/test_job/config")).thenReturn(LifecycleYamlConstants.getSimpleJobYaml("test_job", "desc") + labelYaml + "\n");
+        assertNull(jobStatisticsAPI.getJobBriefInfo("test_job").getLabel());
+    }
+    
+    @Test
+    void assertGetJobBriefInfoWithNonBlankLabel() {
+        when(regCenter.getDirectly("/test_job/config")).thenReturn(LifecycleYamlConstants.getSimpleJobYaml("test_job", "desc") + "label: ' batch '\n");
+        assertThat(jobStatisticsAPI.getJobBriefInfo("test_job").getLabel(), is(" batch "));
+    }
+    
+    @Test
+    void assertGetJobBriefInfoStopsAtFirstEnabledServerAndStaleAssignment() {
+        when(regCenter.getDirectly("/test_job/config")).thenReturn(LifecycleYamlConstants.getSimpleJobYaml("test_job", "desc") + "label: batch\n");
+        when(regCenter.getChildrenKeys("/test_job/instances")).thenReturn(Collections.singletonList("live"));
+        when(regCenter.getChildrenKeys("/test_job/servers")).thenReturn(Arrays.asList("ip1", "ip2", "ip3"));
+        when(regCenter.getDirectly("/test_job/servers/ip1")).thenReturn("DISABLED");
+        when(regCenter.getDirectly("/test_job/servers/ip2")).thenReturn("");
+        when(regCenter.getChildrenKeys("/test_job/sharding")).thenReturn(Arrays.asList("0", "1", "2"));
+        when(regCenter.getDirectly("/test_job/sharding/0/instance")).thenReturn("");
+        when(regCenter.getDirectly("/test_job/sharding/1/instance")).thenReturn("stale");
+        JobBriefInfo actual = jobStatisticsAPI.getJobBriefInfo("test_job");
+        assertThat(actual.getLabel(), is("batch"));
+        assertThat(actual.getStatus(), is(JobBriefInfo.JobStatus.SHARDING_FLAG));
+        verify(regCenter).getDirectly("/test_job/config");
+        verify(regCenter).getChildrenKeys("/test_job/instances");
+        verify(regCenter).getDirectly("/test_job/servers/ip2");
+        verify(regCenter, never()).getDirectly("/test_job/servers/ip3");
+        verify(regCenter).getDirectly("/test_job/sharding/1/instance");
+        verify(regCenter, never()).getDirectly("/test_job/sharding/2/instance");
+    }
+    
+    @Test
     void assertGetOKJobBriefInfo() {
         when(regCenter.getDirectly("/test_job/config")).thenReturn(LifecycleYamlConstants.getSimpleJobYaml("test_job", "desc"));
         when(regCenter.getChildrenKeys("/test_job/servers")).thenReturn(Arrays.asList("ip1", "ip2"));
@@ -73,6 +137,10 @@ class JobStatisticsAPIImplTest {
         assertThat(jobBrief.getInstanceCount(), is(2));
         assertThat(jobBrief.getShardingTotalCount(), is(3));
         assertThat(jobBrief.getStatus(), is(JobBriefInfo.JobStatus.OK));
+        assertNull(jobBrief.getLabel());
+        verify(regCenter).getChildrenKeys("/test_job/instances");
+        verify(regCenter).getDirectly("/test_job/servers/ip1");
+        verify(regCenter, never()).getDirectly("/test_job/servers/ip2");
     }
     
     @Test
@@ -120,6 +188,16 @@ class JobStatisticsAPIImplTest {
         when(regCenter.getChildrenKeys("/test_job/instances")).thenReturn(Arrays.asList("ip1@-@defaultInstance", "ip2@-@defaultInstance"));
         JobBriefInfo jobBrief = jobStatisticsAPI.getJobBriefInfo("test_job");
         assertThat(jobBrief.getStatus(), is(JobBriefInfo.JobStatus.DISABLED));
+    }
+    
+    @Test
+    void assertGetJobBriefInfoWithoutAssignedItems() {
+        when(regCenter.getDirectly("/test_job/config")).thenReturn(LifecycleYamlConstants.getSimpleJobYaml("test_job", "desc"));
+        when(regCenter.getChildrenKeys("/test_job/instances")).thenReturn(Collections.singletonList("live"));
+        when(regCenter.getChildrenKeys("/test_job/servers")).thenReturn(Collections.singletonList("ip1"));
+        when(regCenter.getChildrenKeys("/test_job/sharding")).thenReturn(Arrays.asList("0", "1"));
+        when(regCenter.getDirectly("/test_job/sharding/0/instance")).thenReturn("");
+        assertThat(jobStatisticsAPI.getJobBriefInfo("test_job").getStatus(), is(JobBriefInfo.JobStatus.SHARDING_FLAG));
     }
     
     @Test

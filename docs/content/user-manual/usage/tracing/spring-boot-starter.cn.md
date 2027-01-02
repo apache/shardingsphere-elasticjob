@@ -5,7 +5,7 @@ chapter = true
 +++
 
 ElasticJob 的 Spring Boot Starter 集成了 TracingConfiguration 自动配置，
-开发者只需注册一个 DataSource 到 Spring 容器中并在配置文件指定事件追踪数据源类型，
+开发者只需在配置文件指定事件追踪数据源类型，并注册一个 DataSource 到 Spring 容器中或配置 `elasticjob.tracing.data-source.*`，
 Starter 就会自动创建一个 TracingConfiguration 实例并注册到 Spring 容器中。
 未配置 `elasticjob.tracing.data-source.*` 时，Starter 使用名为 `dataSource` 的 `DataSource` Bean；
 没有该名称的 Bean 时，使用唯一的 `DataSource` Bean，存在多个时使用 primary 的那一个。
@@ -37,7 +37,7 @@ elasticjob:
     type: RDB
 ```
 
-配置了 `elasticjob.tracing.data-source.url`、`username`、`password` 和 `driver-class-name` 时，事件追踪数据通过独立的数据源存储。
+配置了 `elasticjob.tracing.data-source.url`、`username` 和 `password` 时，事件追踪数据通过独立的数据源存储。`elasticjob.tracing.data-source.driver-class-name` 为可选配置，未配置时会根据 JDBC URL 推断驱动类。
 Starter 不会将它注册为 Bean，因此应用的 `DataSource` Bean 以及依赖它们的 Spring Boot 自动配置不受影响。
 该数据源随 Spring 容器一同关闭。
 如果应用自行定义了名为 `tracingDataSource` 的 `DataSource` Bean，事件追踪改用该 Bean。
@@ -73,7 +73,8 @@ Micrometer listener 会导出以下指标：
 - `elasticjob.job.status`：Counter，标签 `job.name`、`state`、`execution.type`。
 - `elasticjob.job.trigger.delay`：Timer，单位秒，标签 `job.name`。
 - `elasticjob.job.executor.active`、`elasticjob.job.executor.pool`、`elasticjob.job.executor.queue`：Gauge，标签 `job.name`。
-- `elasticjob.job.executor.rejected`、`elasticjob.job.unexecuted`：Counter，标签 `job.name`及状态上下文。
+- `elasticjob.job.executor.rejected`：Counter，标签 `job.name`。被作业线程池拒绝的分片项任务数。
+- `elasticjob.job.unexecuted`：Counter，标签 `job.name`、`state`、`execution.type`。当 `state` 为 `TASK_ERROR`、`TASK_DROPPED`、`TASK_FAILED`、`TASK_LOST`、`TASK_KILLED`、`TASK_GONE`、`TASK_GONE_BY_OPERATOR`、`TASK_UNREACHABLE` 或 `TASK_UNKNOWN` 时，除 `elasticjob.job.status` 外也会递增。
 - `elasticjob.job.executions.running`：Gauge，标签 `job.name`。已开始但尚未完成的分片项执行数。
 - `elasticjob.job.last.execution.timestamp`：Gauge，单位为 epoch 秒，标签 `job.name`、`result`（`success` 或 `failure`）。最近一次执行的完成时间。
 - `elasticjob.job.execution.failures`：Counter，标签 `job.name`、`exception`。`exception` 为失败原因的简单类名，不包含异常信息。每个作业最多保留 20 个不同的名称，其余记为 `other`。
@@ -84,6 +85,7 @@ Micrometer listener 会导出以下指标：
 - `elasticjob.job.instances`：Gauge，标签 `job.name`。在线的作业实例数。
 - `elasticjob.job.paused`：Gauge，标签 `job.name`。本实例的作业服务器被禁用时为 1，否则为 0。
 - `elasticjob.job.instances` 和 `elasticjob.job.paused` 在作业每次触发后从注册中心读取并保存在 listener 中，抓取指标时不会读取注册中心。作业不触发时它们不会刷新，读取失败会被忽略。
+- 作业的调度器关闭后，该作业的 Gauge 会被移除；以相同名称重新创建的作业会重新注册它们。Counter 和 Timer 保留。
 
 RDB 追踪和 Micrometer 追踪可以同时运行。需要 Prometheus 输出时，在应用中添加 `micrometer-registry-prometheus` 和 `elasticjob-tracing-micrometer`。
 
@@ -103,10 +105,9 @@ Prometheus remote write 是 Prometheus 自身的配置，与 ElasticJob 无关�
 `includeJobNames` 和 `excludeJobNames` 匹配的是注解中的 `jobName`。
 如果注解已经通过 `extraConfigurations` 指定了相同类型的事件追踪配置，Starter 会保留它，不会重复添加容器中的同类型配置。RDB 和 Micrometer 等不同类型的追踪配置可以同时添加。
 
-事件追踪配置会作为作业配置的一部分保存到注册中心。
-注解的 `overwrite` 为 `false`（默认值）且注册中心中已有该作业的配置时，作业会继续使用注册中心中保存的配置，
-此时开启事件追踪，或修改 `includeJobNames`、`excludeJobNames`，都不会对该作业生效，
-需要将 `overwrite` 设为 `true` 并启动一次作业。
+RDB 事件追踪配置会作为作业配置的一部分保存到注册中心，因此对于保存时带有该配置的作业，
+关闭 RDB 事件追踪或排除该作业需要将注解的 `overwrite` 设为 `true`。
+修改何时生效请参见[指定需要追踪的作业](#指定需要追踪的作业)。
 
 ## 作业启动
 
@@ -141,9 +142,16 @@ elasticjob.tracing.excludeJobNames=frequentJob,anotherFrequentJob
 在 properties 文件中，多个作业名称用逗号分隔，不要加方括号。
 `elasticjob.tracing.excludeJobNames=[ frequentJob ]` 会被当作一个名为 `[ frequentJob ]` 的作业，实际上没有排除任何作业。
 
-作业是否记录事件追踪会作为作业配置的一部分保存到注册中心。
-`overwrite` 为 `false`（默认值）时，已经注册过的作业会继续使用注册中心中保存的配置，
-修改 `includeJobNames` 或 `excludeJobNames` 对它不起作用。
-修改之后，需要将相关作业的 `overwrite` 设为 `true` 并启动一次，如 `elasticjob.jobs.frequentJob.overwrite=true`。
+RDB 事件追踪配置（包括其数据源的设置）会作为作业配置的一部分保存到注册中心。
+作业启动时，作业实例使用注册中心中保存的事件追踪配置，并加上本地配置中尚未保存的类型。
+因此在 `overwrite` 为 `false`（默认值）时，对于注册中心中已有的作业：
+
+- 如果保存的配置中没有 RDB 事件追踪，开启它或取消对该作业的排除，会在作业实例下次启动时对该实例生效。
+  保存的配置不会改变，因此每个作业实例按自己的本地配置决定。
+- 如果保存的配置中有 RDB 事件追踪，作业会继续按保存的数据源设置记录事件追踪。
+  关闭 RDB 事件追踪、排除该作业或修改数据源设置都不会对它生效。
+- Micrometer 事件追踪配置不会保存，对它的任何修改都在下次启动时生效。
+
+如需修改保存的配置，请将 `overwrite` 设为 `true` 并启动一次作业，如 `elasticjob.jobs.frequentJob.overwrite=true`。
 注意这样会把完整的本地作业配置保存到注册中心，而不仅仅是事件追踪部分。
 `overwrite` 的说明请参见 [Spring Boot Starter 配置](/cn/user-manual/configuration/spring-boot-starter)。

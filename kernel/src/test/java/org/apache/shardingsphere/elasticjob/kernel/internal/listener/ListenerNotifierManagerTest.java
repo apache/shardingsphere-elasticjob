@@ -93,7 +93,7 @@ class ListenerNotifierManagerTest {
             ListenerNotifierManager.getInstance().getJobNotifyExecutor(jobName).execute(() -> actual.complete(Thread.currentThread()));
             Thread notifyThread = actual.get(5L, TimeUnit.SECONDS);
             assertThat(notifyThread.getName(), is("ListenerNotify-test_notify_thread_job-0"));
-            assertThat(notifyThread.isDaemon(), is(true));
+            assertTrue(notifyThread.isDaemon());
         } finally {
             ListenerNotifierManager.getInstance().removeJobNotifyExecutor(jobName);
         }

@@ -88,7 +88,7 @@ elasticjob.jobs.dataflowJob.props.streaming.process=true
 elasticjob:
   jobs:
     fixedRateJob:
-      elasticJobClass: org.apache.shardingsphere.elasticjob.kernel.example.job.SpringBootSimpleJob
+      elasticJobClass: org.apache.shardingsphere.elasticjob.example.job.SpringBootSimpleJob
       fixedRateMillis: 90000
       shardingTotalCount: 3
 ```
@@ -125,6 +125,7 @@ public class ElasticJobConfig {
 
 说明：
 
+- `@ElasticJobConfiguration` 需要标注在作业类或其父类上。如果类上只有一个自定义注解，而该自定义注解标注了 `@ElasticJobConfiguration`，扫描器会忽略这个类。
 - 不要在作业类上再加 `@Component`，`@ElasticJobScan` 会自动注册作业 Bean（本例为 `annotationSimpleJob`）。
   即使作业 Bean 已经通过普通组件扫描提前注册，扫描器也会复用它并注册对应的 Bootstrap。
 - Bootstrap Bean 名称默认为 `jobName`，且必须与被扫描的作业 Bean 名称不同。`cron` 非空时创建 `ScheduleJobBootstrap`，
@@ -347,18 +348,19 @@ elasticjob:
 ```yaml
 elasticjob:
   regCenter:
-    ...
+    # ...
   jobs:
-    ...
-    jobErrorHandlerType: EMAIL,DINGTALK,THROW
-    props:
-      email:
-        host: host
-        port: 465
-        username: username
-        password: password
-        from: from@xxx.xx
-        to: to1@xxx.xx,to2@xxx.xx
-      dingtalk:
-        webhook: you_webhook
+    myJob:
+      # ...
+      jobErrorHandlerType: EMAIL,DINGTALK,THROW
+      props:
+        email:
+          host: host
+          port: 465
+          username: username
+          password: password
+          from: from@xxx.xx
+          to: to1@xxx.xx,to2@xxx.xx
+        dingtalk:
+          webhook: you_webhook
 ```

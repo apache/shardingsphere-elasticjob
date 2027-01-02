@@ -23,12 +23,15 @@ import org.apache.shardingsphere.elasticjob.reg.listener.DataChangedEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.internal.configuration.plugins.Plugins;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -124,10 +127,10 @@ class MemoryRegistryCenterTest {
     
     @Test
     void assertIsExisted() {
-        assertThat(registryCenter.isExisted("/"), is(true));
-        assertThat(registryCenter.isExisted("/not-existed"), is(false));
+        assertTrue(registryCenter.isExisted("/"));
+        assertFalse(registryCenter.isExisted("/not-existed"));
         registryCenter.persist("/job/config", "value");
-        assertThat(registryCenter.isExisted("/job/config"), is(true));
+        assertTrue(registryCenter.isExisted("/job/config"));
     }
     
     @Test
@@ -149,8 +152,8 @@ class MemoryRegistryCenterTest {
         registryCenter.persist("/job/config", "value");
         registryCenter.persist("/job/servers/192.168.0.1", "a");
         registryCenter.remove("/job/servers");
-        assertThat(registryCenter.isExisted("/job/servers/192.168.0.1"), is(false));
-        assertThat(registryCenter.isExisted("/job/config"), is(true));
+        assertFalse(registryCenter.isExisted("/job/servers/192.168.0.1"));
+        assertTrue(registryCenter.isExisted("/job/config"));
         registryCenter.remove("/job/config");
         assertThat(registryCenter.get("/job/config"), is(nullValue()));
     }
@@ -161,9 +164,9 @@ class MemoryRegistryCenterTest {
         registryCenter.persist("/job/servers/192.168.0.1", "a");
         registryCenter.persist("/job2/config", "value2");
         registryCenter.remove("/job");
-        assertThat(registryCenter.isExisted("/job/config"), is(false));
-        assertThat(registryCenter.isExisted("/job/servers/192.168.0.1"), is(false));
-        assertThat(registryCenter.isExisted("/job2/config"), is(true));
+        assertFalse(registryCenter.isExisted("/job/config"));
+        assertFalse(registryCenter.isExisted("/job/servers/192.168.0.1"));
+        assertTrue(registryCenter.isExisted("/job2/config"));
     }
     
     @Test
@@ -175,6 +178,50 @@ class MemoryRegistryCenterTest {
         try {
             another.init();
             assertThat(another.get("/job/instance"), is(nullValue()));
+        } finally {
+            another.close();
+        }
+    }
+    
+    @Test
+    void assertCloseKeepsEphemeralNodesWrittenAgainByOtherRegistryCenter() {
+        MemoryRegistryCenter another = new MemoryRegistryCenter(new MemoryConfiguration(namespace));
+        try {
+            another.init();
+            registryCenter.persistEphemeral("/job/instances/1", "older");
+            another.persistEphemeral("/job/instances/1", "newer");
+            registryCenter.close();
+            assertThat(another.get("/job/instances/1"), is("newer"));
+        } finally {
+            another.close();
+        }
+        assertFalse(registryCenter.isExisted("/job/instances/1"));
+    }
+    
+    @Test
+    void assertCloseKeepsNodeCreatedAgainAfterOtherRegistryCenterRemovedEphemeralNode() {
+        MemoryRegistryCenter another = new MemoryRegistryCenter(new MemoryConfiguration(namespace));
+        try {
+            another.init();
+            registryCenter.persistEphemeral("/job/instances/1", "ephemeral");
+            another.remove("/job/instances/1");
+            another.persist("/job/instances/1", "persistent");
+            registryCenter.close();
+            assertThat(another.get("/job/instances/1"), is("persistent"));
+        } finally {
+            another.close();
+        }
+    }
+    
+    @Test
+    void assertCloseRemovesEphemeralNodeUpdatedByOtherRegistryCenter() {
+        MemoryRegistryCenter another = new MemoryRegistryCenter(new MemoryConfiguration(namespace));
+        try {
+            another.init();
+            registryCenter.persistEphemeral("/job/instances/1", "ephemeral");
+            another.update("/job/instances/1", "updated");
+            registryCenter.close();
+            assertFalse(another.isExisted("/job/instances/1"));
         } finally {
             another.close();
         }
@@ -194,7 +241,38 @@ class MemoryRegistryCenterTest {
     @Test
     void assertPersistEphemeralSequential() {
         registryCenter.persistEphemeralSequential("/job/eseq-");
-        assertThat(registryCenter.getNumChildren("/job") >= 1, is(true));
+        assertTrue(registryCenter.getNumChildren("/job") >= 1);
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"en-US", "ar-SA", "ar-EG", "fa-IR", "bn-BD", "mr-IN", "ne-NP", "my-MM"})
+    @ResourceLock(Resources.LOCALE)
+    void assertPersistSequentialUsesAsciiDigits(final String languageTag) {
+        Locale previousLocale = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag(languageTag));
+            String actual = registryCenter.persistSequential("/job/seq-", "value");
+            assertTrue(actual.matches("/job/seq-[0-9]{10}"), () -> "Unexpected sequential key for locale " + languageTag + ": " + actual);
+            assertThat(registryCenter.get(actual), is("value"));
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, previousLocale);
+        }
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"en-US", "ar-SA", "ar-EG", "fa-IR", "bn-BD", "mr-IN", "ne-NP", "my-MM"})
+    @ResourceLock(Resources.LOCALE)
+    void assertPersistEphemeralSequentialUsesAsciiDigits(final String languageTag) {
+        Locale previousLocale = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag(languageTag));
+            registryCenter.persistEphemeralSequential("/job/eseq-");
+            List<String> children = registryCenter.getChildrenKeys("/job");
+            assertThat(children.size(), is(1));
+            assertTrue(children.get(0).matches("eseq-[0-9]{10}"), () -> "Unexpected ephemeral sequential child for locale " + languageTag + ": " + children.get(0));
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, previousLocale);
+        }
     }
     
     @Test
@@ -218,7 +296,7 @@ class MemoryRegistryCenterTest {
                 TransactionOperation.opUpdate("/job/existed", "v2"),
                 TransactionOperation.opDelete("/job/added")));
         assertThat(registryCenter.get("/job/existed"), is("v2"));
-        assertThat(registryCenter.isExisted("/job/added"), is(false));
+        assertFalse(registryCenter.isExisted("/job/added"));
     }
     
     @Test
@@ -272,15 +350,23 @@ class MemoryRegistryCenterTest {
     }
     
     @Test
-    void assertCache() throws ReflectiveOperationException {
-        registryCenter.persist("/job/config", "cached");
-        registryCenter.addCacheData("/job");
-        assertThat(registryCenter.get("/job/config"), is("cached"));
-        Map<?, ?> cache = (Map<?, ?>) Plugins.getMemberAccessor().get(MemoryRegistryCenter.class.getDeclaredField("cache"), registryCenter);
-        assertThat(cache.get("/job/config"), is("cached"));
-        registryCenter.persist("/job/servers/1", "s");
-        assertThat(registryCenter.get("/job/servers/1"), is("s"));
-        registryCenter.evictCacheData("/job");
-        assertThat(registryCenter.get("/job/config"), is("cached"));
+    void assertCachedReadsSeeChangesFromAnotherRegistryCenterInSameNamespace() {
+        MemoryRegistryCenter another = new MemoryRegistryCenter(new MemoryConfiguration(namespace));
+        try {
+            another.init();
+            registryCenter.persist("/job/config", "old");
+            registryCenter.addCacheData("/job");
+            assertThat(registryCenter.get("/job/config"), is("old"));
+            another.update("/job/config", "new");
+            assertThat(registryCenter.get("/job/config"), is("new"));
+            registryCenter.persist("/job/servers/1", "s");
+            assertThat(registryCenter.get("/job/servers/1"), is("s"));
+            another.remove("/job/servers/1");
+            assertThat(registryCenter.get("/job/servers/1"), is(nullValue()));
+            registryCenter.evictCacheData("/job");
+            assertThat(registryCenter.get("/job/config"), is("new"));
+        } finally {
+            another.close();
+        }
     }
 }

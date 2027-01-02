@@ -230,7 +230,6 @@ public final class ElasticJobExecutor {
         final long connectionVersion = jobFacade.getRegistryCenterConnectionVersion();
         // The local job instance is read when the run begins, as it may have left the registry by the time the run is registered as completed.
         JobInstance localJobInstance = JobRegistry.getInstance().getJobInstance(jobConfig.getJobName());
-        String localServerIp = null == localJobInstance ? null : localJobInstance.getServerIp();
         String localJobInstanceId = null == localJobInstance ? null : localJobInstance.getJobInstanceId();
         // Before the sharding contexts are read, as the sharding waits for the sharding items which seem to be running.
         removeLeftRunningNodes(jobConfig, localJobInstanceId);
@@ -267,7 +266,7 @@ public final class ElasticJobExecutor {
         }
         // A listener which has been called before the job is called after it too, also if the execution is aborted, for example by a job error handler which throws.
         try {
-            executeWithListeners(jobConfig, shardingContexts, jobErrorHandler, connectionVersion, localServerIp, localJobInstanceId);
+            executeWithListeners(jobConfig, shardingContexts, jobErrorHandler, connectionVersion, localJobInstanceId);
         } finally {
             completeJobListeners(jobConfig.getJobName(), shardingContexts);
         }
@@ -285,7 +284,7 @@ public final class ElasticJobExecutor {
     }
     
     private void executeWithListeners(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final JobErrorHandler jobErrorHandler,
-                                      final long connectionVersion, final String localServerIp, final String localJobInstanceId) {
+                                      final long connectionVersion, final String localJobInstanceId) {
         try {
             jobFacade.beforeJobExecuted(shardingContexts);
             // CHECKSTYLE:OFF
@@ -332,7 +331,7 @@ public final class ElasticJobExecutor {
         } finally {
             // The run is registered only after its misfired executions, so that they run on the instance which the run was started on.
             if (runCompleted.get()) {
-                registerRunCompleted(localServerIp, runFailure);
+                registerRunCompleted(localJobInstanceId, runFailure);
             }
         }
         // The failover check does not run while the job is marked as running, so the running state is reset before it, as it is once the run has completed.
@@ -620,10 +619,10 @@ public final class ElasticJobExecutor {
     // The run is registered as completed with the registry center called without the interrupted flag, as the completion of the sharding items is, and the flag
     // is restored afterwards. A failure of the registry center reaches the caller, unless the run has failed already: the failure of the run is then kept, and
     // the failure of the registry center is added to it as a suppressed exception.
-    private void registerRunCompleted(final String localServerIp, final Throwable runFailure) {
+    private void registerRunCompleted(final String localJobInstanceId, final Throwable runFailure) {
         boolean interrupted = Thread.interrupted();
         try {
-            jobFacade.registerRunCompleted(localServerIp);
+            jobFacade.registerRunCompleted(localJobInstanceId);
             // CHECKSTYLE:OFF
         } catch (final RuntimeException | Error ex) {
             // CHECKSTYLE:ON

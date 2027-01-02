@@ -19,6 +19,8 @@ Built-in: Yes
 
 Throw system exception and interrupt job.
 
+If a sharding item fails or times out, the job is only interrupted when the job instance runs a single sharding item in the execution. With several, the exception is only logged, and the other sharding items and the rest of the execution go on.
+
 ## Ignore Strategy
 
 Type: IGNORE
@@ -79,6 +81,8 @@ Type: WECHAT
 Built-in: No
 
 Send wechat message notification and do not interrupt job
+
+The WeChat Work robot accepts at most 2048 bytes of UTF-8 text. A longer message is cut at the end, keeping the job name and the beginning of the stack trace. The full stack trace is in the log of the job instance.
 
 Maven POM: 
 

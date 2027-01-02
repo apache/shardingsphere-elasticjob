@@ -141,6 +141,15 @@ Spring Boot 2.7.10 是第一个能用 SnakeYAML 2 读取 `application.yml` 的�
 
 使用其他构建工具时，请以对应的方式强制指定相同的版本。
 
+## 启用或停用 Starter
+
+| 属性名                | 缺省值  | 是否必填 |
+|--------------------|:-----|:-----|
+| elasticjob.enabled | true | 否    |
+
+设为 `false` 时关闭 Starter 的自动配置：不创建注册中心、`elasticjob.jobs` 中的作业、事件追踪配置和作业信息导出服务。
+它不会关闭 `@ElasticJobScan`。扫描到的作业仍会注册，并需要 `CoordinatorRegistryCenter` Bean，此时应用需要自行定义该 Bean。
+
 ## 注册中心配置
 
 配置前缀：`elasticjob.reg-center`
@@ -224,7 +233,7 @@ fixed-rate-millis 与 cron 互斥，其行为详见 [fixedRateMillis](/cn/user-m
 elasticjob:
   jobs:
     fixedRateJob:
-      elasticJobClass: org.apache.shardingsphere.elasticjob.kernel.example.job.SpringBootSimpleJob
+      elasticJobClass: org.apache.shardingsphere.elasticjob.example.job.SpringBootSimpleJob
       fixedRateMillis: 90000
       shardingTotalCount: 3
 ```
@@ -295,6 +304,10 @@ elasticjob.jobs.manualScriptJob.props.script.command.line=echo Manual SCRIPT Job
 | 属性名             | 可选值 | 是否必填 | 描述                        |
 |-----------------|:----|:-----|:--------------------------|
 | type            | RDB | 否    |                           |
+| data-source.url |     | 否    | RDB 事件追踪专用数据源的 JDBC URL       |
+| data-source.username | | 否   | 该数据源的用户名                   |
+| data-source.password | | 否   | 该数据源的密码                    |
+| data-source.driver-class-name | | 否 | 驱动类，未配置时根据 URL 推断 |
 | includeJobNames |     | 否    | 作业白名单，只有列出的作业记录事件追踪       |
 | excludeJobNames |     | 否    | 作业黑名单，除列出的作业外，其他作业都记录事件追踪 |
 
@@ -305,7 +318,14 @@ elasticjob.jobs.manualScriptJob.props.script.command.line=echo Manual SCRIPT Job
 作业名称即 `elasticjob.jobs` 下的 key。
 
 目前仅提供了 RDB 类型的事件追踪数据源实现。
-Spring IoC 容器中存在 DataSource 类型的 bean 且配置数据源类型为 RDB 时会自动配置事件追踪，无须显式创建。
+`type` 为 `RDB` 时会自动创建 TracingConfiguration，无须显式创建，数据源按以下顺序取第一个可用的：
+
+1. 应用定义的名为 `tracingDataSource` 的 `DataSource` Bean。
+2. 根据 `data-source.*` 创建的数据源，Starter 不会将它注册为 Bean。
+3. 名为 `dataSource` 的 `DataSource` Bean。
+4. 唯一的 `DataSource` Bean，存在多个时使用 primary 的那一个。
+
+以上都没有时，应用启动失败。
 
 配置格式参考：
 
@@ -326,8 +346,9 @@ elasticjob.tracing.excludeJobNames=job-name-1,job-name-2
 在 properties 文件中，多个作业名称用逗号分隔，不要加方括号。
 `elasticjob.tracing.excludeJobNames=[ job-name ]` 会被当作一个名为 `[ job-name ]` 的作业，实际上没有排除任何作业。
 
-作业是否记录事件追踪会随作业配置一起保存到注册中心。
-对于已经注册过的作业，修改 `includeJobNames` 或 `excludeJobNames` 后，需要以 `overwrite` 为 `true` 启动一次作业才会生效，
+RDB 事件追踪配置会随作业配置一起保存到注册中心。
+对于保存时带有该配置的作业，排除该作业需要以 `overwrite` 为 `true` 启动一次作业才会生效；
+而对于保存时没有该配置的作业，开启事件追踪在下次启动时即生效，
 请参见[指定需要追踪的作业](/cn/user-manual/usage/tracing/spring-boot-starter/#指定需要追踪的作业)。
 
 ## 作业信息导出配置

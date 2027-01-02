@@ -43,7 +43,7 @@ public final class HandlerMappingRegistry {
      */
     public Optional<MappingContext<Handler>> getMappingContext(final HttpRequest httpRequest) {
         String uriWithoutQuery = httpRequest.uri().split("\\?")[0];
-        return Optional.ofNullable(mappings.get(httpRequest.method())).map(urlPatternMap -> urlPatternMap.match(uriWithoutQuery));
+        return Optional.ofNullable(mappings.get(httpRequest.method())).map(optional -> optional.match(uriWithoutQuery));
     }
     
     /**

@@ -142,6 +142,15 @@ In Maven, what to do depends on the build. The examples use SnakeYAML 2.2, the v
 
 Other build tools can force the same version.
 
+## Enable or Disable the Starter
+
+| Property name      | Default value | Required |
+|--------------------|:--------------|:---------|
+| elasticjob.enabled | true          | No       |
+
+Set it to `false` to switch off the auto configuration of the Starter: it creates no registry center, no job of `elasticjob.jobs`, no tracing configuration and no dump service.
+It does not switch off `@ElasticJobScan`. The jobs found by the scan are still registered and need a `CoordinatorRegistryCenter` bean, which the application then has to define itself.
+
 ## Registry Center Configuration
 
 Prefix: `elasticjob.reg-center`
@@ -227,7 +236,7 @@ A job configured with `fixed-rate-millis` instead of `cron` is also created as a
 elasticjob:
   jobs:
     fixedRateJob:
-      elasticJobClass: org.apache.shardingsphere.elasticjob.kernel.example.job.SpringBootSimpleJob
+      elasticJobClass: org.apache.shardingsphere.elasticjob.example.job.SpringBootSimpleJob
       fixedRateMillis: 90000
       shardingTotalCount: 3
 ```
@@ -298,6 +307,10 @@ Prefix: `elasticjob.tracing`
 | Property name   | Options | Required | Description                                          |
 |-----------------|:--------|:---------|:-----------------------------------------------------|
 | type            | RDB     | No       |                                                      |
+| data-source.url |         | No       | JDBC URL of a data source used by RDB tracing only   |
+| data-source.username |    | No       | Username of that data source                         |
+| data-source.password |    | No       | Password of that data source                         |
+| data-source.driver-class-name | | No | Driver class, inferred from the URL if not set      |
 | includeJobNames |         | No       | Only the listed jobs record trace events             |
 | excludeJobNames |         | No       | All jobs except the listed ones record trace events  |
 
@@ -308,7 +321,14 @@ Prefix: `elasticjob.tracing`
 The job names are the keys under `elasticjob.jobs`.
 
 RDB is the only supported type at present.
-If Spring IoC container contained a bean of DataSource and RDB was set in configuration, an instance of TracingConfiguration will be created automatically.
+If `type` is `RDB`, an instance of TracingConfiguration is created automatically, with the first of these data sources:
+
+1. The `DataSource` bean named `tracingDataSource`, if the application defines one.
+2. A data source built from `data-source.*`. The Starter does not register it as a bean.
+3. The `DataSource` bean named `dataSource`.
+4. The only `DataSource` bean, or the primary one if there are several.
+
+If there is none of them, the application fails to start.
 
 Reference: 
 
@@ -329,8 +349,9 @@ elasticjob.tracing.excludeJobNames=job-name-1,job-name-2
 In a properties file, separate the job names with commas and do not wrap them in brackets.
 `elasticjob.tracing.excludeJobNames=[ job-name ]` is read as a single job name `[ job-name ]`, so no job is excluded.
 
-Whether a job records trace events is saved with its configuration in the registry center.
-For a job that is already registered, a change to `includeJobNames` or `excludeJobNames` only takes effect after the job starts with `overwrite` set to `true`,
+The RDB tracing configuration is saved with the job configuration in the registry center.
+For a job which is saved with it, excluding the job only takes effect after the job starts with `overwrite` set to `true`,
+while enabling tracing for a job which is saved without it takes effect at the next start,
 see [Choose the Jobs to Trace](/en/user-manual/usage/tracing/spring-boot-starter/#choose-the-jobs-to-trace).
 
 ### Dump Job Info Configuration

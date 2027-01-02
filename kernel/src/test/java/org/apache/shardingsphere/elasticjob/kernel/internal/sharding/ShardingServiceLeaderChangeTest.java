@@ -32,8 +32,10 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.CoreMatchers.is;
@@ -129,6 +131,41 @@ class ShardingServiceLeaderChangeTest {
         JobRegistry.getInstance().markRegistryCenterUnavailable(JOB_NAME);
         worker.join(TimeUnit.SECONDS.toMillis(10L));
         assertFalse(worker.isAlive());
+        assertTrue(shardingService.isNeedSharding());
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertKeepPreviousShardingResultWhileShardingStrategyFails() {
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        regCenter.persistEphemeral(jobNodePath.getFullPath("leader/election/instance"), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        shardingService.shardingIfNecessary();
+        final List<Integer> previousItems = shardingService.getShardingItems(LOCAL_JOB_INSTANCE.getJobInstanceId());
+        String configPath = jobNodePath.getFullPath("config");
+        String config = regCenter.get(configPath);
+        // The type is written directly, as storing a configuration with an unknown type is rejected.
+        regCenter.persist(configPath, config + "jobShardingStrategyType: UNKNOWN\n");
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.NECESSARY), "");
+        shardingService.shardingIfNecessary();
+        assertThat(shardingService.getShardingItems(LOCAL_JOB_INSTANCE.getJobInstanceId()), is(previousItems));
+        assertTrue(shardingService.isNeedSharding());
+        assertTrue(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.FAILED)));
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.PROCESSING)));
+        regCenter.persist(configPath, config);
+        shardingService.shardingIfNecessary();
+        assertFalse(shardingService.isNeedSharding());
+        assertFalse(regCenter.isExisted(jobNodePath.getFullPath(ShardingNode.FAILED)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertStopWaitingSoonForShardingWhichHasFailed() {
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), "");
+        long start = System.nanoTime();
+        shardingService.shardingIfNecessary();
+        long actual = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        assertTrue(actual >= 1000L && actual < 10000L, () -> "Waited " + actual + " ms");
         assertTrue(shardingService.isNeedSharding());
     }
     

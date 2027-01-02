@@ -52,12 +52,12 @@ Configuration:
 | Name                              | Required |
 |-----------------------------------|:---------|
 | id                                | Yes      |
-| class                             | No       |
+| job-type                          | No       |
 | job-ref                           | No       |
 | registry-center-ref               | Yes      |
 | tracing-ref                       | No       |
-| cron                              | Yes      |
-| timeZone                          | No       |
+| cron                              | No       |
+| time-zone                         | No       |
 | fixed-rate-millis                 | No       |
 | sharding-total-count              | Yes      |
 | sharding-item-parameters          | No       |
@@ -72,7 +72,6 @@ Configuration:
 | job-error-handler-type            | No       |
 | job-listener-types                | No       |
 | description                       | No       |
-| props                             | No       |
 | disabled                          | No       |
 | overwrite                         | No       |
 | label                             | No       |
@@ -82,6 +81,9 @@ Configuration:
 | execution-timeout-millis          | No       |
 | depends-on                        | No       |
 | dependency-mode                   | No       |
+
+Use `job-ref` to reference a job bean or `job-type` to specify a job type such as `SCRIPT`.
+To set job properties, nest the optional Spring `<props>` element inside `<elasticjob:job>`.
 
 `fixed-rate-millis` is in milliseconds, an alternative to `cron`. The default value is `0`, which means it is not set.
 It is mutually exclusive with `cron`. A job with `fixed-rate-millis` and without `cron` is scheduled automatically,
@@ -119,7 +121,7 @@ Configuration:
 | Name            | Data Type  | Required | Default Value | Description                                     |
 |-----------------|:-----------|:---------|:--------------|:------------------------------------------------|
 | id              | String     | Yes      |               | The bean's identify of the event tracing        |
-| data-source-ref | DataSource | No       |               | The bean's name of the event tracing DataSource |
+| data-source-ref | DataSource | Yes      |               | The bean's name of the event tracing DataSource |
 
 ## Job Dump Configuration
 

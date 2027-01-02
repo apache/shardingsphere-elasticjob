@@ -82,7 +82,7 @@ public final class RDBTracingStorageConfiguration implements TracingStorageConfi
         for (Method each : allGetterMethods) {
             String propertyName = CaseFormat.UPPER_CAMEL.to(CaseFormat.LOWER_CAMEL, each.getName().substring(GETTER_PREFIX.length()));
             if (GENERAL_CLASS_TYPE.contains(each.getReturnType()) && !SKIPPED_PROPERTY_NAMES.contains(propertyName)) {
-                Optional.ofNullable(each.invoke(target)).ifPresent(propertyValue -> result.put(propertyName, propertyValue));
+                Optional.ofNullable(each.invoke(target)).ifPresent(optional -> result.put(propertyName, optional));
             }
         }
         return result;

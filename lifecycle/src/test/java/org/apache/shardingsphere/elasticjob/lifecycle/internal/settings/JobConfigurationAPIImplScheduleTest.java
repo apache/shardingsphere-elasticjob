@@ -37,7 +37,7 @@ class JobConfigurationAPIImplScheduleTest {
     
     @Test
     void assertUpdateWithInvalidTimeZone() {
-        assertRejected(JobConfiguration.newBuilder("test_job", 1).cron("0/5 * * * * ?").timeZone("UTC").build());
+        assertRejected(JobConfiguration.newBuilder("test_job", 1).cron("0/5 * * * * ?").timeZone("Not/AZone").build());
     }
     
     @Test

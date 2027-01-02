@@ -34,8 +34,8 @@ import java.util.Properties;
 /**
  * ElasticJob configuration.
  */
-@Getter
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
+@Getter
 public final class JobConfiguration {
     
     private final String jobName;

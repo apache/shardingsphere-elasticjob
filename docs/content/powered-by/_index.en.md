@@ -21,14 +21,14 @@ Total: 83 companies.
     <li><a href="http://www.3songshu.com/" rel="nofollow">Three Squirrels</a></li>
     <li><a href="http://www.bessky.cn/" rel="nofollow">BESSKY</a></li>
     <li><a href="https://www.haizol.com/" rel="nofollow">HAI ZOL</a></li>
-    <li><a href="http://www.xiu.com/" rel="nofollow">Xiu</a></li>
+    <li>Xiu</li>
     <li><a href="https://www.homedo.com/" rel="nofollow">homedo</a></li>
     <li><a href="http://www.eavic.com/" rel="nofollow">AVIC B2B ONLINE TRADING OLATRORM</a></li>
     <li><a href="http://www.b5cai.com/" rel="nofollow">GShopper</a></li>
     <li><a href="https://www.chunbo.com/" rel="nofollow">ChunBo</a></li>
     <li><a href="https://www.cnhnb.com/" rel="nofollow">HuiNong</a></li>
     <li><a href="https://www.dazong.com/" rel="nofollow">DaZong</a></li>
-    <li><a href="https://www.yunyangtao.com/" rel="nofollow">YangSC</a></li>
+    <li>YangSC</li>
     <li><a href="https://www.dg-mall.com/" rel="nofollow">DG-Mail</a></li>
     <li><a href="https://nexposter.com/" rel="nofollow">Nex Poster</a></li>
     <li><a href="https://www.jd.com/" rel="nofollow">JD</a></li>
@@ -57,7 +57,7 @@ Total: 83 companies.
     <li><a href="http://www.yunjiacloud.com/" rel="nofollow">YunJia cloud</a></li>
     <li><a href="https://www.joyowo.com/" rel="nofollow">Joyowo</a></li>
     <li><a href="https://www.treebear.cn/" rel="nofollow">Tree Bear</a></li>
-    <li><a href="https://www.szdgri.com/" rel="nofollow">南方电网深圳数研院</a></li>
+    <li>南方电网深圳数研院</li>
 </ul>
 
 ### Transportation
@@ -82,7 +82,7 @@ Total: 83 companies.
 ### Real Estate
 <ul>
     <li><a href="http://www.ziroom.com/" rel="nofollow">ZIroom</a></li>
-    <li><a href="https://www.ucommune.com/" rel="nofollow">UCommune</a></li>
+    <li>UCommune</li>
     <li><a href="https://www.lianjia.com/" rel="nofollow">LianJia</a></li>
 </ul>
 
@@ -100,7 +100,7 @@ Total: 83 companies.
 <ul>
     <li><a href="https://g.10086.cn/" rel="nofollow">MiguFun</a></li>
     <li><a href="https://www.motie.com/" rel="nofollow">motie</a></li>
-    <li><a href="http://changemax.cn/" rel="nofollow">squirrel</a></li>
+    <li>squirrel</li>
 </ul>
 
 ### News
@@ -120,13 +120,13 @@ Total: 83 companies.
 
 ### Internet of Things
 <ul>
-    <li><a href="https://thinkiot.lenovo.com/" rel="nofollow">Lenovo</a></li>
+    <li>Lenovo</li>
     <li><a href="http://www.neoway.com/" rel="nofollow">Neoway</a></li>
     <li><a href="https://www.gizwits.com/" rel="nofollow">Gizwits</a></li>
     <li><a href="http://www.gdyuanpeng.com/" rel="nofollow">YY Cloud</a></li>
     <li><a href="https://www.g7.com.cn/" rel="nofollow">G7</a></li>
     <li><a href="http://www.glsx.com.cn/">ShenzhenGuangliansaixun Co., LTD.</a></li>
-    <li><a href="https://sunwuu.com">Guangzhou shang mai network technology co. LTD</a></li>
+    <li>Guangzhou shang mai network technology co. LTD</li>
 </ul>
 
 ### Software Development Services
@@ -138,15 +138,15 @@ Total: 83 companies.
     <li><a href="http://www.leimingtech.com/" rel="nofollow">LeiMing</a></li>
     <li><a href="https://www.zyzc8.com/" rel="nofollow">ZhongChuang Technology</a></li>
     <li><a href="http://www.deepdraw.cn/" rel="nofollow">DeepDraw</a></li>
-    <li><a href="https://www.go-future.cn/" rel="nofollow">WeiLaiXinFeng</a></li>
-    <li><a href="http://www.gzcss.net/" rel="nofollow">Guangzhou Zhongruan</a></li>
+    <li>WeiLaiXinFeng</li>
+    <li>Guangzhou Zhongruan</li>
     <li><a href="https://www.shb.ltd/" rel="nofollow">PubLink</a></li>
 </ul>
 
 ### Health Care
 <ul>
     <li><a href="https://www.hh.global/" rel="nofollow">H&H Global</a></li>
-    <li><a href="http://www.yunyichina.cn/" rel="nofollow">Glory</a></li>
+    <li>Glory</li>
     <li><a href="https://www.120yibao.com/" rel="nofollow">YIBAO</a></li>
     <li><a href="https://www.sytown.cn/" rel="nofollow">SYTown</a></li>
 </ul>

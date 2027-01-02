@@ -68,4 +68,12 @@ class RegexUrlPatternMapTest {
             urlPatternMap.put("/app/{appName}", 2);
         });
     }
+    
+    @Test
+    void assertMatchLiteralTextOfPatternWithTemplate() {
+        RegexUrlPatternMap<Integer> urlPatternMap = new RegexUrlPatternMap<>();
+        urlPatternMap.put("/v1.0/{job_name}", 1);
+        assertNotNull(urlPatternMap.match("/v1.0/demo"));
+        assertNull(urlPatternMap.match("/v1x0/demo"));
+    }
 }

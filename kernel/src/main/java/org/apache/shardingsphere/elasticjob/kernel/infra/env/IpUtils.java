@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.kernel.infra.env;
 import com.google.common.net.InetAddresses;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 
 import java.net.Inet6Address;
 import java.net.InetAddress;
@@ -113,10 +114,9 @@ public final class IpUtils {
     }
     
     private static String checkInstanceIp(final String instanceIp) {
-        if (!InetAddresses.isInetAddress(instanceIp) || instanceIp.contains("%")) {
-            throw new HostException(String.format("Invalid IP address `%s` set by system property `%s` or environment variable `%s`. It must be an IPv4 address or an IPv6 address without zone ID.",
-                    instanceIp, INSTANCE_IP, INSTANCE_IP_ENV));
-        }
+        ElasticJobPreconditions.checkState(InetAddresses.isInetAddress(instanceIp) && !instanceIp.contains("%"), () -> new HostException(String.format(
+                "Invalid IP address `%s` set by system property `%s` or environment variable `%s`. It must be an IPv4 address or an IPv6 address without zone ID.",
+                instanceIp, INSTANCE_IP, INSTANCE_IP_ENV)));
         return InetAddresses.toAddrString(InetAddresses.forString(instanceIp));
     }
     

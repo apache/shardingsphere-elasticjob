@@ -98,6 +98,8 @@ A sharding item is done when the script process has exited, even if a process wh
 The standard output and standard error of the script are copied to those of the job instance, and after the script has exited, the job waits at most one second for each of them to end.
 Redirect the output of a background process, for example `daemon > daemon.log 2>&1 &`. Otherwise its output may be lost, and the process may be terminated when it writes after the script has exited, as the pipe is closed by then.
 
+The sharding context is appended as it is, with one exception: on an operating system other than Windows, if the default charset (`file.encoding`) or the native encoding (`sun.jnu.encoding`) of the JVM cannot represent a character of the job name, the job parameter or the sharding parameter, for example under the `POSIX` or `C` locale, every non-ASCII character is written as a JSON escape `\uXXXX`. Parse the argument as JSON to get the original values. An escaped character takes 6 bytes (12 for a character outside the Basic Multilingual Plane, such as an emoji), and the operating system limits the length of an argument (131072 bytes on Linux), so a long parameter may make the script fail to start. A UTF-8 locale avoids the escapes, unless `-Dfile.encoding` sets a charset which lacks some of the characters.
+
 The script example is as follows:
 
 ```bash
@@ -113,8 +115,11 @@ sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCo
 
 ## HTTP job (Since 3.0.0-beta)
 
-The http information to be requested can be configured through the properties of `http.url`, `http.method`, `http.data`, etc.
-Sharding information is transmitted in the form of Header, the key is `shardingContext`, and the value is in json format.
+The http information to be requested can be configured through the properties of `http.uri`, `http.method`, `http.data`, etc.
+The `shardingContext` request header contains ASCII-only JSON. Non-ASCII characters are escaped as `\uXXXX`. Parse the JSON to recover the original values.
+
+The response body is only used for logging. At most its first 4096 characters are read, for the `DEBUG` log of a successful response or for the message of the exception of a failed one. The rest of the body is not read, and the connection is closed.
+A successful response body is not read at all unless `DEBUG` is enabled, so the job does not wait for the endpoint to finish sending it. An endpoint should finish its work before it sends the response.
 
 A response with a `2xx` status code is a success. Any other status code fails the job: a `JobExecutionException` with the status code and the response body is thrown,
 so that the [error handler](/en/user-manual/configuration/built-in-strategy/error-handler) of the job handles it.
@@ -122,13 +127,20 @@ so that the [error handler](/en/user-manual/configuration/built-in-strategy/erro
 Requests of other methods do not follow redirects, because a followed redirect may turn them into a `GET` without the request data. A `3xx` status code which is not followed fails the job too, configure the final URI in this case.
 
 ```java
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
+import org.apache.shardingsphere.elasticjob.http.props.HttpJobProperties;
+import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 
 public class HttpJobMain {
-    
-    public static void main(String[] args) {
-        
+
+    public static void main(final String[] args) {
+        CoordinatorRegistryCenter regCenter = new ZookeeperRegistryCenter(new ZookeeperConfiguration("localhost:2181", "elastic-job-demo"));
+        regCenter.init();
         new ScheduleJobBootstrap(regCenter, "HTTP", JobConfiguration.newBuilder("javaHttpJob", 1)
-                .setProperty(HttpJobProperties.URI_KEY, "http://xxx.com/execute")
+                .setProperty(HttpJobProperties.URI_KEY, "http://localhost:8080/execute")
                 .setProperty(HttpJobProperties.METHOD_KEY, "POST")
                 .setProperty(HttpJobProperties.DATA_KEY, "source=ejob")
                 .cron("0/5 * * * * ?").shardingItemParameters("0=Beijing").build()).schedule();

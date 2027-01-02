@@ -86,7 +86,7 @@ public final class ElectionListenerManager extends AbstractListenerManager {
         }
         
         private boolean isActiveElection(final String path, final String data) {
-            return !leaderService.hasLeader() && isLocalServerEnabled(path, data);
+            return isLocalServerEnabled(path, data) && !leaderService.hasLeader();
         }
         
         private boolean isPassiveElection(final String path, final Type eventType) {
@@ -107,7 +107,7 @@ public final class ElectionListenerManager extends AbstractListenerManager {
         
         @Override
         public void onChange(final DataChangedEvent event) {
-            if (leaderService.isLeader() && isLocalServerDisabled(event.getKey(), event.getValue())) {
+            if (isLocalServerDisabled(event.getKey(), event.getValue()) && leaderService.isLeader()) {
                 leaderService.removeLeader();
             }
         }

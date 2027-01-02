@@ -75,6 +75,7 @@ public class AnnotationSimpleJob implements SimpleJob {
 
 说明：
 
+- `@ElasticJobConfiguration` 需要标注在作业类或其父类上。如果类上只有一个自定义注解，而该自定义注解标注了 `@ElasticJobConfiguration`，扫描器会忽略这个类。
 - Bootstrap Bean 名称默认为注解中的 `jobName`，且必须与被扫描的作业 Bean 名称不同。
 - 注解中的 `registryCenter` 可指定注册中心 Bean 名称，为空时按类型注入唯一的 `CoordinatorRegistryCenter`。
 - 作业配置在运行时从注解解析（CGLIB 代理走超类回退）。Bean 定义中仅注册 Bean 引用以保持 Spring AOT 友好，注解类型由 GraalVM 可达性元数据覆盖，原生镜像下仍可工作。
@@ -208,7 +209,7 @@ public final class SpringMain {
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
-<elasticjob:job xmlns="http://www.springframework.org/schema/beans"
+<beans xmlns="http://www.springframework.org/schema/beans"
        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xmlns:elasticjob="http://shardingsphere.apache.org/schema/elasticjob"
        xsi:schemaLocation="http://www.springframework.org/schema/beans

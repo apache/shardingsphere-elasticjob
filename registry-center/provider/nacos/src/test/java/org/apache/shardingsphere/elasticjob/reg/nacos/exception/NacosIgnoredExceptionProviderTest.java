@@ -20,13 +20,12 @@ package org.apache.shardingsphere.elasticjob.reg.nacos.exception;
 import com.alibaba.nacos.api.exception.NacosException;
 import org.junit.jupiter.api.Test;
 
-import static org.hamcrest.CoreMatchers.is;
-import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NacosIgnoredExceptionProviderTest {
     
     @Test
     void assertGetIgnoredExceptions() {
-        assertThat(new NacosIgnoredExceptionProvider().getIgnoredExceptions().contains(NacosException.class), is(true));
+        assertTrue(new NacosIgnoredExceptionProvider().getIgnoredExceptions().contains(NacosException.class));
     }
 }

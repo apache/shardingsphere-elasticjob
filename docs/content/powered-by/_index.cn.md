@@ -21,14 +21,14 @@ chapter = true
     <li><a href="http://www.3songshu.com/" rel="nofollow">三只松鼠</a></li>
     <li><a href="http://www.bessky.cn/" rel="nofollow">宝视佳</a></li>
     <li><a href="https://www.haizol.com/" rel="nofollow">海智在线</a></li>
-    <li><a href="http://www.xiu.com/" rel="nofollow">走秀网</a></li>
+    <li>走秀网</li>
     <li><a href="https://www.homedo.com/" rel="nofollow">河姆渡</a></li>
     <li><a href="http://www.eavic.com/" rel="nofollow">中航电子采购平台</a></li>
     <li><a href="http://www.b5cai.com/" rel="nofollow">帮5采</a></li>
     <li><a href="https://www.chunbo.com/" rel="nofollow">春播</a></li>
     <li><a href="https://www.cnhnb.com/" rel="nofollow">惠农网</a></li>
     <li><a href="https://www.dazong.com/" rel="nofollow">飞马大宗</a></li>
-    <li><a href="https://www.yunyangtao.com/" rel="nofollow">洋桃跨境供应链</a></li>
+    <li>洋桃跨境供应链</li>
     <li><a href="https://www.dg-mall.com/" rel="nofollow">点购集团</a></li>
     <li><a href="https://nexposter.com/" rel="nofollow">晶泓科技</a></li>
     <li><a href="https://www.jd.com/" rel="nofollow">京东</a></li>
@@ -57,7 +57,7 @@ chapter = true
     <li><a href="http://www.yunjiacloud.com/" rel="nofollow">云嘉云计算</a></li>
     <li><a href="https://www.joyowo.com/" rel="nofollow">金柚网</a></li>
     <li><a href="https://www.treebear.cn/" rel="nofollow">树熊网络</a></li>
-    <li><a href="https://www.szdgri.com/" rel="nofollow">南方电网深圳数研院</a></li>
+    <li>南方电网深圳数研院</li>
 </ul>
 
 ### 出行
@@ -82,7 +82,7 @@ chapter = true
 ### 房地产
 <ul>
     <li><a href="http://www.ziroom.com/" rel="nofollow">自如网</a></li>
-    <li><a href="https://www.ucommune.com/" rel="nofollow">优客工场</a></li>
+    <li>优客工场</li>
     <li><a href="https://www.lianjia.com/" rel="nofollow">链家网</a></li>
 </ul>
 
@@ -100,7 +100,7 @@ chapter = true
 <ul>
     <li><a href="https://g.10086.cn/" rel="nofollow">咪咕互娱</a></li>
     <li><a href="https://www.motie.com/" rel="nofollow">磨铁文学</a></li>
-    <li><a href="http://changemax.cn/" rel="nofollow">松鼠白菜</a></li>
+    <li>松鼠白菜</li>
 </ul>
 
 ### 新闻资讯
@@ -120,13 +120,13 @@ chapter = true
 
 ### 物联网
 <ul>
-    <li><a href="https://thinkiot.lenovo.com/" rel="nofollow">联想懂的通信</a></li>
+    <li>联想懂的通信</li>
     <li><a href="http://www.neoway.com/" rel="nofollow">有方科技</a></li>
     <li><a href="https://www.gizwits.com/" rel="nofollow">机智云</a></li>
     <li><a href="http://www.gdyuanpeng.com/" rel="nofollow">沅朋物联</a></li>
     <li><a href="https://www.g7.com.cn/" rel="nofollow">汇通天下</a></li>
     <li><a href="http://www.glsx.com.cn/">广联赛讯</a></li>
-    <li><a href="https://sunwuu.com">商物云</a></li>
+    <li>商物云</li>
 </ul>
 
 ### 软件开发及服务
@@ -138,15 +138,15 @@ chapter = true
     <li><a href="http://www.leimingtech.com/" rel="nofollow">雷铭科技</a></li>
     <li><a href="https://www.zyzc8.com/" rel="nofollow">众畅网络科技</a></li>
     <li><a href="http://www.deepdraw.cn/" rel="nofollow">深绘智能</a></li>
-    <li><a href="https://www.go-future.cn/" rel="nofollow">未来信封</a></li>
-    <li><a href="http://www.gzcss.net/" rel="nofollow">广州中软信息技术有限公司</a></li>
+    <li>未来信封</li>
+    <li>广州中软信息技术有限公司</li>
     <li><a href="https://www.shb.ltd/" rel="nofollow">售后宝</a></li>
 </ul>
 
 ### 医疗健康
 <ul>
     <li><a href="https://www.hh.global/" rel="nofollow">健合集团</a></li>
-    <li><a href="http://www.yunyichina.cn/" rel="nofollow">云医科技</a></li>
+    <li>云医科技</li>
     <li><a href="https://www.120yibao.com/" rel="nofollow">壹宝健康</a></li>
     <li><a href="https://www.sytown.cn/" rel="nofollow">尚一健康</a></li>
 </ul>

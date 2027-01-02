@@ -47,8 +47,8 @@ import java.util.concurrent.locks.ReentrantLock;
 /**
  * Job schedule controller.
  */
-@Slf4j
 @RequiredArgsConstructor
+@Slf4j
 public final class JobScheduleController {
     
     static final String JOB_EXECUTOR_DATA_MAP_KEY = "jobExecutor";
@@ -380,6 +380,7 @@ public final class JobScheduleController {
     }
     
     private Trigger createCronTrigger(final String cron, final String timeZoneString) {
+        JobScheduleValidator.checkCronSupported();
         return TriggerBuilder.newTrigger().withIdentity(triggerIdentity).withSchedule(
                 CronScheduleBuilder.cronSchedule(cron).inTimeZone(JobScheduleValidator.parseTimeZone(timeZoneString)).withMisfireHandlingInstructionDoNothing()).build();
     }

@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.reg.etcd;
 
+import com.google.common.base.CharMatcher;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
@@ -63,6 +64,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -160,6 +162,16 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
             if (!Strings.isNullOrEmpty(etcdConfig.getAuthority())) {
                 builder.authority(etcdConfig.getAuthority());
             }
+            String keyPrefix = toKeyPrefix(etcdConfig.getNamespace());
+            if (!keyPrefix.isEmpty()) {
+                // The client adds the prefix to the keys of all requests, including the ones of locks and watches, and removes it from the keys of the responses.
+                builder.namespace(ByteSequence.from(keyPrefix, StandardCharsets.UTF_8));
+            }
+            if (isTlsRequired()) {
+                // Without an SSL context the client connects in clear text, whatever the scheme of the server lists is.
+                builder.sslContext(context -> {
+                });
+            }
             client = builder.build();
             kvClient = client.getKVClient();
             leaseClient = client.getLeaseClient();
@@ -171,6 +183,16 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
         }
         startSession();
         closed = false;
+    }
+    
+    // The keys start with a slash, so /tenant/job/config is the key /job/config of the namespace tenant.
+    private static String toKeyPrefix(final String namespace) {
+        String result = CharMatcher.is('/').trimFrom(Strings.nullToEmpty(namespace));
+        return result.isEmpty() ? "" : "/" + result;
+    }
+    
+    private boolean isTlsRequired() {
+        return etcdConfig.isSsl() || Arrays.stream(etcdConfig.getServerLists().split(",")).anyMatch(each -> each.trim().toLowerCase(Locale.ROOT).startsWith("https://"));
     }
     
     private void startSession() {
@@ -389,7 +411,7 @@ public final class EtcdRegistryCenter implements CoordinatorRegistryCenter {
     private String createSequentialKey(final String key, final String value, final PutOption putOption) throws InterruptedException, ExecutionException {
         long number = kvClient.get(toByteSequence(key), GetOption.newBuilder().withCountOnly(true).build()).get().getHeader().getRevision() + 1L;
         while (true) {
-            String result = key + String.format("%010d", number);
+            String result = key + String.format(Locale.ROOT, "%010d", number);
             ByteSequence byteKey = toByteSequence(result);
             TxnResponse response = kvClient.txn().If(toComparison(byteKey, null)).Then(Op.put(byteKey, toByteSequence(value), putOption)).commit().get();
             if (response.isSucceeded()) {

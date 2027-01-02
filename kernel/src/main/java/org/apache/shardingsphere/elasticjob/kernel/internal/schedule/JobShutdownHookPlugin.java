@@ -37,8 +37,8 @@ import java.util.function.BooleanSupplier;
 /**
  * Job shutdown hook plugin.
  */
-@Slf4j
 @Getter
+@Slf4j
 public final class JobShutdownHookPlugin implements SchedulerPlugin {
     
     /**

@@ -98,6 +98,8 @@ public class MyElasticJob implements DataflowJob<Foo> {
 脚本的标准输出和标准错误会被复制到作业实例的标准输出和标准错误；脚本退出后，作业对每个输出流最多再等待一秒。
 请重定向后台进程的输出，例如 `daemon > daemon.log 2>&1 &`。否则其输出可能丢失，并且脚本退出后该进程写输出时可能因管道已关闭而被终止。
 
+分片上下文按原样追加，只有一种例外：在 Windows 以外的操作系统上，如果 JVM 的默认字符集（`file.encoding`）或本地编码（`sun.jnu.encoding`）无法表示作业名称、作业参数或分片参数中的某个字符（例如语言环境（locale）为 `POSIX` 或 `C` 时），所有非 ASCII 字符都会写成 JSON 转义 `\uXXXX`。将该参数按 JSON 解析即可得到原始值。一个被转义的字符占 6 字节（表情符号等基本多文种平面以外的字符占 12 字节），而操作系统限制单个参数的长度（Linux 上为 131072 字节），因此过长的参数可能导致脚本无法启动。使用 UTF-8 语言环境可以避免转义，除非 `-Dfile.encoding` 指定的字符集缺少其中某些字符。
+
 例如如下脚本：
 
 ```bash
@@ -113,8 +115,11 @@ sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCo
 
 ## HTTP作业（3.0.0-beta 提供）
 
-可通过属性配置`http.url`,`http.method`,`http.data`等配置待请求的http信息。
-分片信息以Header形式传递，key为`shardingContext`，值为json格式。
+可通过属性配置`http.uri`,`http.method`,`http.data`等配置待请求的http信息。
+分片信息通过 `shardingContext` 请求头传递，值为仅包含 ASCII 字符的 JSON。非 ASCII 字符会转义为 `\uXXXX`，解析 JSON 即可还原原始值。
+
+响应体仅用于日志。成功响应的 `DEBUG` 日志和失败响应的异常信息最多读取响应体的前 4096 个字符，其余部分不再读取，连接随即关闭。
+未开启 `DEBUG` 时完全不读取成功响应的响应体，因此作业不会等待接口发送完响应体。接口应在发送响应前完成处理。
 
 状态码为 `2xx` 的响应表示执行成功，其他状态码都会使作业执行失败：抛出包含状态码和响应内容的 `JobExecutionException`，
 由作业的[错误处理器](/cn/user-manual/configuration/built-in-strategy/error-handler)处理。
@@ -122,13 +127,20 @@ sharding execution context is {"jobName":"scriptElasticDemoJob","shardingTotalCo
 其他请求方法不跟随重定向，因为跟随重定向可能把请求变为不带请求数据的 `GET`。未被跟随的 `3xx` 状态码同样会使作业执行失败，此时请直接配置最终的 URI。
 
 ```java
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.bootstrap.type.ScheduleJobBootstrap;
+import org.apache.shardingsphere.elasticjob.http.props.HttpJobProperties;
+import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperConfiguration;
+import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCenter;
 
 public class HttpJobMain {
-    
-    public static void main(String[] args) {
-        
+
+    public static void main(final String[] args) {
+        CoordinatorRegistryCenter regCenter = new ZookeeperRegistryCenter(new ZookeeperConfiguration("localhost:2181", "elastic-job-demo"));
+        regCenter.init();
         new ScheduleJobBootstrap(regCenter, "HTTP", JobConfiguration.newBuilder("javaHttpJob", 1)
-                .setProperty(HttpJobProperties.URI_KEY, "http://xxx.com/execute")
+                .setProperty(HttpJobProperties.URI_KEY, "http://localhost:8080/execute")
                 .setProperty(HttpJobProperties.METHOD_KEY, "POST")
                 .setProperty(HttpJobProperties.DATA_KEY, "source=ejob")
                 .cron("0/5 * * * * ?").shardingItemParameters("0=Beijing").build()).schedule();

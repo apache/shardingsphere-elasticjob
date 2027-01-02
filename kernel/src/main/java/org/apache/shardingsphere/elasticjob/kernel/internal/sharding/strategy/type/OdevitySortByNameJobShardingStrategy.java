@@ -25,16 +25,15 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Sharding strategy which for hash with job name to determine IP asc or desc.
- * 
- * <p>
- * IP address asc if job name' hashcode is odd;
- * IP address desc if job name' hashcode is even.
- * Used to average assign to job server.
- * For example: 
- * 1. If there are 3 job servers with 2 sharding item, and the hash value of job name is odd, then each server is divided into: 1 = [0], 2 = [1], 3 = [];
- * 2. If there are 3 job servers with 2 sharding item, and the hash value of job name is even, then each server is divided into: 3 = [0], 2 = [1], 1 = [].
- * </p>
+ * Applies average allocation after choosing the instance order from the job name's hash code.
+ *
+ * <p>The registry center supplies instances in descending order of instance ID.
+ * An even hash code reverses the list to ascending order. An odd hash code preserves the descending order.
+ * This helps spread the load more evenly across servers when several jobs run together.</p>
+ *
+ * <p>For two sharding items and three servers at 10.0.0.1, 10.0.0.2 and 10.0.0.3,
+ * item 0 goes to 10.0.0.1 for an even hash code and to 10.0.0.3 for an odd hash code.
+ * Item 1 goes to 10.0.0.2 in both cases.</p>
  */
 public final class OdevitySortByNameJobShardingStrategy implements JobShardingStrategy {
     

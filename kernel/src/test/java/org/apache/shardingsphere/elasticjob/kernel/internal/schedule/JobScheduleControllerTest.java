@@ -60,6 +60,7 @@ import java.time.LocalDateTime;
 import java.util.Date;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TimeZone;
@@ -379,7 +380,7 @@ class JobScheduleControllerTest {
         final JobScheduleController realJobScheduleController = new JobScheduleController(realScheduler, realJobDetail, "test_job_Trigger");
         try {
             LocalDateTime fireTime = LocalDateTime.now().plusSeconds(2L);
-            realScheduler.scheduleJob(realJobDetail, createTrigger(CronScheduleBuilder.cronSchedule(String.format("%d %d %d %d %d ? %d",
+            realScheduler.scheduleJob(realJobDetail, createTrigger(CronScheduleBuilder.cronSchedule(String.format(Locale.ROOT, "%d %d %d %d %d ? %d",
                     fireTime.getSecond(), fireTime.getMinute(), fireTime.getHour(), fireTime.getDayOfMonth(), fireTime.getMonthValue(), fireTime.getYear()))
                     .withMisfireHandlingInstructionDoNothing()));
             realScheduler.start();

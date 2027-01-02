@@ -28,7 +28,7 @@ etcd 是一个分布式键值存储系统，ElasticJob 支持使用 etcd3 作为
 | sessionTimeoutMilliseconds    | long   | 30000 | 会话超时毫秒数，详见下文         |
 | username                      | String |       | 认证用户名  |
 | password                      | String |       | 认证密码  |
-| ssl                           | boolean | false | 是否使用 HTTPS |
+| ssl                           | boolean | false | 是否使用 TLS，详见下文 |
 | authority                     | String |       | HTTP/2 的 authority 头  |
 
 ### 核心配置项说明
@@ -48,6 +48,11 @@ etcd 在该时间内没有响应的请求会被取消并忽略，与 ZooKeeper �
 
 etcd 的命名空间，用于隔离不同的作业集群。建议使用有意义的名称，如: `elasticjob`
 
+键存储在 `/` 加命名空间的前缀之下，例如 `/elasticjob/myJob/config`，因此 etcd 角色需要拥有该前缀的权限。
+命名空间首尾的斜杠会被忽略，命名空间为空时不添加前缀。
+此前的 3.0.6 快照版本忽略命名空间，存储键时不带前缀。以这种方式存储的键不会再被读取：
+由于新旧实例看不到彼此，升级前请停止作业的所有实例，并将需要保留的数据（例如运行时修改过的配置）移动到该前缀之下。
+
 **sessionTimeoutMilliseconds:**
 
 注册中心持有一个 TTL 为该值的租约，称为会话租约，并在注册中心关闭之前持续为它续约。
@@ -64,6 +69,14 @@ etcd 的认证信息。如果 etcd 启用了认证，需要配置用户名和密
 此前的 3.0.6 快照版本会忽略包含冒号的密码，但末尾的冒号除外：它们曾被静默丢弃，现在是密码的一部分。
 当 etcd 不接受现在发送的凭据时 `init()` 会失败，未启用认证的 etcd 也是如此。
 请删除不属于密码的末尾冒号，例如 `user:pw:` 此前用 `pw` 认证，现在发送 `pw:`。
+
+**ssl:**
+
+当 `ssl` 为 `true` 或 `serverLists` 中有地址以 `https://` 开头时，注册中心使用 TLS 连接，且对所有地址生效。
+etcd 的证书使用 JVM 的信任库校验，证书中需要包含所连接地址的主机名，设置了 `authority` 时则需要包含 `authority`。
+如需信任私有 CA，请将其导入信任库，并使用 `-Djavax.net.ssl.trustStore` 和 `-Djavax.net.ssl.trustStorePassword` 启动 JVM。
+不支持配置客户端证书。
+此前的 3.0.6 快照版本忽略 `ssl`，总是使用明文连接，因此对不提供 TLS 服务的 etcd，请将 `ssl` 设为 `false` 并使用 `http://` 地址。
 
 **authority:**
 
@@ -143,7 +156,7 @@ public class EtcdRegistryCenterExample {
 elasticjob:
   reg-center:
     type: etcd
-    server-lists: http://host1:2379,http://host2:2379
+    server-lists: https://host1:2379,https://host2:2379
     namespace: elasticjob
     connection-timeout-milliseconds: 5000
     session-timeout-milliseconds: 30000
@@ -157,7 +170,7 @@ elasticjob:
 
 ```xml
 <elasticjob:etcd id="regCenter" 
-    server-lists="http://host1:2379,http://host2:2379" 
+    server-lists="https://host1:2379,https://host2:2379" 
     namespace="elasticjob"
     connection-timeout-milliseconds="5000"
     session-timeout-milliseconds="30000"

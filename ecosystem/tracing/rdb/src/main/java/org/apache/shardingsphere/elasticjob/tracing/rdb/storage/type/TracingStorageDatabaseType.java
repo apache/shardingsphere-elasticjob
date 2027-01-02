@@ -20,6 +20,7 @@ package org.apache.shardingsphere.elasticjob.tracing.rdb.storage.type;
 import org.apache.shardingsphere.infra.spi.annotation.SingletonSPI;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPI;
 
+import java.sql.Connection;
 import java.sql.SQLException;
 
 /**
@@ -53,6 +54,36 @@ public interface TracingStorageDatabaseType extends TypedSPI {
      * @return length counted in bytes or not
      */
     default boolean isTextLengthInBytes() {
+        return false;
+    }
+    
+    /**
+     * Judge whether the length of a character column is counted in bytes for the connected database.
+     *
+     * @param connection database connection
+     * @return length counted in bytes or not
+     * @throws SQLException SQL exception
+     */
+    default boolean isTextLengthInBytes(final Connection connection) throws SQLException {
+        return isTextLengthInBytes();
+    }
+    
+    /**
+     * Judge whether a character column can store the NUL character.
+     *
+     * @return NUL character can be stored or not
+     */
+    default boolean isNulCharacterSupported() {
+        return true;
+    }
+    
+    /**
+     * Judge whether the text which may hold any character has to be bound as a national character string,
+     * as a JDBC driver may otherwise convert it to the code page of the database before sending it.
+     *
+     * @return bound as a national character string or not
+     */
+    default boolean isNationalCharacterStringRequired() {
         return false;
     }
     

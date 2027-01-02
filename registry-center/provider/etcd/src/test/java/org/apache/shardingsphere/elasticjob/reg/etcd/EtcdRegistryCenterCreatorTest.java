@@ -22,7 +22,9 @@ import org.junit.jupiter.api.Test;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EtcdRegistryCenterCreatorTest {
     
@@ -30,27 +32,27 @@ class EtcdRegistryCenterCreatorTest {
     
     @Test
     void assertSupportsHttpUrl() {
-        assertThat(creator.supports("http://localhost:" + InstanceSpec.getRandomPort()), is(true));
+        assertTrue(creator.supports("http://localhost:" + InstanceSpec.getRandomPort()));
     }
     
     @Test
     void assertSupportsHttpsUrl() {
-        assertThat(creator.supports("https://localhost:" + InstanceSpec.getRandomPort()), is(true));
+        assertTrue(creator.supports("https://localhost:" + InstanceSpec.getRandomPort()));
     }
     
     @Test
     void assertNotSupportsZookeeperConnectString() {
-        assertThat(creator.supports("localhost:" + InstanceSpec.getRandomPort()), is(false));
+        assertFalse(creator.supports("localhost:" + InstanceSpec.getRandomPort()));
     }
     
     @Test
     void assertNotSupportsMultipleZookeeperConnectString() {
-        assertThat(creator.supports("host1:2181,host2:2181"), is(false));
+        assertFalse(creator.supports("host1:2181,host2:2181"));
     }
     
     @Test
     void assertIsNotDefault() {
-        assertThat(creator.isDefault(), is(false));
+        assertFalse(creator.isDefault());
     }
     
     @Test
