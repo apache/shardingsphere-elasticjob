@@ -11,7 +11,7 @@ A table of the same name in another schema of the database counts only if the da
 The column lengths below are the same as the DDL of every database, while the type names vary slightly between databases, for example Oracle uses `NUMBER` for integer columns, `is_success` is `BOOLEAN` in PostgreSQL and GaussDB, and SQLServer uses `DATETIME` for time columns.
 The DDL of each database is defined in `META-INF/sql/{database type}.properties` of `elasticjob-tracing-rdb`.
 In MySQL, both tables use the auto increment column `auto_id` as the primary key.
-On SQL Server, the columns `job_name`, `task_id`, `original_task_id`, `hostname`, `failure_cause` and `message` are `NVARCHAR` instead of `VARCHAR`.
+In the tables which this version creates on SQL Server, the columns `job_name`, `task_id`, `original_task_id`, `hostname`, `failure_cause` and `message` are `NVARCHAR` instead of `VARCHAR`.
 
 ## JOB_EXECUTION_LOG Columns
 
@@ -67,7 +67,7 @@ Records written by earlier versions list every sharding item, for example `0,1,2
 
 Oracle, DB2, GaussDB (except in PG compatibility mode) and PostgreSQL with `SQL_ASCII` server encoding count the length of `VARCHAR` in bytes. `job_name` is not truncated, so writing the tracing data fails if it is longer than 100 bytes, such as more than 33 Chinese characters in UTF-8. Shorten the job name or widen the column.
 
-On SQL Server, the columns `job_name`, `task_id`, `original_task_id`, `hostname`, `failure_cause` and `message` are `NVARCHAR`, so that they store any character whatever the collation of the database. Their length counts UTF-16 code units, so `job_name` holds 100 Chinese characters.
+On SQL Server, new tables have `NVARCHAR` columns for `job_name`, `task_id`, `original_task_id`, `hostname`, `failure_cause` and `message`, so that they store any character whatever the collation of the database. Their length counts UTF-16 code units, so `job_name` holds 100 Chinese characters.
 ElasticJob binds these values as national character strings, so they are also kept if the connection URL has `sendStringParametersAsUnicode=false`.
 jTDS 1.3.1 cannot do this: with jTDS and `sendStringParametersAsUnicode=false`, characters missing from the code page are still stored as `?`, so leave the property at its default `true`.
 Tables created by earlier versions have `VARCHAR` columns, which store the characters missing from the code page of the collation as `?`, and count the length in bytes. Change them manually, with the lengths of your tables if you have widened them, while no job is writing tracing data:

@@ -11,7 +11,7 @@ chapter = true
 下表中的字段长度与各数据库的建表语句一致，字段类型名称因数据库而略有差异，例如 Oracle 的整数字段为 `NUMBER`，PostgreSQL 和 GaussDB 的 `is_success` 为 `BOOLEAN`，SQLServer 的时间字段为 `DATETIME`。
 各数据库的建表语句见 `elasticjob-tracing-rdb` 中的 `META-INF/sql/{数据库类型}.properties`。
 在 MySQL 中，两张表以自增列 `auto_id` 作为主键。
-在 SQL Server 上，`job_name`、`task_id`、`original_task_id`、`hostname`、`failure_cause` 和 `message` 字段为 `NVARCHAR`，而不是 `VARCHAR`。
+本版本在 SQL Server 上新建的表中，`job_name`、`task_id`、`original_task_id`、`hostname`、`failure_cause` 和 `message` 字段为 `NVARCHAR`，而不是 `VARCHAR`。
 
 ## JOB_EXECUTION_LOG 字段含义
 
@@ -67,7 +67,7 @@ JOB_STATUS_TRACE_LOG 的 sharding_item 字段使用相同的分片项格式。
 
 Oracle、DB2、GaussDB（PG 兼容模式除外）和服务器编码为 `SQL_ASCII` 的 PostgreSQL 按字节计算 `VARCHAR` 的长度。job_name 不会被截断，超过 100 字节时（例如 UTF-8 编码下超过 33 个汉字），事件追踪数据写入失败，请缩短作业名称或加宽该字段。
 
-在 SQL Server 上，`job_name`、`task_id`、`original_task_id`、`hostname`、`failure_cause` 和 `message` 字段为 `NVARCHAR`，因此无论数据库使用何种排序规则（collation）都能存储任意字符。其长度按 UTF-16 编码单元计算，所以 `job_name` 可容纳 100 个汉字。
+在 SQL Server 上，新建的表中 `job_name`、`task_id`、`original_task_id`、`hostname`、`failure_cause` 和 `message` 字段为 `NVARCHAR`，因此无论数据库使用何种排序规则（collation）都能存储任意字符。其长度按 UTF-16 编码单元计算，所以 `job_name` 可容纳 100 个汉字。
 ElasticJob 以国家字符集字符串（national character string）绑定这些值，因此连接 URL 中设置 `sendStringParametersAsUnicode=false` 时也能完整保存。
 jTDS 1.3.1 不支持这样绑定：使用 jTDS 且设置 `sendStringParametersAsUnicode=false` 时，代码页中没有的字符仍会存储为 `?`，请保留该属性的默认值 `true`。
 旧版本创建的表使用 `VARCHAR` 字段，排序规则的代码页中没有的字符会存储为 `?`，且长度按字节计算。请在没有作业写入事件追踪数据时手动修改这些字段，如果曾经加宽过字段，请使用实际的长度：

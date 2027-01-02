@@ -579,8 +579,11 @@ public final class RDBJobEventRepository {
             try {
                 preparedStatement.setNString(parameterIndex, value);
                 return;
-            } catch (final AbstractMethodError | SQLFeatureNotSupportedException ignored) {
-                // Drivers older than JDBC 4.0, such as jTDS, do not implement it.
+                // CHECKSTYLE:OFF
+            } catch (final AbstractMethodError | SQLException | RuntimeException ignored) {
+                // CHECKSTYLE:ON
+                // Drivers older than JDBC 4.0, such as jTDS, do not implement it, and a connection pool or a proxy around them may wrap the error in an exception.
+                // A failure for another reason, such as a closed connection, is thrown by setString again.
             }
         }
         preparedStatement.setString(parameterIndex, value);

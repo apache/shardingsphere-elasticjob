@@ -33,13 +33,15 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.MockedStatic;
 
 import javax.sql.DataSource;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.lang.reflect.UndeclaredThrowableException;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
@@ -59,6 +61,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.Stream;
 
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
@@ -282,14 +285,25 @@ class RDBJobEventRepositoryDialectTest {
     }
     
     @ParameterizedTest
-    @ValueSource(classes = {AbstractMethodError.class, SQLFeatureNotSupportedException.class})
-    void assertSQLServerWithDriverWithoutNationalString(final Class<? extends Throwable> failureType) throws ReflectiveOperationException, SQLException {
-        nationalStringFailure = failureType.getConstructor().newInstance();
-        setUpDataSource("jdbc:h2:mem:sqlserver_without_" + failureType.getSimpleName() + ";MODE=MSSQLServer", "Microsoft SQL Server");
+    @MethodSource("nationalStringFailures")
+    void assertSQLServerWithDriverWithoutNationalString(final String name, final Throwable failure) throws SQLException {
+        nationalStringFailure = failure;
+        setUpDataSource("jdbc:h2:mem:sqlserver_without_" + name + ";MODE=MSSQLServer", "Microsoft SQL Server");
         addEventsOfEveryStatement(RDBJobEventRepository.getInstance(dataSource));
         assertThat(countRows("SELECT COUNT(*) FROM JOB_EXECUTION_LOG WHERE job_name = 'job_name_value' AND task_id = 'task_id_value' AND hostname = 'hostname_value'"), is(4));
         assertThat(countRows("SELECT COUNT(*) FROM JOB_EXECUTION_LOG WHERE failure_cause = 'failure_cause_value'"), is(2));
         assertThat(countRows("SELECT COUNT(*) FROM JOB_STATUS_TRACE_LOG WHERE original_task_id = 'original_task_id_value' AND message = 'message_value'"), is(1));
+    }
+    
+    private static Stream<Arguments> nationalStringFailures() {
+        return Stream.of(
+                Arguments.of("not_implemented", new AbstractMethodError()),
+                Arguments.of("not_supported", new SQLFeatureNotSupportedException()),
+                // Druid reports the error of the driver this way.
+                Arguments.of("wrapped_in_sql_exception", new SQLException("Error", new AbstractMethodError())),
+                // A dynamic proxy which invokes the driver by reflection reports it this way.
+                Arguments.of("wrapped_by_proxy", new UndeclaredThrowableException(new InvocationTargetException(new AbstractMethodError()))),
+                Arguments.of("wrapped_in_runtime_exception", new IllegalStateException(new AbstractMethodError())));
     }
     
     @Test
