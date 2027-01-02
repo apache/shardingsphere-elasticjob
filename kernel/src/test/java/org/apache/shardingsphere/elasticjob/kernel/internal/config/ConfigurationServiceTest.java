@@ -158,6 +158,19 @@ class ConfigurationServiceTest {
         JobConfiguration jobConfig = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").overwrite(true).build();
         assertThat(configService.setUpJobConfiguration(ElasticJob.class.getName(), jobConfig), is(jobConfig));
         verify(jobNodeStorage).replaceJobNode("config", YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
+        verify(jobNodeStorage).replaceJobRootNode(ElasticJob.class.getName());
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"com.example.UpgradeDemo$$Lambda$", "com.example.UpgradeDemo$$Lambda/0x00007f28230abcc0"})
+    void assertSetUpJobConfigurationOverwriteKeepsLambdaJobClassNameOfEarlierVersion(final String storedJobClassName) {
+        when(jobNodeStorage.isJobRootNodeExisted()).thenReturn(true);
+        when(jobNodeStorage.getJobRootNodeData()).thenReturn(storedJobClassName);
+        when(jobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT)).thenReturn(true);
+        JobConfiguration jobConfig = JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").overwrite(true).build();
+        assertThat(configService.setUpJobConfiguration("com.example.UpgradeDemo$$Lambda", jobConfig), is(jobConfig));
+        verify(jobNodeStorage).replaceJobNode(ConfigurationNode.ROOT, YamlEngine.marshal(JobConfigurationPOJO.fromJobConfiguration(jobConfig)));
+        verify(jobNodeStorage, never()).replaceJobRootNode(anyString());
     }
     
     @Test

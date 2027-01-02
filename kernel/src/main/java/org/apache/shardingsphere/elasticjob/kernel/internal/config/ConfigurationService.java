@@ -141,7 +141,9 @@ public final class ConfigurationService {
                 restoreJobConfiguration(previousConfig, rootExisted);
                 throw ex;
             }
-            jobNodeStorage.replaceJobRootNode(jobClassName);
+            if (StringUtils.isBlank(jobNodeStorage.getJobRootNodeData())) {
+                jobNodeStorage.replaceJobRootNode(jobClassName);
+            }
             return jobConfig;
         }
         JobConfiguration result = load(false);
