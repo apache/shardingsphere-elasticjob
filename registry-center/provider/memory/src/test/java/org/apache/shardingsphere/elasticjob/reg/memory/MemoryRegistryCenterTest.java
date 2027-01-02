@@ -127,10 +127,10 @@ class MemoryRegistryCenterTest {
     
     @Test
     void assertIsExisted() {
-        assertThat(registryCenter.isExisted("/"), is(true));
-        assertThat(registryCenter.isExisted("/not-existed"), is(false));
+        assertTrue(registryCenter.isExisted("/"));
+        assertFalse(registryCenter.isExisted("/not-existed"));
         registryCenter.persist("/job/config", "value");
-        assertThat(registryCenter.isExisted("/job/config"), is(true));
+        assertTrue(registryCenter.isExisted("/job/config"));
     }
     
     @Test
@@ -152,8 +152,8 @@ class MemoryRegistryCenterTest {
         registryCenter.persist("/job/config", "value");
         registryCenter.persist("/job/servers/192.168.0.1", "a");
         registryCenter.remove("/job/servers");
-        assertThat(registryCenter.isExisted("/job/servers/192.168.0.1"), is(false));
-        assertThat(registryCenter.isExisted("/job/config"), is(true));
+        assertFalse(registryCenter.isExisted("/job/servers/192.168.0.1"));
+        assertTrue(registryCenter.isExisted("/job/config"));
         registryCenter.remove("/job/config");
         assertThat(registryCenter.get("/job/config"), is(nullValue()));
     }
@@ -164,9 +164,9 @@ class MemoryRegistryCenterTest {
         registryCenter.persist("/job/servers/192.168.0.1", "a");
         registryCenter.persist("/job2/config", "value2");
         registryCenter.remove("/job");
-        assertThat(registryCenter.isExisted("/job/config"), is(false));
-        assertThat(registryCenter.isExisted("/job/servers/192.168.0.1"), is(false));
-        assertThat(registryCenter.isExisted("/job2/config"), is(true));
+        assertFalse(registryCenter.isExisted("/job/config"));
+        assertFalse(registryCenter.isExisted("/job/servers/192.168.0.1"));
+        assertTrue(registryCenter.isExisted("/job2/config"));
     }
     
     @Test
@@ -241,7 +241,7 @@ class MemoryRegistryCenterTest {
     @Test
     void assertPersistEphemeralSequential() {
         registryCenter.persistEphemeralSequential("/job/eseq-");
-        assertThat(registryCenter.getNumChildren("/job") >= 1, is(true));
+        assertTrue(registryCenter.getNumChildren("/job") >= 1);
     }
     
     @ParameterizedTest
@@ -296,7 +296,7 @@ class MemoryRegistryCenterTest {
                 TransactionOperation.opUpdate("/job/existed", "v2"),
                 TransactionOperation.opDelete("/job/added")));
         assertThat(registryCenter.get("/job/existed"), is("v2"));
-        assertThat(registryCenter.isExisted("/job/added"), is(false));
+        assertFalse(registryCenter.isExisted("/job/added"));
     }
     
     @Test

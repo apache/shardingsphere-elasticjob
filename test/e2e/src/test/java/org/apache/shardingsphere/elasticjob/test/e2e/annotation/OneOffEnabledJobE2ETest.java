@@ -25,7 +25,6 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry
 import org.apache.shardingsphere.elasticjob.kernel.internal.server.ServerStatus;
 import org.apache.shardingsphere.elasticjob.test.e2e.annotation.fixture.AnnotationUnShardingJob;
 import org.awaitility.Awaitility;
-import org.hamcrest.MatcherAssert;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -58,7 +57,7 @@ class OneOffEnabledJobE2ETest extends BaseAnnotationE2ETest {
     
     @Test
     void assertJobInit() {
-        Awaitility.await().atMost(1L, TimeUnit.MINUTES).untilAsserted(() -> MatcherAssert.assertThat(((AnnotationUnShardingJob) getElasticJob()).isCompleted(), is(true)));
+        Awaitility.await().atMost(1L, TimeUnit.MINUTES).untilAsserted(() -> assertTrue(((AnnotationUnShardingJob) getElasticJob()).isCompleted()));
         assertTrue(getRegistryCenter().isExisted("/" + getJobName() + "/sharding"));
     }
     

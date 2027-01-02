@@ -105,7 +105,7 @@ class JobConfigurationAPIImplTest {
         assertThat(pojo.getCron(), is("0/1 * * * * ?"));
         assertNull(pojo.getShardingItemParameters());
         assertThat(pojo.getJobParameter(), is("param"));
-        assertThat(pojo.isMonitorExecution(), is(true));
+        assertTrue(pojo.isMonitorExecution());
         assertThat(pojo.getMaxTimeDiffSeconds(), is(-1));
         assertFalse(pojo.isFailover());
         assertTrue(pojo.isMisfire());

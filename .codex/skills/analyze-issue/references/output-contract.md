@@ -190,7 +190,7 @@ Use this five-section shape for Bug and Enhancement:
 - **Commitment Status:** Existing contract / Accepted new contract / Maintainer decision required (Enhancement only)
 ```
 
-## Codex Chat Delivery
+## Chat Delivery
 
 - Wrap the requested GitHub-facing body in exactly one outer fenced `markdown`
   block and keep any copy instruction outside it.

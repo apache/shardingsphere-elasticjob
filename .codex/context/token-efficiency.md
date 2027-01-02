@@ -41,6 +41,7 @@ exit "$rc"
 
 - Prefer explicit `-pl` modules derived from changed owners, affected tests, and consumers. Add `-am` only for dependency freshness, missing reactor artifacts, CI equivalence, or required reactor participation, and record why the explicit set was insufficient.
 - Sibling modules are `-SNAPSHOT` artifacts, so a `-pl` run on a checkout which has not installed them needs `-am`.
+- For PR readiness, normally run `-am` at most once per unchanged head; rerun only after a relevant failure, code change, or widened scope.
 - Do not run `install` only to verify a change, because other checkouts share the local Maven repository, unless the verification needs CI equivalence.
 - Verify multi-module changes bottom-up. On success extract `BUILD SUCCESS`, `Tests run:`, or the runner summary. On failure inspect the last 30 log lines, then search for `ERROR`, `FAILURE`, `Caused by`, or the failed test.
 

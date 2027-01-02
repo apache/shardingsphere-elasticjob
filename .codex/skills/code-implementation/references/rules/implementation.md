@@ -23,6 +23,7 @@ Apply this file to every production, test, script, or other implementation artif
 
 - Treat semantic and contract correctness, correct behavior and module ownership, verified compatibility and real boundaries, and every applicable authority, safety, scope, and architecture gate as prerequisites for each design choice. No design preference may compromise them.
 - Before choosing an implementation, inspect applicable standard language and platform capabilities as well as the current behavior owner, relevant architecture and sibling modules for existing capabilities and patterns that fit the required responsibilities, contracts and dependency boundaries.
+- When correctness depends on the current version of an external framework or library, take the version from the repository dependency metadata, check the decision against its official documentation, and mark what cannot be verified as unverified.
   Before introducing a new mechanism, identify the confirmed requirement or maintained contract that existing capabilities cannot satisfy.
   When direct reuse can meet the required behavior and maintained contracts with fewer mechanisms than a requested implementation, explain the simpler alternative and its tradeoffs before coding; preserve explicit user constraints unless the user changes them.
 - Before designing state-dependent output, establish the expected result for each supported state from confirmed requirements and consumers, distinguishing an unloaded module, a loaded module without instances, and instances with a zero count when applicable.

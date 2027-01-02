@@ -43,6 +43,7 @@ import java.util.concurrent.Future;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MicrometerTracingListenerTest {
     
@@ -291,7 +292,7 @@ class MicrometerTracingListenerTest {
             time -= 50L;
             double total = meterRegistry.find("elasticjob.job.status").counters().stream().mapToDouble(Counter::count).sum()
                     + meterRegistry.find("elasticjob.job.unexecuted").counters().stream().mapToDouble(Counter::count).sum();
-            assertThat(total >= previous, is(true));
+            assertTrue(total >= previous);
             previous = total;
         }
     }

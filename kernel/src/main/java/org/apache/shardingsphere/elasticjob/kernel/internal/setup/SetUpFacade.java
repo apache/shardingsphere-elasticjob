@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.setup;
 
 import lombok.extern.slf4j.Slf4j;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.kernel.internal.election.LeaderService;
@@ -182,9 +183,7 @@ public final class SetUpFacade {
     }
     
     private void ensureCurrent() {
-        if (!isCurrentScheduler.getAsBoolean()) {
-            throw new JobSystemException("Job '%s' is not started by this scheduler, which is replaced by a newer one.", jobName);
-        }
+        ElasticJobPreconditions.checkState(isCurrentScheduler.getAsBoolean(), () -> new JobSystemException("Job '%s' is not started by this scheduler, which is replaced by a newer one.", jobName));
     }
     
     /**

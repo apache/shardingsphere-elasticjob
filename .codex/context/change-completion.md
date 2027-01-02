@@ -31,17 +31,16 @@ Private review snapshots, ledgers, logs, and drafts used only to perform the rev
    Treat scripts, searches, formatters, compilation, tests, benchmarks, and review tools as evidence rather than proof, and fix every safe in-scope violation.
 3. Run the applicable verification and non-regression checks that lack valid current-state evidence.
    An invalidated, unmatched, missing, or inconclusive required result keeps the task incomplete.
-4. Invoke `$review-pr` in Formal Review Mode for every task that changes files reported by Git, regardless of file type, without requiring a separate user request.
-   Use [review-pr](../skills/review-pr/SKILL.md) as the sole review entry and apply its Review Focus, Local Candidate Scope, Scope and Evidence, and Independent Review Coordination requirements.
-   Existing authority, architecture, safety, and triggered high-risk gates remain required.
-   - When the effective final task delta adds, extends or strengthens defensive code, assign an independent reviewer within the current task to audit that delta read-only under the existing defensive-code rules.
-     Do not assign this audit when no such defensive change remains in the final task delta.
-5. Hand off only when the selected review is confirmed, all required current-state checks pass, and no later deliverable-content write or new evidence invalidates them.
-   For a required Formal Review, the latest confirmed complete review must return `Review Result: Mergeable`.
-6. When a confirmed Formal Review returns `Not Mergeable` with a safe in-scope required finding, fix it, rerun only invalidated audits and checks, and invoke the same review entry for the changed full candidate.
-   Preserve the original task baseline and attributed scope through this fix loop, and continue until step 5 passes.
-7. A scope expansion, missing authority, unresolved architecture choice, high-risk action, `Review Incomplete`, `Needs Discussion`, or unconfirmed review keeps the task incomplete.
-   Report the exact decision, authority, unavailable evidence or concrete failure preventing continuation; yield for user action only when that action is required.
+4. Self-review the final diff and run the targeted checks for it.
+   This is the default review for every change, and an agent without subagents completes the task with it.
+   - Use the [review-pr](../skills/review-pr/SKILL.md) Skill in Formal Review Mode only when the user asks for a review.
+   - For a change of a public API or SPI, of registry center data or of concurrent behavior, recommend one independent reviewer to the user.
+     The blind review by several reviewers is used only when the user asks for it.
+   - When the final task delta adds, extends or strengthens defensive code, check that delta against the existing defensive-code rules.
+5. Hand off when the required checks pass and no later deliverable-content write or new evidence invalidates them.
+6. Fix a safe in-scope finding of the self-review or of a requested review, and rerun only the checks which the fix invalidates.
+7. A scope expansion, missing authority, unresolved architecture choice or high-risk action keeps the task incomplete.
+   Report the exact decision, authority, unavailable evidence or concrete failure preventing continuation, and yield for user action only when that action is required.
    Do not claim successful completion or provide commit artifacts while the task remains incomplete.
 8. After every code-writing task completes, provide a nonempty `Commit Message:` without requiring a separate user request; this never authorizes Git mutation.
    Provide manual Git commands only when the user requests them.
@@ -49,24 +48,14 @@ Private review snapshots, ledgers, logs, and drafts used only to perform the rev
    Include `git add -- <new-task-paths>` first only when requested manual instructions need to add untracked task files.
    Never execute a Git write without exact current-task authorization.
 
-Each invocation in this loop, including the first and each call after a fix, must complete the review entry's full workflow for the current task-owned candidate.
-Defensive-code audits, known-fix rechecks, passing checks, and ledger validation provide evidence but cannot replace that review.
-
-Do not repeat a still-valid completed check, audit or review-confirmation process; required rounds within an unfinished confirmation follow the review entry.
+Do not repeat a still-valid completed check or audit.
 
 If a report or verdict is disproved, correct it first and identify the evidence that changed the conclusion.
-Repair a policy, script, prompt or test only when the task already authorizes that target and evidence proves an independent underlying defect.
+Repair a policy, schema, validator, prompt or regression case only when the task already authorizes that target and evidence proves an independent underlying defect.
 Otherwise report the minimum additional scope instead of changing policy to justify the correction.
 
-The final response must lead with the outcome and include changed files and rationale, verification status, remaining risks, and the next action only when one is still required.
-For a completed task, include exactly one `Task Status: Completed` line and a non-empty `Evidence:` summary of the current audit, verification and selected review.
-Include the actual completed Formal Review as one complete fenced `markdown` report with exactly one `Review Result: Mergeable` line and nonempty `### Result`, `### Evidence`, and `### Coverage` sections.
-Report confirmed findings and required changes, or explicitly state that no blocking issues or recommended changes remain.
-Keep `Task Status: Completed`, the outer `Evidence:` summary, and `Commit Message:` outside the review block.
-Do not substitute bounded self-review for the required Formal Review or fabricate a passing verdict.
+The final response leads with the outcome and names the changed files, verification status, remaining risks, and the next action only when one is still required.
+Put what was checked on a `Verification:` line after code changes; the optional project hook looks for it.
+When required user input blocks completion, state it on a `Required User Action:` line and omit commit artifacts.
 
-Any later repository deliverable-content write marks the task pending again and requires applicable current checks and a passing review of the updated cumulative candidate.
-Restoring original content does not clear a pending review.
-When required user input blocks completion, include exactly one `Task Status: Awaiting User` line, non-empty `Required User Action:` and `Evidence:` summaries, and any actual non-passing Formal Review result relevant to that blocker.
-If no Formal Review has run, state that fact instead of fabricating a report.
-Omit completed status and commit artifacts while the task remains incomplete.
+Any later repository deliverable-content write requires the applicable checks again.

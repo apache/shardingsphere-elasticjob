@@ -17,12 +17,13 @@
 
 # Review Coordination
 
-This procedure is the shared review-confirmation route for read-only reviews and the Formal Review invoked by [change-completion.md](../../../context/change-completion.md).
+This procedure applies only when the user asks for a blind review by several independent reviewers.
+Otherwise one reviewer completes the Review Workflow and reports it, and the rest of this file does not apply.
 That outer loop alone owns code changes, their verification and coding-task completion.
 
 ## Independent Reviewer Roles
 
-For every top-level Formal Review and every discussion reply that makes or changes an overall readiness conclusion, a coordinator must first obtain two mutually blind independent complete assessments of the same effective candidate, original baseline, authoritative scope, requirements and rule versions, and review focus.
+For a requested multi-reviewer review, a coordinator must first obtain two mutually blind independent complete assessments of the same effective candidate, original baseline, authoritative scope, requirements and rule versions, and review focus.
 Launch the initial pair in parallel, starting both isolated reviewer contexts before waiting for either assessment, and collect both original assessments before Review of the Reports.
 A reply limited to one finding remains scoped to that finding and does not require a full-candidate pair unless it makes an overall readiness conclusion.
 Reviewers may discover different relevant raw evidence, but shared evidence must refer to the same content version and all outcome-sensitive evidence must be reconciled before completion.

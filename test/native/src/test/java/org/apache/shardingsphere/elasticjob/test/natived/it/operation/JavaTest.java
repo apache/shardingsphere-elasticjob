@@ -68,6 +68,8 @@ import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @EnabledInNativeImage
 class JavaTest {
@@ -246,20 +248,20 @@ class JavaTest {
         assertThat(serverStatisticsAPI.getServersTotalCount(), is(1));
         Collection<ServerBriefInfo> allServersBriefInfo = serverStatisticsAPI.getAllServersBriefInfo();
         assertThat(allServersBriefInfo.size(), is(1));
-        allServersBriefInfo.stream().findFirst().ifPresent(serverBriefInfo -> {
-            String serverIp = serverBriefInfo.getServerIp();
+        allServersBriefInfo.stream().findFirst().ifPresent(optional -> {
+            String serverIp = optional.getServerIp();
             assertThat(serverIp, notNullValue());
-            Set<String> instances = serverBriefInfo.getInstances();
+            Set<String> instances = optional.getInstances();
             assertThat(instances.size(), is(1));
-            assertThat(instances.stream().findFirst().isPresent(), is(true));
+            assertTrue(instances.stream().findFirst().isPresent());
             assertThat(instances.stream().findFirst().get(), startsWith(serverIp + "@-@"));
-            Set<String> jobNames = serverBriefInfo.getJobNames();
+            Set<String> jobNames = optional.getJobNames();
             assertThat(jobNames.size(), is(1));
-            assertThat(jobNames.stream().findFirst().isPresent(), is(true));
+            assertTrue(jobNames.stream().findFirst().isPresent());
             assertThat(jobNames.stream().findFirst().get(), is(jobName));
-            assertThat(serverBriefInfo.getInstancesNum(), is(1));
-            assertThat(serverBriefInfo.getJobsNum(), is(1));
-            assertThat(serverBriefInfo.getDisabledJobsNum().intValue(), is(0));
+            assertThat(optional.getInstancesNum(), is(1));
+            assertThat(optional.getJobsNum(), is(1));
+            assertThat(optional.getDisabledJobsNum().intValue(), is(0));
         });
         job.shutdown();
     }
@@ -295,7 +297,7 @@ class JavaTest {
             ShardingInfo.ShardingStatus status = shardingInfo.getStatus();
             assertThat(status, not(ShardingInfo.ShardingStatus.SHARDING_FLAG));
             assertThat(status, not(ShardingInfo.ShardingStatus.DISABLED));
-            assertThat(shardingInfo.isFailover(), is(false));
+            assertFalse(shardingInfo.isFailover());
         });
         job.shutdown();
     }

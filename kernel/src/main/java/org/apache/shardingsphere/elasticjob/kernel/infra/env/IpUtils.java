@@ -31,6 +31,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 
 /**
  * IP address utility.
@@ -113,10 +114,9 @@ public final class IpUtils {
     }
     
     private static String checkInstanceIp(final String instanceIp) {
-        if (!InetAddresses.isInetAddress(instanceIp) || instanceIp.contains("%")) {
-            throw new HostException(String.format("Invalid IP address `%s` set by system property `%s` or environment variable `%s`. It must be an IPv4 address or an IPv6 address without zone ID.",
-                    instanceIp, INSTANCE_IP, INSTANCE_IP_ENV));
-        }
+        ElasticJobPreconditions.checkState(InetAddresses.isInetAddress(instanceIp) && !instanceIp.contains("%"), () -> new HostException(String.format(
+                "Invalid IP address `%s` set by system property `%s` or environment variable `%s`. It must be an IPv4 address or an IPv6 address without zone ID.",
+                instanceIp, INSTANCE_IP, INSTANCE_IP_ENV)));
         return InetAddresses.toAddrString(InetAddresses.forString(instanceIp));
     }
     

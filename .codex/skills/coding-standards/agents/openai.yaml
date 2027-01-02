@@ -18,4 +18,4 @@
 interface:
   display_name: "Coding Standards"
   short_description: "Apply repository coding standards or audit compliance"
-  default_prompt: "Use $coding-standards to apply the repository coding standards to this task or audit the following scope:"
+  default_prompt: "Use the coding-standards skill to apply the repository coding standards to this task or audit the following scope:"

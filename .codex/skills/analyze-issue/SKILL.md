@@ -26,7 +26,7 @@ The default maintainer reply must:
 - Give the next action: correct usage, label/close recommendation, required missing facts, or PR/design expectations.
 - Read like a community member helping in the issue thread, not an external analyst summarizing the issue.
 
-When returning the reply in Codex chat, wrap only the copyable GitHub-facing
+When returning the reply in chat, wrap only the copyable GitHub-facing
 body in one fenced `markdown` block and keep any copy instruction outside it.
 Tell the user to copy only the content inside the fenced block.
 When posting directly through an API or tool, submit only the inner body.
@@ -149,32 +149,11 @@ Do not invite a PR or recommend `volunteer wanted` until public evidence establi
 Do not default to `Needs More Info` only because the issue lacks a full job configuration, registry center version, or stack trace when the current evidence is already enough to judge supportability or project responsibility.
 Use `Needs More Info` only when missing facts block the supportability, project-responsibility, or root-cause classification.
 
-## GitHub Access Preflight
-
-Complete this gate before the first GitHub request:
-
-1. Resolve the target repository and endpoints, then apply the GitHub access
-   contract in `AGENTS.md`: check `GH_TOKEN`, then `GITHUB_TOKEN`, without
-   exposing their values; record only the selected route.
-2. When a token is configured, call the GitHub REST or GraphQL API directly. Do
-   not invoke a browser, search, connector, `gh`, or anonymous HTTP route first.
-3. Only when neither token is configured, use an authenticated read-only
-   connector or app when it can obtain the required endpoint, then `gh` or
-   anonymous API or HTML as needed.
-
-For a known private target, a `404 Not Found` before authenticated repository
-access is confirmed does not prove absence. Retry through the selected
-authenticated route. If access cannot be confirmed, classify the GitHub
-evidence as unavailable, report the gap to the user, and stop without drafting
-a GitHub-facing maintainer reply. Only after access is confirmed may an endpoint
-`404` establish absence.
-
 ## Intake Workflow
 
 1. Identify the issue number from user input.
 2. Use the canonical URL: `https://github.com/apache/shardingsphere-elasticjob/issues/${issueNO}`.
-3. Complete `GitHub Access Preflight`, then follow `AGENTS.md` for pagination,
-   sensitive-data handling, and read-only boundaries.
+3. Follow `AGENTS.md` for GitHub access, sensitive-data handling, and read-only boundaries, and read every page of paginated results.
 4. Fetch the issue body, all relevant comments, linked same-repository issues or
    PRs, and any other pages required by the selected evidence checks.
 
@@ -330,7 +309,7 @@ modes, use the detailed four-/five-section structures in the output reference.
 
 Read [output-contract.md](references/output-contract.md) only when its trigger in
 `Output Mode Selection` applies. It contains reusable maintainer-reply templates,
-the Reference Analysis schemas, Codex chat delivery rules, and Markdown fence
+the Reference Analysis schemas, chat delivery rules, and Markdown fence
 safety checks. Its templates guide structure; they do not replace evidence-based
 wording for the current issue.
 
@@ -410,7 +389,7 @@ For modes containing Reference Analysis, verify:
 - Label format and type-label consistency are valid.
 
 In two-part mode, verify that the reply comes first and the exact bridge sentence defined in the output reference appears before Reference Analysis.
-When the output reference is loaded, verify its applicable formatting and Codex Chat Delivery requirements.
+When the output reference is loaded, verify its applicable formatting and Chat Delivery requirements.
 A local checker or CI step may enforce the required sections, conclusion fields, evidence references, and type-label consistency.
 If any applicable check fails, mark the analysis and output as incomplete.
 

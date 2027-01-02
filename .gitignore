@@ -62,6 +62,7 @@ __pycache__/
 
 # codex ignore
 .agents/
+.codex/config.toml
 .codex/log/
 .codex/sessions/
 .codex/tmp/

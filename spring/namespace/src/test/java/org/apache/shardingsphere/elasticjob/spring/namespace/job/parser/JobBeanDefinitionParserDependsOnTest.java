@@ -31,6 +31,7 @@ import java.util.Arrays;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JobBeanDefinitionParserDependsOnTest {
     
@@ -50,7 +51,7 @@ class JobBeanDefinitionParserDependsOnTest {
     @Test
     void assertParseDefaultDependsOnAndDependencyMode() {
         JobConfiguration actual = createJobConfiguration("defaultJob");
-        assertThat(actual.getDependsOn().isEmpty(), is(true));
+        assertTrue(actual.getDependsOn().isEmpty());
         assertThat(actual.getDependencyMode(), is(JobDependencyMode.JOB));
     }
     

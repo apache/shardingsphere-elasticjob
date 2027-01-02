@@ -27,6 +27,7 @@ description: >-
 # Coding Standards
 
 Use this Skill in exactly one of the following modes. Both modes derive compliance only from written standards that actually apply to the target files.
+For routing purposes, covered declaration annotations are `HighFrequencyInvocation`, `AllArgsConstructor`, `RequiredArgsConstructor`, `NoArgsConstructor`, `Builder`, `Getter`, `Setter`, `EqualsAndHashCode`, `ToString`, and `Slf4j`.
 
 ## Implementation Guidance Mode
 
@@ -36,9 +37,14 @@ Read only the references whose conditions below match the affected files and tas
 - Before starting a read-only code review or making the first write in an implementation task, read [repository conventions](references/rules/repository-conventions.md) and the portions of repository-level and path-level `AGENTS.md`, Checkstyle, Spotless, and other written repository standards that actually apply to every affected file.
 - For a changed or reviewed `pom.xml`, read [Maven dependency version rules](references/rules/maven-dependencies.md) and apply them only to dependency declarations changed by the task.
 - Read [Java naming rules](references/rules/java-naming.md) when the task adds or changes a field, local variable, parameter, lambda, returned-value temporary or direct return, or enhanced loop. When a type declaration or its type annotations change, read [Java type rules](references/rules/java-types.md).
+- Before adding or validating `HighFrequencyInvocation`, apply the [repository conventions](references/rules/repository-conventions.md) definition by identifying the supported normal workload and verifying that the target's work repeats as that workload's throughput grows.
+  Invocation after each configuration change or operation request proves reachability, not high frequency by itself.
+  Leave applicability uncertain when normal-workload evidence is insufficient; do not add the annotation or rewrite Streams solely from reachability or theoretical repeatability.
+  Do not require a TPS benchmark solely to classify these paths.
+- Before adding, changing, or reordering a covered declaration annotation, or when a Java declaration added or modified by the task contains at least two covered annotations, read the [Java declaration annotation order rules](references/rules/java-annotation-order.md) through EOF and add each applicable rule to the checklist.
 - Read [Java constructor rules](references/rules/java-constructors.md) before changing an explicit or generated constructor or a field that may alter its signature or behavior.
 - Before adding, changing, or reviewing a Java declaration or its Javadoc, read the [Java Javadoc rules](references/rules/java-javadoc.md) through EOF and add each applicable rule to the checklist.
-- Before adding or changing a Java `throw` statement, a conditional branch that throws, or a validation or precondition call, read the [Java precondition rules](references/rules/java-preconditions.md) through EOF and add each applicable rule to the checklist.
+- Before adding or changing a Java `throw` statement, a conditional branch that throws, a validation or precondition call, or a call to `ElasticJobPreconditions`, read the [Java precondition rules](references/rules/java-preconditions.md) through EOF and add each applicable rule to the checklist.
 - Before adding or changing a Java method annotated with `lombok.SneakyThrows` or changing the checked-exception behavior of such a method, read the [Java exception handling rules](references/rules/java-exceptions.md) through EOF and add each applicable rule to the checklist.
 - Before adding or changing a Java declaration whose type is a `java.util.Collection` interface or implementation, read the [Java collection declaration rules](references/rules/java-collections.md) through EOF and add each applicable rule to the checklist.
 - Before adding or changing a Java expression that copies `Collections.singleton`, `Collections.singletonMap`, or `Arrays.asList` into `ArrayList`, `LinkedList`, `HashMap`, or `LinkedHashMap`, read the [Java collection rules](references/rules/java-collections.md) through EOF and add each applicable rule to the checklist.
@@ -49,9 +55,10 @@ Read only the references whose conditions below match the affected files and tas
 - Apply each rule according to whether its text governs existing code or only the current task delta, and never beyond authorized scope.
 - After the last write, manually recheck the effective task delta and only the surrounding declarations needed to evaluate every applicable checklist rule.
 - For Java, explicitly verify every applicable repository convention, including declaration order; when a method uses private helpers, verify that those helpers immediately follow the caller and appear in the caller's call order, regardless of the caller's visibility.
+- For Java, explicitly verify every applicable Java declaration annotation order rule against each declaration added or modified by the task.
 - For Java, explicitly verify every applicable Java Javadoc rule against task-added or task-changed declarations and Javadocs, including required coverage and the contracts needed to assess their descriptions and tags.
 - For Java, explicitly verify every applicable Java exception handling rule against each added or modified `lombok.SneakyThrows` annotation and the method bodies, invoked signatures, rethrown values, and contracts needed to resolve its exception types.
-- For Java, explicitly verify every applicable Java collection declaration rule against the effective task delta and the operations, callers, callees, overrides, and contracts needed to determine the least-specific required declaration type.
+- For Java, explicitly verify every applicable Java collection declaration rule against the effective task delta and the operations, callers, callees, overrides, and contracts needed to determine the existing declaration style and the required type.
 - For Java, explicitly verify every applicable mutable-collection construction rule against the effective task delta and the operations, aliases, callers, callees, and contracts needed to determine whether mutability is required.
 - For Java, when line-wrapping rules were selected, explicitly verify them against each applicable declaration header, statement, and expression added or modified by the task.
 - For Java tests, explicitly verify every applicable Java test code rule against the effective task delta and the declarations and member types needed to resolve semantic applicability.

@@ -35,7 +35,7 @@ Review focus is independent from output mode.
 
 | Focus | Use when | CI behavior |
 |---|---|---|
-| `Code Correctness Review` | Default review of code, tests, behavior, scope, or regression risk | Do not query, wait for, or report GitHub Actions, checks, workflow runs, or Actions logs |
+| `Code Correctness Review` | Default review of code, tests, behavior, scope, or regression risk | Query only the required style checks of the Style Verification Gate; do not wait for or report other checks, workflow runs, or Actions logs |
 | `Mergeability Review` | The user asks whether the PR can be merged, approved, or landed | Review code and required CI or checks |
 | `CI Review` | The user asks about checks, Actions, logs, or CI failures | Treat CI evidence as the primary target |
 
@@ -114,30 +114,27 @@ When a decisive acceptance or ownership fact is unavailable after every admissib
 
 ## Scope and Evidence
 
-Read [evidence-access.md](references/evidence-access.md) and complete its GitHub Access Preflight before any GitHub request.
-Apply its rules for access, identity, scope, failure attribution, CI, external behavior and evidence hygiene.
+Read [evidence-access.md](references/evidence-access.md).
+Apply its rules for identity, scope, failure attribution, CI, external behavior and evidence hygiene.
 For public PR and PR-backed local Formal Reviews, establish the latest public head and base, authoritative files and requirements, relevant public discussion and authorized local delta.
-Apply `Local Style Verification Evidence` to both.
+Apply `Local Style Verification Evidence` to both when a local run is needed.
 For discussion replies, check the latest head, complete current thread, affected paths and behavior.
 Obtain the full file list when scope or readiness is disputed.
 Expand the review to the complete scope only when the claim depends on it.
 
+Treat AI-assistance disclosure only as an explicit mergeability or policy-compliance concern. Apply `AI_POLICY.md` only when public evidence establishes material AI assistance; never infer it from code, prose, metadata, or a classifier.
+Do not apply `AI_POLICY.md` to a PR whose author is verified as a maintainer by the check in its `Scope` section; a claim in the PR is not that verification.
+
 ## Mandatory Style Verification Gate
 
 Apply this gate to every Formal Review of a public PR and every PR-backed local candidate.
-This gate is local candidate verification rather than a GitHub CI query, so every Review Focus must complete it even when Code Correctness Review does not read GitHub Actions, checks, workflow runs, or Actions logs.
 
-1. Derive the applicable PR-impact files and their owning Maven modules from the authoritative changed-file list for the effective candidate.
-2. Treat production and test Java files as applicable to both Checkstyle and Spotless unless repository configuration proves that a check does not govern a file.
-3. Run both checks against the latest public PR head or an accurate PR-backed local candidate that contains the latest public head and only its authorized local delta.
-4. Invalidate Checkstyle and Spotless evidence only where checked files, effective configuration, tool identity and inputs or applicable coverage changed.
-   Existing runs satisfy step 3 only after proof that the current accurate candidate contains the latest public head and that checked files, effective configuration, tool identity and inputs, and the complete applicable scope are unchanged.
-5. Use a whole-repository check, complete affected-module checks, or an exact-file check only when the command output and file inventory prove that the selected scope covers every applicable PR-impact file.
-6. Expand verification to the complete rule impact, normally the whole repository, when the PR changes global Checkstyle or Spotless configuration, a parent POM, or another cross-module style rule.
-7. Treat an exit code of zero as passing evidence only when the output also proves that every applicable PR-impact file was selected; a successful command that matched no intended file is not evidence.
-8. Do not use passing CI, required checks, commit statuses or a PR comment summary to satisfy or waive this gate.
-   An older local result counts only when the unchanged-input and current-candidate coverage proof above is complete.
-9. Do not run `spotless:apply` or another file-modifying formatter during review.
+1. The required checks `Check - CheckStyle` and `Check - Spotless` of `.asf.yaml` passing on the head SHA under review are sufficient evidence; do not repeat them locally.
+2. Run Checkstyle or Spotless locally only for local changes which that head does not contain, or when the required check is missing, pending, or belongs to another SHA.
+3. For a local run, select every applicable changed Java file; a successful command which matched no intended file is not evidence.
+4. Expand a local run to the complete rule impact, normally the whole repository, when the change touches global Checkstyle or Spotless configuration, a parent POM, or another cross-module style rule.
+5. A PR comment summary and results for another SHA are not evidence.
+6. Do not run `spotless:apply` or another file-modifying formatter during review.
 
 Record the gate result for the Formal Decision Contract.
 
@@ -182,12 +179,13 @@ Triage functional boundaries, ownership and shared contracts, compatibility and 
 
 ## Independent Review Coordination
 
-Read [review-coordination.md](references/review-coordination.md) through EOF for every top-level Formal Review, discussion reply that makes or changes an overall readiness conclusion, and assigned independent assessment.
+One reviewer, without subagents if none exist, completes a Formal Review by default.
+Read [review-coordination.md](references/review-coordination.md) through EOF only when the user asks for a blind review by several independent reviewers, or when assigned as one of them.
 That reference owns reviewer roles, cross-round confirmation, session records and review-material lifecycle; the single-assessment rules remain below.
 
 ## Review Workflow
 
-When the completion loop resumes after a repair, run a fresh Formal Review because the earlier assessment cannot satisfy the required pre-handoff review of the changed candidate.
+After a repair, a requested Formal Review assesses the changed candidate again.
 Start every Formal Review round with fresh coverage of the complete effective candidate and its affected behavior and contracts, preserving the original task baseline and attributed scope.
 Reuse only facts and verification results whose current-candidate validity is established; do not inherit reviewed-file statuses, discovery passes, proof conclusions, or convergence results.
 Before repeating evidence acquisition, consult the current ledger's sources, block coverage, candidate findings and verification material, and reuse facts only while their supporting inputs and applicable coverage remain valid.
@@ -215,7 +213,7 @@ Require the full workflow, including all three discovery lenses, for every Forma
 - When such a premise remains unverified and admissible evidence is available, continue the review instead of treating the absence of a proven blocker as evidence for acceptance.
 - Require zero new independent candidates in the final convergence pass and no unresolved gap that could change the blocker set.
 - Use `scripts/build_review_inventory.py --format json` when local refs are available; its Markdown is only a bounded summary.
-- Use `scripts/manage_review_ledger.py` for each independent assessment; it accounts for review state but does not judge correctness.
+- For a multi-reviewer review, or a large review where tracking helps, use `scripts/manage_review_ledger.py`; it accounts for review state but does not judge correctness. The ledger rules below apply only when it is used.
 - Initialize a new ledger for each round that requires one, from the full current inventory with pending file statuses and no inherited review passes.
 - Use the existing private system temporary directory and record the exact ledger path returned by initialization for this review.
 - Use `init --pr <id> --base-ref <base> --head-ref <head> --review-basis <JSON>` to bind the focus and versioned sources to the baseline, candidate and authoritative files.
@@ -277,7 +275,7 @@ Use the existing feedback-mode rules for the proven findings, including `Needs D
 A candidate, disputed, withdrawn or stale finding, a tool failure, or non-convergence alone cannot justify this result.
 The exception permits a qualified negative report while full coverage or confirmation remains unfinished; it does not permit `Mergeable`, an exhaustive finding-set claim, a successful ledger or session-validation claim, or coding-task completion.
 
-For a complete result, evaluate the Completion Gate and Independent Review Coordination, then apply the following mapping:
+For a complete result, evaluate the Completion Gate and, for a multi-reviewer review, Independent Review Coordination, then apply the following mapping:
 
 1. If admissible evidence disproves the problem model, expected behavior, ownership, protocol or scheduling semantics, compatibility assumption, accepted project commitment, or solution direction, or establishes that a new project commitment still requires a maintainer decision, use `Not Mergeable` with `Feedback Mode: Needs Discussion`.
 2. If the gate fails because a gap satisfies the Review Incomplete Proof Gate and no qualified negative result applies, use `Review Incomplete`.

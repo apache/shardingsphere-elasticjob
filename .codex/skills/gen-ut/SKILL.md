@@ -173,14 +173,18 @@ Final coverage must include executed tests for the effective candidate; use the 
 
 ## Output
 
-Include:
+Report by default:
+
+- the tests added or changed;
+- the executed commands and their results;
+- the uncovered branches, blockers and next action.
+
+Only when the user gave a numeric coverage target, also include:
 
 - `R10=<state>`;
 - native JaCoCo report paths and raw CLASS/LINE/BRANCH counters for every target and inner class, with per-class ratios for each requested numeric metric;
 - `R8-CANDIDATES` with candidate decisions and evidence;
 - branch/ownership mapping, or the `R12` exemption;
-- executed commands, exit codes, and bounded log paths/summaries;
-- rule-to-evidence mapping for `R1-R15`;
-- blocker and next action when state is not `R10-A`.
+- rule-to-evidence mapping for `R1-R15`.
 
 Never use completion wording for `R10-D`.

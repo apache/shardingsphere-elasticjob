@@ -31,6 +31,7 @@ Select the smallest route that covers the task risk:
 
 For a change to a script of a Skill, run its tests with `python3 -m unittest discover -s .codex/skills/<skill>/<tests directory>`.
 The tests directory is `tests` for `gen-ut` and `review-pr`, and `scripts/tests` for `coding-standards`.
+The `coding-standards` tests run Maven (offline Checkstyle).
 
 - Focused test: `./mvnw -pl <module> -am -Dspotless.skip=true -Dtest=<FullyQualifiedTestClassName> -Dsurefire.failIfNoSpecifiedTests=false test`
 - Scoped tests: `./mvnw test -pl <explicit-module-set> -am`

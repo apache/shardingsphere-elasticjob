@@ -18,7 +18,6 @@
 # Evidence Access
 
 Read this reference when a Formal Review of a public PR or local candidate, or a PR Discussion Reply requires current GitHub facts, or when the selected review focus requires CI or Actions evidence.
-Read `Local Style Verification Evidence` for every Formal Review of a public PR or PR-backed local candidate, even when no CI or Actions evidence is requested.
 
 ## Public and Authorized Evidence Boundary
 
@@ -38,24 +37,7 @@ Read `Local Style Verification Evidence` for every Formal Review of a public PR 
 
 ## GitHub Read Strategy
 
-### GitHub Access Preflight
-
-Complete this gate before the first GitHub request:
-
-1. Resolve the target repository and endpoints, then apply the GitHub access
-   contract in `AGENTS.md`: check `GH_TOKEN`, then `GITHUB_TOKEN`, without
-   exposing their values; record only the selected route.
-2. When a token is configured, call the GitHub REST or GraphQL API directly. Do
-   not invoke a browser, search, connector, `gh`, or anonymous HTTP route first.
-3. Only when neither token is configured, use an authenticated read-only
-   connector or app when it can obtain the required endpoint, then `gh` or
-   anonymous API or HTML as needed.
-
-For a known private target, a `404 Not Found` before authenticated repository
-access is confirmed does not prove absence. Retry through the selected
-authenticated route. If access cannot be confirmed, classify the GitHub
-evidence as unavailable and return `Review Incomplete`. Only after access is
-confirmed may an endpoint `404` establish absence.
+Read GitHub through any authenticated read-only route, as `AGENTS.md` states, and report the evidence gap when an endpoint cannot be read.
 
 Fetch every page needed for authoritative PR files, commits, comments, reviews,
 review threads, and focus-required checks. Classify availability per endpoint;
@@ -85,7 +67,7 @@ readiness conclusion.
 
 ## Local Style Verification Evidence
 
-Use this section to satisfy the Mandatory Style Verification Gate independently of GitHub CI state.
+Use this section when the Mandatory Style Verification Gate requires a local run.
 
 ### Candidate Identity and Freshness
 
@@ -120,7 +102,6 @@ Use this section to satisfy the Mandatory Style Verification Gate independently 
 
 Record the effective candidate SHA, authoritative applicable-file inventory, verification scope, Maven module set, exact commands, exit codes, covered PR-impact files, decisive failure paths, and every not-applicable determination with its repository-configuration basis.
 Keep raw high-volume output in the local log required by the repository command-execution rules and expose only a sanitized summary.
-Passing GitHub Actions, required checks, commit statuses or PR comments neither satisfy nor waive this local evidence requirement.
 An earlier local result is usable only with the complete current-candidate and unchanged-input coverage proof above.
 
 ## CI and Actions
