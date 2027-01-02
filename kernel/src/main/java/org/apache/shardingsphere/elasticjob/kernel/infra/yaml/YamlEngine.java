@@ -20,11 +20,13 @@ package org.apache.shardingsphere.elasticjob.kernel.infra.yaml;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.representer.ElasticJobYamlRepresenter;
+import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.yaml.YamlTracingConfiguration;
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.TypeDescription;
 import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.introspector.Property;
 import org.yaml.snakeyaml.nodes.Tag;
 
 /**
@@ -35,6 +37,11 @@ public final class YamlEngine {
     
     // ElasticJob 3.0.4 and earlier stored YamlTracingConfiguration under the pre-3.0.5 package name.
     private static final Tag LEGACY_TRACING_CONFIGURATION_TAG = new Tag(Tag.PREFIX + "org.apache.shardingsphere.elasticjob.tracing.yaml.YamlTracingConfiguration");
+    
+    // ElasticJob 3.0.4 and earlier stored jobExecutorThreadPoolSizeProviderType under its pre-3.0.5 property name.
+    private static final String LEGACY_JOB_EXECUTOR_SERVICE_HANDLER_TYPE = "jobExecutorServiceHandlerType";
+    
+    private static final String CURRENT_JOB_EXECUTOR_THREAD_POOL_SIZE_PROVIDER_TYPE = "jobExecutorThreadPoolSizeProviderType";
     
     /**
      * Marshal YAML.
@@ -50,7 +57,9 @@ public final class YamlEngine {
      * Unmarshal YAML.
      *
      * <p>Accepts the pre-3.0.5 {@code org.apache.shardingsphere.elasticjob.tracing.yaml.YamlTracingConfiguration}
-     * global tag as an alias for {@link YamlTracingConfiguration}, while {@link #marshal(Object)} writes the current class name.</p>
+     * global tag as an alias for {@link YamlTracingConfiguration} and the pre-3.0.5 {@code jobExecutorServiceHandlerType}
+     * property of {@link JobConfigurationPOJO} as an alias for {@code jobExecutorThreadPoolSizeProviderType},
+     * while {@link #marshal(Object)} writes the current names.</p>
      *
      * @param yamlContent YAML content
      * @param classType class type
@@ -62,6 +71,25 @@ public final class YamlEngine {
         loaderOptions.setTagInspector(tagInspector -> tagInspector.getClassName().startsWith("org.apache.shardingsphere.elasticjob"));
         Yaml yaml = new Yaml(loaderOptions);
         yaml.addTypeDescription(new TypeDescription(YamlTracingConfiguration.class, LEGACY_TRACING_CONFIGURATION_TAG));
+        yaml.addTypeDescription(createJobConfigurationTypeDescription());
         return yaml.loadAs(yamlContent, classType);
+    }
+    
+    private static TypeDescription createJobConfigurationTypeDescription() {
+        return new TypeDescription(JobConfigurationPOJO.class) {
+            
+            @Override
+            public Property getProperty(final String name) {
+                return super.getProperty(LEGACY_JOB_EXECUTOR_SERVICE_HANDLER_TYPE.equals(name) ? CURRENT_JOB_EXECUTOR_THREAD_POOL_SIZE_PROVIDER_TYPE : name);
+            }
+            
+            @Override
+            public boolean setProperty(final Object object, final String name, final Object value) {
+                if (CURRENT_JOB_EXECUTOR_THREAD_POOL_SIZE_PROVIDER_TYPE.equals(name)) {
+                    return null == value;
+                }
+                return LEGACY_JOB_EXECUTOR_SERVICE_HANDLER_TYPE.equals(name) && null != ((JobConfigurationPOJO) object).getJobExecutorThreadPoolSizeProviderType();
+            }
+        };
     }
 }
