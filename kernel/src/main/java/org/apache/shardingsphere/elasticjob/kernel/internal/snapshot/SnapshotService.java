@@ -61,6 +61,8 @@ public final class SnapshotService {
     
     private static final int MAX_CONNECTIONS = 16;
     
+    private static final long REJECTION_LOG_INTERVAL_MILLIS = 60_000L;
+    
     private static final int MAX_COMMAND_LENGTH = 1024;
     
     private static final int CONNECT_TIMEOUT_MILLIS = 10_000;
@@ -75,9 +77,13 @@ public final class SnapshotService {
     
     private final Set<Socket> connections = ConcurrentHashMap.newKeySet();
     
+    private final Set<Socket> respondingConnections = ConcurrentHashMap.newKeySet();
+    
     private long commandTimeoutMillis = 5_000L;
     
     private long writeTimeoutMillis = 30_000L;
+    
+    private long rejectionLogIntervalMillis = REJECTION_LOG_INTERVAL_MILLIS;
     
     public SnapshotService(final CoordinatorRegistryCenter regCenter, final int port) {
         Preconditions.checkArgument(port >= 0 && port <= 0xFFFF, "Port value out of range: " + port);
@@ -129,6 +135,8 @@ public final class SnapshotService {
     
     private void acceptConnections(final ServerSocket openedSocket, final ThreadPoolExecutor connectionExecutor, final ScheduledExecutorService timeoutExecutor) {
         int acceptFailures = 0;
+        int unloggedRejections = 0;
+        long nextRejectionLogNanos = System.nanoTime();
         while (!openedSocket.isClosed()) {
             Socket socket;
             try {
@@ -149,7 +157,15 @@ public final class SnapshotService {
             }
             // The connections are counted here and not by the executor, as a thread may still be busy for a moment after its connection has been closed.
             if (MAX_CONNECTIONS <= connections.size()) {
-                log.warn("ElasticJob: Snapshot service is serving {} connections already, close the new one", MAX_CONNECTIONS);
+                // A client which keeps connecting must not fill the log.
+                if (0L <= System.nanoTime() - nextRejectionLogNanos) {
+                    log.warn("ElasticJob: Snapshot service is serving {} connections already, close the new one, {} others closed since this was logged last",
+                            MAX_CONNECTIONS, unloggedRejections);
+                    nextRejectionLogNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(rejectionLogIntervalMillis);
+                    unloggedRejections = 0;
+                } else {
+                    unloggedRejections++;
+                }
                 closeConnection(socket);
                 continue;
             }
@@ -180,6 +196,7 @@ public final class SnapshotService {
     
     private void closeConnection(final Socket socket) {
         connections.remove(socket);
+        respondingConnections.remove(socket);
         try {
             socket.close();
         } catch (final IOException ex) {
@@ -200,16 +217,33 @@ public final class SnapshotService {
         // so that the connection is not counted any more when the client sees it closed.
         BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
         Future<?> commandTimeout = closeAfter(socket, commandTimeoutMillis, "the command is not complete", timeoutExecutor);
-        String cmdLine = readCommand(reader);
-        commandTimeout.cancel(false);
+        String cmdLine;
+        try {
+            cmdLine = readCommand(reader);
+        } finally {
+            commandTimeout.cancel(false);
+        }
         if (null != cmdLine && cmdLine.startsWith(DUMP_COMMAND) && cmdLine.split("@").length == 2) {
             String jobName = cmdLine.split("@")[1];
             if (isValidJobName(jobName)) {
                 String result = dumpJobDirectly(jobName);
+                if (!startResponding(socket)) {
+                    return;
+                }
                 Future<?> writeTimeout = closeAfter(socket, writeTimeoutMillis, "the response is not sent", timeoutExecutor);
-                outputMessage(socket, result);
-                writeTimeout.cancel(false);
+                try {
+                    outputMessage(socket, result);
+                } finally {
+                    writeTimeout.cancel(false);
+                }
             }
+        }
+    }
+    
+    private boolean startResponding(final Socket socket) {
+        // Guarded against close(), which has either closed the connection already or leaves it to receive the whole response.
+        synchronized (respondingConnections) {
+            return connections.contains(socket) && respondingConnections.add(socket);
         }
     }
     
@@ -322,6 +356,8 @@ public final class SnapshotService {
     
     /**
      * Close listener.
+     *
+     * <p>Connections are closed, except those whose response is being sent, which are closed once it is sent or the time limit for sending it is over.</p>
      */
     public void close() {
         if (null != serverSocket && !serverSocket.isClosed()) {
@@ -331,6 +367,8 @@ public final class SnapshotService {
                 log.error("ElasticJob: Snapshot service close failure, error is: ", ex);
             }
         }
-        connections.forEach(this::closeConnection);
+        synchronized (respondingConnections) {
+            connections.stream().filter(each -> !respondingConnections.contains(each)).forEach(this::closeConnection);
+        }
     }
 }

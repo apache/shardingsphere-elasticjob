@@ -215,11 +215,13 @@ import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCente
 
 public class JobMain {
 
-    public static void main(final String[] args) {
+    public static void main(final String[] args) throws InterruptedException {
         CoordinatorRegistryCenter regCenter = new ZookeeperRegistryCenter(new ZookeeperConfiguration("localhost:2181", "elastic-job-demo"));
         regCenter.init();
         SnapshotService snapshotService = new SnapshotService(regCenter, 9888);
         snapshotService.listen();
+        // SnapshotService 的线程是守护线程，监听期间需保持应用运行。
+        Thread.currentThread().join();
     }
 }
 ```

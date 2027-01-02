@@ -37,7 +37,10 @@ import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -53,6 +56,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
@@ -61,7 +66,14 @@ import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -152,11 +164,41 @@ class SnapshotServiceConnectionTest {
     }
     
     @Test
-    void assertResetConnectionWhoseResponseIsBeingWrittenOnClose() throws IOException {
+    void assertSendWholeResponseWhichIsBeingWrittenOnClose() throws IOException {
+        String value = newLargeValue();
+        mockJob(value);
+        Socket client = openClientWhichReadsFirstByte();
+        snapshotService.close();
+        assertThat(1L + readUntilClosed(client), is((long) "/test_job/config | \n".length() + value.length()));
+    }
+    
+    @Test
+    void assertResetConnectionWhichDoesNotReadResponseAfterClose() throws IOException {
+        ReflectionUtils.setFieldValue(snapshotService, "writeTimeoutMillis", 2_000L);
         mockJob(newLargeValue());
         Socket client = openClientWhichReadsFirstByte();
         snapshotService.close();
+        Set<?> connections = (Set<?>) ReflectionUtils.getFieldValue(snapshotService, "connections");
+        Awaitility.await().atMost(30L, TimeUnit.SECONDS).until(connections::isEmpty);
         assertThrows(SocketException.class, () -> readUntilClosed(client));
+    }
+    
+    @Test
+    void assertCloseConnectionWhoseResponseIsNotReadyOnClose() throws IOException {
+        CountDownLatch dumping = new CountDownLatch(1);
+        CountDownLatch closed = new CountDownLatch(1);
+        when(regCenter.getChildrenKeys("/test_job")).thenAnswer(invocation -> {
+            dumping.countDown();
+            awaitLatch(closed);
+            return Collections.emptyList();
+        });
+        Socket client = openClient("dump@test_job\n");
+        awaitLatch(dumping);
+        snapshotService.close();
+        assertTrue(isClosedByServer(client));
+        closed.countDown();
+        awaitIdleConnectionThread();
+        assertThat(getLogMessages(Level.ERROR), is(Collections.emptyList()));
     }
     
     @Test
@@ -211,6 +253,69 @@ class SnapshotServiceConnectionTest {
         latch.countDown();
         client.setSoTimeout(3000);
         assertThat(readLine(client), is("/test_job/config | value"));
+    }
+    
+    @Test
+    void assertLogRejectedConnectionsAtIntervals() throws IOException, InterruptedException {
+        ReflectionUtils.setFieldValue(snapshotService, "commandTimeoutMillis", 60_000L);
+        ReflectionUtils.setFieldValue(snapshotService, "rejectionLogIntervalMillis", 2_000L);
+        for (int i = 0; i < 16; i++) {
+            openClient("");
+        }
+        for (int i = 0; i < 3; i++) {
+            assertTrue(isClosedByServer(openClient("")));
+        }
+        String message = "ElasticJob: Snapshot service is serving 16 connections already, close the new one, %d others closed since this was logged last";
+        assertThat(getLogMessages(Level.WARN), is(Collections.singletonList(String.format(message, 0))));
+        TimeUnit.MILLISECONDS.sleep(2_000L);
+        assertTrue(isClosedByServer(openClient("")));
+        assertThat(getLogMessages(Level.WARN), is(Arrays.asList(String.format(message, 0), String.format(message, 2))));
+    }
+    
+    @Test
+    void assertCancelCommandTimeoutWhenReadingFails() throws IOException {
+        Socket socket = mock(Socket.class);
+        InputStream inputStream = mock(InputStream.class);
+        when(socket.getInputStream()).thenReturn(inputStream);
+        when(inputStream.read(any(byte[].class), anyInt(), anyInt())).thenThrow(new SocketException("Connection reset"));
+        assertTimeoutsCancelledWhenProcessFails(socket, 1);
+    }
+    
+    @Test
+    void assertCancelTimeoutsWhenWritingFails() throws IOException {
+        mockJob("value");
+        Socket socket = mock(Socket.class);
+        when(socket.getInputStream()).thenReturn(new ByteArrayInputStream("dump@test_job\n".getBytes(StandardCharsets.UTF_8)));
+        when(socket.getOutputStream()).thenThrow(new SocketException("Broken pipe"));
+        getConnections().add(socket);
+        assertTimeoutsCancelledWhenProcessFails(socket, 2);
+    }
+    
+    @Test
+    void assertDoNotRespondToConnectionWhichIsClosed() throws ReflectiveOperationException, IOException {
+        mockJob("value");
+        Socket socket = mock(Socket.class);
+        when(socket.getInputStream()).thenReturn(new ByteArrayInputStream("dump@test_job\n".getBytes(StandardCharsets.UTF_8)));
+        ScheduledExecutorService timeoutExecutor = mock(ScheduledExecutorService.class);
+        doReturn(mock(ScheduledFuture.class)).when(timeoutExecutor).schedule(any(Runnable.class), anyLong(), any(TimeUnit.class));
+        Method method = SnapshotService.class.getDeclaredMethod("process", Socket.class, ScheduledExecutorService.class);
+        method.setAccessible(true);
+        // The connection is not among the served ones, as after close().
+        method.invoke(snapshotService, socket, timeoutExecutor);
+        verify(socket, never()).getOutputStream();
+    }
+    
+    private void assertTimeoutsCancelledWhenProcessFails(final Socket socket, final int expectedTimeouts) {
+        ScheduledExecutorService timeoutExecutor = mock(ScheduledExecutorService.class);
+        ScheduledFuture<?> timeout = mock(ScheduledFuture.class);
+        doReturn(timeout).when(timeoutExecutor).schedule(any(Runnable.class), anyLong(), any(TimeUnit.class));
+        InvocationTargetException actual = assertThrows(InvocationTargetException.class, () -> {
+            Method method = SnapshotService.class.getDeclaredMethod("process", Socket.class, ScheduledExecutorService.class);
+            method.setAccessible(true);
+            method.invoke(snapshotService, socket, timeoutExecutor);
+        });
+        assertThat(actual.getCause().getClass(), is(SocketException.class));
+        verify(timeout, times(expectedTimeouts)).cancel(false);
     }
     
     @Test
@@ -285,12 +390,13 @@ class SnapshotServiceConnectionTest {
         return result;
     }
     
-    private void readUntilClosed(final Socket socket) throws IOException {
+    private long readUntilClosed(final Socket socket) throws IOException {
+        long result = 0L;
         byte[] buffer = new byte[64 * 1024];
-        int length = socket.getInputStream().read(buffer);
-        while (-1 != length) {
-            length = socket.getInputStream().read(buffer);
+        for (int length = socket.getInputStream().read(buffer); -1 != length; length = socket.getInputStream().read(buffer)) {
+            result += length;
         }
+        return result;
     }
     
     private void awaitIdleConnectionThread() {
@@ -305,6 +411,11 @@ class SnapshotServiceConnectionTest {
         } catch (final InterruptedException ex) {
             Thread.currentThread().interrupt();
         }
+    }
+    
+    @SuppressWarnings("unchecked")
+    private Set<Socket> getConnections() {
+        return (Set<Socket>) ReflectionUtils.getFieldValue(snapshotService, "connections");
     }
     
     private List<String> getLogMessages(final Level level) {

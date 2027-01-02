@@ -46,7 +46,8 @@ A connection which exceeds one of the first two limits is closed without a respo
 A connection whose response is not sent in time is reset, as is a connection whose response is being sent when the listener is closed.
 What was received of such a response is incomplete.
 The `dump` method of the operation API fails if it cannot connect within 10 seconds or receives nothing for 60 seconds,
-and if the connection is closed or reset instead of responding completely.
+and if the connection is closed or reset instead of responding completely,
+which is also the case for a job name which the listener does not accept, such as one with `/` or `@`.
 
 ## Dump Content
 
