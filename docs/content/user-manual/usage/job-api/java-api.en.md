@@ -215,11 +215,13 @@ import org.apache.shardingsphere.elasticjob.reg.zookeeper.ZookeeperRegistryCente
 
 public class JobMain {
 
-    public static void main(final String[] args) {
+    public static void main(final String[] args) throws InterruptedException {
         CoordinatorRegistryCenter regCenter = new ZookeeperRegistryCenter(new ZookeeperConfiguration("localhost:2181", "elastic-job-demo"));
         regCenter.init();
         SnapshotService snapshotService = new SnapshotService(regCenter, 9888);
         snapshotService.listen();
+        // The threads of SnapshotService are daemon threads, so keep the application running while it listens.
+        Thread.currentThread().join();
     }
 }
 ```
