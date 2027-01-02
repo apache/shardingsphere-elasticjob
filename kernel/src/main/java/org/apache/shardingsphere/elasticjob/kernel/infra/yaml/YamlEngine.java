@@ -88,8 +88,7 @@ public final class YamlEngine {
                 if (CURRENT_JOB_EXECUTOR_THREAD_POOL_SIZE_PROVIDER_TYPE.equals(name)) {
                     return null == value;
                 }
-                return LEGACY_JOB_EXECUTOR_SERVICE_HANDLER_TYPE.equals(name)
-                        && null != ((JobConfigurationPOJO) object).getJobExecutorThreadPoolSizeProviderType();
+                return LEGACY_JOB_EXECUTOR_SERVICE_HANDLER_TYPE.equals(name) && null != ((JobConfigurationPOJO) object).getJobExecutorThreadPoolSizeProviderType();
             }
         };
     }
