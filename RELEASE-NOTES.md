@@ -56,6 +56,7 @@
 
 ### Bug Fixes
 
+1. Registry Center: Fixes the issue that an application which depends on `elasticjob-registry-center-etcd` fails to start the etcd registry center with `NoClassDefFoundError: io/grpc/InternalGlobalInterceptors`, because it resolved `grpc-api` at the version of ElasticJob's `grpc-bom` together with `grpc-core` from jetcd. The etcd module now declares the gRPC artifacts that jetcd uses so consumers get one gRPC version without importing that BOM - [#3015](https://github.com/apache/shardingsphere-elasticjob/issues/3015)
 1. Tracing: Fixes the issue that multibyte failure causes and status messages exceeding 4000 bytes cannot be stored on PostgreSQL with `SQL_ASCII` server encoding - [#2990](https://github.com/apache/shardingsphere-elasticjob/issues/2990)
 1. Doc: Fixes the HTTP job property name from `http.url` to `http.uri` in the English and Chinese guides - [#2948](https://github.com/apache/shardingsphere-elasticjob/pull/2948)
 1. Doc: Fixes the favicon, broken badges and dead links on the documentation website - [#2927](https://github.com/apache/shardingsphere-elasticjob/pull/2927)
