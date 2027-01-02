@@ -54,6 +54,7 @@ import org.apache.shardingsphere.elasticjob.reg.base.CoordinatorRegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.tracing.event.JobTracingEventBus;
 import org.quartz.TriggerKey;
 import org.quartz.Trigger;
 import org.quartz.CronTrigger;
@@ -922,6 +923,32 @@ public final class JobScheduler {
         }
         JobScheduleController registered = JobRegistry.getInstance().getJobScheduleController(jobConfig.getJobName());
         return null != registered && registered != getCurrentController() && !registered.isStarting() && !registered.isShutdownStarted();
+    }
+    
+    /**
+     * Wait until the traced executions of the job, also of the schedulers which this one has replaced, have ended and the events of the job are delivered, to be called after
+     * {@link #shutdown()}. A later interruption of the current thread ends the waiting, an interrupt status which it has already does not.
+     *
+     * @param maxWaitMillis max time to wait
+     */
+    public void awaitTracingEvents(final long maxWaitMillis) {
+        boolean interrupted = Thread.interrupted();
+        try {
+            long startNanos = System.nanoTime();
+            while (ElasticJobExecutor.hasTracedExecutions(jobConfig.getJobName()) || JobTracingEventBus.hasPendingEvents(jobConfig.getJobName())) {
+                if (System.nanoTime() - startNanos >= TimeUnit.MILLISECONDS.toNanos(maxWaitMillis)) {
+                    log.warn("Stop waiting for the tracing events of job '{}', the ones which are not written yet may be lost.", jobConfig.getJobName());
+                    return;
+                }
+                TimeUnit.MILLISECONDS.sleep(10L);
+            }
+        } catch (final InterruptedException ignored) {
+            interrupted = true;
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
     
     /**

@@ -32,6 +32,9 @@ import org.quartz.SchedulerException;
 import org.quartz.spi.ClassLoadHelper;
 import org.quartz.spi.SchedulerPlugin;
 
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -61,6 +64,9 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
      */
     public static final String EXECUTOR_CONTEXT_KEY = "elasticjob.executor";
     
+    // The hooks of the schedulers which are not shut down yet, and, once the JVM is shutting down, the ones which it runs.
+    private static final Set<Thread> SHUTDOWN_HOOKS = ConcurrentHashMap.newKeySet();
+    
     @Getter(AccessLevel.NONE)
     private Scheduler scheduler;
     
@@ -72,6 +78,27 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
     
     @Getter(AccessLevel.NONE)
     private Thread shutdownHook;
+    
+    /**
+     * Wait for the shutdown hooks of the job schedulers to end. Only to be called once the JVM is shutting down.
+     *
+     * @throws InterruptedException if interrupted while waiting
+     */
+    public static void awaitShutdownHooks() throws InterruptedException {
+        long startNanos = System.nanoTime();
+        for (Thread each : SHUTDOWN_HOOKS) {
+            awaitStart(each, startNanos);
+            each.join();
+        }
+    }
+    
+    // The JVM starts its hooks one after another, and joining a thread which has not started yet returns at once. A thread which does not start soon is not waited
+    // for, as its hook has been removed without the plugin.
+    private static void awaitStart(final Thread hook, final long startNanos) throws InterruptedException {
+        while (Thread.State.NEW == hook.getState() && System.nanoTime() - startNanos < TimeUnit.SECONDS.toNanos(1L)) {
+            TimeUnit.MILLISECONDS.sleep(10L);
+        }
+    }
     
     @Override
     public void initialize(final String name, final Scheduler scheduler, final ClassLoadHelper classLoadHelper) throws SchedulerException {
@@ -255,6 +282,7 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
             }
         };
         Runtime.getRuntime().addShutdownHook(shutdownHook);
+        SHUTDOWN_HOOKS.add(shutdownHook);
     }
     
     private void removeShutdownHook() {
@@ -263,6 +291,7 @@ public final class JobShutdownHookPlugin implements SchedulerPlugin {
         }
         try {
             Runtime.getRuntime().removeShutdownHook(shutdownHook);
+            SHUTDOWN_HOOKS.remove(shutdownHook);
         } catch (final IllegalStateException ex) {
             log.debug("The JVM is shutting down, keep Quartz shutdown hook.");
         }

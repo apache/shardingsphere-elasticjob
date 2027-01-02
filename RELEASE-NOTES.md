@@ -25,6 +25,9 @@
 1. Registry Center: Adds the abstract method `CoordinatorRegistryCenter#removeIfEquals`, which removes a key only if its value equals the expected value. A registry center provider which implements `CoordinatorRegistryCenter` has to implement it - [#2643](https://github.com/apache/shardingsphere-elasticjob/issues/2643)
 1. Kernel: `JobFacade#registerJobCompleted` and `JobFacade#registerShardingItemsCompleted` take the ID of the job instance which executed the sharding items, so that their running nodes are removed only if they still belong to it. An implementation of `JobFacade` outside this repository has to be changed - [#2643](https://github.com/apache/shardingsphere-elasticjob/issues/2643)
 1. API: Adds `org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions`, which checks a condition and throws the exception of a lazy supplier, and the source annotation `org.apache.shardingsphere.elasticjob.infra.annotation.HighFrequencyInvocation` - [#3010](https://github.com/apache/shardingsphere-elasticjob/issues/3010)
+1. Bootstrap: Adds the default method `JobBootstrap#awaitTracingEvents(maxWaitMillis)`, which waits for the traced executions of a job which has been shut down and for its tracing events, before their storage is closed - [#3006](https://github.com/apache/shardingsphere-elasticjob/pull/3006)
+1. Tracing: The exit of the JVM waits at most 120 seconds for the traced executions which are still running, also the ones of jobs which have been shut down, and for the tracing events. The shutdown hook of the sharding item thread pool, which is unchanged, can still wait for sharding items which do not return - [#3006](https://github.com/apache/shardingsphere-elasticjob/pull/3006)
+1. Spring: Closing an application context shuts its jobs down at once, and waits at most 120 seconds for their traced executions and their tracing events before the beans are destroyed - [#3006](https://github.com/apache/shardingsphere-elasticjob/pull/3006)
 
 ### Enhancements
 
@@ -143,6 +146,7 @@
 1. Lifecycle: Fixes the issue that the concurrent first use of `RegistryCenterFactory` fails - [#2870](https://github.com/apache/shardingsphere-elasticjob/pull/2870)
 1. Kernel: Fixes the issue that the leader node can remain after a job is shut down, so that no other instance becomes leader - [#2896](https://github.com/apache/shardingsphere-elasticjob/pull/2896)
 1. Kernel: Fixes the issue that a job which is shut down leaves the thread group of its Quartz scheduler behind on JDK 8 to 18, so that jobs which are created and shut down repeatedly leak memory - [#2822](https://github.com/apache/shardingsphere-elasticjob/issues/2822)
+1. Tracing: Fixes the issue that the tracing events of a job which is still running when the JVM shuts down are dropped, including when the data source is closed by the Spring context - [#3006](https://github.com/apache/shardingsphere-elasticjob/pull/3006)
 1. Kernel: Fixes the issue that the executions of failover items are recorded as normal executions in the task ID and the tracing - [#2584](https://github.com/apache/shardingsphere-elasticjob/pull/2584)
 1. Kernel: Fixes the issue that a job whose sharding item leaves its thread interrupted keeps its `running` node and is never executed again - [#2590](https://github.com/apache/shardingsphere-elasticjob/pull/2590)
 1. Kernel: Fixes the issue that a running node left behind under the ID of the local instance keeps its sharding item from being executed - [#2897](https://github.com/apache/shardingsphere-elasticjob/pull/2897)

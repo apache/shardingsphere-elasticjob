@@ -630,6 +630,11 @@ abstract class AbstractJobFacade implements JobFacade {
     }
     
     @Override
+    public boolean isTracingEnabled() {
+        return jobTracingEventBus.isEnabled();
+    }
+    
+    @Override
     public void postJobExecutionEvent(final JobExecutionEvent jobExecutionEvent) {
         jobTracingEventBus.post(jobExecutionEvent);
     }
