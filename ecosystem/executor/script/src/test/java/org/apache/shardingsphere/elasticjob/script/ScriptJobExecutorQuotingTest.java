@@ -35,6 +35,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -54,6 +55,31 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ScriptJobExecutorQuotingTest {
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"Beijing", "North China", "say \"hello\" in C:\\work\\", "backslash before a quote: \\\""})
+    void assertLastArgumentIsShardingContextJson(final String parameter, @TempDir final Path tempDir) throws IOException, URISyntaxException {
+        Path java = Paths.get(System.getProperty("java.home"), "bin", "java");
+        Path classpath = Paths.get(ArgumentReceiver.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Path output = tempDir.resolve("received arguments.txt");
+        String commandLine = String.format("\"%s\" -cp \"%s\" %s \"%s\" \"first argument\"", java, classpath, ArgumentReceiver.class.getName(), output);
+        ShardingContext context = new ShardingContext("scriptJob", "task", 1, "", 0, parameter, 1L);
+        process(commandLine, context);
+        assertThat(Files.readAllLines(output), is(Arrays.asList("first argument", GsonFactory.getGson().toJson(context))));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"demo.BAT", "demo.cmd"})
+    @SuppressWarnings("removal")
+    void assertBatchFileReceivesUnescapedJson(final String fileName, @TempDir final Path tempDir) throws IOException {
+        assumeTrue(OS.isFamilyWindows());
+        assumeFalse("false".equalsIgnoreCase(System.getProperty("jdk.lang.Process.allowAmbiguousCommands", null == System.getSecurityManager() ? "true" : "false")));
+        Path script = tempDir.resolve(fileName);
+        Files.write(script, Collections.singletonList("@>\"%~dp0output.txt\" echo %*"));
+        ShardingContext context = new ShardingContext("scriptJob", "task", 1, "", 0, "Beijing", 1L);
+        process("\"" + script + "\"", context);
+        assertThat(Files.readAllLines(tempDir.resolve("output.txt")), is(Collections.singletonList(GsonFactory.getGson().toJson(context))));
+    }
     
     @ParameterizedTest
     @MethodSource("commandLineArguments")
@@ -176,6 +202,15 @@ class ScriptJobExecutorQuotingTest {
         
         private static ShardingContext createShardingContext() {
             return new ShardingContext("作业", "task", 1, "café \\u0041", 0, "北京 😀", 1L);
+        }
+    }
+    
+    static final class ArgumentReceiver {
+        
+        // CHECKSTYLE:OFF
+        public static void main(final String[] args) throws IOException {
+            // CHECKSTYLE:ON
+            Files.write(Paths.get(args[0]), Arrays.asList(args).subList(1, args.length));
         }
     }
 }

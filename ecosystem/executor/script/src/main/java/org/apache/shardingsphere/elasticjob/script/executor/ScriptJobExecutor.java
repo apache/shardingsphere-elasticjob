@@ -41,7 +41,9 @@ import java.io.OutputStream;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 
 /**
@@ -52,13 +54,48 @@ public final class ScriptJobExecutor implements TypedJobItemExecutor {
     @Override
     public void process(final ElasticJob elasticJob, final JobConfiguration jobConfig, final JobRuntimeService jobRuntimeService, final ShardingContext shardingContext) {
         List<String> words = splitWords(getScriptCommandLine(jobConfig.getProps()));
-        words.add(toContextArgument(shardingContext));
+        words.add(getContextArgument(words.get(0), toContextArgument(shardingContext), OS.isFamilyWindows()));
         CommandLine commandLine = createCommandLine(words);
         try {
             new OutputKeptOpenExecutor().execute(commandLine);
         } catch (final IOException ex) {
             throw new JobSystemException("Execute script failure.", ex);
         }
+    }
+    
+    @SuppressWarnings("removal")
+    static String getContextArgument(final String executable, final String json, final boolean windows) {
+        // Batch files use cmd.exe quoting rules.
+        if (!windows || isBatchCommand(executable)) {
+            return json;
+        }
+        return quoteWindowsArgument(json, System.getProperty("jdk.lang.Process.allowAmbiguousCommands"), Objects.nonNull(System.getSecurityManager()));
+    }
+    
+    static String quoteWindowsArgument(final String json, final String allowAmbiguousCommands, final boolean securityManagerPresent) {
+        // In strict mode the JDK escapes quotes itself. This is the default when a security manager is installed.
+        boolean strict = null == allowAmbiguousCommands ? securityManagerPresent : "false".equalsIgnoreCase(allowAmbiguousCommands);
+        if (strict) {
+            return json;
+        }
+        // The default Windows launcher quotes arguments with blanks but leaves embedded quotes unchanged.
+        // The C runtime decodes 2n + 1 backslashes before a quote as n backslashes and a literal quote.
+        StringBuilder result = new StringBuilder(json.length());
+        int backslashes = 0;
+        for (int i = 0; i < json.length(); i++) {
+            char each = json.charAt(i);
+            if ('"' == each) {
+                result.append(json, i - backslashes, i).append('\\');
+            }
+            result.append(each);
+            backslashes = '\\' == each ? backslashes + 1 : 0;
+        }
+        return result.toString();
+    }
+    
+    private static boolean isBatchCommand(final String executable) {
+        String name = new File(executable.replace('\\', '/')).getName().toLowerCase(Locale.ROOT);
+        return "cmd".equals(name) || "cmd.exe".equals(name) || name.endsWith(".bat") || name.endsWith(".cmd");
     }
     
     /*

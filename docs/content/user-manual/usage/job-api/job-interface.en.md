@@ -92,13 +92,18 @@ The script path can contain parameters, after the parameters are passed, the job
 The value of `script.command.line` is split into words by blanks, tabs and line breaks. The first word is the program to execute, and the other words are its parameters.
 Single or double quotes group characters into one word and are not part of it, for example, `sh -c "echo hello world"` or `sh run.sh 'a b' '"c"'`.
 A backslash is an ordinary character, so it cannot escape a quote. No shell is involved, so variables, wildcards, pipes and redirections are not interpreted. Use `sh -c "..."` or a script file for them.
-On Windows, Java joins the parameters into one command line and does not preserve the double quotes inside them, so a parameter which contains a double quote may reach the program changed.
+
+On Windows, `python job.py` and `pwsh -File job.ps1` receive the sharding context as a single JSON argument, even when a value contains spaces.
+For PowerShell scripts, use `-File`. The `-Command` mode (the default in Windows PowerShell) parses the JSON as code and is unsupported.
+In Python, read it with `json.loads(sys.argv[-1])`. This quoting applies only to the appended JSON. Double quotes in parameters configured in `script.command.line` may still be lost.
+Git Bash's `sh`, `bash` and bundled `perl`, as well as Windows `cscript`, use different argument parsing rules and are unsupported for passing the JSON intact.
+Batch files (`.bat` and `.cmd`) and `cmd.exe` use different quoting rules. They still receive the original command text. In a batch file, `%*` includes all arguments, and `%1` can stop at the first comma in the JSON.
 
 A sharding item is done when the script process has exited, even if a process which the script started in the background is still running.
 The standard output and standard error of the script are copied to those of the job instance, and after the script has exited, the job waits at most one second for each of them to end.
 Redirect the output of a background process, for example `daemon > daemon.log 2>&1 &`. Otherwise its output may be lost, and the process may be terminated when it writes after the script has exited, as the pipe is closed by then.
 
-The sharding context is appended as it is, with one exception: on an operating system other than Windows, if the default charset (`file.encoding`) or the native encoding (`sun.jnu.encoding`) of the JVM cannot represent a character of the job name, the job parameter or the sharding parameter, for example under the `POSIX` or `C` locale, every non-ASCII character is written as a JSON escape `\uXXXX`. Parse the argument as JSON to get the original values. An escaped character takes 6 bytes (12 for a character outside the Basic Multilingual Plane, such as an emoji), and the operating system limits the length of an argument (131072 bytes on Linux), so a long parameter may make the script fail to start. A UTF-8 locale avoids the escapes, unless `-Dfile.encoding` sets a charset which lacks some of the characters.
+Apart from the Windows quoting described above, the sharding context is appended as it is, with one exception: on an operating system other than Windows, if the default charset (`file.encoding`) or the native encoding (`sun.jnu.encoding`) of the JVM cannot represent a character of the job name, the job parameter or the sharding parameter, for example under the `POSIX` or `C` locale, every non-ASCII character is written as a JSON escape `\uXXXX`. Parse the argument as JSON to get the original values. An escaped character takes 6 bytes (12 for a character outside the Basic Multilingual Plane, such as an emoji), and the operating system limits the length of an argument (131072 bytes on Linux), so a long parameter may make the script fail to start. A UTF-8 locale avoids the escapes, unless `-Dfile.encoding` sets a charset which lacks some of the characters.
 
 The script example is as follows:
 
