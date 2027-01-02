@@ -29,6 +29,8 @@ import org.apache.shardingsphere.elasticjob.test.util.ReflectionUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -104,6 +106,35 @@ class ConfigurationServiceTest {
                 verify(jobNodeStorage).getJobRootNodeData();
             }
         });
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"com.example.UpgradeDemo$$Lambda$", "com.example.UpgradeDemo$$Lambda/0x00007f28230abcc0"})
+    void assertSetUpJobConfigurationWithLambdaJobClassNameOfEarlierVersion(final String storedJobClassName) {
+        when(jobNodeStorage.isJobRootNodeExisted()).thenReturn(true);
+        when(jobNodeStorage.getJobRootNodeData()).thenReturn(storedJobClassName);
+        when(jobNodeStorage.isJobNodeExisted(ConfigurationNode.ROOT)).thenReturn(true);
+        when(jobNodeStorage.getJobNodeDataDirectly(ConfigurationNode.ROOT)).thenReturn(YamlConstants.getJobYaml());
+        JobConfiguration actual = configService.setUpJobConfiguration(
+                "com.example.UpgradeDemo$$Lambda", JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build());
+        assertThat(actual.getJobName(), is("test_job"));
+        verify(jobNodeStorage, never()).replaceJobRootNode(anyString());
+    }
+    
+    @Test
+    void assertSetUpJobConfigurationJobConflictWithLambdaJobClassNameOfAnotherClass() {
+        when(jobNodeStorage.isJobRootNodeExisted()).thenReturn(true);
+        when(jobNodeStorage.getJobRootNodeData()).thenReturn("com.example.OtherDemo$$Lambda$");
+        assertThrows(JobConfigurationException.class,
+                () -> configService.setUpJobConfiguration("com.example.UpgradeDemo$$Lambda", JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build()));
+    }
+    
+    @Test
+    void assertSetUpJobConfigurationJobConflictWithJobClassNameWhichStartsWithLambdaJobClassName() {
+        when(jobNodeStorage.isJobRootNodeExisted()).thenReturn(true);
+        when(jobNodeStorage.getJobRootNodeData()).thenReturn("com.example.UpgradeDemo$$LambdaOther");
+        assertThrows(JobConfigurationException.class,
+                () -> configService.setUpJobConfiguration("com.example.UpgradeDemo$$Lambda", JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").build()));
     }
     
     @Test

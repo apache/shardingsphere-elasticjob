@@ -42,6 +42,8 @@ import java.util.stream.Stream;
  */
 public final class ConfigurationService {
     
+    private static final String LAMBDA_CHARACTERISTICS = "$$Lambda";
+    
     private final TimeService timeService;
     
     private final CoordinatorRegistryCenter regCenter;
@@ -183,10 +185,21 @@ public final class ConfigurationService {
             return;
         }
         String originalJobClassName = jobNodeStorage.getJobRootNodeData();
-        if (StringUtils.isNotBlank(originalJobClassName) && !originalJobClassName.equals(newJobClassName)) {
+        if (StringUtils.isNotBlank(originalJobClassName) && !isSameJobClassName(originalJobClassName, newJobClassName)) {
             throw new JobConfigurationException(
                     "Job conflict with register center. The job '%s' in register center's class is '%s', your job class is '%s'", jobConfig.getJobName(), originalJobClassName, newJobClassName);
         }
+    }
+    
+    private boolean isSameJobClassName(final String originalJobClassName, final String newJobClassName) {
+        if (originalJobClassName.equals(newJobClassName)) {
+            return true;
+        }
+        if (null == newJobClassName || !newJobClassName.endsWith(LAMBDA_CHARACTERISTICS)) {
+            return false;
+        }
+        // Earlier versions cut a lambda class name after "$$Lambda$", and on JDK 21 or later did not cut the "/0x..." suffix.
+        return originalJobClassName.startsWith(newJobClassName + "$") || originalJobClassName.startsWith(newJobClassName + "/");
     }
     
     /**
