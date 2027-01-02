@@ -19,6 +19,7 @@ package org.apache.shardingsphere.elasticjob.restful.deserializer;
 
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 import org.apache.shardingsphere.elasticjob.restful.deserializer.factory.DeserializerFactory;
 import org.apache.shardingsphere.infra.spi.ShardingSphereServiceLoader;
 
@@ -69,9 +70,7 @@ public final class RequestBodyDeserializerFactory {
             return result;
         }
         DeserializerFactory factory = DEFAULT_REQUEST_BODY_DESERIALIZER_FACTORIES.get(mimeType);
-        if (null == factory) {
-            throw new RequestBodyDeserializerNotFoundException(contentType);
-        }
+        ElasticJobPreconditions.checkNotNull(factory, () -> new RequestBodyDeserializerNotFoundException(contentType));
         return REQUEST_BODY_DESERIALIZERS.computeIfAbsent(mimeType, key -> factory.createDeserializer());
     }
     

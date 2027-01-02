@@ -21,7 +21,9 @@ import org.junit.jupiter.api.Test;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NacosRegistryCenterCreatorTest {
     
@@ -29,32 +31,32 @@ class NacosRegistryCenterCreatorTest {
     
     @Test
     void assertSupportsNacosUrl() {
-        assertThat(creator.supports("nacos://127.0.0.1:8848"), is(true));
+        assertTrue(creator.supports("nacos://127.0.0.1:8848"));
     }
     
     @Test
     void assertNotSupportsZookeeperConnectString() {
-        assertThat(creator.supports("localhost:2181"), is(false));
+        assertFalse(creator.supports("localhost:2181"));
     }
     
     @Test
     void assertNotSupportsEtcdConnectString() {
-        assertThat(creator.supports("http://localhost:2379"), is(false));
+        assertFalse(creator.supports("http://localhost:2379"));
     }
     
     @Test
     void assertNotSupportsMemoryConnectString() {
-        assertThat(creator.supports("memory://localhost"), is(false));
+        assertFalse(creator.supports("memory://localhost"));
     }
     
     @Test
     void assertIsNotDefault() {
-        assertThat(creator.isDefault(), is(false));
+        assertFalse(creator.isDefault());
     }
     
     @Test
     void assertCreate() {
-        assertThat(creator.create("nacos://127.0.0.1:8848", "test", null) instanceof NacosRegistryCenter, is(true));
+        assertTrue(creator.create("nacos://127.0.0.1:8848", "test", null) instanceof NacosRegistryCenter);
     }
     
     @Test

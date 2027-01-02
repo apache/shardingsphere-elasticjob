@@ -24,9 +24,9 @@ import lombok.Setter;
 /**
  * Etcd configuration.
  */
+@RequiredArgsConstructor
 @Getter
 @Setter
-@RequiredArgsConstructor
 public final class EtcdConfiguration {
     
     /**

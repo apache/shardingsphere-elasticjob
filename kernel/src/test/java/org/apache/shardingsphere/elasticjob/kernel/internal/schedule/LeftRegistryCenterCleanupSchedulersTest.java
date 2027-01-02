@@ -50,6 +50,7 @@ import java.util.function.Consumer;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -210,7 +211,7 @@ class LeftRegistryCenterCleanupSchedulersTest {
         removing.open();
         Awaitility.await().atMost(20L, TimeUnit.SECONDS).until(() -> null == JobRegistry.getInstance().getJobScheduleController(jobName));
         awaitCleanups();
-        assertThat(sameData.isExisted(instancePath), is(false));
+        assertFalse(sameData.isExisted(instancePath));
     }
     
     // The removal takes effect after a scheduler which uses the same data has written its instance node.
@@ -261,7 +262,7 @@ class LeftRegistryCenterCleanupSchedulersTest {
         hanging.open();
         awaitCleanups();
         assertThat(writes.get(), is(0));
-        assertThat(sameData.isExisted(jobPath + "/leader/election/instance"), is(false));
+        assertFalse(sameData.isExisted(jobPath + "/leader/election/instance"));
     }
     
     // Electing a leader from the cleanup, for one which it has removed, would write a node which a shutdown at that moment does not remove.
@@ -285,7 +286,7 @@ class LeftRegistryCenterCleanupSchedulersTest {
         createScheduler(sameData);
         removing.open();
         awaitCleanups();
-        assertThat(elected.get(), is(false));
+        assertFalse(elected.get());
     }
     
     // The instance node is removed to shut down a scheduler whose data is apart, while the old registry center does not answer.
@@ -302,7 +303,7 @@ class LeftRegistryCenterCleanupSchedulersTest {
         String instancePath = jobPath + "/instances/" + new JobInstance().getJobInstanceId();
         apart.remove(instancePath);
         Awaitility.await().atMost(20L, TimeUnit.SECONDS).until(() -> null == JobRegistry.getInstance().getJobScheduleController(jobName));
-        assertThat(apart.isExisted(instancePath), is(false));
+        assertFalse(apart.isExisted(instancePath));
     }
     
     // A scheduler which uses the same data may register between the check and the removal of the leader node, which has its instance ID then too.

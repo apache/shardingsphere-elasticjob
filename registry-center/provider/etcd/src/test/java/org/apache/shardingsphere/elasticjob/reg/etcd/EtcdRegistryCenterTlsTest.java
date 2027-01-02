@@ -51,6 +51,7 @@ import java.util.concurrent.TimeUnit;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Test of the TLS connection of {@link EtcdRegistryCenter} against a real etcd.
@@ -173,7 +174,7 @@ class EtcdRegistryCenterTlsTest {
         Process process = new ProcessBuilder(Paths.get(System.getProperty("java.home"), "bin", "keytool").toString(), "-genkeypair", "-alias", "etcd",
                 "-keyalg", "RSA", "-keysize", "2048", "-validity", "1", "-dname", "CN=etcd", "-ext", "SAN=ip:127.0.0.1,dns:localhost",
                 "-storetype", "PKCS12", "-keystore", file.toString(), "-storepass", new String(PASSWORD), "-keypass", new String(PASSWORD)).inheritIO().start();
-        assertThat(process.waitFor(30L, TimeUnit.SECONDS), is(true));
+        assertTrue(process.waitFor(30L, TimeUnit.SECONDS));
         assertThat(process.exitValue(), is(0));
         KeyStore result = KeyStore.getInstance("PKCS12");
         try (InputStream inputStream = Files.newInputStream(file)) {

@@ -45,7 +45,7 @@ class ElasticJobScanRegistrarTest {
     
     @Test
     void assertElasticJobScanIsRuntimeVisibleForNativeIntrospection() {
-        assertThat(ElasticJobScan.class.getAnnotation(java.lang.annotation.Documented.class) != null, is(true));
+        assertTrue(ElasticJobScan.class.getAnnotation(java.lang.annotation.Documented.class) != null);
         assertThat(ElasticJobScan.class.getAnnotation(Retention.class).value(), is(RetentionPolicy.RUNTIME));
         assertNotNull(ElasticJobScan.class.getAnnotation(Import.class));
         assertThat(ElasticJobScan.class.getAnnotation(Import.class).value().length, is(1));

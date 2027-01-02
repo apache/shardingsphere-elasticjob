@@ -18,6 +18,7 @@
 package org.apache.shardingsphere.elasticjob.kernel.internal.listener;
 
 import lombok.extern.slf4j.Slf4j;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobSystemException;
 import org.apache.shardingsphere.elasticjob.spi.listener.ElasticJobListener;
 import org.apache.shardingsphere.elasticjob.kernel.internal.config.RescheduleListenerManager;
@@ -196,9 +197,8 @@ public final class ListenerManager {
     }
     
     private void startListener(final Runnable listenerStarter) {
-        if (!isCurrentScheduler.getAsBoolean()) {
-            throw new JobSystemException("The listeners of job are not started, as another scheduler of the job has replaced the one which starts them.");
-        }
+        ElasticJobPreconditions.checkState(isCurrentScheduler.getAsBoolean(),
+                () -> new JobSystemException("The listeners of job are not started, as another scheduler of the job has replaced the one which starts them."));
         listenerStarter.run();
         // A newer scheduler may have taken the listeners over while the listener was registered, for example from a callback of the registry center. The listener
         // which was registered after the takeover is then left next to the listeners of the newer scheduler, so the stale handler removes them again.

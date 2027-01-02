@@ -24,9 +24,9 @@ import lombok.Setter;
 /**
  * Zookeeper configuration.
  */
+@RequiredArgsConstructor
 @Getter
 @Setter
-@RequiredArgsConstructor
 public final class ZookeeperConfiguration {
     
     /**

@@ -43,8 +43,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Job registry.
  */
-@Slf4j
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
+@Slf4j
 public final class JobRegistry {
     
     private static volatile JobRegistry instance;

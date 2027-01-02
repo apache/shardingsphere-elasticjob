@@ -42,7 +42,9 @@ import java.util.Collections;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HandlerParameterDecoderTest {
     
@@ -181,7 +183,8 @@ class HandlerParameterDecoderTest {
             assertThat(message, is("some_message"));
             assertThat(body, is("BODY"));
             assertThat(integer, is(30));
-            assertThat(bool, is(true));
+            assertNotNull(bool);
+            assertTrue(bool);
             assertThat(longValue, is(3000L));
             assertThat(doubleValue, is(23.33));
             return "ok";

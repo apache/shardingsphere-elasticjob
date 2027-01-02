@@ -47,8 +47,8 @@ import java.util.concurrent.locks.ReentrantLock;
 /**
  * Job schedule controller.
  */
-@Slf4j
 @RequiredArgsConstructor
+@Slf4j
 public final class JobScheduleController {
     
     static final String JOB_EXECUTOR_DATA_MAP_KEY = "jobExecutor";

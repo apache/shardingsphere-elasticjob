@@ -23,8 +23,8 @@ import lombok.RequiredArgsConstructor;
 /**
  * Memory configuration.
  */
-@Getter
 @RequiredArgsConstructor
+@Getter
 public final class MemoryConfiguration {
     
     /**

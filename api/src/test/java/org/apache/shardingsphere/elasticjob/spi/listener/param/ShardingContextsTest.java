@@ -26,6 +26,7 @@ import java.util.Map;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ShardingContextsTest {
     
@@ -68,7 +69,7 @@ class ShardingContextsTest {
         map.put(0, "A");
         ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 1, "", map, 5);
         assertThat(shardingContexts.getJobEventSamplingCount(), is(5));
-        assertThat(shardingContexts.getFencingTokens().isEmpty(), is(true));
+        assertTrue(shardingContexts.getFencingTokens().isEmpty());
         assertThat(shardingContexts.getFencingToken(0), is(0L));
     }
     

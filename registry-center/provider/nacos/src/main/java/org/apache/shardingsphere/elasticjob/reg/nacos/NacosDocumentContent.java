@@ -45,9 +45,9 @@ import java.util.stream.Collectors;
 /**
  * Content of a {@link NacosDocument}, which is never changed once created.
  */
-@Slf4j
 @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 @Getter
+@Slf4j
 final class NacosDocumentContent {
     
     private static final NacosDocumentContent MISSING = new NacosDocumentContent(null, null, 0L, 0L, Collections.emptyNavigableMap(), Collections.emptySet());
