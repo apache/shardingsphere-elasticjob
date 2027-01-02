@@ -130,6 +130,15 @@ public class ElasticJobConfig {
   即使作业 Bean 已经通过普通组件扫描提前注册，扫描器也会复用它并注册对应的 Bootstrap。
 - Bootstrap Bean 名称默认为 `jobName`，且必须与被扫描的作业 Bean 名称不同。`cron` 非空时创建 `ScheduleJobBootstrap`，
   应用启动后自动调度；`cron` 为空时创建 `OneOffJobBootstrap`，需要手动触发。
+- `@ElasticJobConfiguration` 中除 `jobName` 和 `registryCenter` 以外的 `String` 属性，会像 `@Scheduled` 一样解析 Spring 环境中的 `${...}` 占位符。
+  这些属性包括 `cron`、`timeZone`、`shardingItemParameters`、`jobParameter`、`jobShardingStrategyType`、
+  `jobExecutorThreadPoolSizeProviderType`、`jobErrorHandlerType`、`jobListenerTypes`、`description`、`label`、`dependsOn`，
+  以及每个 `@ElasticJobProp` 的 `value`。
+  无法解析的占位符会导致应用启动失败。
+  `cron = "${job.cron:}"` 在没有对应属性时会创建 `OneOffJobBootstrap`，与 `cron` 为空时相同。
+  扫描器在扫描时通过 `Environment` 决定创建 `ScheduleJobBootstrap` 还是 `OneOffJobBootstrap`，
+  此时占位符配置器尚未添加属性。
+  这些属性中如果写了字面量 `${...}`，它也会被解析；如果它本意是普通文本，需要转义。
 - `fixedRateMillis` 非零时同样创建 `ScheduleJobBootstrap`。`cron` 与 `fixedRateMillis` 互斥。
 - `registryCenter` 可选，用于指定 `CoordinatorRegistryCenter` Bean 名称。
   为空时按类型注入容器中唯一的 `CoordinatorRegistryCenter`。

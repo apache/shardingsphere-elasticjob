@@ -27,6 +27,7 @@ import org.apache.shardingsphere.elasticjob.api.JobExtraConfigurationFactory;
 import org.apache.shardingsphere.elasticjob.kernel.infra.exception.JobConfigurationException;
 
 import java.util.Optional;
+import java.util.function.UnaryOperator;
 
 /**
  * Job Builder from @ElasticJobConfiguration.
@@ -40,33 +41,57 @@ public final class JobAnnotationBuilder {
      * @return job configuration
      */
     public static JobConfiguration generateJobConfiguration(final Class<?> type) {
+        return generateJobConfiguration(type, UnaryOperator.identity());
+    }
+    
+    /**
+     * Generate job configuration from @ElasticJobConfiguration, resolving the {@code String} attributes with the given resolver.
+     *
+     * <p>
+     * The resolver is applied to {@code cron}, {@code timeZone}, {@code shardingItemParameters}, {@code jobParameter}, {@code jobShardingStrategyType},
+     * {@code jobExecutorThreadPoolSizeProviderType}, {@code jobErrorHandlerType}, each element of {@code jobListenerTypes} and {@code dependsOn},
+     * {@code description}, {@code label} and the {@code value} of each {@code @ElasticJobProp}.
+     * It is not applied to {@code jobName}, which is a bean name used at scan time.
+     * </p>
+     *
+     * @param type The job of @ElasticJobConfiguration annotation class
+     * @param embeddedValueResolver resolver of embedded values, such as the {@code ${...}} placeholders of Spring
+     * @return job configuration
+     */
+    public static JobConfiguration generateJobConfiguration(final Class<?> type, final UnaryOperator<String> embeddedValueResolver) {
         ElasticJobConfiguration annotation = findAnnotation(type);
         Preconditions.checkArgument(null != annotation, "@ElasticJobConfiguration not found by class '%s'.", type);
         Preconditions.checkArgument(!Strings.isNullOrEmpty(annotation.jobName()), "@ElasticJobConfiguration jobName could not be empty by class '%s'.", type);
+        String cron = resolve(embeddedValueResolver, annotation.cron());
+        String timeZone = resolve(embeddedValueResolver, annotation.timeZone());
+        String jobShardingStrategyType = resolve(embeddedValueResolver, annotation.jobShardingStrategyType());
+        String jobExecutorThreadPoolSizeProviderType = resolve(embeddedValueResolver, annotation.jobExecutorThreadPoolSizeProviderType());
+        String jobErrorHandlerType = resolve(embeddedValueResolver, annotation.jobErrorHandlerType());
+        String label = resolve(embeddedValueResolver, annotation.label());
         JobConfiguration.Builder jobConfigurationBuilder = JobConfiguration.newBuilder(annotation.jobName(), annotation.shardingTotalCount())
-                .shardingItemParameters(annotation.shardingItemParameters())
-                .cron(Strings.isNullOrEmpty(annotation.cron()) ? null : annotation.cron())
-                .timeZone(Strings.isNullOrEmpty(annotation.timeZone()) ? null : annotation.timeZone())
+                .shardingItemParameters(resolve(embeddedValueResolver, annotation.shardingItemParameters()))
+                .cron(Strings.isNullOrEmpty(cron) ? null : cron)
+                .timeZone(Strings.isNullOrEmpty(timeZone) ? null : timeZone)
                 .fixedRateMillis(annotation.fixedRateMillis())
-                .jobParameter(annotation.jobParameter())
+                .jobParameter(resolve(embeddedValueResolver, annotation.jobParameter()))
                 .monitorExecution(annotation.monitorExecution())
                 .failover(annotation.failover())
                 .misfire(annotation.misfire())
                 .maxTimeDiffSeconds(annotation.maxTimeDiffSeconds())
                 .reconcileIntervalMinutes(annotation.reconcileIntervalMinutes())
-                .jobShardingStrategyType(Strings.isNullOrEmpty(annotation.jobShardingStrategyType()) ? null : annotation.jobShardingStrategyType())
-                .jobExecutorThreadPoolSizeProviderType(Strings.isNullOrEmpty(annotation.jobExecutorThreadPoolSizeProviderType()) ? null : annotation.jobExecutorThreadPoolSizeProviderType())
-                .jobErrorHandlerType(Strings.isNullOrEmpty(annotation.jobErrorHandlerType()) ? null : annotation.jobErrorHandlerType())
-                .jobListenerTypes(annotation.jobListenerTypes())
-                .description(annotation.description())
+                .jobShardingStrategyType(Strings.isNullOrEmpty(jobShardingStrategyType) ? null : jobShardingStrategyType)
+                .jobExecutorThreadPoolSizeProviderType(Strings.isNullOrEmpty(jobExecutorThreadPoolSizeProviderType) ? null : jobExecutorThreadPoolSizeProviderType)
+                .jobErrorHandlerType(Strings.isNullOrEmpty(jobErrorHandlerType) ? null : jobErrorHandlerType)
+                .jobListenerTypes(resolve(embeddedValueResolver, annotation.jobListenerTypes()))
+                .description(resolve(embeddedValueResolver, annotation.description()))
                 .disabled(annotation.disabled())
                 .overwrite(annotation.overwrite())
-                .label(Strings.isNullOrEmpty(annotation.label()) ? null : annotation.label())
+                .label(Strings.isNullOrEmpty(label) ? null : label)
                 .staticSharding(annotation.staticSharding())
                 .maxWaitMillis(annotation.maxWaitMillis())
                 .shutdownAfterLastFire(annotation.shutdownAfterLastFire())
                 .executionTimeoutMillis(annotation.executionTimeoutMillis())
-                .dependsOn(annotation.dependsOn()).dependencyMode(annotation.dependencyMode());
+                .dependsOn(resolve(embeddedValueResolver, annotation.dependsOn())).dependencyMode(annotation.dependencyMode());
         for (Class<? extends JobExtraConfigurationFactory> clazz : annotation.extraConfigurations()) {
             try {
                 Optional<JobExtraConfiguration> jobExtraConfig = clazz.newInstance().getJobExtraConfiguration();
@@ -76,9 +101,21 @@ public final class JobAnnotationBuilder {
             }
         }
         for (ElasticJobProp prop : annotation.props()) {
-            jobConfigurationBuilder.setProperty(prop.key(), prop.value());
+            jobConfigurationBuilder.setProperty(prop.key(), resolve(embeddedValueResolver, prop.value()));
         }
         return jobConfigurationBuilder.build();
+    }
+    
+    private static String resolve(final UnaryOperator<String> embeddedValueResolver, final String value) {
+        return null == value ? null : embeddedValueResolver.apply(value);
+    }
+    
+    private static String[] resolve(final UnaryOperator<String> embeddedValueResolver, final String[] values) {
+        String[] result = new String[values.length];
+        for (int i = 0; i < values.length; i++) {
+            result[i] = resolve(embeddedValueResolver, values[i]);
+        }
+        return result;
     }
     
     private static ElasticJobConfiguration findAnnotation(final Class<?> type) {

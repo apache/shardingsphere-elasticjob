@@ -44,6 +44,7 @@ import java.util.Set;
  * <p>
  * A class which only has an annotation that is itself annotated with {@code @ElasticJobConfiguration} is not a job of the scan.
  * Schedule jobs (with {@code cron} or {@code fixedRateMillis}) are registered as {@link ScheduleJobBootstrap} with init method {@code schedule}.
+ * A {@code cron} with {@code ${...}} placeholders is resolved with the {@code Environment} for this choice, so a placeholder with an empty default and no property gives a one-off job.
  * One-off jobs (without {@code cron} and {@code fixedRateMillis}) are registered as {@link OneOffJobBootstrap} without init method.
  * Both are registered with destroy method {@code shutdown}, because Spring does not infer the destroy method of a bean definition registered here.
  * They reference the registry center, so Spring shuts the jobs down before it closes the registry center when the application context is closed.
@@ -160,7 +161,7 @@ public class ClassPathJobScanner extends ClassPathBeanDefinitionScanner {
     private void registerBootstrap(final String jobBeanName, final ElasticJobConfiguration jobAnnotation) {
         String registryCenter = jobAnnotation.registryCenter();
         BeanDefinitionBuilder factory;
-        if (StringUtils.isEmpty(jobAnnotation.cron()) && jobAnnotation.fixedRateMillis() <= 0) {
+        if (StringUtils.isEmpty(resolveCron(jobAnnotation.cron())) && jobAnnotation.fixedRateMillis() <= 0) {
             factory = BeanDefinitionBuilder.rootBeanDefinition(OneOffJobBootstrap.class);
         } else {
             factory = BeanDefinitionBuilder.rootBeanDefinition(ScheduleJobBootstrap.class);
@@ -179,6 +180,12 @@ public class ClassPathJobScanner extends ClassPathBeanDefinitionScanner {
         if (!registry.containsBeanDefinition(jobAnnotation.jobName())) {
             registry.registerBeanDefinition(jobAnnotation.jobName(), factory.getBeanDefinition());
         }
+    }
+    
+    // The scan runs before the placeholder configurer, so the cron placeholder is resolved with the Environment only.
+    // An unresolvable placeholder is left as it is, so the job is registered as a schedule job and the factory bean of its configuration fails the start.
+    private String resolveCron(final String cron) {
+        return StringUtils.isEmpty(cron) ? cron : getEnvironment().resolvePlaceholders(cron);
     }
     
     /**

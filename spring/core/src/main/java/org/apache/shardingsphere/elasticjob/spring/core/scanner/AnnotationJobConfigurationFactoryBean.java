@@ -32,6 +32,8 @@ import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
  *
  * <p>
  * The configuration is generated from the target class of the job bean, which is the class of the job itself if the bean is a Spring AOP proxy.
+ * The {@code String} attributes of the annotation, except {@code jobName}, are resolved with the embedded value resolver of the bean factory,
+ * so that they can use {@code ${...}} placeholders. {@code jobName} is not resolved, because it is a bean name used at scan time.
  * Then it is customized by the {@link JobConfigurationCustomizer} beans of the Spring container.
  * The bean definition of this factory bean only refers to the job bean by name, so that Spring AOT can generate code for it.
  * The target class of a job bean that is not a singleton, for example of prototype scope, is determined without creating another instance of it.
@@ -46,9 +48,14 @@ public final class AnnotationJobConfigurationFactoryBean implements FactoryBean<
     
     @Override
     public JobConfiguration getObject() {
-        JobConfiguration result = JobAnnotationBuilder.generateJobConfiguration(getJobClass());
+        JobConfiguration result = JobAnnotationBuilder.generateJobConfiguration(getJobClass(), this::resolveEmbeddedValue);
         beanFactory.getBeanProvider(JobConfigurationCustomizer.class).orderedStream().forEach(each -> each.customize(result));
         return result;
+    }
+    
+    // A bean factory which is not configurable has no embedded value resolver, so the annotation values are used as they are written.
+    private String resolveEmbeddedValue(final String value) {
+        return beanFactory instanceof ConfigurableListableBeanFactory ? ((ConfigurableListableBeanFactory) beanFactory).resolveEmbeddedValue(value) : value;
     }
     
     private Class<?> getJobClass() {
