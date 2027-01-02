@@ -722,6 +722,26 @@ class ShardingJobFacadeTest {
     }
     
     @Test
+    void assertGetShardingContextForScheduledFireTime() {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap());
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(false).build());
+        when(shardingService.getLocalShardingItems()).thenReturn(Arrays.asList(0, 1));
+        when(executionContextService.getJobShardingContext(Arrays.asList(0, 1))).thenReturn(shardingContexts);
+        assertThat(shardingJobFacade.getShardingContexts(123456789L), is(shardingContexts));
+        verify(shardingService).shardingIfNecessary(123456789L);
+    }
+    
+    @Test
+    void assertGetShardingContextForScheduledFireTimeWithTolerance() {
+        ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap());
+        when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(false).build());
+        when(shardingService.getLocalShardingItems()).thenReturn(Arrays.asList(0, 1));
+        when(executionContextService.getJobShardingContext(Arrays.asList(0, 1))).thenReturn(shardingContexts);
+        assertThat(shardingJobFacade.getShardingContexts(123456789L, 900L), is(shardingContexts));
+        verify(shardingService).shardingIfNecessary(123456789L, 900L);
+    }
+    
+    @Test
     void assertGetShardingContextWhenIsFailoverEnableAndFailover() {
         ShardingContexts shardingContexts = new ShardingContexts("fake_task_id", "test_job", 10, "", Collections.emptyMap());
         when(configService.load(true)).thenReturn(JobConfiguration.newBuilder("test_job", 3).cron("0/1 * * * * ?").failover(true).monitorExecution(true).build());

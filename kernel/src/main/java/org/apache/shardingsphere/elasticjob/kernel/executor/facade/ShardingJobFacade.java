@@ -25,6 +25,7 @@ import org.apache.shardingsphere.elasticjob.kernel.internal.failover.FailoverSer
 import org.apache.shardingsphere.elasticjob.kernel.internal.schedule.JobRegistry;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionContextService;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ExecutionService;
+import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.FireTimeTolerance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.JobInstance;
 import org.apache.shardingsphere.elasticjob.kernel.internal.sharding.ShardingService;
 import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
@@ -96,6 +97,20 @@ public final class ShardingJobFacade extends AbstractJobFacade {
      */
     @Override
     protected ShardingContexts createShardingContexts() {
+        return createShardingContexts(null, FireTimeTolerance.UNRESOLVED);
+    }
+    
+    @Override
+    protected ShardingContexts createShardingContexts(final long scheduledFireTime) {
+        return createShardingContexts(Long.valueOf(scheduledFireTime), FireTimeTolerance.UNRESOLVED);
+    }
+    
+    @Override
+    protected ShardingContexts createShardingContexts(final long scheduledFireTime, final long sameFireTimeToleranceMilliseconds) {
+        return createShardingContexts(Long.valueOf(scheduledFireTime), sameFireTimeToleranceMilliseconds);
+    }
+    
+    private ShardingContexts createShardingContexts(final Long scheduledFireTime, final long sameFireTimeToleranceMilliseconds) {
         JobConfiguration jobConfig = configService.load(true);
         boolean isFailover = jobConfig.isFailover();
         if (isFailover) {
@@ -107,7 +122,13 @@ public final class ShardingJobFacade extends AbstractJobFacade {
             }
         }
         final boolean resharded = isNeedShardingForTracing(shardingService);
-        shardingService.shardingIfNecessary();
+        if (null == scheduledFireTime) {
+            shardingService.shardingIfNecessary();
+        } else if (FireTimeTolerance.UNRESOLVED == sameFireTimeToleranceMilliseconds) {
+            shardingService.shardingIfNecessary(scheduledFireTime);
+        } else {
+            shardingService.shardingIfNecessary(scheduledFireTime, sameFireTimeToleranceMilliseconds);
+        }
         List<Integer> shardingItems = shardingService.getLocalShardingItems();
         if (isFailover) {
             shardingItems.removeAll(failoverService.getLocalTakeOffItems());

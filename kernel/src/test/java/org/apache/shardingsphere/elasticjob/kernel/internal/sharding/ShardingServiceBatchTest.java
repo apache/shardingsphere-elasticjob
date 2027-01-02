@@ -88,6 +88,7 @@ class ShardingServiceBatchTest {
             fences.put(invocation.getArgument(0), String.valueOf((Object) invocation.getArgument(2)));
             return true;
         });
+        lenient().when(jobNodeStorage.compareAndSetJobNode(eq(ShardingNode.DEFERRED), any(), any(), eq(true))).thenReturn(true);
         when(jobNodeStorage.getJobNodeDataDirectly(anyString())).thenAnswer(invocation -> {
             String key = invocation.getArgument(0);
             return key.endsWith("/instance") ? "127.0.0.1@-@0" : fences.get(key);
