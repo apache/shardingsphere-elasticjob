@@ -75,6 +75,10 @@ public final class ShardingService {
     
     private static final int MAX_DEFERRED_RECORD_CAS_ATTEMPTS = 100;
     
+    // A deferred fire time is added at every fire while the leader server is busy, so the record is bounded to stay well below the default registry center node size.
+    // The earliest entries are kept for a queued fire, and the latest entries for the current and next fires.
+    private static final int MAX_DEFERRED_FIRE_TIMES = 64;
+    
     private static final String COMMITTED_SHARDING_RESULT_PREFIX = "committed:";
     
     private static final String DEFERRED_FIRE_TIME_SEPARATOR = ",";
@@ -399,10 +403,10 @@ public final class ShardingService {
             jobNodeStorage.removeJobNodeIfEquals(ShardingNode.DEFERRED, deferred);
             return null;
         }
-        if (remainingFireTimes.size() == fireTimes.size()) {
+        String result = formatDeferredFireTimes(boundDeferredFireTimes(remainingFireTimes));
+        if (result.equals(deferred)) {
             return deferred;
         }
-        String result = formatDeferredFireTimes(remainingFireTimes);
         return jobNodeStorage.compareAndSetJobNode(ShardingNode.DEFERRED, deferred, result, false) ? result : null;
     }
     
@@ -463,6 +467,20 @@ public final class ShardingService {
         return fireTimes.stream().map(String::valueOf).collect(Collectors.joining(DEFERRED_FIRE_TIME_SEPARATOR));
     }
     
+    private List<Long> boundDeferredFireTimes(final List<Long> fireTimes) {
+        if (fireTimes.size() <= MAX_DEFERRED_FIRE_TIMES) {
+            return fireTimes;
+        }
+        List<Long> sortedFireTimes = new ArrayList<>(fireTimes);
+        Collections.sort(sortedFireTimes);
+        int latestCount = MAX_DEFERRED_FIRE_TIMES / 2;
+        int earliestCount = MAX_DEFERRED_FIRE_TIMES - latestCount;
+        List<Long> result = new ArrayList<>(MAX_DEFERRED_FIRE_TIMES);
+        result.addAll(sortedFireTimes.subList(0, earliestCount));
+        result.addAll(sortedFireTimes.subList(sortedFireTimes.size() - latestCount, sortedFireTimes.size()));
+        return result;
+    }
+    
     private boolean isDeferredForFire(final long scheduledFireTime) {
         String deferred = jobNodeStorage.getJobNodeDataDirectly(ShardingNode.DEFERRED);
         return !isCommittedShardingResult(deferred) && isRecordedForFire(deferred, scheduledFireTime);
@@ -508,7 +526,7 @@ public final class ShardingService {
                 if (!committed && null != recordedFireTimes) {
                     List<Long> newFireTimes = new ArrayList<>(recordedFireTimes);
                     newFireTimes.add(scheduledFireTime);
-                    newRecord = formatDeferredFireTimes(newFireTimes);
+                    newRecord = formatDeferredFireTimes(boundDeferredFireTimes(newFireTimes));
                 }
             }
             if (jobNodeStorage.compareAndSetJobNode(ShardingNode.DEFERRED, current, newRecord, false)) {

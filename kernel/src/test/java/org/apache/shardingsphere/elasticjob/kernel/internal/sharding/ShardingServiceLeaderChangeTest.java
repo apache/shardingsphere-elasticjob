@@ -359,6 +359,31 @@ class ShardingServiceLeaderChangeTest {
     
     @Test
     @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void assertBoundDeferredFireTimesLeavingEarliestAndLatest() {
+        useMaxWaitMillis(5000L);
+        regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
+        for (int i = 0; i < 3; i++) {
+            regCenter.persist(jobNodePath.getFullPath(ShardingNode.getInstanceNode(i)), LOCAL_JOB_INSTANCE.getJobInstanceId());
+        }
+        StringBuilder recordedFireTimes = new StringBuilder();
+        for (int i = 1; i <= 100; i++) {
+            if (i > 1) {
+                recordedFireTimes.append(',');
+            }
+            recordedFireTimes.append(i * 10000L);
+        }
+        regCenter.persist(jobNodePath.getFullPath(ShardingNode.DEFERRED), recordedFireTimes.toString());
+        long newFireTime = 1010000L;
+        regCenter.persistEphemeral(jobNodePath.getFullPath(ShardingNode.FAILED), String.valueOf(newFireTime));
+        shardingService.shardingIfNecessary(newFireTime);
+        List<String> actualFireTimes = Arrays.asList(regCenter.get(jobNodePath.getFullPath(ShardingNode.DEFERRED)).split(","));
+        assertThat(actualFireTimes.size() <= 64, is(true));
+        assertThat(actualFireTimes.get(0), is("10000"));
+        assertThat(actualFireTimes.get(actualFireTimes.size() - 1), is(String.valueOf(newFireTime)));
+    }
+    
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void assertRecordDeferredWhenWaitingTimesOutBeforeFailedShardingRetryWait() {
         new ConfigurationService(regCenter, JOB_NAME).setUpJobConfiguration("TestJob", JobConfiguration.newBuilder(JOB_NAME, 3).maxWaitMillis(500L).overwrite(true).build());
         regCenter.remove(jobNodePath.getFullPath(ShardingNode.PROCESSING));
