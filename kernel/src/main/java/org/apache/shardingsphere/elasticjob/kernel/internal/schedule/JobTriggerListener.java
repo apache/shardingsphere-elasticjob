@@ -24,6 +24,7 @@ import org.quartz.Trigger;
 import org.quartz.listeners.TriggerListenerSupport;
 
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * Job trigger listener.
@@ -36,12 +37,12 @@ public final class JobTriggerListener extends TriggerListenerSupport {
     
     private final BooleanSupplier isCurrentScheduler;
     
-    private final Runnable vetoedExecutionHandler;
+    private final Consumer<Trigger> vetoedExecutionHandler;
     
     private final BooleanSupplier isSchedulerBeingReplaced;
     
     public JobTriggerListener(final ExecutionService executionService, final ShardingService shardingService, final BooleanSupplier isCurrentScheduler) {
-        this(executionService, shardingService, isCurrentScheduler, () -> {
+        this(executionService, shardingService, isCurrentScheduler, trigger -> {
         }, () -> false);
     }
     
@@ -51,11 +52,11 @@ public final class JobTriggerListener extends TriggerListenerSupport {
      * @param executionService execution service
      * @param shardingService sharding service
      * @param isCurrentScheduler tells whether the scheduler of the listener is still the current one of the job
-     * @param vetoedExecutionHandler handles a vetoed execution, which is run again if the scheduler becomes the current one
+     * @param vetoedExecutionHandler handles the trigger of a vetoed execution, which is run again if the scheduler becomes the current one
      * @param isSchedulerBeingReplaced tells whether a newer scheduler of the job, which may still fail to start, is replacing the one of the listener
      */
     public JobTriggerListener(final ExecutionService executionService, final ShardingService shardingService, final BooleanSupplier isCurrentScheduler,
-                              final Runnable vetoedExecutionHandler, final BooleanSupplier isSchedulerBeingReplaced) {
+                              final Consumer<Trigger> vetoedExecutionHandler, final BooleanSupplier isSchedulerBeingReplaced) {
         this.executionService = executionService;
         this.shardingService = shardingService;
         this.isCurrentScheduler = isCurrentScheduler;
@@ -76,7 +77,7 @@ public final class JobTriggerListener extends TriggerListenerSupport {
         if (isCurrentScheduler.getAsBoolean()) {
             return false;
         }
-        vetoedExecutionHandler.run();
+        vetoedExecutionHandler.accept(trigger);
         return true;
     }
     

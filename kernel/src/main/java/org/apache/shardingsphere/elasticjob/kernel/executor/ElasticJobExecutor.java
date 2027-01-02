@@ -20,7 +20,6 @@ package org.apache.shardingsphere.elasticjob.kernel.executor;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
-import com.google.common.base.Strings;
 import com.google.common.base.Throwables;
 import com.google.common.collect.Lists;
 import com.google.common.util.concurrent.Uninterruptibles;
@@ -722,11 +721,7 @@ public final class ElasticJobExecutor {
             return ExecutionSource.FAILOVER;
         }
         // A one-off job has no schedule, it is always triggered on request.
-        return manualTriggered && isScheduled(jobConfig) ? ExecutionSource.MANUAL_TRIGGER : ExecutionSource.NORMAL_TRIGGER;
-    }
-    
-    private boolean isScheduled(final JobConfiguration jobConfig) {
-        return !Strings.isNullOrEmpty(jobConfig.getCron()) || jobConfig.getFixedRateMillis() > 0L;
+        return manualTriggered && jobConfig.isSchedule() ? ExecutionSource.MANUAL_TRIGGER : ExecutionSource.NORMAL_TRIGGER;
     }
     
     private boolean process(final JobConfiguration jobConfig, final ShardingContexts shardingContexts, final List<ShardingItemExecution> executions,

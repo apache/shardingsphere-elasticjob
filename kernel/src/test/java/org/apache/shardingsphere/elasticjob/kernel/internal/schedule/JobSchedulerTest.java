@@ -44,6 +44,8 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledForJreRange;
 import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -834,17 +836,19 @@ class JobSchedulerTest {
         assertTrue(recordedBeforeShutdown.get());
     }
     
-    @Test
-    void assertFireVetoedExecutionAgainWhenReplacedSchedulerIsRestored() throws SchedulerException, InterruptedException {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void assertFireVetoedExecutionAgainWhenReplacedSchedulerIsRestored(final boolean manualTriggered) throws SchedulerException, InterruptedException {
         stubJobConfiguration("veto_job");
         AtomicBoolean failNextWatch = new AtomicBoolean();
         AtomicReference<JobScheduleController> oldController = new AtomicReference<>();
         CountDownLatch vetoed = new CountDownLatch(1);
         CountDownLatch executed = new CountDownLatch(1);
+        AtomicReference<Object> executedManually = new AtomicReference<>();
         // A trigger of the replaced scheduler is vetoed while the new one starts, and the new one fails afterwards.
         doAnswer(invocation -> {
             if (failNextWatch.getAndSet(false)) {
-                oldController.get().triggerJob();
+                oldController.get().triggerJob(manualTriggered);
                 assertTrue(vetoed.await(5, TimeUnit.SECONDS), "The trigger of the replaced scheduler was not vetoed.");
                 throw new IllegalStateException("Registry center is unavailable.");
             }
@@ -861,6 +865,7 @@ class JobSchedulerTest {
             
             @Override
             public void jobToBeExecuted(final JobExecutionContext context) {
+                executedManually.set(context.getMergedJobDataMap().get(JobScheduleController.MANUAL_TRIGGERED_DATA_MAP_KEY));
                 executed.countDown();
             }
             
@@ -874,6 +879,7 @@ class JobSchedulerTest {
             assertThrows(IllegalStateException.class, () -> new JobScheduler(regCenter, fooJob, createJobConfiguration("veto_job")));
             // The vetoed execution is fired again once the replaced scheduler is restored, so the execution is not lost.
             assertTrue(executed.await(5, TimeUnit.SECONDS), "The vetoed execution was not fired again.");
+            assertThat(executedManually.get(), is(manualTriggered));
         } finally {
             oldScheduler.shutdown();
         }
@@ -1653,7 +1659,7 @@ class JobSchedulerTest {
         JobScheduleController oldController = oldScheduler.getJobScheduleController();
         Scheduler quartzScheduler = (Scheduler) ReflectionUtils.getFieldValue(oldController, "scheduler");
         // An execution of the replaced scheduler is vetoed while the new one starts, and the replaced scheduler cannot trigger it again.
-        oldController.markFireVetoed();
+        oldController.markFireVetoed(false);
         Scheduler unavailableQuartzScheduler = mock(Scheduler.class);
         when(unavailableQuartzScheduler.isShutdown()).thenThrow(new SchedulerException("Quartz scheduler is unavailable."));
         ReflectionUtils.setFieldValue(oldController, "scheduler", unavailableQuartzScheduler);

@@ -115,6 +115,9 @@ public final class JobScheduleController {
     // Set when a triggered execution of the job is vetoed because this scheduler is not the current one, so that it is fired again once it is restored.
     private final AtomicBoolean fireVetoed = new AtomicBoolean();
     
+    // Set when one of the vetoed executions was triggered on request. They are all fired again as one execution, which keeps that source.
+    private final AtomicBoolean manualFireVetoed = new AtomicBoolean();
+    
     // The job configuration which rescheduleJob has been given last, guarded by this.
     private JobConfiguration rescheduledJobConfig;
     
@@ -228,14 +231,17 @@ public final class JobScheduleController {
         }
     }
     
-    void markFireVetoed() {
+    void markFireVetoed(final boolean manualTriggered) {
+        if (manualTriggered) {
+            manualFireVetoed.set(true);
+        }
         fireVetoed.set(true);
     }
     
     // Taking the vetoed execution and triggering it are atomic for shutdownIfIdle, which would otherwise find nothing to run in between.
     synchronized void triggerVetoedExecution() {
         if (fireVetoed.getAndSet(false)) {
-            triggerJob();
+            triggerJob(manualFireVetoed.getAndSet(false));
         }
     }
     
