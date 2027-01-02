@@ -11,6 +11,7 @@ A table of the same name in another schema of the database counts only if the da
 The column lengths below are the same as the DDL of every database, while the type names vary slightly between databases, for example Oracle uses `NUMBER` for integer columns, `is_success` is `BOOLEAN` in PostgreSQL and GaussDB, and SQLServer uses `DATETIME` for time columns.
 The DDL of each database is defined in `META-INF/sql/{database type}.properties` of `elasticjob-tracing-rdb`.
 In MySQL, both tables use the auto increment column `auto_id` as the primary key.
+In the tables which this version creates on SQL Server, the columns `job_name`, `task_id`, `original_task_id`, `hostname`, `failure_cause` and `message` are `NVARCHAR` instead of `VARCHAR`.
 
 ## JOB_EXECUTION_LOG Columns
 
@@ -23,7 +24,7 @@ In MySQL, both tables use the auto increment column `auto_id` as the primary key
 | ip               | VARCHAR(50)   | Yes      | IP                                                                                      |
 | sharding_item    | INT           | Yes      | Sharding item                                                                           |
 | execution_source | VARCHAR(20)   | Yes      | Source of job execution. The value options are `NORMAL_TRIGGER`, `MISFIRE`, `FAILOVER`. |
-| failure_cause    | VARCHAR(4000) | No       | The reason for execution failure, truncated to 4000 characters, or to 4000 bytes of UTF-8 on Oracle, DB2, SQL Server and GaussDB.                         |
+| failure_cause    | VARCHAR(4000) | No       | The reason for execution failure, truncated to 4000 characters, or to 4000 bytes of UTF-8 on Oracle, DB2, SQL Server, GaussDB and PostgreSQL with `SQL_ASCII` server encoding.                         |
 | is_success       | INT           | Yes      | Execute successfully or not                                                             |
 | start_time       | TIMESTAMP     | No       | Job start time                                                                          |
 | complete_time    | TIMESTAMP     | No       | Job end time                                                                            |
@@ -46,7 +47,7 @@ There are two steps:
 | execution_type   | VARCHAR(20)   | Yes      | Type of job execution, the value options are `READY`, `FAILOVER`.                                              |
 | sharding_item    | VARCHAR(100)  | Yes      | Collection of sharding items, see below for the format, `[]` if there is none.                                                        |
 | state            | VARCHAR(20)   | Yes      | State of job execution, the values written by ElasticJob are `TASK_STAGING`, `TASK_RUNNING`, `TASK_FINISHED`, `TASK_ERROR`. |
-| message          | VARCHAR(4000) | No       | Message, truncated to 4000 characters, or to 4000 bytes of UTF-8 on Oracle, DB2, SQL Server and GaussDB.                                                                         |
+| message          | VARCHAR(4000) | No       | Message, truncated to 4000 characters, or to 4000 bytes of UTF-8 on Oracle, DB2, SQL Server, GaussDB and PostgreSQL with `SQL_ASCII` server encoding.                                                                         |
 | creation_time    | TIMESTAMP     | No       | Create time                                                                                                    |
 
 `JOB_STATUS_TRACE_LOG` record the job status changes.
@@ -64,7 +65,38 @@ For example, sharding items `0, 1, 2, 3, 5, 7, 8, 9` are written as `0-3,5,7-9`,
 The built-in sharding strategies assign each job instance a consecutive range of sharding items plus at most one remaining sharding item, so the length of `task_id` and `sharding_item` hardly grows with the sharding total count.
 Records written by earlier versions list every sharding item, for example `0,1,2` in `task_id` and `[0, 1, 2]` in `sharding_item`.
 
-Oracle, DB2, SQL Server and GaussDB (except in PG compatibility mode) count the length of `VARCHAR` in bytes. `job_name` is not truncated, so writing the tracing data fails if it is longer than 100 bytes, such as more than 33 Chinese characters in UTF-8. Shorten the job name or widen the column.
+Oracle, DB2, GaussDB (except in PG compatibility mode) and PostgreSQL with `SQL_ASCII` server encoding count the length of `VARCHAR` in bytes. `job_name` is not truncated, so writing the tracing data fails if it is longer than 100 bytes, such as more than 33 Chinese characters in UTF-8. Shorten the job name or widen the column.
+
+On SQL Server, new tables have `NVARCHAR` columns for `job_name`, `task_id`, `original_task_id`, `hostname`, `failure_cause` and `message`, so that they store any character whatever the collation of the database. Their length counts UTF-16 code units, so `job_name` holds 100 Chinese characters.
+ElasticJob binds these values as national character strings, so they are also kept if the connection URL has `sendStringParametersAsUnicode=false`.
+jTDS 1.3.1 cannot do this: with jTDS and `sendStringParametersAsUnicode=false`, characters missing from the code page are still stored as `?`, so leave the property at its default `true`.
+Tables created by earlier versions have `VARCHAR` columns, which store the characters missing from the code page of the collation as `?`, and count the length in bytes. Change them manually, with the lengths of your tables if you have widened them, while no job is writing tracing data:
+
+```sql
+DROP INDEX TASK_ID_STATE_INDEX ON JOB_STATUS_TRACE_LOG;
+ALTER TABLE JOB_EXECUTION_LOG ALTER COLUMN job_name NVARCHAR(100) NOT NULL;
+ALTER TABLE JOB_EXECUTION_LOG ALTER COLUMN task_id NVARCHAR(255) NOT NULL;
+ALTER TABLE JOB_EXECUTION_LOG ALTER COLUMN hostname NVARCHAR(255) NOT NULL;
+ALTER TABLE JOB_EXECUTION_LOG ALTER COLUMN failure_cause NVARCHAR(4000) NULL;
+ALTER TABLE JOB_STATUS_TRACE_LOG ALTER COLUMN job_name NVARCHAR(100) NOT NULL;
+ALTER TABLE JOB_STATUS_TRACE_LOG ALTER COLUMN original_task_id NVARCHAR(255) NOT NULL;
+ALTER TABLE JOB_STATUS_TRACE_LOG ALTER COLUMN task_id NVARCHAR(255) NOT NULL;
+ALTER TABLE JOB_STATUS_TRACE_LOG ALTER COLUMN message NVARCHAR(4000) NULL;
+CREATE INDEX TASK_ID_STATE_INDEX ON JOB_STATUS_TRACE_LOG (task_id, state);
+```
+
+Characters which have already been stored as `?` cannot be recovered.
+
+SQL Server limits the key of a nonclustered index to 1700 bytes, so `TASK_ID_STATE_INDEX` on `(task_id, state)` covers a `task_id` of at most `NVARCHAR(840)`.
+If you have widened `task_id` beyond 840, keep your length, at most 4000, and create the index with `task_id` as an included column, instead of the last statement above:
+
+```sql
+CREATE INDEX TASK_ID_STATE_INDEX ON JOB_STATUS_TRACE_LOG (state) INCLUDE (task_id);
+```
+
+Queries by `task_id` then scan the index instead of seeking in it. With `(task_id, state)` as the key, creating the index fails if a stored `task_id` is too long for it, and otherwise writing the tracing data of a `task_id` of more than 840 characters may fail.
+Do the same when you widen `task_id` of a table which already has `NVARCHAR` columns beyond 840.
+Check that the index has been created successfully, as ElasticJob only creates it together with the table and never adds it to an existing table.
 
 If a custom sharding strategy assigns many non-consecutive sharding items to a job instance, `task_id` and `sharding_item` may still exceed the column lengths above, and writing the tracing data will fail.
 Since existing tables are never altered, the related columns need to be widened manually, for example in MySQL:

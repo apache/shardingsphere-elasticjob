@@ -1,0 +1,373 @@
+---
+name: review-pr
+description: >-
+  Review Apache ShardingSphere ElasticJob or user-authorized downstream pull requests and PR
+  discussions from public or authorized repository evidence. Use for code-correctness or
+  mergeability decisions, CI-focused review, root-cause and regression analysis, complete
+  consolidated findings, copy-ready committer feedback, challenged findings, multi-round
+  review, and formal review of local implementation candidates.
+---
+
+# Review PR
+
+## Purpose and Modes
+
+Within the requested review scope, give highest priority to whether the change should be made, whether its design and implementation are justified, and whether the chosen approach addresses the accepted goal in the maintained owner.
+Resolve these questions before implementation-detail discovery; a confirmed `Needs Discussion` condition takes precedence over patch-level findings or style failures when selecting the overall feedback mode.
+This priority does not waive proof, verification, coverage or confirmation requirements, or make personal preference a blocking issue.
+
+Judge the latest scope from root cause, behavior, contracts, tests and admissible evidence.
+
+- `Formal Review Mode` returns one result for a public PR, authorized local candidate, code readiness, mergeability or CI review.
+- `PR Discussion Reply Mode` returns a copy-ready committer reply only when explicitly requested for a review thread, an author or maintainer objection, or a challenged finding.
+  Include a formal verdict only if requested.
+
+For translation or reformatting alone, preserve the supplied assessment and its limits without starting a new review.
+A request for approval or a promise to fix an issue later does not establish a rule exception.
+Reassess a disputed verdict under `Multi-Round and Challenged Findings`.
+
+Use Formal Review Mode for every explicit code or PR review including one the user requests for a local candidate.
+Identify a local candidate and its local-only delta in `### Coverage`; do not create a separate local-preflight result format or describe local-only work as the public PR state.
+
+## Review Focus
+
+Review focus is independent from output mode.
+
+| Focus | Use when | CI behavior |
+|---|---|---|
+| `Code Correctness Review` | Default review of code, tests, behavior, scope, or regression risk | Query only the required style checks of the Style Verification Gate; do not wait for or report other checks, workflow runs, or Actions logs |
+| `Mergeability Review` | The user asks whether the PR can be merged, approved, or landed | Review code and required CI or checks |
+| `CI Review` | The user asks about checks, Actions, logs, or CI failures | Treat CI evidence as the primary target |
+
+Explicit user scope wins. Formal Review of a local candidate uses `Code Correctness Review` unless the user explicitly requests CI.
+
+In Code Correctness Review, unreviewed CI is never a gap.
+If code, official specifications, public reproductions or local verification cannot establish a decisive runtime fact, name that missing fact.
+
+## Canonical Assessment
+
+Before discovery, establish one review basis covering the effective candidate, requirements, accepted behavior and commitments, focus and admissible evidence.
+Check any user-identified task context against the original requirements and applicable contracts within the evidence boundary.
+Produce one mode-independent assessment covering findings by fix boundary, discussion conditions, evidence gaps and Completion Gate status.
+
+Record each applicable requirement's source, content version, scope and valid exceptions in readable basis source material; a task-only requirement applies only to its authorized task candidate and must not become a universal repository or public-PR rule.
+Reconstruct those requirements from original user requests and maintained contracts before checking the author's proposed solution, distinguishing author choices and unverified assumptions from confirmed constraints.
+Do not promote an unverified inference into a requirement for a new interface, SPI, behavior, or test.
+Preserve later user approvals with their actual provenance instead of treating approval of an implementation choice as proof of an original version requirement or of its necessity.
+Keep effective content and delta identity separate from Git revision lineage so equal local and public candidates retain one code-correctness basis.
+
+Output mode must not affect candidate discovery, proof, classification,
+coverage, or convergence. Never use a previous Formal Review result as
+evidence or as a conclusion to match. Treat previous public findings only as
+hypotheses whose cited facts must be reverified.
+
+Completed coordinated reviews with the same effective candidate, requirements, focus, and evidence must produce the same canonical overall assessment.
+Individual independent assessments may discover different candidates; the coordinator verifies and adjudicates their cumulative findings under Independent Review Coordination.
+Apply the same code-correctness criteria and Formal Review result mapping to public and local candidates even when their contents differ.
+Changes to focus, requirements or external facts may change the assessment.
+CI or mergeability evidence may add external findings or gaps without changing code findings on an unchanged basis.
+
+## Core Contracts
+
+1. Review only. Do not modify PR code, post comments, submit reviews, resolve
+   threads, rerun workflows, or change remote state without explicit authority.
+2. For public-PR Formal Reviews, cover the latest head and complete GitHub changed-file list using local triple-dot semantics when reproducing it.
+   For local candidates, follow `Local Candidate Scope`.
+3. Public community conclusions use only public evidence and sanitized
+   verification summaries. Private-repository conclusions may use authorized
+   repository evidence but must remain within the user-authorized task and
+   target repository.
+4. Reconstruct `trigger -> failing path -> observed result -> expected
+   behavior` before judging the patch. A fallback, default, null check,
+   try-catch, or swallowed error is not a root-cause repair unless it fixes the
+   owning contract.
+5. Treat every concern as a candidate until it passes the Finding Proof Gate.
+6. Do not turn uncertainty, inaccessible evidence, tool failure, skipped
+   verification, or uninspected counter-evidence into a blocker.
+7. In Formal Review, complete the required review and do not stop at the first blocker.
+   Consolidate findings by independent fix boundary and return the complete current-head set once after the Completion Gate.
+   Before that gate, publish only an explicitly requested status, narrow review or early high-risk blocker, or the qualified negative result defined in the Formal Decision Contract.
+8. Follow `AGENTS.md` for repository authority, evidence, scope, safety, and sensitive data, and follow the applicable canonical references below for implementation, testing, contract, non-regression, and verification criteria.
+
+## Repository Code Policy References
+
+Standalone review is read-only and does not activate `code-implementation` or acquire write authority. Before judging the effective candidate, read [implementation rules](../code-implementation/references/rules/implementation.md), [non-regression rules](../code-implementation/references/rules/non-regression.md), and [verification rules](../code-implementation/references/verification.md) through EOF. Also read [testing rules](../code-implementation/references/rules/testing.md) when tests or coverage matter, and [artifact removal and contract impact rules](../code-implementation/references/rules/artifact-removal-and-contract-impact.md) when their trigger matches. Reuse an exact reference already read by the outer implementation workflow.
+Before judging reviewed code or Maven POM changes, read [coding standards](../coding-standards/SKILL.md) through EOF and use its Implementation Guidance Mode.
+
+## Problem and Project Commitment Gate
+
+Complete this gate before implementation-detail discovery; it establishes the review basis but does not waive the Finding Proof, Mandatory Style Verification, Completion, or convergence gates.
+
+1. Reconstruct the problem and expected behavior from the PR, linked issue when present, official documentation, maintained contracts, current code, and tests.
+2. For a defect, trace the failing path to the violated contract and its maintained owner; for another PR type, establish the goal and responsibilities it must preserve.
+3. Trace the patch's actual mechanism and compare it with a repair or reuse path in that owner; record why the chosen boundary addresses the cause or accepted goal and what remains outside scope.
+4. Verify outcome-sensitive assumptions about external calls, dependency versions, configuration and lifecycle, including side effects and resource cost on already-correct supported paths, before accepting the direction.
+5. Classify the requested outcome as preserving an accepted contract or adding a project commitment such as new semantics, configuration, API or SPI, compatibility, registry center, database, or cross-module support.
+6. For Apache ShardingSphere ElasticJob, establish that ElasticJob owns the behavior and that official project positioning, maintained contracts, or an explicit public maintainer decision accepts every new commitment; for an authorized downstream repository, apply equivalent target-project evidence available within the user-authorized repository boundary.
+7. Identify the narrowest accepted user-visible behavior and compare it with the patch's public contract, shared abstractions, compatibility surface, documentation, and tests.
+8. Check whether the change creates precedent or consistency pressure beyond the accepted behavior; an exact existing behavior or special case does not authorize broader generalization.
+
+An open or labeled issue, popularity, contributor effort, available code, passing tests, or a small diff do not establish project acceptance.
+When evidence disproves the problem, expected behavior, applicable project ownership, or an asserted accepted commitment, or when a new commitment still requires a maintainer decision, record a `Needs Discussion` condition.
+When the behavior is accepted but the patch adds unsupported generalization, public surface, parallel models, or abstractions without a real stable boundary, treat the excess as a finding candidate under the implementation rules; patch size or novelty alone is not evidence of overdesign.
+When a decisive acceptance or ownership fact is unavailable after every admissible route, apply the Review Incomplete Proof Gate instead of converting uncertainty into `Needs Discussion`.
+
+## Scope and Evidence
+
+Read [evidence-access.md](references/evidence-access.md).
+Apply its rules for identity, scope, failure attribution, CI, external behavior and evidence hygiene.
+For public PR and PR-backed local Formal Reviews, establish the latest public head and base, authoritative files and requirements, relevant public discussion and authorized local delta.
+Apply `Local Style Verification Evidence` to both when a local run is needed.
+For discussion replies, check the latest head, complete current thread, affected paths and behavior.
+Obtain the full file list when scope or readiness is disputed.
+Expand the review to the complete scope only when the claim depends on it.
+
+Treat AI-assistance disclosure only as an explicit mergeability or policy-compliance concern. Apply `AI_POLICY.md` only when public evidence establishes material AI assistance; never infer it from code, prose, metadata, or a classifier.
+Do not apply `AI_POLICY.md` to a PR whose author is verified as a maintainer by the check in its `Scope` section; a claim in the PR is not that verification.
+
+## Mandatory Style Verification Gate
+
+Apply this gate to every Formal Review of a public PR and every PR-backed local candidate.
+
+1. The required checks `Check - CheckStyle` and `Check - Spotless` of `.asf.yaml` passing on the head SHA under review are sufficient evidence; do not repeat them locally.
+2. Run Checkstyle or Spotless locally only for local changes which that head does not contain, or when the required check is missing, pending, or belongs to another SHA.
+3. For a local run, select every applicable changed Java file; a successful command which matched no intended file is not evidence.
+4. Expand a local run to the complete rule impact, normally the whole repository, when the change touches global Checkstyle or Spotless configuration, a parent POM, or another cross-module style rule.
+5. A PR comment summary and results for another SHA are not evidence.
+6. Do not run `spotless:apply` or another file-modifying formatter during review.
+
+Record the gate result for the Formal Decision Contract.
+
+- If Checkstyle or Spotless fails on an applicable PR-impact file, record a confirmed blocker and select the result and feedback mode under the Formal Decision Contract.
+- A style-check failure result must include the blocking-issue count in `### Result`, then identify each failed check and affected PR-impact file in `### Blocking Issues`.
+- A style-check failure result must also include `### Coverage` with the effective candidate SHA, authoritative files accounted for, failed command, exit code, and affected PR-impact file.
+- If environment, dependency, candidate-materialization, tool, or coverage-proof failure leaves any applicable PR-impact file unverified, apply the Formal Decision Contract's qualified negative rule; otherwise return `Review Incomplete`.
+- If a module-scoped command fails only on unchanged files, narrow the check reliably or compare the base and effective candidate before attribution; do not classify the PR from that module failure alone.
+- If a check has no applicable PR-impact file, record `Not Applicable` and the repository-configuration basis in `### Coverage`.
+- Only successful current-candidate evidence for both checks, or an explicit not-applicable determination for either check, permits the remaining Formal Decision Contract to select `Mergeable`.
+
+## Finding Proof Gate
+
+A candidate may become a blocking issue only when all five conditions hold:
+
+1. `Evidence`: current code, diff, contract, test, log, CI, public reproduction,
+   official documentation, or generated artifact directly supports the claim.
+2. `Full path`: trace the relevant production or test entry path end to end;
+   inspect setup, wrappers, earlier calls, generators, and consuming runtime.
+3. `Counter-evidence`: check the strongest evidence that could disprove the
+   finding, especially author or maintainer replies and version-specific facts.
+4. `Necessity`: the requested change is required for safety, correctness, or an applicable repository design or contract rule in the selected focus, not merely cleaner or preferable.
+5. `Scope`: this PR causes the problem, exposes it through behavior it owns, or
+   must address it to satisfy the linked issue.
+
+Classify failed candidates as an incomplete-evidence gap, non-blocking
+observation, clarification question, pre-existing issue, or no issue. Do not
+publish non-blocking observations unless they materially help the user.
+
+## Review Incomplete Proof Gate
+
+`Review Incomplete` is a terminal evidence classification, not a fallback for unfinished analysis.
+Classify a gap as incomplete only when a specific outcome-sensitive decisive fact remains unavailable after every admissible evidence route has been attempted; if relevant local or public evidence exists or another allowed route remains, continue the review and classify the candidate.
+When a ledger is used, after authoritative scope is established, record each incomplete gap in it with the missing fact, unavailable-evidence proof, affected full path, strongest alternatives checked, outcome impact, scope proof, and affected files, then run `scripts/manage_review_ledger.py validate-incomplete --ledger <ledger>` before selecting the result.
+If authoritative scope cannot be established, state the exact unavailable scope fact and attempted routes in `### Required Evidence`; do not fabricate ledger scope.
+
+## Behavior Clusters and Risk Triage
+
+Map every substantive file to the smallest meaningful behavior cluster and identify each cluster's root cause, owner, entry paths, consumers, contracts, project-commitment delta, changed decisions, and validation points. Account explicitly for churn-only files.
+
+Triage functional boundaries, ownership and shared contracts, compatibility and rollback, test validity, concurrency and performance, security and operations, dependencies, packaging, and generated artifacts. Read only the triggered sections of [high-risk-review.md](references/high-risk-review.md).
+
+## Independent Review Coordination
+
+One reviewer, without subagents if none exist, completes a Formal Review by default.
+Read [review-coordination.md](references/review-coordination.md) through EOF only when the user asks for a blind review by several independent reviewers, or when assigned as one of them.
+That reference owns reviewer roles, cross-round confirmation, session records and review-material lifecycle; the single-assessment rules remain below.
+
+## Review Workflow
+
+After a repair, a requested Formal Review assesses the changed candidate again.
+Start every Formal Review round with fresh coverage of the complete effective candidate and its affected behavior and contracts, preserving the original task baseline and attributed scope.
+Reuse only facts and verification results whose current-candidate validity is established; do not inherit reviewed-file statuses, discovery passes, proof conclusions, or convergence results.
+Before repeating evidence acquisition, consult the current ledger's sources, block coverage, candidate findings and verification material, and reuse facts only while their supporting inputs and applicable coverage remain valid.
+All three discovery lenses may share the same current source material, but each must still cover the complete candidate and sharing material does not replace the convergence pass.
+
+1. Complete `Repository Code Policy References` and establish authoritative scope and requirements.
+2. Establish accepted behavior under the Problem and Project Commitment Gate.
+3. Confirm focus and admissible evidence.
+4. Complete behavior clustering and risk triage for every authoritative file, including churn-only files.
+5. Discover candidates across the complete scope through three lenses: root cause and behavior; blast radius and contracts; tests, runtime, and operations.
+6. Keep discovery notes private and classify every candidate under the Finding Proof Gate before publication.
+7. Complete the Mandatory Style Verification Gate on the latest effective candidate for public PRs and PR-backed local reviews.
+8. Consolidate by independent fix boundary and identify gaps that could change the blocker set.
+9. Run a convergence pass across the complete candidate and its affected behavior and contracts, including the latest delta.
+   If it finds a new independent candidate, return to step 6; otherwise freeze the assessment after the Completion Gate.
+
+Apply the Formal Decision Contract to proven findings and any gap satisfying the Review Incomplete Proof Gate.
+For unfinished work, continue or request a split without claiming a complete verdict.
+
+## Completion Gate and Scripts
+
+Require the full workflow, including all three discovery lenses, for every Formal Review and any discussion reply making or changing an overall readiness conclusion.
+
+- Before accepting a behavior conclusion, identify the premises whose failure would change that conclusion and verify them against current behavior and the strongest applicable counter-evidence.
+- When such a premise remains unverified and admissible evidence is available, continue the review instead of treating the absence of a proven blocker as evidence for acceptance.
+- Require zero new independent candidates in the final convergence pass and no unresolved gap that could change the blocker set.
+- Use `scripts/build_review_inventory.py --format json` when local refs are available; its Markdown is only a bounded summary.
+- For a multi-reviewer review, or a large review where tracking helps, use `scripts/manage_review_ledger.py`; it accounts for review state but does not judge correctness. The ledger rules below apply only when it is used.
+- Initialize a new ledger for each round that requires one, from the full current inventory with pending file statuses and no inherited review passes.
+- Use the existing private system temporary directory and record the exact ledger path returned by initialization for this review.
+- Use `init --pr <id> --base-ref <base> --head-ref <head> --review-basis <JSON>` to bind the focus and versioned sources to the baseline, candidate and authoritative files.
+- The following batch operations omit `--ledger <ledger>`, which is required when running them individually.
+- For substantive files, use `mark-file --path <file> --status reviewed --cluster <name> --risk-axis <axis> --coverage <JSON>`.
+  Test-only coverage can use `--status test-only-reviewed`.
+  Record each changed block's behavior, applicable risk axes, requirement origins, strongest counter-evidence and current anchors.
+- Attach evidence with `add-finding --id <id> --status <status> --file <file> --anchors <JSON>`.
+  For `confirmed`, supply `--origin`, `--fix-boundary`, `--evidence`, `--full-path`, `--counter-evidence`, `--necessity` and `--scope-proof`.
+- Use `add-pass --focus <lens> --new-findings <count>` for `root-cause`, `blast-radius`, `tests-runtime` and `convergence`.
+  Record final convergence after the last file or finding update.
+- Record each evidenced `Needs Discussion` condition as a `confirmed` ledger issue about the project commitment or required decision, using `origin`, `evidence`, `full_path`, `necessity` and `scope_proof` to prove that requirement and `fix_boundary` for its specific decision boundary; do not invent a code defect.
+- For each newly introduced local override, compatibility exception or parallel mechanism, use the existing basis sources and block `requirements`, `counter_evidence` and `anchors` to record its constraint origins, verified limits of direct reuse and necessity conclusion separately from behavior correctness.
+- Keep author-only choices and unverified assumptions as `evidence` sources.
+- Record partial coverage with pending files and keep unproved findings as candidates; recording evidence does not establish a completed review.
+- Rebuild ledgers with an older schema or stale inputs without inheriting their completion state.
+- Validate the current basis and coverage before selecting a result; a passing ledger proves mechanical coverage and evidence freshness, while the reviewer must still establish semantic proof under the existing gates.
+- For a standalone local candidate with index or working-tree changes, provide the same exact task-path file to both scripts with `--candidate-files <path>`. The scripts resolve those paths from the computed merge-base through the working tree, include matching untracked files, and fail when a listed path is unchanged.
+- Mutate one ledger sequentially; do not run ledger commands concurrently.
+- Batch related updates to one reviewer ledger with `scripts/manage_review_ledger.py batch --ledger <ledger> --operations <JSON>`, where the JSON is a nonempty ordered array of argument arrays for `mark-file`, `add-finding` and `add-pass`, using their existing flags and input files without `--ledger`.
+- Each batch applies the existing operations in order and writes once only after all per-operation checks and both freshness checks pass.
+- Batch freshness checks verify the current basis and captured source anchors before applying operations and again before writing; any failed operation or freshness check leaves the original ledger unchanged.
+- Batching does not replace final ledger or session validation.
+
+Use local JSON files with current evidence and initialized block IDs.
+Identify each readable source by origin and role (`rule`, `requirement` or `evidence`).
+For `--anchors`, supply an array shaped like `anchors` below.
+For actual-value naming findings, pass `--rule java-testing.actual-value-naming --applicability <JSON>` with one list entry per affected variable containing `variable`, `operation`, `role`, `declaration`, `operation_call`, and `use`.
+The last three fields are zero-based indices into the finding's existing `anchors`, locating the declaration, tested call, and use or assertion in current candidate code lines; retain the complete test-method context needed to determine their roles.
+Use `actual-value`, `setup`, `expected`, or `unknown` for `role`; confirmation requires complete evidence with `actual-value`, while candidate and withdrawn findings may retain missing or contrary evidence.
+These checks validate the recorded premises and their consistency, not Java semantics; derive applicability from the governing test rule and the complete method.
+
+```json
+{"focus": "Code Correctness Review", "sources": [{"role": "rule", "origin": "AGENTS.md", "path": "AGENTS.md"}]}
+```
+
+```json
+[
+  {
+    "block": "<block ID>", "behavior": "<verified behavior>", "risk_axes": ["contracts"],
+    "requirements": ["AGENTS.md"], "counter_evidence": "<contrary scenario checked and result>",
+    "anchors": [{"side": "candidate", "path": "<changed repository-relative path>", "start_line": 1, "end_line": 2}]
+  }
+]
+```
+
+Use `base` for original content and `candidate` for effective content; text blocks need an anchor overlapping their changed lines, whole-object binary, mode or rename changes omit the line bounds, and `source` anchors require the declared source's matching origin and path.
+
+For a gap satisfying the Review Incomplete Proof Gate, apply the qualified negative rule first.
+If it does not apply, report `Review Incomplete` in Formal Review or describe the gap without a verdict in a discussion reply.
+If more blockers could remain, identify confirmed findings as partial.
+
+## Formal Decision Contract
+
+In Formal Review Mode, when a concrete failure prevents completing the required review or the current basis reaches its confirmation limit, automatically publish `Not Mergeable` if at least one current-candidate finding passes the Finding Proof Gate and substantive coordinator review.
+The coordinator must verify candidate identity, source versions, the full failing path and strongest counter-evidence; unresolved facts or differences must not be capable of invalidating that finding.
+This qualified negative result also applies when local Git objects, ledgers or session validation are unavailable but admissible immutable evidence independently proves the finding.
+Use the existing feedback-mode rules for the proven findings, including `Needs Discussion` for an evidenced required maintainer decision.
+A candidate, disputed, withdrawn or stale finding, a tool failure, or non-convergence alone cannot justify this result.
+The exception permits a qualified negative report while full coverage or confirmation remains unfinished; it does not permit `Mergeable`, an exhaustive finding-set claim, a successful ledger or session-validation claim, or coding-task completion.
+
+For a complete result, evaluate the Completion Gate and, for a multi-reviewer review, Independent Review Coordination, then apply the following mapping:
+
+1. If admissible evidence disproves the problem model, expected behavior, ownership, protocol or scheduling semantics, compatibility assumption, accepted project commitment, or solution direction, or establishes that a new project commitment still requires a maintainer decision, use `Not Mergeable` with `Feedback Mode: Needs Discussion`.
+2. If the gate fails because a gap satisfies the Review Incomplete Proof Gate and no qualified negative result applies, use `Review Incomplete`.
+3. If the Mandatory Style Verification Gate is incomplete for any applicable PR-impact file and no qualified negative result applies, use `Review Incomplete`.
+4. If Checkstyle or Spotless fails on an applicable PR-impact file, use `Not Mergeable` with `Feedback Mode: Change Request`.
+5. If at least one candidate passes the Finding Proof Gate, use `Not Mergeable`
+   with `Feedback Mode: Change Request`.
+6. Otherwise use `Mergeable` for the selected focus.
+
+`Mergeable` in Code Correctness Review means code-scope readiness only. Required
+pending CI prevents Mergeable in Mergeability Review. A relevant CI failure is
+a blocker when attributable to the PR and an incomplete gap when attribution is
+unclear.
+
+## Local Candidate Scope
+
+- First classify the local candidate as standalone or as targeting an existing public PR.
+- For a standalone local candidate, use the active task's original working-tree baseline plus only its attributed local commits, index changes, and working-tree changes as the effective candidate. Use the frozen task boundary and task-delta audit as authoritative scope, exclude unrelated local changes, and do not require a public head, GitHub metadata, or public lineage.
+- Record the current round's authorized files and change intents separately from the full cumulative task-owned candidate and affected behavior and contracts to review.
+  A narrow fix authorization limits writes without shrinking that review scope or treating earlier task-owned changes as unrelated existing code.
+- For a local candidate targeting an existing PR, use the latest public PR head plus authorized local commits, index changes, and working-tree changes as the effective candidate. Verify with read-only Git that local `HEAD` equals or descends from the public head; if that relationship cannot be established, record the unavailable lineage as an incomplete gap, and if the refs prove divergence, resolve the correct review basis before selecting a verdict.
+- Review a PR-backed local candidate from the public PR merge-base through the working tree, use the union of GitHub files and the authorized local delta, and exclude unrelated local changes.
+- Apply Code Correctness Review with the same proof, triggered high-risk criteria, convergence loop, Completion Gate and Formal Decision Contract.
+- Keep this Skill review-only. The caller fixes safe in-scope findings and requests another Formal Review only when the user asks for one; scope expansion, architecture choices, and high-risk actions return to their existing authorization gates.
+
+## Multi-Round and Challenged Findings
+
+Read [review-corrections.md](references/review-corrections.md) for previous feedback, finding-fix commits, challenged findings, or a disputed overall readiness conclusion.
+Re-evaluate the latest head, test prior findings against challenger evidence, withdraw unsupported blockers, and classify later findings under that reference.
+
+## Output Contract
+
+Return every review output as one complete copy-ready Markdown report in a fenced block labelled `markdown`, in both output modes and every review round.
+Keep the selected mode's complete result inside that block, including corrections, findings, evidence, and coverage, without requiring a separate user request.
+The outer completion workflow adds its required task status and evidence without repeating the complete review report.
+
+Use the user's language for formal results. Draft GitHub-facing discussion
+replies in English unless the user requests another language. Use stable labels,
+repository-relative file references with line numbers, public anchors, and
+sanitized command summaries. Never include internal drafts, reasoning traces,
+private context, local absolute paths, temporary paths, credentials, raw long
+logs, or emojis.
+
+### Formal Review
+
+Use this format for both public-PR and local-candidate reviews.
+
+Begin the Formal Review with `### Summary` before `### Result`, explaining the concrete problem or goal motivating the PR, the affected scenario or impact, the actual change mechanism, the direction assessment and material limits in two to four concise sentences.
+Explain how the mechanism addresses that purpose, and distinguish verified effects from intended benefits that the evidence does not establish.
+Lead the direction assessment with whether the change is warranted and whether its design, implementation and chosen approach are justified.
+Keep a required `### Correction` first, then give the current summary and result using only verified facts.
+
+- `Mergeable`: `### Result` with exactly one `Review Result: Mergeable` line and a concise reason; `### Evidence`; `### Coverage`.
+- `Not Mergeable`: `### Result` with exactly one `Review Result: Not Mergeable` line, one `Feedback Mode`, a `Blocking Issues: N` line, and a concise reason; `### Blocking Issues`; `### Coverage`.
+- `Review Incomplete`: `### Result` with exactly one `Review Result: Review Incomplete` line and a concise reason; `### Confirmed Issues` when any are already proven; `### Verified Facts`; `### Required Evidence`; `### Coverage`.
+
+For a qualified negative result, use the `Not Mergeable` structure with `Review Status: Not Converged` and `Confirmed Blocking Issues: N` in place of `Blocking Issues: N`.
+State that the findings are a confirmed subset, and report the actual completed and unreviewed coverage, unresolved differences, failed or unavailable checks, and the reason confirmation could not finish.
+
+For each reported issue, prefix its title with `[P0]`, `[P1]`, or `[P2]` according to the proven impact and urgency.
+
+- P0 (urgent): Critical failures requiring immediate action, such as severe data loss, critical security exposure, or widespread core-service outage.
+- P1 (high): Serious failures on supported paths that require prompt correction and do not meet P0.
+- P2 (normal): All other warranted issues, including ordinary or minor defects and violations of applicable coding standards.
+
+Priority expresses impact and urgency; determine proof, blocking status, feedback mode and overall result using the existing review gates.
+
+For repeated violations with the same cause and fix, report one issue with every affected location.
+Keep independently required fixes separate even when the same rule applies.
+Include the following for each blocking issue.
+
+- `Evidence`: current public or sanitized verification anchor.
+- `Impact`: concrete failing behavior or contract.
+- `Required Change` for Change Request, or `Discussion Needed` for Needs
+  Discussion.
+
+After selecting `Needs Discussion`, retain every confirmed blocker and failed-check evidence, but do not prescribe patch-level fixes while the direction remains undecided.
+Do not include placeholder headings.
+In `### Coverage`, give a short verification summary, normally one to three lines, with the candidate type and baseline or head, reviewed scope, relevant check status, CI scope, and material gaps or failures.
+Keep the complete requirements and project-commitment basis, behavior clusters, discovery lenses, independent assessments and stages, adjudication and resolution of differences, file inventory, verification commands and exit codes, and `Not Applicable` checks with their bases in private review material.
+Report the failed-check evidence required by the Mandatory Style Verification Gate and every limitation needed to interpret the result; brevity never waives internal review or verification.
+Identify the local candidate as standalone or PR-backed and give its baseline and attributed delta.
+Separate authorized local commits, index and working-tree changes from the public PR state.
+In Code Correctness Review, state that the result is code-scope only and CI was not reviewed while distinguishing the completed local style verification from CI.
+
+### PR Discussion Reply
+
+Return only the copy-ready reply.
+State whether the finding is retained, withdrawn, or needs clarification, then give the public evidence and minimum next action.
+Do not force a formal verdict.
+
+### Correction
+
+Begin with `### Correction`, then `Previous Finding or Conclusion`, `Current Status` (`Retained`, `Withdrawn`, or `Changed to Review Incomplete`), and `Reason`.
+Follow with the applicable current result while keeping exactly one formal `Review Result` line when a formal result is requested.

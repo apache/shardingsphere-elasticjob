@@ -17,12 +17,23 @@
 
 package org.apache.shardingsphere.elasticjob.kernel.infra.yaml;
 
+import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.api.JobExtraConfiguration;
 import org.apache.shardingsphere.elasticjob.kernel.infra.yaml.fixture.FooYamlConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.internal.config.JobConfigurationPOJO;
+import org.apache.shardingsphere.elasticjob.kernel.tracing.config.TracingConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.tracing.fixture.config.TracingStorageConfigurationFixture;
+import org.apache.shardingsphere.elasticjob.kernel.tracing.yaml.YamlJobEventCallerConfiguration;
+import org.apache.shardingsphere.elasticjob.kernel.tracing.yaml.YamlTracingConfiguration;
+import org.apache.shardingsphere.elasticjob.spi.yaml.YamlConfiguration;
 import org.junit.jupiter.api.Test;
 
+import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class YamlEngineTest {
     
@@ -33,6 +44,16 @@ class YamlEngineTest {
             + "  foo: nest_foo\n";
     
     private static final String YAML_WITH_NULL = "foo: foo\n";
+    
+    private static final String LEGACY_TRACING_CLASS_NAME = "org.apache.shardingsphere.elasticjob.tracing.yaml.YamlTracingConfiguration";
+    
+    private static final String JOB_WITH_TRACING_YAML_TEMPLATE = "cron: 0/5 * * * * ?\n"
+            + "jobExtraConfigurations:\n"
+            + "- !!%s\n"
+            + "  tracingStorageConfiguration: !!" + YamlJobEventCallerConfiguration.class.getName() + " {}\n"
+            + "  type: RDB\n"
+            + "jobName: demoJob\n"
+            + "shardingTotalCount: 3\n";
     
     @Test
     void assertMarshal() {
@@ -68,5 +89,45 @@ class YamlEngineTest {
         assertThat(actual.getFoo(), is("foo"));
         assertNull(actual.getBar());
         assertNull(actual.getNest());
+    }
+    
+    @Test
+    void assertUnmarshalLegacyTracingConfigurationTag() {
+        JobConfigurationPOJO actual = YamlEngine.unmarshal(String.format(JOB_WITH_TRACING_YAML_TEMPLATE, LEGACY_TRACING_CLASS_NAME), JobConfigurationPOJO.class);
+        assertThat(actual.getJobExtraConfigurations().size(), is(1));
+        YamlConfiguration<?> extraConfig = actual.getJobExtraConfigurations().iterator().next();
+        assertThat(extraConfig, instanceOf(YamlTracingConfiguration.class));
+        YamlTracingConfiguration<?> yamlTracingConfig = (YamlTracingConfiguration<?>) extraConfig;
+        assertThat(yamlTracingConfig.getType(), is("RDB"));
+        assertThat(yamlTracingConfig.getTracingStorageConfiguration(), instanceOf(YamlJobEventCallerConfiguration.class));
+        JobConfiguration jobConfig = actual.toJobConfiguration();
+        assertThat(jobConfig.getExtraConfigurations().size(), is(1));
+        JobExtraConfiguration converted = jobConfig.getExtraConfigurations().iterator().next();
+        assertThat(converted, instanceOf(TracingConfiguration.class));
+        TracingConfiguration<?> tracingConfig = (TracingConfiguration<?>) converted;
+        assertThat(tracingConfig.getType(), is("RDB"));
+        assertThat(tracingConfig.getTracingStorageConfiguration(), instanceOf(TracingStorageConfigurationFixture.class));
+    }
+    
+    @Test
+    void assertUnmarshalCurrentTracingConfigurationTag() {
+        JobConfigurationPOJO actual = YamlEngine.unmarshal(String.format(JOB_WITH_TRACING_YAML_TEMPLATE, YamlTracingConfiguration.class.getName()), JobConfigurationPOJO.class);
+        assertThat(actual.getJobExtraConfigurations().size(), is(1));
+        YamlConfiguration<?> extraConfig = actual.getJobExtraConfigurations().iterator().next();
+        assertThat(extraConfig, instanceOf(YamlTracingConfiguration.class));
+        YamlTracingConfiguration<?> yamlTracingConfig = (YamlTracingConfiguration<?>) extraConfig;
+        assertThat(yamlTracingConfig.getType(), is("RDB"));
+        assertThat(yamlTracingConfig.getTracingStorageConfiguration(), instanceOf(YamlJobEventCallerConfiguration.class));
+    }
+    
+    @Test
+    void assertMarshalTracingConfigurationUsesCurrentTag() {
+        JobConfigurationPOJO pojo = YamlEngine.unmarshal(String.format(JOB_WITH_TRACING_YAML_TEMPLATE, LEGACY_TRACING_CLASS_NAME), JobConfigurationPOJO.class);
+        String actual = YamlEngine.marshal(pojo);
+        assertTrue(actual.contains("!!" + YamlTracingConfiguration.class.getName()));
+        assertFalse(actual.contains(LEGACY_TRACING_CLASS_NAME));
+        JobConfigurationPOJO reparsed = YamlEngine.unmarshal(actual, JobConfigurationPOJO.class);
+        assertThat(reparsed.getJobExtraConfigurations().size(), is(1));
+        assertThat(reparsed.getJobExtraConfigurations().iterator().next(), instanceOf(YamlTracingConfiguration.class));
     }
 }

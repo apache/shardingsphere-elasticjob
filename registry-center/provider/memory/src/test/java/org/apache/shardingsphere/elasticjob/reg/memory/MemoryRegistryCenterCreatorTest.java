@@ -19,8 +19,8 @@ package org.apache.shardingsphere.elasticjob.reg.memory;
 
 import org.junit.jupiter.api.Test;
 
-import static org.hamcrest.CoreMatchers.is;
-import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MemoryRegistryCenterCreatorTest {
     
@@ -28,31 +28,31 @@ class MemoryRegistryCenterCreatorTest {
     
     @Test
     void assertSupportsMemoryUrl() {
-        assertThat(creator.supports("memory://localhost"), is(true));
+        assertTrue(creator.supports("memory://localhost"));
     }
     
     @Test
     void assertNotSupportsZookeeperConnectString() {
-        assertThat(creator.supports("localhost:2181"), is(false));
+        assertFalse(creator.supports("localhost:2181"));
     }
     
     @Test
     void assertNotSupportsEtcdConnectString() {
-        assertThat(creator.supports("http://localhost:2379"), is(false));
+        assertFalse(creator.supports("http://localhost:2379"));
     }
     
     @Test
     void assertNotSupportsNacosConnectString() {
-        assertThat(creator.supports("nacos://127.0.0.1:8848"), is(false));
+        assertFalse(creator.supports("nacos://127.0.0.1:8848"));
     }
     
     @Test
     void assertIsNotDefault() {
-        assertThat(creator.isDefault(), is(false));
+        assertFalse(creator.isDefault());
     }
     
     @Test
     void assertCreate() {
-        assertThat(creator.create("memory://localhost", "test", null) instanceof MemoryRegistryCenter, is(true));
+        assertTrue(creator.create("memory://localhost", "test", null) instanceof MemoryRegistryCenter);
     }
 }

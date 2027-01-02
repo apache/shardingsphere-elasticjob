@@ -56,6 +56,9 @@ import java.util.stream.Stream;
 @Slf4j
 public final class RDBJobEventRepository {
     
+    // An ASCII character, because it takes one byte and exists in every encoding of a database.
+    private static final char NUL_REPLACEMENT = '?';
+    
     private static final String TABLE_JOB_EXECUTION_LOG = "JOB_EXECUTION_LOG";
     
     private static final String TABLE_JOB_STATUS_TRACE_LOG = "JOB_STATUS_TRACE_LOG";
@@ -79,6 +82,8 @@ public final class RDBJobEventRepository {
     
     private final TracingStorageDatabaseType tracingStorageDatabaseType;
     
+    private final boolean textLengthInBytes;
+    
     private final RDBStorageSQLMapper sqlMapper;
     
     private final Object[] jobExecutionEventLocks = Stream.generate(Object::new).limit(JOB_EXECUTION_EVENT_LOCK_COUNT).toArray();
@@ -87,7 +92,10 @@ public final class RDBJobEventRepository {
     
     private RDBJobEventRepository(final DataSource dataSource) throws SQLException {
         this.dataSource = dataSource;
-        tracingStorageDatabaseType = getTracingStorageDatabaseType(dataSource);
+        try (Connection connection = dataSource.getConnection()) {
+            tracingStorageDatabaseType = getTracingStorageDatabaseType(connection);
+            textLengthInBytes = tracingStorageDatabaseType.isTextLengthInBytes(connection);
+        }
         sqlMapper = new RDBStorageSQLMapper(SQLPropertiesFactory.getProperties(tracingStorageDatabaseType));
         initTablesAndIndexes();
     }
@@ -120,20 +128,18 @@ public final class RDBJobEventRepository {
         }
     }
     
-    private TracingStorageDatabaseType getTracingStorageDatabaseType(final DataSource dataSource) throws SQLException {
-        try (Connection connection = dataSource.getConnection()) {
-            String databaseProductName = connection.getMetaData().getDatabaseProductName();
-            Collection<TracingStorageDatabaseType> databaseTypes = ShardingSphereServiceLoader.getServiceInstances(TracingStorageDatabaseType.class);
-            // A type registered for the exact product name takes precedence over a type matching a family of product names.
-            for (TracingStorageDatabaseType each : databaseTypes) {
-                if (each.getDatabaseProductName().equals(databaseProductName)) {
-                    return each;
-                }
+    private TracingStorageDatabaseType getTracingStorageDatabaseType(final Connection connection) throws SQLException {
+        String databaseProductName = connection.getMetaData().getDatabaseProductName();
+        Collection<TracingStorageDatabaseType> databaseTypes = ShardingSphereServiceLoader.getServiceInstances(TracingStorageDatabaseType.class);
+        // A type registered for the exact product name takes precedence over a type matching a family of product names.
+        for (TracingStorageDatabaseType each : databaseTypes) {
+            if (each.getDatabaseProductName().equals(databaseProductName)) {
+                return each;
             }
-            for (TracingStorageDatabaseType each : databaseTypes) {
-                if (each.matches(databaseProductName)) {
-                    return each;
-                }
+        }
+        for (TracingStorageDatabaseType each : databaseTypes) {
+            if (each.matches(databaseProductName)) {
+                return each;
             }
         }
         return new DefaultTracingStorageDatabaseType();
@@ -414,9 +420,9 @@ public final class RDBJobEventRepository {
                 Connection connection = getConnection();
                 PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getInsertForJobExecutionLog())) {
             preparedStatement.setString(1, event.getId());
-            preparedStatement.setString(2, event.getJobName());
-            preparedStatement.setString(3, event.getTaskId());
-            preparedStatement.setString(4, event.getHostname());
+            setText(preparedStatement, 2, event.getJobName());
+            setText(preparedStatement, 3, event.getTaskId());
+            setText(preparedStatement, 4, event.getHostname());
             preparedStatement.setString(5, event.getIp());
             preparedStatement.setInt(6, event.getShardingItem());
             preparedStatement.setString(7, event.getSource().toString());
@@ -468,7 +474,7 @@ public final class RDBJobEventRepository {
         try (PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getUpdateForJobExecutionLogForFailure())) {
             preparedStatement.setBoolean(1, event.isSuccess());
             preparedStatement.setTimestamp(2, new Timestamp(event.getCompleteTime().getTime()));
-            preparedStatement.setString(3, truncateString(event.getFailureCause()));
+            setText(preparedStatement, 3, toStorableText(event.getFailureCause()));
             preparedStatement.setString(4, event.getId());
             return preparedStatement.executeUpdate() > 0;
         }
@@ -493,9 +499,9 @@ public final class RDBJobEventRepository {
     private void insertJobExecutionEventWhenSuccess(final Connection connection, final JobExecutionEvent event) throws SQLException {
         try (PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getInsertForJobExecutionLogForComplete())) {
             preparedStatement.setString(1, event.getId());
-            preparedStatement.setString(2, event.getJobName());
-            preparedStatement.setString(3, event.getTaskId());
-            preparedStatement.setString(4, event.getHostname());
+            setText(preparedStatement, 2, event.getJobName());
+            setText(preparedStatement, 3, event.getTaskId());
+            setText(preparedStatement, 4, event.getHostname());
             preparedStatement.setString(5, event.getIp());
             preparedStatement.setInt(6, event.getShardingItem());
             preparedStatement.setString(7, event.getSource().toString());
@@ -509,13 +515,13 @@ public final class RDBJobEventRepository {
     private void insertJobExecutionEventWhenFailure(final Connection connection, final JobExecutionEvent event) throws SQLException {
         try (PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getInsertForJobExecutionLogForFailure())) {
             preparedStatement.setString(1, event.getId());
-            preparedStatement.setString(2, event.getJobName());
-            preparedStatement.setString(3, event.getTaskId());
-            preparedStatement.setString(4, event.getHostname());
+            setText(preparedStatement, 2, event.getJobName());
+            setText(preparedStatement, 3, event.getTaskId());
+            setText(preparedStatement, 4, event.getHostname());
             preparedStatement.setString(5, event.getIp());
             preparedStatement.setInt(6, event.getShardingItem());
             preparedStatement.setString(7, event.getSource().toString());
-            preparedStatement.setString(8, truncateString(event.getFailureCause()));
+            setText(preparedStatement, 8, toStorableText(event.getFailureCause()));
             preparedStatement.setBoolean(9, event.isSuccess());
             preparedStatement.setTimestamp(10, new Timestamp(event.getStartTime().getTime()));
             preparedStatement.execute();
@@ -536,14 +542,14 @@ public final class RDBJobEventRepository {
                 Connection connection = getConnection();
                 PreparedStatement preparedStatement = connection.prepareStatement(sqlMapper.getInsertForJobStatusTraceLog())) {
             preparedStatement.setString(1, event.getId());
-            preparedStatement.setString(2, event.getJobName());
-            preparedStatement.setString(3, getOriginalTaskId(event));
-            preparedStatement.setString(4, event.getTaskId());
+            setText(preparedStatement, 2, event.getJobName());
+            setText(preparedStatement, 3, getOriginalTaskId(event));
+            setText(preparedStatement, 4, event.getTaskId());
             preparedStatement.setString(5, event.getSlaveId());
             preparedStatement.setString(6, event.getExecutionType().name());
             preparedStatement.setString(7, getShardingItems(event));
             preparedStatement.setString(8, event.getState().toString());
-            preparedStatement.setString(9, truncateString(event.getMessage()));
+            setText(preparedStatement, 9, toStorableText(event.getMessage()));
             preparedStatement.setTimestamp(10, new Timestamp(event.getCreationTime().getTime()));
             preparedStatement.execute();
             result = true;
@@ -567,11 +573,31 @@ public final class RDBJobEventRepository {
         return Strings.isNullOrEmpty(event.getShardingItems()) ? "[]" : event.getShardingItems();
     }
     
+    // Only for the columns which may hold any character. The others hold ASCII, and an ID bound as a national character string would have to be converted.
+    private void setText(final PreparedStatement preparedStatement, final int parameterIndex, final String value) throws SQLException {
+        if (tracingStorageDatabaseType.isNationalCharacterStringRequired()) {
+            try {
+                preparedStatement.setNString(parameterIndex, value);
+                return;
+                // CHECKSTYLE:OFF
+            } catch (final AbstractMethodError | SQLException | RuntimeException ignored) {
+                // CHECKSTYLE:ON
+                // Drivers older than JDBC 4.0, such as jTDS, do not implement it, and a connection pool or a proxy around them may wrap the error in an exception.
+                // A failure for another reason, such as a closed connection, is thrown by setString again.
+            }
+        }
+        preparedStatement.setString(parameterIndex, value);
+    }
+    
+    private String toStorableText(final String str) {
+        return truncateString(null == str || tracingStorageDatabaseType.isNulCharacterSupported() ? str : str.replace('\0', NUL_REPLACEMENT));
+    }
+    
     private String truncateString(final String str) {
         if (Strings.isNullOrEmpty(str)) {
             return str;
         }
-        if (tracingStorageDatabaseType.isTextLengthInBytes()) {
+        if (textLengthInBytes) {
             return truncateByUtf8Bytes(str, 4000);
         }
         return str.length() > 4000 ? str.substring(0, 4000) : str;

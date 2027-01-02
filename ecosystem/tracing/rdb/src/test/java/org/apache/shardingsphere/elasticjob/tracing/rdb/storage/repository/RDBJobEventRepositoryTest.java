@@ -23,6 +23,7 @@ import org.apache.shardingsphere.elasticjob.spi.executor.ExecutionType;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobExecutionEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent;
 import org.apache.shardingsphere.elasticjob.spi.tracing.event.JobStatusTraceEvent.State;
+import org.apache.shardingsphere.elasticjob.test.fixture.jdbc.MockedDataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -343,13 +344,20 @@ class RDBJobEventRepositoryTest {
     }
     
     private DataSource mockDataSource(final String databaseProductName, final PreparedStatement preparedStatement) throws SQLException {
+        return mockDataSource(databaseProductName, preparedStatement, "UTF8");
+    }
+    
+    private DataSource mockDataSource(final String databaseProductName, final PreparedStatement preparedStatement, final String serverEncoding) throws SQLException {
         Connection connection = mock(Connection.class, RETURNS_DEEP_STUBS);
         when(connection.getMetaData().getDatabaseProductName()).thenReturn(databaseProductName);
+        if ("PostgreSQL".equals(databaseProductName)) {
+            ResultSet resultSet = connection.createStatement().executeQuery("SHOW server_encoding");
+            when(resultSet.next()).thenReturn(true);
+            when(resultSet.getString(1)).thenReturn(serverEncoding);
+        }
         when(connection.getMetaData().getTables(any(), any(), any(), any()).next()).thenReturn(true);
         when(connection.prepareStatement(anyString())).thenReturn(preparedStatement);
-        DataSource result = mock(DataSource.class);
-        when(result.getConnection()).thenReturn(connection);
-        return result;
+        return new MockedDataSource(connection);
     }
     
     @Test
@@ -377,12 +385,33 @@ class RDBJobEventRepositoryTest {
         assertThat(addMessage("PostgreSQL", message + "文"), is(message));
     }
     
+    @ParameterizedTest
+    @ValueSource(strings = {"SQL_ASCII", "UTF8", "LATIN1"})
+    void assertPostgreSQLTruncationByServerEncoding(final String serverEncoding) throws SQLException {
+        String message = String.join("", Collections.nCopies(1500, "中"));
+        String expected = "SQL_ASCII".equals(serverEncoding) ? message.substring(0, 1333) : message;
+        PreparedStatement preparedStatement = mock(PreparedStatement.class);
+        RDBJobEventRepository storage = RDBJobEventRepository.getInstance(mockDataSource("PostgreSQL", preparedStatement, serverEncoding));
+        JobStatusTraceEvent statusEvent = new JobStatusTraceEvent("test_job", "fake_task_id", "fake_slave_id", ExecutionType.READY, "0", State.TASK_ERROR, message);
+        assertTrue(storage.addJobStatusTraceEvent(statusEvent));
+        verify(preparedStatement).setString(9, expected);
+        JobExecutionEvent failureEvent = new JobExecutionEvent("localhost", "127.0.0.1", "fake_task_id", "test_job", JobExecutionEvent.ExecutionSource.NORMAL_TRIGGER, 0)
+                .executionFailure(message);
+        assertTrue(storage.addJobExecutionEvent(failureEvent));
+        verify(preparedStatement, times(2)).setString(3, expected);
+        verify(preparedStatement).setString(8, expected);
+    }
+    
     private String addMessage(final String databaseProductName, final String message) throws SQLException {
         PreparedStatement preparedStatement = mock(PreparedStatement.class);
         JobStatusTraceEvent event = new JobStatusTraceEvent("test_job", "fake_task_id", "fake_slave_id", ExecutionType.READY, "0", State.TASK_ERROR, message);
         assertTrue(RDBJobEventRepository.getInstance(mockDataSource(databaseProductName, preparedStatement)).addJobStatusTraceEvent(event));
         ArgumentCaptor<String> actual = ArgumentCaptor.forClass(String.class);
-        verify(preparedStatement).setString(eq(9), actual.capture());
+        if ("Microsoft SQL Server".equals(databaseProductName)) {
+            verify(preparedStatement).setNString(eq(9), actual.capture());
+        } else {
+            verify(preparedStatement).setString(eq(9), actual.capture());
+        }
         return actual.getValue();
     }
     

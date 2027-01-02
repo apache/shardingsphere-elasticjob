@@ -17,13 +17,14 @@
 
 package org.apache.shardingsphere.elasticjob.script.executor;
 
-import com.google.common.base.Strings;
 import org.apache.commons.exec.CommandLine;
 import org.apache.commons.exec.DefaultExecutor;
+import org.apache.commons.exec.OS;
 import org.apache.commons.exec.PumpStreamHandler;
 import org.apache.commons.exec.StreamPumper;
 import org.apache.shardingsphere.elasticjob.api.ElasticJob;
 import org.apache.shardingsphere.elasticjob.api.JobConfiguration;
+import org.apache.shardingsphere.elasticjob.infra.exception.ElasticJobPreconditions;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.ShardingContext;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.param.JobRuntimeService;
 import org.apache.shardingsphere.elasticjob.spi.executor.item.type.TypedJobItemExecutor;
@@ -37,6 +38,7 @@ import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -50,13 +52,41 @@ public final class ScriptJobExecutor implements TypedJobItemExecutor {
     @Override
     public void process(final ElasticJob elasticJob, final JobConfiguration jobConfig, final JobRuntimeService jobRuntimeService, final ShardingContext shardingContext) {
         List<String> words = splitWords(getScriptCommandLine(jobConfig.getProps()));
-        words.add(GsonFactory.getGson().toJson(shardingContext));
+        words.add(toContextArgument(shardingContext));
         CommandLine commandLine = createCommandLine(words);
         try {
             new OutputKeptOpenExecutor().execute(commandLine);
         } catch (final IOException ex) {
             throw new JobSystemException("Execute script failure.", ex);
         }
+    }
+    
+    /*
+     * On Unix a process argument is encoded with the default charset of the JVM, or with its native encoding since JDK 18, which replaces the characters it does not have with "?", for example all but
+     * ASCII ones under the POSIX locale. Windows takes the argument as Unicode. The context is escaped only where one of them lacks a character, as the escapes make the argument longer.
+     */
+    private String toContextArgument(final ShardingContext shardingContext) {
+        String json = GsonFactory.getGson().toJson(shardingContext);
+        return OS.isFamilyWindows() || isEncodable(json) ? json : escapeNonAscii(json);
+    }
+    
+    private boolean isEncodable(final String value) {
+        String nativeEncoding = System.getProperty("sun.jnu.encoding");
+        return Charset.defaultCharset().newEncoder().canEncode(value)
+                && (null == nativeEncoding || !Charset.isSupported(nativeEncoding) || Charset.forName(nativeEncoding).newEncoder().canEncode(value));
+    }
+    
+    // Gson only writes non-ASCII characters within strings, where JSON allows to escape each UTF-16 code unit.
+    private String escapeNonAscii(final String json) {
+        StringBuilder result = new StringBuilder(json.length());
+        for (char each : json.toCharArray()) {
+            if (each < 0x80) {
+                result.append(each);
+            } else {
+                result.append(String.format("\\u%04x", (int) each));
+            }
+        }
+        return result.toString();
     }
     
     /*
@@ -109,23 +139,17 @@ public final class ScriptJobExecutor implements TypedJobItemExecutor {
                 inWord = true;
             }
         }
-        if (0 != quote) {
-            throw new JobConfigurationException("Unbalanced quotes in script command line `%s`.", scriptCommandLine);
-        }
+        ElasticJobPreconditions.checkState(0 == quote, () -> new JobConfigurationException("Unbalanced quotes in script command line `%s`.", scriptCommandLine));
         if (inWord) {
             result.add(word.toString());
         }
-        if (result.isEmpty() || result.get(0).trim().isEmpty()) {
-            throw new JobConfigurationException("Cannot find script command line, job is not executed.");
-        }
+        ElasticJobPreconditions.checkState(!result.isEmpty() && !result.get(0).trim().isEmpty(), () -> new JobConfigurationException("Cannot find script command line, job is not executed."));
         return result;
     }
     
     private String getScriptCommandLine(final Properties props) {
         String result = props.getProperty(ScriptJobProperties.SCRIPT_KEY);
-        if (Strings.isNullOrEmpty(result)) {
-            throw new JobConfigurationException("Cannot find script command line, job is not executed.");
-        }
+        ElasticJobPreconditions.checkNotEmpty(result, () -> new JobConfigurationException("Cannot find script command line, job is not executed."));
         return result;
     }
     

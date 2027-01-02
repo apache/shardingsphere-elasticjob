@@ -57,6 +57,8 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.lessThanOrEqualTo;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Integration test of {@link EtcdRegistryCenter} against a real etcd.
@@ -331,11 +333,11 @@ class EtcdRegistryCenterIntegrationTest {
             sleep(2L * SESSION_TIMEOUT_MILLISECONDS);
             firstRunning.set(false);
         }));
-        assertThat(firstStarted.await(10L, TimeUnit.SECONDS), is(true));
+        assertTrue(firstStarted.await(10L, TimeUnit.SECONDS));
         CompletableFuture<Void> secondTask = CompletableFuture.runAsync(() -> second.executeInLeader("/leader/latch", () -> overlapped.set(firstRunning.get())));
         firstTask.get(30L, TimeUnit.SECONDS);
         secondTask.get(30L, TimeUnit.SECONDS);
-        assertThat(overlapped.get(), is(false));
+        assertFalse(overlapped.get());
     }
     
     @Test
@@ -350,11 +352,11 @@ class EtcdRegistryCenterIntegrationTest {
             sleep(1000L);
             running.set(false);
         }));
-        assertThat(started.await(10L, TimeUnit.SECONDS), is(true));
+        assertTrue(started.await(10L, TimeUnit.SECONDS));
         CompletableFuture<Void> secondTask = CompletableFuture.runAsync(() -> registryCenter.executeInLeader("/leader/threads", () -> overlapped.set(running.get())));
         firstTask.get(30L, TimeUnit.SECONDS);
         secondTask.get(30L, TimeUnit.SECONDS);
-        assertThat(overlapped.get(), is(false));
+        assertFalse(overlapped.get());
     }
     
     private void revokeLeaseOf(final EtcdRegistryCenter registryCenter, final String key) throws Exception {
@@ -368,7 +370,7 @@ class EtcdRegistryCenterIntegrationTest {
         List<KeyValue> keyValues = registryCenter.getClient().getKVClient().get(ByteSequence.from(key, StandardCharsets.UTF_8)).get().getKvs();
         assertThat(keyValues.size(), is(1));
         long result = keyValues.get(0).getLease();
-        assertThat(result != 0L, is(true));
+        assertTrue(result != 0L);
         return result;
     }
     

@@ -98,6 +98,8 @@ A sharding item is done when the script process has exited, even if a process wh
 The standard output and standard error of the script are copied to those of the job instance, and after the script has exited, the job waits at most one second for each of them to end.
 Redirect the output of a background process, for example `daemon > daemon.log 2>&1 &`. Otherwise its output may be lost, and the process may be terminated when it writes after the script has exited, as the pipe is closed by then.
 
+The sharding context is appended as it is, with one exception: on an operating system other than Windows, if the default charset (`file.encoding`) or the native encoding (`sun.jnu.encoding`) of the JVM cannot represent a character of the job name, the job parameter or the sharding parameter, for example under the `POSIX` or `C` locale, every non-ASCII character is written as a JSON escape `\uXXXX`. Parse the argument as JSON to get the original values. An escaped character takes 6 bytes (12 for a character outside the Basic Multilingual Plane, such as an emoji), and the operating system limits the length of an argument (131072 bytes on Linux), so a long parameter may make the script fail to start. A UTF-8 locale avoids the escapes, unless `-Dfile.encoding` sets a charset which lacks some of the characters.
+
 The script example is as follows:
 
 ```bash

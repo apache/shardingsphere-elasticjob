@@ -34,8 +34,6 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 import java.util.concurrent.TimeUnit;
 
-import static org.hamcrest.CoreMatchers.is;
-import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @ExtendWith(SpringExtension.class)
@@ -70,13 +68,13 @@ public abstract class AbstractJobSpringIntegrateTest {
     }
     
     private void assertSimpleElasticJobBean() {
-        Awaitility.await().atMost(2L, TimeUnit.MINUTES).untilAsserted(() -> assertThat(FooSimpleElasticJob.isCompleted(), is(true)));
+        Awaitility.await().atMost(2L, TimeUnit.MINUTES).untilAsserted(() -> assertTrue(FooSimpleElasticJob.isCompleted()));
         assertTrue(FooSimpleElasticJob.isCompleted());
         assertTrue(regCenter.isExisted("/" + simpleJobName + "/sharding"));
     }
     
     private void assertThroughputDataflowElasticJobBean() {
-        Awaitility.await().atMost(2L, TimeUnit.MINUTES).untilAsserted(() -> assertThat(DataflowElasticJob.isCompleted(), is(true)));
+        Awaitility.await().atMost(2L, TimeUnit.MINUTES).untilAsserted(() -> assertTrue(DataflowElasticJob.isCompleted()));
         assertTrue(DataflowElasticJob.isCompleted());
         assertTrue(regCenter.isExisted("/" + throughputDataflowJobName + "/sharding"));
     }

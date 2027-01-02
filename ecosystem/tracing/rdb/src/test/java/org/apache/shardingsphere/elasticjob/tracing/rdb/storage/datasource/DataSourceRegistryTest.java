@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.tracing.rdb.storage.datasource;
 
+import org.apache.shardingsphere.elasticjob.test.fixture.jdbc.MockedDataSource;
 import org.apache.shardingsphere.elasticjob.tracing.rdb.config.RDBTracingStorageConfiguration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,7 +41,7 @@ class DataSourceRegistryTest {
     
     @Test
     void assertGetDataSourceBySameConfiguration() {
-        when(dataSourceConfig.createDataSource()).then(invocation -> mock(DataSource.class));
+        when(dataSourceConfig.createDataSource()).then(invocation -> new MockedDataSource());
         DataSource expected = DataSourceRegistry.getInstance().getDataSource(dataSourceConfig);
         DataSource actual = DataSourceRegistry.getInstance().getDataSource(dataSourceConfig);
         verify(dataSourceConfig).createDataSource();
@@ -49,9 +50,9 @@ class DataSourceRegistryTest {
     
     @Test
     void assertGetDataSourceWithDifferentConfiguration() {
-        when(dataSourceConfig.createDataSource()).then(invocation -> mock(DataSource.class));
+        when(dataSourceConfig.createDataSource()).then(invocation -> new MockedDataSource());
         RDBTracingStorageConfiguration anotherDataSourceConfig = mock(RDBTracingStorageConfiguration.class);
-        when(anotherDataSourceConfig.createDataSource()).then(invocation -> mock(DataSource.class));
+        when(anotherDataSourceConfig.createDataSource()).then(invocation -> new MockedDataSource());
         DataSource one = DataSourceRegistry.getInstance().getDataSource(dataSourceConfig);
         DataSource another = DataSourceRegistry.getInstance().getDataSource(anotherDataSourceConfig);
         verify(dataSourceConfig).createDataSource();

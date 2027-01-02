@@ -31,7 +31,9 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @ExtendWith(SpringExtension.class)
 @ContextConfiguration(locations = "classpath:META-INF/reg/regContext.xml", initializers = EmbedTestingServerInitializer.class)
@@ -52,7 +54,7 @@ class ZookeeperRegistryCenterNamespaceTest {
         assertThat(actual.getSessionTimeoutMilliseconds(), is(0));
         assertThat(actual.getConnectionTimeoutMilliseconds(), is(0));
         assertThat(actual.getDigest(), is(nullValue()));
-        assertThat(actual.isEnsembleTracker(), is(true));
+        assertTrue(actual.isEnsembleTracker());
     }
     
     @Test
@@ -64,7 +66,7 @@ class ZookeeperRegistryCenterNamespaceTest {
         assertThat(actual.getSessionTimeoutMilliseconds(), is(1000));
         assertThat(actual.getConnectionTimeoutMilliseconds(), is(1000));
         assertThat(actual.getDigest(), is("test:digest"));
-        assertThat(actual.isEnsembleTracker(), is(false));
+        assertFalse(actual.isEnsembleTracker());
     }
     
     @Test
