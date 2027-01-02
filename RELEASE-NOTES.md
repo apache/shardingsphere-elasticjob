@@ -144,6 +144,7 @@
 1. Kernel: Fixes the issue that a job whose sharding item leaves its thread interrupted keeps its `running` node and is never executed again - [#2590](https://github.com/apache/shardingsphere-elasticjob/pull/2590)
 1. Kernel: Fixes the issue that a running node left behind under the ID of the local instance keeps its sharding item from being executed - [#2897](https://github.com/apache/shardingsphere-elasticjob/pull/2897)
 1. Kernel: Fixes the issue that `SnapshotService` stops serving after a dump request fails - [#2871](https://github.com/apache/shardingsphere-elasticjob/pull/2871)
+1. Tracing: Fixes the issue that RDB tracing on SQL Server stores characters which the code page of the collation does not have as `?` - [#3007](https://github.com/apache/shardingsphere-elasticjob/pull/3007)
 1. Kernel: Fixes the issue that `SnapshotService` retries without a pause and logs every failure while no connection can be accepted - [#2763](https://github.com/apache/shardingsphere-elasticjob/issues/2763)
 1. Spring Boot Starter: Fixes the issue that closing the context creates lazy job bootstraps, and that one bean which cannot be created keeps all jobs from being shut down - [#2922](https://github.com/apache/shardingsphere-elasticjob/pull/2922)
 1. Registry Center: Fixes the issue that the etcd registry center returns incorrect child keys under a nested path - [#2538](https://github.com/apache/shardingsphere-elasticjob/issues/2538)
