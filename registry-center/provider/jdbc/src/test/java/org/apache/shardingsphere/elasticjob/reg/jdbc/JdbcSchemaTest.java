@@ -20,7 +20,7 @@ package org.apache.shardingsphere.elasticjob.reg.jdbc;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -45,19 +45,11 @@ class JdbcSchemaTest {
     private final String url = "jdbc:h2:mem:" + UUID.randomUUID();
     
     @ParameterizedTest
-    @ValueSource(strings = {"IGNORECASE=TRUE", "COLLATION=ENGLISH"})
-    void assertRejectNonBinaryOrdering(final String setting) {
+    @CsvSource({"IGNORECASE=TRUE, binary ordering", "COLLATION=ENGLISH, binary ordering", "MODE=Oracle, Oracle"})
+    void assertInitializeWithUnsupportedSettings(final String setting, final String expectedMessage) {
         try (JdbcRegistryCenter registry = new JdbcRegistryCenter(new JdbcConfiguration(url + ";" + setting, "job"))) {
-            RegException failure = assertThrows(RegException.class, registry::init);
-            assertTrue(failure.getCause().getMessage().contains("binary ordering"));
-        }
-    }
-    
-    @Test
-    void assertRejectOracleModeBeforeStoringEmptyValues() {
-        try (JdbcRegistryCenter registry = new JdbcRegistryCenter(new JdbcConfiguration(url + ";MODE=Oracle", "job"))) {
-            RegException failure = assertThrows(RegException.class, registry::init);
-            assertTrue(failure.getCause().getMessage().contains("Oracle"));
+            RegException actual = assertThrows(RegException.class, registry::init);
+            assertTrue(actual.getCause().getMessage().contains(expectedMessage));
         }
     }
     
@@ -68,15 +60,15 @@ class JdbcSchemaTest {
                 Connection connection = DriverManager.getConnection(url);
                 Statement statement = connection.createStatement()) {
             CountDownLatch start = new CountDownLatch(1);
-            Future<Boolean> first = executor.submit(() -> initialize(start, "/first"));
-            Future<Boolean> second = executor.submit(() -> initialize(start, "/second"));
+            Future<Boolean> actualFirst = executor.submit(() -> initialize(start, "/first"));
+            Future<Boolean> actualSecond = executor.submit(() -> initialize(start, "/second"));
             start.countDown();
-            assertTrue(first.get(15L, TimeUnit.SECONDS));
-            assertTrue(second.get(15L, TimeUnit.SECONDS));
-            try (ResultSet versions = statement.executeQuery("SELECT version FROM elasticjob_reg_schema")) {
-                assertTrue(versions.next());
-                assertThat(versions.getInt(1), is(1));
-                assertFalse(versions.next());
+            assertTrue(actualFirst.get(15L, TimeUnit.SECONDS));
+            assertTrue(actualSecond.get(15L, TimeUnit.SECONDS));
+            try (ResultSet actualVersions = statement.executeQuery("SELECT version FROM elasticjob_reg_schema")) {
+                assertTrue(actualVersions.next());
+                assertThat(actualVersions.getInt(1), is(1));
+                assertFalse(actualVersions.next());
             }
         } finally {
             executor.shutdownNow();
@@ -93,14 +85,14 @@ class JdbcSchemaTest {
     
     @Test
     void assertManualSchemaIsRequiredWhenCreationIsDisabled() throws SQLException {
-        JdbcConfiguration configuration = new JdbcConfiguration(url, "job");
-        configuration.setAutoCreateTables(false);
+        JdbcConfiguration config = new JdbcConfiguration(url, "job");
+        config.setAutoCreateTables(false);
         try (
                 Connection connection = DriverManager.getConnection(url);
-                JdbcRegistryCenter registry = new JdbcRegistryCenter(configuration)) {
+                JdbcRegistryCenter registry = new JdbcRegistryCenter(config)) {
             assertThrows(RegException.class, registry::init);
-            try (ResultSet tables = connection.getMetaData().getTables(null, "PUBLIC", "ELASTICJOB%", null)) {
-                assertFalse(tables.next());
+            try (ResultSet actualTables = connection.getMetaData().getTables(null, "PUBLIC", "ELASTICJOB%", null)) {
+                assertFalse(actualTables.next());
             }
             try (JdbcRegistryCenter initializer = new JdbcRegistryCenter(new JdbcConfiguration(url, "job"))) {
                 initializer.init();
@@ -113,12 +105,12 @@ class JdbcSchemaTest {
     
     @Test
     void assertManualSchemaRequiresExactlyOneVersion() throws SQLException {
-        JdbcConfiguration configuration = new JdbcConfiguration(url, "job");
-        configuration.setAutoCreateTables(false);
+        JdbcConfiguration config = new JdbcConfiguration(url, "job");
+        config.setAutoCreateTables(false);
         try (
                 Connection connection = DriverManager.getConnection(url);
                 Statement statement = connection.createStatement();
-                JdbcRegistryCenter registry = new JdbcRegistryCenter(configuration)) {
+                JdbcRegistryCenter registry = new JdbcRegistryCenter(config)) {
             statement.execute("CREATE TABLE elasticjob_reg_schema (id INT PRIMARY KEY, version INT NOT NULL)");
             assertThrows(RegException.class, registry::init);
             statement.execute("INSERT INTO elasticjob_reg_schema VALUES (1, 1), (2, 1)");
@@ -135,13 +127,13 @@ class JdbcSchemaTest {
             statement.execute("CREATE TABLE elasticjob_reg_schema (id INT PRIMARY KEY, version INT NOT NULL)");
             statement.execute("INSERT INTO elasticjob_reg_schema VALUES (1, 2)");
             assertThrows(RegException.class, registry::init);
-            try (ResultSet versions = statement.executeQuery("SELECT version FROM elasticjob_reg_schema")) {
-                assertTrue(versions.next());
-                assertThat(versions.getInt(1), is(2));
-                assertFalse(versions.next());
+            try (ResultSet actualVersions = statement.executeQuery("SELECT version FROM elasticjob_reg_schema")) {
+                assertTrue(actualVersions.next());
+                assertThat(actualVersions.getInt(1), is(2));
+                assertFalse(actualVersions.next());
             }
-            try (ResultSet tables = connection.getMetaData().getTables(null, "PUBLIC", "ELASTICJOB_REG_NODE", null)) {
-                assertFalse(tables.next());
+            try (ResultSet actualTables = connection.getMetaData().getTables(null, "PUBLIC", "ELASTICJOB_REG_NODE", null)) {
+                assertFalse(actualTables.next());
             }
         }
     }

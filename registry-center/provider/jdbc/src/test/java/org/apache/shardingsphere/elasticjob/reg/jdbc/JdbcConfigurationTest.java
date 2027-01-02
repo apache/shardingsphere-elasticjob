@@ -35,31 +35,31 @@ class JdbcConfigurationTest {
     
     @Test
     void assertDefaults() {
-        JdbcConfiguration configuration = new JdbcConfiguration(URL, "test");
-        assertThat(configuration.getSessionTimeoutMilliseconds(), is(30000L));
-        assertThat(configuration.getPollIntervalMilliseconds(), is(1000L));
-        assertTrue(configuration.isAutoCreateTables());
-        HikariConfig pool = configuration.toPoolConfig();
-        assertThat(pool.getJdbcUrl(), is(URL));
-        assertThat(pool.getMinimumIdle(), is(2));
-        assertThat(pool.getMaximumPoolSize(), is(8));
-        assertThat(pool.getTransactionIsolation(), is("TRANSACTION_READ_COMMITTED"));
-        assertThat(pool.getConnectionInitSql(), is("SET LOCK_TIMEOUT 10000"));
+        JdbcConfiguration actualConfig = new JdbcConfiguration(URL, "test");
+        assertThat(actualConfig.getSessionTimeoutMilliseconds(), is(30000L));
+        assertThat(actualConfig.getPollIntervalMilliseconds(), is(1000L));
+        assertTrue(actualConfig.isAutoCreateTables());
+        HikariConfig actual = actualConfig.toPoolConfig();
+        assertThat(actual.getJdbcUrl(), is(URL));
+        assertThat(actual.getMinimumIdle(), is(2));
+        assertThat(actual.getMaximumPoolSize(), is(8));
+        assertThat(actual.getTransactionIsolation(), is("TRANSACTION_READ_COMMITTED"));
+        assertThat(actual.getConnectionInitSql(), is("SET LOCK_TIMEOUT 10000"));
     }
     
     @Test
     void assertCustomSettings() {
-        JdbcConfiguration configuration = new JdbcConfiguration(URL, String.join("", Collections.nCopies(64, "x")));
-        configuration.setMaximumPoolSize(4);
-        configuration.setSessionTimeoutMilliseconds(3000L);
-        configuration.setPollIntervalMilliseconds(100L);
-        configuration.setUsername("user");
-        configuration.setPassword("password");
-        HikariConfig pool = configuration.toPoolConfig();
-        assertThat(pool.getMaximumPoolSize(), is(4));
-        assertThat(pool.getUsername(), is("user"));
-        assertThat(pool.getPassword(), is("password"));
-        assertThat(pool.getConnectionInitSql(), is("SET LOCK_TIMEOUT 1000"));
+        JdbcConfiguration config = new JdbcConfiguration(URL, String.join("", Collections.nCopies(64, "x")));
+        config.setMaximumPoolSize(4);
+        config.setSessionTimeoutMilliseconds(3000L);
+        config.setPollIntervalMilliseconds(100L);
+        config.setUsername("user");
+        config.setPassword("password");
+        HikariConfig actual = config.toPoolConfig();
+        assertThat(actual.getMaximumPoolSize(), is(4));
+        assertThat(actual.getUsername(), is("user"));
+        assertThat(actual.getPassword(), is("password"));
+        assertThat(actual.getConnectionInitSql(), is("SET LOCK_TIMEOUT 1000"));
     }
     
     @Test
@@ -71,19 +71,19 @@ class JdbcConfigurationTest {
         assertThrows(IllegalArgumentException.class, () -> new JdbcConfiguration(URL, String.join("", Collections.nCopies(65, "x"))).toPoolConfig());
         assertThrows(IllegalArgumentException.class, () -> new JdbcConfiguration("jdbc:h2:mem:", "test").toPoolConfig());
         assertThrows(IllegalArgumentException.class, () -> new JdbcConfiguration("invalid", "test").toPoolConfig());
-        JdbcConfiguration configuration = new JdbcConfiguration(URL, "test");
-        configuration.setMaximumPoolSize(1);
-        assertThrows(IllegalArgumentException.class, configuration::toPoolConfig);
-        configuration.setMaximumPoolSize(2);
-        configuration.setSessionTimeoutMilliseconds(2999L);
-        assertThrows(IllegalArgumentException.class, configuration::toPoolConfig);
+        JdbcConfiguration config = new JdbcConfiguration(URL, "test");
+        config.setMaximumPoolSize(1);
+        assertThrows(IllegalArgumentException.class, config::toPoolConfig);
+        config.setMaximumPoolSize(2);
+        config.setSessionTimeoutMilliseconds(2999L);
+        assertThrows(IllegalArgumentException.class, config::toPoolConfig);
     }
     
     @ParameterizedTest
-    @ValueSource(longs = {99L, 5001L})
+    @ValueSource(longs = {0L, 99L, 5001L})
     void assertRejectInvalidPollInterval(final long interval) {
-        JdbcConfiguration configuration = new JdbcConfiguration(URL, "test");
-        configuration.setPollIntervalMilliseconds(interval);
-        assertThrows(IllegalArgumentException.class, configuration::toPoolConfig);
+        JdbcConfiguration config = new JdbcConfiguration(URL, "test");
+        config.setPollIntervalMilliseconds(interval);
+        assertThrows(IllegalArgumentException.class, config::toPoolConfig);
     }
 }

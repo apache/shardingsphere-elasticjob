@@ -30,7 +30,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Runs a write on one connection, retrying the whole transaction only after a successful rollback.
+ * Runs a write on one connection, retrying transient statement failures on a fresh connection.
  */
 @RequiredArgsConstructor
 final class JdbcTransactions {
@@ -47,6 +47,14 @@ final class JdbcTransactions {
         }
     }
     
+    private RegException translate(final SQLException cause) {
+        if (cause instanceof SQLTransientConnectionException || cause instanceof SQLNonTransientConnectionException || cause instanceof SQLRecoverableException
+                || null != cause.getSQLState() && cause.getSQLState().startsWith("08")) {
+            return new RegException(new ConnectionFailure(cause));
+        }
+        return new RegException(cause);
+    }
+    
     <T> T write(final Operation<T> operation) {
         for (int attempt = 0;; attempt++) {
             if (attempt > 0) {
@@ -58,10 +66,10 @@ final class JdbcTransactions {
                 try {
                     result = operation.execute(connection);
                 } catch (final JdbcConflictException ex) {
-                    connection.rollback();
+                    rollback(connection, ex);
                     throw ex;
                 } catch (final SQLException ex) {
-                    connection.rollback();
+                    rollback(connection, ex);
                     if (attempt >= MAX_RETRIES || !isRetryable(ex)) {
                         throw ex;
                     }
@@ -76,19 +84,6 @@ final class JdbcTransactions {
         }
     }
     
-    private RegException translate(final SQLException cause) {
-        if (cause instanceof SQLTransientConnectionException || cause instanceof SQLNonTransientConnectionException || cause instanceof SQLRecoverableException
-                || null != cause.getSQLState() && cause.getSQLState().startsWith("08")) {
-            return new RegException(new ConnectionFailure(cause));
-        }
-        return new RegException(cause);
-    }
-    
-    private boolean isRetryable(final SQLException cause) {
-        // H2 deadlock, lock timeout or a concurrent insert between the UPDATE and INSERT of persist.
-        return "40001".equals(cause.getSQLState()) || 50200 == cause.getErrorCode() || "23505".equals(cause.getSQLState());
-    }
-    
     private void backOff() {
         try {
             TimeUnit.MILLISECONDS.sleep(ThreadLocalRandom.current().nextLong(5L, 51L));
@@ -96,6 +91,20 @@ final class JdbcTransactions {
             Thread.currentThread().interrupt();
             throw new RegException(ex);
         }
+    }
+    
+    private void rollback(final Connection connection, final Exception cause) {
+        try {
+            connection.rollback();
+        } catch (final SQLException ex) {
+            // HikariCP may already have evicted the connection on an H2 lock timeout.
+            cause.addSuppressed(ex);
+        }
+    }
+    
+    private boolean isRetryable(final SQLException cause) {
+        // H2 deadlock, lock timeout or a concurrent insert between the UPDATE and INSERT of persist.
+        return "40001".equals(cause.getSQLState()) || 50200 == cause.getErrorCode() || "23505".equals(cause.getSQLState());
     }
     
     @FunctionalInterface

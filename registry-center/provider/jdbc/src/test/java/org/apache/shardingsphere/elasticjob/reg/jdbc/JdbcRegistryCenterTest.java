@@ -24,6 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.MockedStatic;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -40,11 +41,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.sameInstance;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 class JdbcRegistryCenterTest {
     
@@ -136,13 +139,48 @@ class JdbcRegistryCenterTest {
     
     @Test
     void assertPoolInitializationFailureIsTranslated() {
-        JdbcConfiguration configuration = new JdbcConfiguration(url, "Prod");
-        configuration.setPassword("wrong");
-        try (JdbcRegistryCenter peer = new JdbcRegistryCenter(configuration)) {
+        JdbcConfiguration config = new JdbcConfiguration(url, "Prod");
+        config.setPassword("wrong");
+        try (JdbcRegistryCenter peer = new JdbcRegistryCenter(config)) {
             assertThrows(RegException.class, peer::init);
-            configuration.setPassword("");
+            config.setPassword("");
             peer.init();
             assertTrue(peer.isExisted("/"));
+        }
+    }
+    
+    @Test
+    void assertInitWithMissingDriver() {
+        SQLException failure = new SQLException("No suitable driver");
+        try (
+                MockedStatic<DriverManager> drivers = mockStatic(DriverManager.class);
+                JdbcRegistryCenter peer = new JdbcRegistryCenter(new JdbcConfiguration(url, "Prod"))) {
+            drivers.when(() -> DriverManager.getDriver(url)).thenThrow(failure);
+            RegException actual = assertThrows(RegException.class, peer::init);
+            assertThat(actual.getCause(), sameInstance(failure));
+        }
+    }
+    
+    @Test
+    void assertGetWithConcurrentClose() throws Exception {
+        registry.persist("/key", "value");
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            CountDownLatch started = new CountDownLatch(1);
+            Future<String> actual = executor.submit(() -> {
+                assertThat(registry.get("/key"), is("value"));
+                started.countDown();
+                String actualValue;
+                do {
+                    actualValue = registry.get("/key");
+                } while ("value".equals(actualValue));
+                return actualValue;
+            });
+            assertTrue(started.await(5L, TimeUnit.SECONDS));
+            registry.close();
+            assertNull(actual.get(5L, TimeUnit.SECONDS));
+        } finally {
+            executor.shutdownNow();
         }
     }
     
@@ -154,6 +192,9 @@ class JdbcRegistryCenterTest {
         assertNull(registry.getDirectly("/key"));
         assertFalse(registry.isExisted("/key"));
         assertFalse(registry.isExisted("/"));
+        assertTrue(registry.getChildrenKeys("/").isEmpty());
+        assertThat(registry.getNumChildren("/"), is(0));
+        registry.remove("/key");
         assertFalse(registry.compareAndSet("/key", "value", "new"));
         assertFalse(registry.compareAndSet("/key", null, "new"));
         assertFalse(registry.removeIfEquals("/key", "value"));
@@ -204,18 +245,18 @@ class JdbcRegistryCenterTest {
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
             CountDownLatch start = new CountDownLatch(1);
-            Future<Boolean> first = executor.submit(() -> {
+            Future<Boolean> actualFirst = executor.submit(() -> {
                 start.await();
                 return registry.compareAndSet("/key", "original", "first");
             });
-            Future<Boolean> second = executor.submit(() -> {
+            Future<Boolean> actualSecond = executor.submit(() -> {
                 start.await();
                 return registry.compareAndSet("/key", "original", "second");
             });
             start.countDown();
-            boolean firstWon = first.get(10L, TimeUnit.SECONDS);
-            assertThat(second.get(10L, TimeUnit.SECONDS), is(!firstWon));
-            assertThat(registry.get("/key"), is(firstWon ? "first" : "second"));
+            boolean actualFirstWon = actualFirst.get(10L, TimeUnit.SECONDS);
+            assertThat(actualSecond.get(10L, TimeUnit.SECONDS), is(!actualFirstWon));
+            assertThat(registry.get("/key"), is(actualFirstWon ? "first" : "second"));
         } finally {
             executor.shutdownNow();
         }

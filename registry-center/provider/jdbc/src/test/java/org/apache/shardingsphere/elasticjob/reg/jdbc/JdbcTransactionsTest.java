@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.elasticjob.reg.jdbc;
 
+import com.zaxxer.hikari.HikariDataSource;
 import org.apache.shardingsphere.elasticjob.reg.base.transaction.TransactionOperation;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 import org.apache.shardingsphere.elasticjob.reg.exception.RegExceptionHandler;
@@ -31,11 +32,14 @@ import java.sql.SQLException;
 import java.sql.SQLNonTransientConnectionException;
 import java.sql.SQLRecoverableException;
 import java.sql.SQLTransientConnectionException;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.sameInstance;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.isA;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doThrow;
@@ -56,13 +60,13 @@ class JdbcTransactionsTest {
         Connection first = mock(Connection.class);
         Connection second = mock(Connection.class);
         when(pool.getConnection()).thenReturn(first, second);
-        String result = transactions.write(connection -> {
+        String actual = transactions.write(connection -> {
             if (first == connection) {
                 throw new SQLException("Conflict", sqlState, "HYT00".equals(sqlState) ? 50200 : 0);
             }
             return "done";
         });
-        assertThat(result, is("done"));
+        assertThat(actual, is("done"));
         InOrder order = inOrder(first, second);
         order.verify(first).setAutoCommit(false);
         order.verify(first).rollback();
@@ -73,14 +77,62 @@ class JdbcTransactionsTest {
     }
     
     @Test
+    void assertWriteWithLockTimeoutOnPooledConnection() throws Exception {
+        JdbcConfiguration config = new JdbcConfiguration("jdbc:h2:mem:" + UUID.randomUUID(), "test");
+        config.setSessionTimeoutMilliseconds(3000L);
+        try (
+                HikariDataSource dataSource = new HikariDataSource(config.toPoolConfig());
+                Connection blocker = dataSource.getConnection()) {
+            JdbcSchema.initialize(blocker, true);
+            JdbcNodeStore nodes = new JdbcNodeStore(config.getNamespace());
+            nodes.insert(blocker, "/job", "old");
+            blocker.setAutoCommit(false);
+            assertTrue(nodes.lock(blocker, "/job"));
+            JdbcTransactions pooled = new JdbcTransactions(dataSource);
+            AtomicInteger actualAttempts = new AtomicInteger();
+            int actual = pooled.write(connection -> {
+                actualAttempts.incrementAndGet();
+                try {
+                    return nodes.update(connection, "/job", "new");
+                } catch (final SQLException ex) {
+                    // Release the row only after the first attempt has timed out.
+                    assertThat(ex.getErrorCode(), is(50200));
+                    blocker.rollback();
+                    throw ex;
+                }
+            });
+            assertThat(actualAttempts.get(), is(2));
+            assertThat(actual, is(1));
+            assertThat(nodes.get(blocker, "/job"), is("new"));
+        }
+    }
+    
+    @Test
+    void assertWriteWithRollbackFailurePreservesOriginalError() throws SQLException {
+        Connection connection = mock(Connection.class);
+        when(pool.getConnection()).thenReturn(connection);
+        SQLException failure = new SQLException("Invalid column", "42S22");
+        SQLException rollbackFailure = new SQLException("Connection is closed");
+        doThrow(rollbackFailure).when(connection).rollback();
+        RegException actual = assertThrows(RegException.class, () -> transactions.write(ignored -> {
+            throw failure;
+        }));
+        assertThat(actual.getCause(), sameInstance(failure));
+        assertThat(failure.getSuppressed().length, is(1));
+        assertThat(failure.getSuppressed()[0], sameInstance(rollbackFailure));
+        verify(pool).getConnection();
+    }
+    
+    @Test
     void assertReadDistinguishesConnectionFailuresFromOtherErrors() throws SQLException {
         SQLException other = new SQLException("Invalid query");
         when(pool.getConnection()).thenThrow(new SQLTransientConnectionException(), new SQLNonTransientConnectionException(), new SQLRecoverableException(), other);
         for (int i = 0; i < 3; i++) {
-            RegException failure = assertThrows(RegException.class, () -> transactions.read(connection -> true));
-            assertDoesNotThrow(() -> RegExceptionHandler.handleException(failure));
+            RegException actual = assertThrows(RegException.class, () -> transactions.read(connection -> true));
+            assertDoesNotThrow(() -> RegExceptionHandler.handleException(actual));
         }
-        assertSame(other, assertThrows(RegException.class, () -> transactions.read(connection -> true)).getCause());
+        RegException actual = assertThrows(RegException.class, () -> transactions.read(connection -> true));
+        assertThat(actual.getCause(), sameInstance(other));
     }
     
     @Test
@@ -91,7 +143,7 @@ class JdbcTransactionsTest {
         RegException actual = assertThrows(RegException.class, () -> transactions.write(ignored -> {
             throw failure;
         }));
-        assertSame(failure, actual.getCause());
+        assertThat(actual.getCause(), sameInstance(failure));
         verify(connection).rollback();
         verify(pool).getConnection();
     }
@@ -101,12 +153,12 @@ class JdbcTransactionsTest {
         Connection connection = mock(Connection.class);
         when(pool.getConnection()).thenReturn(connection);
         try {
-            RegException failure = assertThrows(RegException.class, () -> transactions.write(ignored -> {
+            RegException actual = assertThrows(RegException.class, () -> transactions.write(ignored -> {
                 Thread.currentThread().interrupt();
                 throw new SQLException("Deadlock", "40001");
             }));
             assertTrue(Thread.currentThread().isInterrupted());
-            assertTrue(failure.getCause() instanceof InterruptedException);
+            assertThat(actual.getCause(), isA(InterruptedException.class));
         } finally {
             Thread.interrupted();
         }
@@ -119,8 +171,8 @@ class JdbcTransactionsTest {
         Connection connection = mock(Connection.class);
         when(pool.getConnection()).thenReturn(connection);
         doThrow(new SQLException("Connection lost", "08006")).when(connection).commit();
-        RegException failure = assertThrows(RegException.class, () -> transactions.write(ignored -> true));
-        assertDoesNotThrow(() -> RegExceptionHandler.handleException(failure));
+        RegException actual = assertThrows(RegException.class, () -> transactions.write(ignored -> true));
+        assertDoesNotThrow(() -> RegExceptionHandler.handleException(actual));
         assertDoesNotThrow(() -> RegExceptionHandler.handleException(new JdbcConflictException(TransactionOperation.opDelete("/missing"))));
         assertThrows(RegException.class, () -> RegExceptionHandler.handleException(new SQLException("Unrelated database failure", "08006")));
         verify(pool).getConnection();
@@ -133,7 +185,7 @@ class JdbcTransactionsTest {
         SQLException failure = new SQLException("Commit failed", "40001");
         doThrow(failure).when(connection).commit();
         RegException actual = assertThrows(RegException.class, () -> transactions.write(ignored -> true));
-        assertSame(failure, actual.getCause());
+        assertThat(actual.getCause(), sameInstance(failure));
         verify(pool).getConnection();
         verify(connection).close();
     }

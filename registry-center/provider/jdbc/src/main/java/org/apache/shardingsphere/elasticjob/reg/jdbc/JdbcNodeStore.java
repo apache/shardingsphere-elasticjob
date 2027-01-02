@@ -52,6 +52,11 @@ final class JdbcNodeStore {
         }
     }
     
+    private void bindKey(final PreparedStatement statement, final String key) throws SQLException {
+        statement.setString(1, namespace);
+        statement.setString(2, key);
+    }
+    
     boolean exists(final Connection connection, final String key) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("SELECT 1 FROM elasticjob_reg_node" + KEY)) {
             bindKey(statement, key);
@@ -158,10 +163,5 @@ final class JdbcNodeStore {
             statement.setString(4, parent + "0");
             return statement.executeUpdate();
         }
-    }
-    
-    private void bindKey(final PreparedStatement statement, final String key) throws SQLException {
-        statement.setString(1, namespace);
-        statement.setString(2, key);
     }
 }

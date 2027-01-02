@@ -18,8 +18,10 @@
 package org.apache.shardingsphere.elasticjob.reg.jdbc;
 
 import com.google.common.base.Preconditions;
+import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.pool.HikariPool.PoolInitializationException;
+import lombok.Locked;
 import lombok.RequiredArgsConstructor;
 import org.apache.shardingsphere.elasticjob.reg.base.RegistryCenter;
 import org.apache.shardingsphere.elasticjob.reg.base.transaction.TransactionOperation;
@@ -27,9 +29,11 @@ import org.apache.shardingsphere.elasticjob.reg.exception.RegException;
 
 import java.io.IOException;
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -38,31 +42,36 @@ import java.util.List;
 @RequiredArgsConstructor
 final class JdbcRegistryCenter implements RegistryCenter, AutoCloseable {
     
-    private final JdbcConfiguration configuration;
+    private final JdbcConfiguration config;
     
-    private volatile HikariDataSource dataSource;
+    // Operations share the lifecycle lock so close cannot shut the pool down while a connection is in use.
+    private HikariDataSource dataSource;
     
     private JdbcTransactions transactions;
     
     private JdbcNodeStore nodes;
     
     @Override
-    public synchronized void init() {
+    @Locked.Write
+    public void init() {
         if (null != dataSource) {
             return;
         }
+        HikariConfig poolConfig = config.toPoolConfig();
         HikariDataSource pool;
         try {
-            pool = new HikariDataSource(configuration.toPoolConfig());
-        } catch (final PoolInitializationException ex) {
+            // Resolve the driver before HikariCP wraps a missing driver in a plain RuntimeException.
+            DriverManager.getDriver(poolConfig.getJdbcUrl());
+            pool = new HikariDataSource(poolConfig);
+        } catch (final SQLException | PoolInitializationException ex) {
             throw new RegException(ex);
         }
         try {
             try (Connection connection = pool.getConnection()) {
-                JdbcSchema.initialize(connection, configuration.isAutoCreateTables());
+                JdbcSchema.initialize(connection, config.isAutoCreateTables());
             }
             transactions = new JdbcTransactions(pool);
-            nodes = new JdbcNodeStore(configuration.getNamespace());
+            nodes = new JdbcNodeStore(config.getNamespace());
             dataSource = pool;
         } catch (final SQLException | IOException ex) {
             throw new RegException(ex);
@@ -74,7 +83,8 @@ final class JdbcRegistryCenter implements RegistryCenter, AutoCloseable {
     }
     
     @Override
-    public synchronized void close() {
+    @Locked.Write
+    public void close() {
         if (null != dataSource) {
             dataSource.close();
             dataSource = null;
@@ -86,20 +96,31 @@ final class JdbcRegistryCenter implements RegistryCenter, AutoCloseable {
         return getDirectly(key);
     }
     
+    @Locked.Read
     String getDirectly(final String key) {
         checkKey(key);
         return null == dataSource ? null : transactions.read(connection -> nodes.get(connection, key));
     }
     
+    private void checkKey(final String key) {
+        Preconditions.checkArgument(key.length() <= 255, "Registry path exceeds 255 characters.");
+    }
+    
     @Override
+    @Locked.Read
     public boolean isExisted(final String key) {
         checkKey(key);
         return null != dataSource && (isRoot(key) || transactions.read(connection -> nodes.exists(connection, key)));
     }
     
+    private boolean isRoot(final String key) {
+        return key.isEmpty() || "/".equals(key);
+    }
+    
+    @Locked.Read
     List<String> getChildrenKeys(final String key) {
         checkKey(key);
-        return transactions.read(connection -> nodes.children(connection, key));
+        return null == dataSource ? Collections.emptyList() : transactions.read(connection -> nodes.children(connection, key));
     }
     
     int getNumChildren(final String key) {
@@ -107,6 +128,7 @@ final class JdbcRegistryCenter implements RegistryCenter, AutoCloseable {
     }
     
     @Override
+    @Locked.Read
     public void persist(final String key, final String value) {
         checkKey(key);
         transactions.write(connection -> {
@@ -123,9 +145,12 @@ final class JdbcRegistryCenter implements RegistryCenter, AutoCloseable {
     }
     
     @Override
+    @Locked.Read
     public void remove(final String key) {
         checkKey(key);
-        transactions.write(connection -> nodes.remove(connection, key));
+        if (null != dataSource) {
+            transactions.write(connection -> nodes.remove(connection, key));
+        }
     }
     
     boolean compareAndSet(final String key, final String expectedValue, final String value) {
@@ -134,12 +159,7 @@ final class JdbcRegistryCenter implements RegistryCenter, AutoCloseable {
         return changeIfEquals(key, expectedValue, value);
     }
     
-    boolean removeIfEquals(final String key, final String expectedValue) {
-        checkKey(key);
-        Preconditions.checkNotNull(expectedValue);
-        return changeIfEquals(key, expectedValue, null);
-    }
-    
+    @Locked.Read
     private boolean changeIfEquals(final String key, final String expectedValue, final String value) {
         if (null == dataSource) {
             return false;
@@ -154,6 +174,13 @@ final class JdbcRegistryCenter implements RegistryCenter, AutoCloseable {
         }
     }
     
+    boolean removeIfEquals(final String key, final String expectedValue) {
+        checkKey(key);
+        Preconditions.checkNotNull(expectedValue);
+        return changeIfEquals(key, expectedValue, null);
+    }
+    
+    @Locked.Read
     void executeInTransaction(final List<TransactionOperation> operations) {
         for (TransactionOperation each : operations) {
             checkKey(each.getKey());
@@ -189,15 +216,8 @@ final class JdbcRegistryCenter implements RegistryCenter, AutoCloseable {
         }
     }
     
-    private void checkKey(final String key) {
-        Preconditions.checkArgument(key.length() <= 255, "Registry path exceeds 255 characters.");
-    }
-    
-    private boolean isRoot(final String key) {
-        return key.isEmpty() || "/".equals(key);
-    }
-    
     @Override
+    @Locked.Read
     public long getRegistryCenterTime(final String key) {
         return transactions.read(connection -> {
             try (
