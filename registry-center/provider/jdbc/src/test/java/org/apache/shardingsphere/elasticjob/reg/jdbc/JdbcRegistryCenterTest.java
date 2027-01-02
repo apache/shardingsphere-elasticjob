@@ -285,8 +285,11 @@ class JdbcRegistryCenterTest {
     }
     
     private static Stream<TransactionOperation> conflicts() {
-        return Stream.of(TransactionOperation.opCheckExists("/missing"), TransactionOperation.opAdd("/existing", "duplicate"),
-                TransactionOperation.opUpdate("/missing", "new"), TransactionOperation.opDelete("/missing"));
+        return Stream.of(
+                TransactionOperation.opCheckExists("/missing"),
+                TransactionOperation.opAdd("/existing", "duplicate"),
+                TransactionOperation.opUpdate("/missing", "new"),
+                TransactionOperation.opDelete("/missing"));
     }
     
     @Test

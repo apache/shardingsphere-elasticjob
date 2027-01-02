@@ -51,8 +51,7 @@ final class JdbcSchema {
     
     private static void checkKeyOrdering(final Statement statement) throws SQLException {
         // Namespace equality and the range from 'path/' to 'path0' both require binary ordering.
-        String sql = "SELECT SETTING_NAME FROM INFORMATION_SCHEMA.SETTINGS WHERE (SETTING_NAME = 'COLLATION' AND SETTING_VALUE <> 'OFF')"
-                + " OR (SETTING_NAME = 'IGNORECASE' AND SETTING_VALUE = '1')";
+        String sql = "SELECT SETTING_NAME FROM INFORMATION_SCHEMA.SETTINGS WHERE (SETTING_NAME = 'COLLATION' AND SETTING_VALUE <> 'OFF')" + " OR (SETTING_NAME = 'IGNORECASE' AND SETTING_VALUE = '1')";
         try (ResultSet resultSet = statement.executeQuery(sql)) {
             if (resultSet.next()) {
                 throw new SQLException("JDBC registry keys require binary ordering. Check H2 setting " + resultSet.getString(1));
